@@ -225,7 +225,7 @@ and choose a model. Build sessions can also be started, resumed, finished and
 removed there. Ask opens the conversation in a drawer.
 
 Corral turns on Pi's `cacheMisses`, `compactionCosts` and `reasoningDrops`
-transcript notices; `/settings` → **Notices** lists them.
+transcript notices. Corral's Settings page does not offer a switch for them.
 
 The Pi `/settings` page and audible bell are terminal-only. Sign in to a
 provider in a terminal with `corral-pi login --provider <id>`; the owner shell
