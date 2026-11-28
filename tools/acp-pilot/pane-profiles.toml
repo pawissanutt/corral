@@ -1,0 +1,13 @@
+# Optional workspace config fragment. For interactive tasks with runner.mode = "herdr".
+# These launch native TUIs; they do NOT speak ACP to the Corral app.
+[harnesses.agy-pane]
+command = "agy --prompt-interactive {prompt_ref}"
+
+[profiles.agy-pane]
+harness = "agy-pane"
+
+[harnesses.opencode-pane]
+command = "opencode --prompt {prompt_ref}"
+
+[profiles.opencode-pane]
+harness = "opencode-pane"

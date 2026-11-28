@@ -11,6 +11,8 @@ Corral runs on `corral-next` with the Corral app and the Pi host; start with the
 - [Assistant sessions](assistants.md)
 - [Build sessions](build-sessions.md)
 - [Configuration](configuration.md)
+- [Using Corral from an external agent](native-agent-skill.md)
+- [Antigravity and OpenCode: pane profiles and ACP pilot](../../tools/acp-pilot/README.md)
 - [corral-pi](corral-pi.md)
 - [The workspace daemon](daemon.md)
 - [Automating board work (corral-next)](automations.md)
