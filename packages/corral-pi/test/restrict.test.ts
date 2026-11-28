@@ -53,8 +53,9 @@ test("every upstream built-in extension is disabled and resource discovery is of
     disabledBuiltinExtensions: [...BUILTIN_EXTENSIONS], extensionFactories: [],
   });
   expect(restrictedSettings()).toEqual({
-    cacheWarming: "off", enableInstallTelemetry: false, enableAnalytics: false, enableSkillCommands: false,
-    quietStartup: true, showCacheMissNotices: true, transport: "sse", extensions: [],
+    cacheWarming: "off", enableAnalytics: false, enableSkillCommands: false,
+    quietStartup: true,
+    notices: { cacheMisses: true, cacheWarming: false, compactionCosts: true, reasoningDrops: true }, transport: "sse", extensions: [],
   });
 });
 

@@ -73,6 +73,13 @@ test("the expanded block holds the whole command, every kept output line and the
   expect(collapsed).not.toContain("line 1");
 });
 
+test("a cut whose full output Pi could not save says why", () => {
+  const { draw } = harness();
+  const state = block({ lines: ["tail"], truncated: true, fullOutputError: "ENOSPC" });
+  expect(draw(state).join("\n")).toContain("output cut · full output not saved: ENOSPC");
+  expect(draw({ ...state, expanded: true }).join("\n")).toContain("full output not saved: ENOSPC");
+});
+
 test("a running block holds the shared clock once and releases it when it settles; replay shows no time", () => {
   const { held, clock, draw } = harness();
   const running = block({ status: "running", exitCode: undefined, startedAt: T0, lines: ["a", "b", "c"] });

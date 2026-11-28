@@ -1,5 +1,5 @@
 diff --git a/dist/core/agent-session.d.ts b/dist/core/agent-session.d.ts
-index f61225f2da158f995127d6df58161937aa47afb3..790cc0849e73d4262eb97c63a0890d929d279222 100644
+index f61225f..84311c4 100644
 --- a/dist/core/agent-session.d.ts
 +++ b/dist/core/agent-session.d.ts
 @@ -12,7 +12,7 @@
@@ -69,7 +69,7 @@ index f61225f2da158f995127d6df58161937aa47afb3..790cc0849e73d4262eb97c63a0890d92
          followUp: string[];
      };
 diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
-index 009632bb5679380e48ec2473c6128163d9cde7eb..fd64af140d5e3de8c5042cd1fd304311230eae8c 100644
+index fc41fb4..287e265 100644
 --- a/dist/core/agent-session.js
 +++ b/dist/core/agent-session.js
 @@ -117,6 +117,21 @@ export class AgentSession {
@@ -330,10 +330,10 @@ index 009632bb5679380e48ec2473c6128163d9cde7eb..fd64af140d5e3de8c5042cd1fd304311
      }
      /** Number of pending messages (includes both steering and follow-up) */
 diff --git a/dist/core/extensions/types.d.ts b/dist/core/extensions/types.d.ts
-index f784e083e2644e0fb14fe023c94ec7c8605b819a..ff5585007aa04dd8250ff756bb8833b0e43c6526 100644
+index 7ef5e92..8223a99 100644
 --- a/dist/core/extensions/types.d.ts
 +++ b/dist/core/extensions/types.d.ts
-@@ -381,6 +381,8 @@ export interface ToolRenderContext<TState = any, TArgs = any> extends Keybinding
+@@ -386,6 +386,8 @@ export interface ToolRenderContext<TState = any, TArgs = any> extends Keybinding
      executionStarted: boolean;
      /** Whether the tool call arguments are complete. */
      argsComplete: boolean;
@@ -343,7 +343,7 @@ index f784e083e2644e0fb14fe023c94ec7c8605b819a..ff5585007aa04dd8250ff756bb8833b0
      isPartial: boolean;
      /** Whether the result view is expanded. */
 diff --git a/dist/core/session-manager.d.ts b/dist/core/session-manager.d.ts
-index c042aaf3f7aff9aa8dca36a83a6d96cdbbfc949e..53cdbd4fbcc1cdeb8337d98b20eda1e7cda8212e 100644
+index c042aaf..53cdbd4 100644
 --- a/dist/core/session-manager.d.ts
 +++ b/dist/core/session-manager.d.ts
 @@ -277,7 +277,7 @@ export declare class SessionManager {
@@ -356,10 +356,10 @@ index c042aaf3f7aff9aa8dca36a83a6d96cdbbfc949e..53cdbd4fbcc1cdeb8337d98b20eda1e7
      appendSessionInfo(name: string): string;
      /** Get the current session name from the latest session_info entry, if any. */
 diff --git a/dist/core/session-manager.js b/dist/core/session-manager.js
-index 92cc26e10130f0b1f61344dd95d8ae4841438bcb..da07e8a6c87890077906aa9920462d6abb8f9eca 100644
+index 129679c..e0b56d9 100644
 --- a/dist/core/session-manager.js
 +++ b/dist/core/session-manager.js
-@@ -801,11 +801,11 @@ export class SessionManager {
+@@ -805,11 +805,11 @@ export class SessionManager {
      _hasConversation() {
          return this.fileEntries.some((e) => e.type === "message" && (e.message.role === "user" || e.message.role === "assistant"));
      }
@@ -373,7 +373,7 @@ index 92cc26e10130f0b1f61344dd95d8ae4841438bcb..da07e8a6c87890077906aa9920462d6a
                  return;
              const fd = openSync(this.sessionFile, "wx");
              try {
-@@ -822,13 +822,13 @@ export class SessionManager {
+@@ -826,13 +826,13 @@ export class SessionManager {
              appendFileSync(this.sessionFile, `${JSON.stringify(entry)}\n`);
          }
      }
@@ -389,7 +389,7 @@ index 92cc26e10130f0b1f61344dd95d8ae4841438bcb..da07e8a6c87890077906aa9920462d6a
          }
          catch (error) {
              // Keep memory in line with the file: an entry that was not written must not become the
-@@ -919,7 +919,7 @@ export class SessionManager {
+@@ -923,7 +923,7 @@ export class SessionManager {
          return entry.id;
      }
      /** Append a custom entry (for extensions) as child of current leaf, then advance leaf. Returns entry id. */
@@ -398,7 +398,7 @@ index 92cc26e10130f0b1f61344dd95d8ae4841438bcb..da07e8a6c87890077906aa9920462d6a
          const entry = {
              type: "custom",
              customType,
-@@ -928,7 +928,7 @@ export class SessionManager {
+@@ -932,7 +932,7 @@ export class SessionManager {
              parentId: this.leafId,
              timestamp: new Date().toISOString(),
          };
@@ -408,7 +408,7 @@ index 92cc26e10130f0b1f61344dd95d8ae4841438bcb..da07e8a6c87890077906aa9920462d6a
      }
      /** Append a session info entry (e.g., display name). Returns entry id. */
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index bb8acdb1b034f89e8fcb86a5933fa513d49a8ef3..b6518e4bbe692c51eb6dbd0d73e8abf9f51f0949 100644
+index bb8acdb..b6518e4 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -1,8 +1,14 @@
@@ -436,7 +436,7 @@ index bb8acdb1b034f89e8fcb86a5933fa513d49a8ef3..b6518e4bbe692c51eb6dbd0d73e8abf9
  export { copyToClipboard } from "./utils/clipboard.ts";
  export { parseFrontmatter, stripFrontmatter } from "./utils/frontmatter.ts";
 diff --git a/dist/index.js b/dist/index.js
-index ab5cfccc3a90939e533b9118122189507a7af326..28d6e90e5e454303a80b5f68df64ffa2f4796cdb 100644
+index ab5cfcc..28d6e90 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,9 +1,11 @@
@@ -460,7 +460,7 @@ index ab5cfccc3a90939e533b9118122189507a7af326..28d6e90e5e454303a80b5f68df64ffa2
  export { getLanguageFromPath, getMarkdownTheme, getSelectListTheme, getSettingsListTheme, highlightCode, initTheme, Theme, } from "./modes/interactive/theme/theme.js";
  // Clipboard utilities
 diff --git a/dist/modes/interactive/chat-viewport.d.ts b/dist/modes/interactive/chat-viewport.d.ts
-index 65638e7fc46589141ca4b0d37e7032f553d6f573..b94d7375521752f911de63a0cd0dff5827b3e819 100644
+index 65638e7..b94d737 100644
 --- a/dist/modes/interactive/chat-viewport.d.ts
 +++ b/dist/modes/interactive/chat-viewport.d.ts
 @@ -1,6 +1,7 @@
@@ -472,7 +472,7 @@ index 65638e7fc46589141ca4b0d37e7032f553d6f573..b94d7375521752f911de63a0cd0dff58
      readonly status: Component;
      readonly editor: Component;
 diff --git a/dist/modes/interactive/chat-viewport.js b/dist/modes/interactive/chat-viewport.js
-index afed5bdc99bad115f3e5c14b872aa714ef71d023..e995c18b1fc7c748d7630fccd91f623ba0deaf39 100644
+index afed5bd..e995c18 100644
 --- a/dist/modes/interactive/chat-viewport.js
 +++ b/dist/modes/interactive/chat-viewport.js
 @@ -20,7 +20,7 @@ export function createChatViewport(options) {
@@ -485,7 +485,7 @@ index afed5bdc99bad115f3e5c14b872aa714ef71d023..e995c18b1fc7c748d7630fccd91f623b
          ]),
      };
 diff --git a/dist/modes/interactive/components/assistant-message.d.ts b/dist/modes/interactive/components/assistant-message.d.ts
-index a5211b8bb590a88e03ece604b072ab0a1e0598ad..fbb982a1844a51074e215344c41d0eb3252cc865 100644
+index a5211b8..fbb982a 100644
 --- a/dist/modes/interactive/components/assistant-message.d.ts
 +++ b/dist/modes/interactive/components/assistant-message.d.ts
 @@ -1,6 +1,43 @@
@@ -560,7 +560,7 @@ index a5211b8bb590a88e03ece604b072ab0a1e0598ad..fbb982a1844a51074e215344c41d0eb3
  //# sourceMappingURL=assistant-message.d.ts.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/assistant-message.js b/dist/modes/interactive/components/assistant-message.js
-index 4789d613cd1fe3cd60e21f40b78a88075f673b1b..66175de4d2dc43ff4341516231b5b874f2a83a24 100644
+index 4789d61..66175de 100644
 --- a/dist/modes/interactive/components/assistant-message.js
 +++ b/dist/modes/interactive/components/assistant-message.js
 @@ -1,9 +1,26 @@
@@ -724,10 +724,10 @@ index 4789d613cd1fe3cd60e21f40b78a88075f673b1b..66175de4d2dc43ff4341516231b5b874
  //# sourceMappingURL=assistant-message.js.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/bash-execution.d.ts b/dist/modes/interactive/components/bash-execution.d.ts
-index bfcb1776c19950f5da12084cc0aa41ca3cec4475..d0fc3f8f99c4399dfb1246de439c2c93d655a2f6 100644
+index 15a91f4..62f70f1 100644
 --- a/dist/modes/interactive/components/bash-execution.d.ts
 +++ b/dist/modes/interactive/components/bash-execution.d.ts
-@@ -3,6 +3,35 @@
+@@ -3,6 +3,37 @@
   */
  import { Container, type TUI } from "@earendil-works/pi-tui";
  import { type TruncationResult } from "../../../core/tools/truncate.ts";
@@ -749,6 +749,8 @@ index bfcb1776c19950f5da12084cc0aa41ca3cec4475..d0fc3f8f99c4399dfb1246de439c2c93
 +    readonly truncated: boolean;
 +    /** The whole output, when Pi saved it to a file. */
 +    readonly fullOutputPath?: string;
++    /** Why the whole output could not be saved to a file, when Pi tried and failed. */
++    readonly fullOutputError?: string;
 +    /** Epoch ms Pi started running the command; absent for a block redrawn from the session file or an extension's result. */
 +    readonly startedAt?: number;
 +    /** Epoch ms the command ended; set only with `startedAt`. */
@@ -763,7 +765,7 @@ index bfcb1776c19950f5da12084cc0aa41ca3cec4475..d0fc3f8f99c4399dfb1246de439c2c93
  export declare class BashExecutionComponent extends Container {
      private command;
      private outputLines;
-@@ -16,7 +45,16 @@ export declare class BashExecutionComponent extends Container {
+@@ -17,7 +48,16 @@ export declare class BashExecutionComponent extends Container {
      /** `dim` marks `!!` commands, whose output is excluded from the model context. */
      private readonly colorKey;
      private outputPad;
@@ -782,10 +784,10 @@ index bfcb1776c19950f5da12084cc0aa41ca3cec4475..d0fc3f8f99c4399dfb1246de439c2c93
       * Set whether the output is expanded (shows full output) or collapsed (preview only).
       */
 diff --git a/dist/modes/interactive/components/bash-execution.js b/dist/modes/interactive/components/bash-execution.js
-index 45a755862b076edf24f4bc9ef9dd46ca11868d78..a6511394c863c17bfe95f035e985732b2fc274d1 100644
+index d9168f3..c121664 100644
 --- a/dist/modes/interactive/components/bash-execution.js
 +++ b/dist/modes/interactive/components/bash-execution.js
-@@ -23,11 +23,20 @@ export class BashExecutionComponent extends Container {
+@@ -25,11 +25,20 @@ export class BashExecutionComponent extends Container {
      /** `dim` marks `!!` commands, whose output is excluded from the model context. */
      colorKey;
      outputPad;
@@ -807,10 +809,10 @@ index 45a755862b076edf24f4bc9ef9dd46ca11868d78..a6511394c863c17bfe95f035e985732b
          const borderColor = (str) => theme.fg(this.colorKey, str);
          // Add spacer
          this.addChild(new Spacer(1));
-@@ -37,10 +46,17 @@ export class BashExecutionComponent extends Container {
+@@ -39,10 +48,17 @@ export class BashExecutionComponent extends Container {
          this.contentContainer = new Container();
          this.addChild(this.contentContainer);
-         this.loader = new Loader(ui, (spinner) => theme.fg(this.colorKey, spinner), (text) => theme.fg("muted", text), `Running... (${keyText("tui.select.cancel")} to cancel)`);
+         this.loader = new Loader(ui, (spinner) => theme.fg(this.colorKey, spinner), (text) => theme.fg("muted", text), `Running... (${keyText("app.interrupt")} to cancel)`);
 +        // A presented block keeps no animation timer of its own; the host redraws it.
 +        if (present)
 +            this.loader.stop();
@@ -825,16 +827,16 @@ index 45a755862b076edf24f4bc9ef9dd46ca11868d78..a6511394c863c17bfe95f035e985732b
      /**
       * Set whether the output is expanded (shows full output) or collapsed (preview only).
       */
-@@ -81,6 +97,8 @@ export class BashExecutionComponent extends Container {
-                 : "complete";
+@@ -84,6 +100,8 @@ export class BashExecutionComponent extends Container {
          this.truncationResult = truncationResult;
          this.fullOutputPath = fullOutputPath;
+         this.fullOutputError = fullOutputError;
 +        if (this.startedAt !== undefined)
 +            this.endedAt = Date.now();
          // Stop loader
          this.loader.stop();
          this.updateDisplay();
-@@ -94,6 +112,21 @@ export class BashExecutionComponent extends Container {
+@@ -97,6 +115,22 @@ export class BashExecutionComponent extends Container {
          });
          // Get the lines to potentially display (after context truncation)
          const availableLines = contextTruncation.content ? contextTruncation.content.split("\n") : [];
@@ -849,6 +851,7 @@ index 45a755862b076edf24f4bc9ef9dd46ca11868d78..a6511394c863c17bfe95f035e985732b
 +                expanded: this.expanded,
 +                truncated: Boolean(this.truncationResult?.truncated || contextTruncation.truncated),
 +                ...(this.fullOutputPath ? { fullOutputPath: this.fullOutputPath } : {}),
++                ...(this.fullOutputError ? { fullOutputError: this.fullOutputError } : {}),
 +                ...(this.startedAt !== undefined ? { startedAt: this.startedAt } : {}),
 +                ...(this.endedAt !== undefined ? { endedAt: this.endedAt } : {}),
 +            };
@@ -857,7 +860,7 @@ index 45a755862b076edf24f4bc9ef9dd46ca11868d78..a6511394c863c17bfe95f035e985732b
          const previewLogicalLines = availableLines.slice(-PREVIEW_LINES);
          const hiddenLineCount = availableLines.length - previewLogicalLines.length;
 diff --git a/dist/modes/interactive/components/compaction-summary-message.d.ts b/dist/modes/interactive/components/compaction-summary-message.d.ts
-index 6befa12a48256c46cdd9f5ec334f5be73a231ff6..93db00640f74efc5b3aa3b70f37673279178f420 100644
+index 6befa12..93db006 100644
 --- a/dist/modes/interactive/components/compaction-summary-message.d.ts
 +++ b/dist/modes/interactive/components/compaction-summary-message.d.ts
 @@ -1,21 +1,47 @@
@@ -915,7 +918,7 @@ index 6befa12a48256c46cdd9f5ec334f5be73a231ff6..93db00640f74efc5b3aa3b70f3767327
  //# sourceMappingURL=compaction-summary-message.d.ts.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/compaction-summary-message.js b/dist/modes/interactive/components/compaction-summary-message.js
-index 3902658984eca3d76a8e7d8d345b21ff12f13b11..76c3601b4128a313bfc3e1ce0894b9f0c3fda786 100644
+index 3902658..76c3601 100644
 --- a/dist/modes/interactive/components/compaction-summary-message.js
 +++ b/dist/modes/interactive/components/compaction-summary-message.js
 @@ -1,56 +1,108 @@
@@ -1089,7 +1092,7 @@ index 3902658984eca3d76a8e7d8d345b21ff12f13b11..76c3601b4128a313bfc3e1ce0894b9f0
  //# sourceMappingURL=compaction-summary-message.js.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/index.d.ts b/dist/modes/interactive/components/index.d.ts
-index a9c22b513c4441226dcea3108dbab513279f4fbb..07e45e7cdd1756c0e1017785d101d3e1b4056cf2 100644
+index a9c22b5..07e45e7 100644
 --- a/dist/modes/interactive/components/index.d.ts
 +++ b/dist/modes/interactive/components/index.d.ts
 @@ -24,7 +24,7 @@ export { ShowImagesSelectorComponent } from "./show-images-selector.ts";
@@ -1102,7 +1105,7 @@ index a9c22b513c4441226dcea3108dbab513279f4fbb..07e45e7cdd1756c0e1017785d101d3e1
  export { TrustSelectorComponent } from "./trust-selector.ts";
  export { UserMessageComponent } from "./user-message.ts";
 diff --git a/dist/modes/interactive/components/index.js b/dist/modes/interactive/components/index.js
-index 1e998a7b86b0589f6d5fc8d693f7a7ae567c25f1..77bce69ce5bc0c37fb514104a7cb6f8ae21e2640 100644
+index 1e998a7..77bce69 100644
 --- a/dist/modes/interactive/components/index.js
 +++ b/dist/modes/interactive/components/index.js
 @@ -25,7 +25,7 @@ export { ShowImagesSelectorComponent } from "./show-images-selector.js";
@@ -1115,7 +1118,7 @@ index 1e998a7b86b0589f6d5fc8d693f7a7ae567c25f1..77bce69ce5bc0c37fb514104a7cb6f8a
  export { TrustSelectorComponent } from "./trust-selector.js";
  export { UserMessageComponent } from "./user-message.js";
 diff --git a/dist/modes/interactive/components/settings-selector.d.ts b/dist/modes/interactive/components/settings-selector.d.ts
-index 03d06fb9743282adc1ebe5f97456998540ea32f2..50cac2d8490f560b2e6a8de9db58b9d932894b5c 100644
+index 5650afe..dff1e6d 100644
 --- a/dist/modes/interactive/components/settings-selector.d.ts
 +++ b/dist/modes/interactive/components/settings-selector.d.ts
 @@ -1,8 +1,9 @@
@@ -1123,17 +1126,17 @@ index 03d06fb9743282adc1ebe5f97456998540ea32f2..50cac2d8490f560b2e6a8de9db58b9d9
  import { type Model, type Transport } from "@earendil-works/pi-ai";
 -import { Container, type ScrollViewScrollbar, SettingsList, type WheelScrollLines } from "@earendil-works/pi-tui";
 +import { Container, type ScrollViewScrollbar, type SettingItem, SettingsList, type WheelScrollLines } from "@earendil-works/pi-tui";
- import { type CacheWarmingMode, type DefaultProjectTrust, type FullscreenExitOutput, type MermaidRenderingMode, type QuietStartup, type SessionShareDestination, type TuiMode, type WarningSettings } from "../../../core/settings-manager.ts";
+ import { type CacheWarmingMode, type DefaultProjectTrust, type FullscreenExitOutput, type MermaidRenderingMode, type NoticeSettings, type QuietStartup, type SessionShareDestination, type TuiMode, type WarningSettings } from "../../../core/settings-manager.ts";
  import { type TerminalTheme } from "../theme/theme.ts";
 +import { type OptionPresentation, type SelectorComponent } from "./settings-submenu.ts";
  export interface SettingsConfig {
      autoCompact: boolean;
      defaultModel: string;
-@@ -87,12 +88,46 @@ export interface SettingsCallbacks {
-     onWarningsChange: (warnings: WarningSettings) => void;
+@@ -85,12 +86,46 @@ export interface SettingsCallbacks {
+     onNoticeChange: (key: keyof NoticeSettings, shown: boolean) => void;
      onCancel: () => void;
  }
-+/** One of Pi's settings lists as data: the top-level settings, or a nested list (Warnings, Automatic Theme). */
++/** One of Pi's settings lists as data: the top-level settings, or a nested list (Warnings, Notices, Automatic Theme). */
 +export interface SettingsListRequest {
 +    /** Nested lists only: Pi's own heading for the list. Absent for the top-level settings. */
 +    readonly title?: string;
@@ -1163,7 +1166,7 @@ index 03d06fb9743282adc1ebe5f97456998540ea32f2..50cac2d8490f560b2e6a8de9db58b9d9
 +/**
 + * Pi's settings as data: every item (with its submenu) and Pi's own change dispatch. The stock selector and a host's
 + * `selectorPresentation.settings` both draw these items; `presentOptions` is the host's option list for submenus and
-+ * `presentSettings` the host's list for the nested Warnings and Automatic Theme settings. A nested submenu forwards
++ * `presentSettings` the host's list for the nested Warnings, Notices and Automatic Theme settings. A nested submenu forwards
 + * `focused` to the host's component and disposes it when it closes, cancels, applies or switches menus.
 + */
 +export declare function createSettingsModel(config: SettingsConfig, callbacks: SettingsCallbacks, presentOptions?: OptionPresentation, presentSettings?: SettingsListPresentation): SettingsModel;
@@ -1179,7 +1182,7 @@ index 03d06fb9743282adc1ebe5f97456998540ea32f2..50cac2d8490f560b2e6a8de9db58b9d9
  //# sourceMappingURL=settings-selector.d.ts.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/settings-selector.js b/dist/modes/interactive/components/settings-selector.js
-index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced6528fdff 100644
+index 3f41c8f..282e1ad 100644
 --- a/dist/modes/interactive/components/settings-selector.js
 +++ b/dist/modes/interactive/components/settings-selector.js
 @@ -6,7 +6,7 @@ import { CACHE_WARMING_MODES, } from "../../../core/settings-manager.js";
@@ -1191,10 +1194,10 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
  const MODEL_PICKER_LAYOUT = { minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 46 };
  const THINKING_DESCRIPTIONS = {
      off: "No reasoning",
-@@ -23,36 +23,85 @@ const DEFAULT_PROJECT_TRUST_LABELS = {
-     never: "Never trust",
- };
- const DEFAULT_PROJECT_TRUST_BY_LABEL = new Map(Object.entries(DEFAULT_PROJECT_TRUST_LABELS).map(([value, label]) => [label, value]));
+@@ -52,27 +52,82 @@ const NOTICE_TOGGLES = [
+         description: "Show a notice when a provider drops reasoning items from a request",
+     },
+ ];
 +/**
 + * The host's drawing of one of Pi's nested settings lists (`selectorPresentation.settings`), or undefined for Pi's own:
 + * no hook, the hook declined, or it threw.
@@ -1209,38 +1212,34 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
 +        return undefined;
 +    }
 +}
-+/** The warning settings as data: Pi's items and Pi's own change dispatch, shared by its list and a host's. */
-+function createWarningSettingsModel(warnings, onChange) {
-+    let state = { ...warnings };
-+    const items = [
-+        {
-+            id: "anthropic-extra-usage",
-+            label: "Anthropic extra usage",
-+            description: "Warn when Anthropic subscription auth may use paid extra usage",
-+            currentValue: (state.anthropicExtraUsage ?? SETTINGS_DEFAULTS.warnings.anthropicExtraUsage) ? "true" : "false",
-+            values: ["true", "false"],
-+        },
-+    ];
++/**
++ * A group of true/false settings stored together (such as `warnings` or `notices`) as data: Pi's items and Pi's own
++ * change dispatch, shared by its list and a host's. Item ids are the toggle keys.
++ */
++function createToggleSettingsModel(toggles, current, defaults, onChange) {
++    const items = toggles.map((toggle) => ({
++        id: toggle.key,
++        label: toggle.label,
++        description: toggle.description,
++        currentValue: (current[toggle.key] ?? defaults[toggle.key]) ? "true" : "false",
++        values: ["true", "false"],
++    }));
 +    const change = (id, newValue) => {
 +        const changed = items.find((item) => item.id === id);
-+        if (changed)
-+            changed.currentValue = newValue;
-+        switch (id) {
-+            case "anthropic-extra-usage":
-+                state = { ...state, anthropicExtraUsage: newValue === "true" };
-+                onChange({ ...state });
-+                break;
-+        }
++        if (!changed)
++            return;
++        changed.currentValue = newValue;
++        onChange(id, newValue === "true");
 +    };
 +    return { items, change };
 +}
  /**
-  * A submenu component for selecting from a list of options.
+  * A submenu of true/false settings that are stored together in one settings object, such as `warnings`.
++ * `list` is Pi's heading and explanation, offered to a host that draws the list.
   */
- class WarningSettingsSubmenu extends Container {
+ class ToggleSettingsSubmenu extends Container {
 -    settingsList;
--    state;
--    constructor(warnings, onChange, onCancel) {
+-    constructor(toggles, values, defaults, onChange, onCancel) {
 +    inputComponent;
 +    /** The host's list, when it draws this submenu. */
 +    presented;
@@ -1253,35 +1252,27 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
 +        if (this.presented)
 +            this.presented.focused = value;
 +    }
-+    constructor(warnings, onChange, onCancel, presentSettings) {
++    constructor(toggles, values, defaults, onChange, onCancel, presentSettings, list) {
          super();
--        this.state = { ...warnings };
--        const items = [
--            {
--                id: "anthropic-extra-usage",
--                label: "Anthropic extra usage",
--                description: "Warn when Anthropic subscription auth may use paid extra usage",
--                currentValue: (this.state.anthropicExtraUsage ?? SETTINGS_DEFAULTS.warnings.anthropicExtraUsage) ? "true" : "false",
--                values: ["true", "false"],
--            },
--        ];
--        this.settingsList = new SettingsList(items, Math.min(items.length, 10), getSettingsListTheme(), (id, newValue) => {
--            switch (id) {
--                case "anthropic-extra-usage":
--                    this.state = { ...this.state, anthropicExtraUsage: newValue === "true" };
--                    onChange({ ...this.state });
--                    break;
--            }
--        }, onCancel);
+-        const items = toggles.map((toggle) => ({
+-            id: toggle.key,
+-            label: toggle.label,
+-            description: toggle.description,
+-            currentValue: (values[toggle.key] ?? defaults[toggle.key]) ? "true" : "false",
+-            values: ["true", "false"],
+-        }));
+-        this.settingsList = new SettingsList(items, Math.min(items.length, 10), getSettingsListTheme(), 
+-        // Item ids are the toggle keys.
+-        (id, newValue) => onChange(id, newValue === "true"), onCancel);
 -        this.addChild(this.settingsList);
-+        const settings = createWarningSettingsModel(warnings, onChange);
++        const settings = createToggleSettingsModel(toggles, values, defaults, onChange);
 +        const cancel = () => {
 +            this.dispose();
 +            onCancel();
 +        };
 +        this.presented = presentNestedSettings(presentSettings, {
-+            title: "Warnings",
-+            description: "Enable or disable individual warnings",
++            title: list.title,
++            description: list.description,
 +            items: settings.items,
 +            change: settings.change,
 +            cancel,
@@ -1300,7 +1291,7 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
      }
  }
  const CLEAR_OVERRIDE_VALUE = "__clear__";
-@@ -111,21 +160,36 @@ function defaultAutomaticThemes(currentThemeSetting, availableThemes) {
+@@ -131,21 +186,36 @@ function defaultAutomaticThemes(currentThemeSetting, availableThemes) {
  }
  class ThemeSubmenu extends Container {
      inputComponent;
@@ -1338,7 +1329,7 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
          this.originalThemeSetting = currentThemeSetting;
          const autoTheme = parseAutoThemeSetting(currentThemeSetting);
          const automaticThemes = defaultAutomaticThemes(currentThemeSetting, availableThemes);
-@@ -144,14 +208,23 @@ class ThemeSubmenu extends Container {
+@@ -164,14 +234,23 @@ class ThemeSubmenu extends Container {
      handleInput(data) {
          this.inputComponent?.handleInput?.(data);
      }
@@ -1364,7 +1355,7 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
              if (value === AUTOMATIC_THEME_VALUE) {
                  this.mode = "automatic";
                  this.callbacks.onThemePreview?.(this.getThemeSetting());
-@@ -162,17 +235,36 @@ class ThemeSubmenu extends Container {
+@@ -182,17 +261,36 @@ class ThemeSubmenu extends Container {
              this.apply(value);
          }, () => this.cancel(), (value) => {
              this.callbacks.onThemePreview?.(value === AUTOMATIC_THEME_VALUE ? this.getAutomaticThemeSetting() : value);
@@ -1403,7 +1394,7 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
          const items = [
              {
                  id: "light-theme",
-@@ -211,7 +303,10 @@ class ThemeSubmenu extends Container {
+@@ -231,7 +329,10 @@ class ThemeSubmenu extends Container {
                  values: ["switch to single theme"],
              },
          ];
@@ -1415,7 +1406,7 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
              switch (id) {
                  case "single-mode":
                      this.mode = "single";
-@@ -223,15 +318,14 @@ class ThemeSubmenu extends Container {
+@@ -243,15 +344,14 @@ class ThemeSubmenu extends Container {
                      this.apply(this.getAutomaticThemeSetting());
                      break;
              }
@@ -1435,7 +1426,7 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
      }
      getThemeSetting() {
          return this.mode === "automatic" ? this.getAutomaticThemeSetting() : this.singleTheme;
-@@ -243,20 +337,21 @@ class ThemeSubmenu extends Container {
+@@ -263,20 +363,21 @@ class ThemeSubmenu extends Container {
          return `${this.lightTheme}/${this.darkTheme}`;
      }
      apply(themeSetting) {
@@ -1452,7 +1443,7 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
 - * Main settings selector component.
 + * Pi's settings as data: every item (with its submenu) and Pi's own change dispatch. The stock selector and a host's
 + * `selectorPresentation.settings` both draw these items; `presentOptions` is the host's option list for submenus and
-+ * `presentSettings` the host's list for the nested Warnings and Automatic Theme settings.
++ * `presentSettings` the host's list for the nested Warnings, Notices and Automatic Theme settings.
   */
 -export class SettingsSelectorComponent extends Container {
 -    settingsList;
@@ -1462,16 +1453,28 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
          const supportsImages = getCapabilities().images;
          const followUpKey = keyDisplayText("app.message.followUp");
          const cycleThinkingKey = keyDisplayText("app.thinking.cycle");
-@@ -386,7 +481,7 @@ export class SettingsSelectorComponent extends Container {
-                 submenu: (_currentValue, done) => new WarningSettingsSubmenu(currentWarnings, (warnings) => {
-                     currentWarnings = warnings;
-                     callbacks.onWarningsChange(warnings);
+@@ -393,7 +494,7 @@ export class SettingsSelectorComponent extends Container {
+                 submenu: (_currentValue, done) => new ToggleSettingsSubmenu(WARNING_TOGGLES, currentWarnings, SETTINGS_DEFAULTS.warnings, (key, value) => {
+                     currentWarnings = { ...currentWarnings, [key]: value };
+                     callbacks.onWarningsChange(currentWarnings);
 -                }, () => done()),
-+                }, () => done(), presentSettings),
++                }, () => done(), presentSettings, { title: "Warnings", description: "Enable or disable individual warnings" }),
+             },
+             {
+                 id: "notices",
+@@ -403,7 +504,10 @@ export class SettingsSelectorComponent extends Container {
+                 submenu: (_currentValue, done) => new ToggleSettingsSubmenu(NOTICE_TOGGLES, currentNotices, SETTINGS_DEFAULTS.notices, (key, shown) => {
+                     currentNotices = { ...currentNotices, [key]: shown };
+                     callbacks.onNoticeChange(key, shown);
+-                }, () => done()),
++                }, () => done(), presentSettings, {
++                    title: "Notices",
++                    description: "Notices about cache misses, cache warming, compaction costs and dropped reasoning",
++                }),
              },
              {
                  id: "model-thinking",
-@@ -480,7 +575,7 @@ export class SettingsSelectorComponent extends Container {
+@@ -497,7 +601,7 @@ export class SettingsSelectorComponent extends Container {
                          }
                      }, () => {
                          done(summary());
@@ -1480,7 +1483,7 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
                  },
              },
              {
-@@ -529,7 +624,7 @@ export class SettingsSelectorComponent extends Container {
+@@ -546,7 +650,7 @@ export class SettingsSelectorComponent extends Container {
                  label: "Theme",
                  description: "Color theme for the interface",
                  currentValue: config.currentTheme,
@@ -1489,7 +1492,7 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
              },
          ];
          // Only show image toggle if terminal supports it
-@@ -630,9 +725,10 @@ export class SettingsSelectorComponent extends Container {
+@@ -647,9 +751,10 @@ export class SettingsSelectorComponent extends Container {
              currentValue: config.showTerminalProgress ? "true" : "false",
              values: ["true", "false"],
          });
@@ -1503,7 +1506,7 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
              switch (id) {
                  case "autocompact":
                      callbacks.onAutoCompactChange(newValue === "true");
-@@ -742,7 +838,25 @@ export class SettingsSelectorComponent extends Container {
+@@ -753,7 +858,25 @@ export class SettingsSelectorComponent extends Container {
                      callbacks.onThemeChange(newValue);
                      break;
              }
@@ -1531,7 +1534,7 @@ index f7929f1dfb9dcdd1e80e71e1c4e6fc05578d8a49..59b3726f5d43e18b0ce09c24e124dced
          this.addChild(new DynamicBorder());
      }
 diff --git a/dist/modes/interactive/components/settings-submenu.d.ts b/dist/modes/interactive/components/settings-submenu.d.ts
-index df6d88104ab4c789d6a7c57649f682cc350e4d34..fc02ca24546be514532684a76ec6bcdf1d464b37 100644
+index df6d881..fc02ca2 100644
 --- a/dist/modes/interactive/components/settings-submenu.d.ts
 +++ b/dist/modes/interactive/components/settings-submenu.d.ts
 @@ -1,4 +1,30 @@
@@ -1613,7 +1616,7 @@ index df6d88104ab4c789d6a7c57649f682cc350e4d34..fc02ca24546be514532684a76ec6bcdf
      render(width: number): readonly string[];
      handleInput(data: string): void;
 diff --git a/dist/modes/interactive/components/settings-submenu.js b/dist/modes/interactive/components/settings-submenu.js
-index 10551b55f195f8fa747386da52e0f8d74ed37517..253d135ebfb51c08282982935f1c77b649b811b4 100644
+index 504cc30..8939279 100644
 --- a/dist/modes/interactive/components/settings-submenu.js
 +++ b/dist/modes/interactive/components/settings-submenu.js
 @@ -100,6 +100,30 @@ export class SelectSubmenu extends Container {
@@ -1732,7 +1735,7 @@ index 10551b55f195f8fa747386da52e0f8d74ed37517..253d135ebfb51c08282982935f1c77b6
      render(width) {
          return this.activeComponent.render(width);
 diff --git a/dist/modes/interactive/components/thinking-selector.d.ts b/dist/modes/interactive/components/thinking-selector.d.ts
-index b4a337007b2258a1652e5a53ad7617da703e96bc..7561219ed0283b10feda15eed992b4bf1f9f17b5 100644
+index b4a3370..7561219 100644
 --- a/dist/modes/interactive/components/thinking-selector.d.ts
 +++ b/dist/modes/interactive/components/thinking-selector.d.ts
 @@ -1,5 +1,7 @@
@@ -1744,7 +1747,7 @@ index b4a337007b2258a1652e5a53ad7617da703e96bc..7561219ed0283b10feda15eed992b4bf
   * Component that renders a thinking level selector with borders
   */
 diff --git a/dist/modes/interactive/components/thinking-selector.js b/dist/modes/interactive/components/thinking-selector.js
-index b6d2a97c99c087a23fc9ad1a8838f7953f4a33c2..2548555cc11bf221a7eb651514de3b530d2c06a8 100644
+index b6d2a97..2548555 100644
 --- a/dist/modes/interactive/components/thinking-selector.js
 +++ b/dist/modes/interactive/components/thinking-selector.js
 @@ -15,6 +15,10 @@ const LEVEL_DESCRIPTIONS = {
@@ -1759,7 +1762,7 @@ index b6d2a97c99c087a23fc9ad1a8838f7953f4a33c2..2548555cc11bf221a7eb651514de3b53
   * Component that renders a thinking level selector with borders
   */
 diff --git a/dist/modes/interactive/components/tool-execution.d.ts b/dist/modes/interactive/components/tool-execution.d.ts
-index 0c69a2e1287a5a795199b66690f412d2082f9ee4..900ee1cabdb1989a7893bcc639e508b1611ef076 100644
+index 0c69a2e..900ee1c 100644
 --- a/dist/modes/interactive/components/tool-execution.d.ts
 +++ b/dist/modes/interactive/components/tool-execution.d.ts
 @@ -1,4 +1,4 @@
@@ -1846,10 +1849,10 @@ index 0c69a2e1287a5a795199b66690f412d2082f9ee4..900ee1cabdb1989a7893bcc639e508b1
  //# sourceMappingURL=tool-execution.d.ts.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/tool-execution.js b/dist/modes/interactive/components/tool-execution.js
-index ec6a2f63b7478eb3025314fed81f22d7afee2250..c467569909481a3a6bc9c6c09cef57ced00575fe 100644
+index ec6a2f6..c467569 100644
 --- a/dist/modes/interactive/components/tool-execution.js
 +++ b/dist/modes/interactive/components/tool-execution.js
-@@ -34,6 +34,12 @@
+@@ -34,6 +34,12 @@ export class ToolExecutionComponent extends Container {
      argsPending = false;
      result;
      hideComponent = false;
@@ -1862,7 +1865,7 @@ index ec6a2f63b7478eb3025314fed81f22d7afee2250..c467569909481a3a6bc9c6c09cef57ce
      constructor(toolName, toolCallId, args, options = {}, toolDefinition, ui, cwd) {
          super();
          this.toolName = toolName;
-@@ -73,6 +79,14 @@
+@@ -73,6 +79,14 @@ export class ToolExecutionComponent extends Container {
      getRenderShell() {
          return this.toolDefinition?.renderShell ?? "default";
      }
@@ -1877,7 +1880,7 @@ index ec6a2f63b7478eb3025314fed81f22d7afee2250..c467569909481a3a6bc9c6c09cef57ce
      getRenderContext(lastComponent) {
          return {
              args: this.args,
-@@ -92,6 +106,7 @@
+@@ -92,6 +106,7 @@ export class ToolExecutionComponent extends Container {
              isError: this.result?.isError ?? false,
              durationMs: this.isPartial ? undefined : this.result?.durationMs,
              outputPad: this.outputPad,
@@ -1885,7 +1888,7 @@ index ec6a2f63b7478eb3025314fed81f22d7afee2250..c467569909481a3a6bc9c6c09cef57ce
              keyText,
              keyHint,
          };
-@@ -145,10 +160,40 @@
+@@ -145,10 +160,40 @@ export class ToolExecutionComponent extends Container {
          this.isPartial = isPartial;
          this.updateDisplay();
      }
@@ -1926,7 +1929,7 @@ index ec6a2f63b7478eb3025314fed81f22d7afee2250..c467569909481a3a6bc9c6c09cef57ce
      setOutputPad(outputPad) {
          this.outputPad = outputPad;
          this.updateDisplay();
-@@ -179,7 +224,8 @@
+@@ -179,7 +224,8 @@ export class ToolExecutionComponent extends Container {
              }
              const lines = [];
              if (contentLines.length > 0) {
@@ -1936,7 +1939,7 @@ index ec6a2f63b7478eb3025314fed81f22d7afee2250..c467569909481a3a6bc9c6c09cef57ce
                  // Append in a loop: spreading hundreds of thousands of wrapped lines exceeds V8's argument limit.
                  for (const line of contentLines)
                      lines.push(line);
-@@ -198,16 +244,36 @@
+@@ -198,16 +244,36 @@ export class ToolExecutionComponent extends Container {
          }
          return super.render(width);
      }
@@ -1980,7 +1983,7 @@ index ec6a2f63b7478eb3025314fed81f22d7afee2250..c467569909481a3a6bc9c6c09cef57ce
      }
      updateDisplay() {
          this.argsPending = false;
-@@ -335,4 +401,132 @@
+@@ -335,4 +401,132 @@ export class ToolExecutionComponent extends Container {
          return text;
      }
  }
@@ -2115,10 +2118,10 @@ index ec6a2f63b7478eb3025314fed81f22d7afee2250..c467569909481a3a6bc9c6c09cef57ce
  //# sourceMappingURL=tool-execution.js.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/user-message.js b/dist/modes/interactive/components/user-message.js
-index 0831174766f22410f526bcc0a570829f94752809..b06c5885abbd02b4614e7c992215dcd70c6c097a 100644
+index 0831174..b06c588 100644
 --- a/dist/modes/interactive/components/user-message.js
 +++ b/dist/modes/interactive/components/user-message.js
-@@ -33,7 +33,7 @@
+@@ -33,7 +33,7 @@ export class UserMessageComponent extends Container {
          this.clear();
          // The Markdown pads and colors its own background: a Box around it would keep a second full-width copy of every
          // line, with identical output.
@@ -2127,7 +2130,7 @@ index 0831174766f22410f526bcc0a570829f94752809..b06c5885abbd02b4614e7c992215dcd7
              color: (content) => theme.fg("userMessageText", content),
              bgColor: (content) => theme.bg("userMessageBg", content),
          }, {
-@@ -43,18 +43,23 @@
+@@ -43,18 +43,23 @@ export class UserMessageComponent extends Container {
          }));
      }
      render(width) {
@@ -2156,16 +2159,17 @@ index 0831174766f22410f526bcc0a570829f94752809..b06c5885abbd02b4614e7c992215dcd7
  //# sourceMappingURL=user-message.js.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/interactive-mode.d.ts b/dist/modes/interactive/interactive-mode.d.ts
-index a2f792aa7a1b248101805095b3f20c5fed56d7dc..ca223dd62a0ba7bfe6b2d4a00798c1d5fb66cc14 100644
+index 179acb7..bdae174 100644
 --- a/dist/modes/interactive/interactive-mode.d.ts
 +++ b/dist/modes/interactive/interactive-mode.d.ts
-@@ -2,16 +2,138 @@
+@@ -2,14 +2,22 @@
   * Interactive mode for the coding agent.
   * Handles TUI rendering and user interaction, delegating business logic to AgentSession.
   */
 +import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 +import type { Api, Model, ModelsRefreshResult } from "@earendil-works/pi-ai";
  import { type ImageContent } from "@earendil-works/pi-ai/compat";
+ import type { ProgramResumeCommand } from "@earendil-works/pi-tui";
 -import { type Terminal } from "@earendil-works/pi-tui";
 +import { type Component, type MarkdownTheme, type Terminal, type TUI } from "@earendil-works/pi-tui";
 +import type { MarkdownTransformer, ToolRenderers } from "../../core/extensions/types.ts";
@@ -2181,7 +2185,11 @@ index a2f792aa7a1b248101805095b3f20c5fed56d7dc..ca223dd62a0ba7bfe6b2d4a00798c1d5
 +import type { OptionSelectorRequest, SelectorComponent } from "./components/settings-submenu.ts";
  export { createInteractiveTui, createInteractiveTuiReference } from "./tui-renderer.ts";
  export declare function formatCrashExtensionHint(extensionMatches: readonly string[] | undefined): string | undefined;
- export declare function formatResumeCommand(sessionManager: SessionManager): string | undefined;
+ /** The resume command as shell text for the user to copy. */
+@@ -21,6 +29,120 @@ export declare function formatResumeCommand(sessionManager: SessionManager): str
+  * a relative path in them would point elsewhere, and a session without its restrictions must not come back.
+  */
+ export declare function getProgramResumeCommand(sessionManager: SessionManager, resumeFlags: readonly string[]): ProgramResumeCommand | undefined;
 +/** A host component shown in the editor slot in place of Pi's extension dialog; it holds keyboard focus there. */
 +export interface PresentedDialog extends Component {
 +    handleInput(data: string): void;
@@ -2299,10 +2307,10 @@ index a2f792aa7a1b248101805095b3f20c5fed56d7dc..ca223dd62a0ba7bfe6b2d4a00798c1d5
  /**
   * Options for InteractiveMode initialization.
   */
-@@ -38,6 +160,42 @@ export interface InteractiveModeOptions {
-     initialThemeSetting?: string;
-     /** Terminal implementation. Defaults to the current process terminal. */
-     terminal?: Terminal;
+@@ -54,6 +176,42 @@ export interface InteractiveModeOptions {
+     programResumeToken?: string;
+     /** Restriction and resource flags as typed (`Args.resumeFlags`), repeated in the OSC 7577 resume command. */
+     programResumeFlags?: readonly string[];
 +    /** Claim terminal submissions and session shortcuts before native handling. */
 +    onTerminalCommand?: (text: string) => boolean;
 +    /** Optional body composition; retains the original transcript and fixed input dock. */
@@ -2342,7 +2350,7 @@ index a2f792aa7a1b248101805095b3f20c5fed56d7dc..ca223dd62a0ba7bfe6b2d4a00798c1d5
  }
  export declare class InteractiveMode {
      private runtimeHost;
-@@ -298,6 +456,8 @@ export declare class InteractiveMode {
+@@ -315,6 +473,8 @@ export declare class InteractiveMode {
       * Show a text input for extensions.
       */
      private showExtensionInput;
@@ -2351,7 +2359,7 @@ index a2f792aa7a1b248101805095b3f20c5fed56d7dc..ca223dd62a0ba7bfe6b2d4a00798c1d5
      /**
       * Show a multi-line editor for extensions (with Ctrl+G support).
       */
-@@ -335,8 +495,12 @@ export declare class InteractiveMode {
+@@ -352,8 +512,12 @@ export declare class InteractiveMode {
       * we update the previous status line instead of appending new ones to avoid log spam.
       */
      private showStatus;
@@ -2364,7 +2372,7 @@ index a2f792aa7a1b248101805095b3f20c5fed56d7dc..ca223dd62a0ba7bfe6b2d4a00798c1d5
      private renderSessionItems;
      /**
       * Render session entries to chat. Used for initial load and rebuild after compaction.
-@@ -404,8 +568,8 @@ export declare class InteractiveMode {
+@@ -421,8 +585,8 @@ export declare class InteractiveMode {
      private toggleThinkingBlockVisibility;
      private handleOpenExternalEditor;
      clearEditor(): void;
@@ -2376,7 +2384,7 @@ index a2f792aa7a1b248101805095b3f20c5fed56d7dc..ca223dd62a0ba7bfe6b2d4a00798c1d5
      showPackageUpdateNotification(packages: string[]): void;
      /**
 diff --git a/dist/modes/interactive/interactive-mode.js b/dist/modes/interactive/interactive-mode.js
-index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7faedb10b 100644
+index 6d5d2e0..96493d5 100644
 --- a/dist/modes/interactive/interactive-mode.js
 +++ b/dist/modes/interactive/interactive-mode.js
 @@ -16,6 +16,7 @@ import { parseSkillBlock } from "../../core/agent-session.js";
@@ -2395,8 +2403,8 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
 +import { buildSessionProjection, SessionManager, sessionEntryToContextMessages, } from "../../core/session-manager.js";
  import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.js";
  import { getSourcePackageKey } from "../../core/source-info.js";
- import { isInstallTelemetryEnabled } from "../../core/telemetry.js";
-@@ -54,10 +55,11 @@ import { checkForNewPiVersion } from "../../utils/version-check.js";
+ import { withBuiltInRenderers } from "../../core/tools/renderers/index.js";
+@@ -52,10 +53,11 @@ import { checkForNewPiVersion } from "../../utils/version-check.js";
  import { reportBug } from "./bug-report.js";
  import { createChatViewport } from "./chat-viewport.js";
  import { ArminComponent } from "./components/armin.js";
@@ -2410,7 +2418,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
  import { CustomEditor } from "./components/custom-editor.js";
  import { CustomEntryComponent } from "./components/custom-entry.js";
  import { CustomMessageComponent } from "./components/custom-message.js";
-@@ -78,12 +80,12 @@ import { piLogoLines, piWordmark, supportsPiLogo } from "./components/pi-logo.js
+@@ -76,12 +78,12 @@ import { piLogoLines, piWordmark, supportsPiLogo } from "./components/pi-logo.js
  import { createLoginMenuSelector } from "./components/radius-login-selector.js";
  import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.js";
  import { SessionSelectorComponent } from "./components/session-selector.js";
@@ -2426,7 +2434,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
  import { TreeSelectorComponent } from "./components/tree-selector.js";
  import { TrustSelectorComponent } from "./components/trust-selector.js";
  import { UserMessageComponent } from "./components/user-message.js";
-@@ -106,6 +108,18 @@ function isEmbeddedStatus(editor) {
+@@ -105,6 +107,18 @@ function isEmbeddedStatus(editor) {
  function isExpandable(obj) {
      return typeof obj === "object" && obj !== null && "setExpanded" in obj && typeof obj.setExpanded === "function";
  }
@@ -2445,7 +2453,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
  class ExpandableText extends ThemedText {
      state;
      constructor(getCollapsedText, getExpandedText, expanded = false, paddingX = 0, paddingY = 0) {
-@@ -134,6 +148,65 @@ function isCustomSessionEntry(item) {
+@@ -133,6 +147,65 @@ function isCustomSessionEntry(item) {
  function isCompactionCostNotice(item) {
      return "type" in item && item.type === "compaction_cost";
  }
@@ -2511,7 +2519,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
  function isUsageSessionEntry(item) {
      return "type" in item && item.type === "usage";
  }
-@@ -328,7 +401,8 @@ export class InteractiveMode {
+@@ -351,7 +424,8 @@ export class InteractiveMode {
      managedToolStatusStarted = false;
      // Streaming message tracking
      streamingComponent = undefined;
@@ -2521,7 +2529,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
      streamingMessage = undefined;
      // Tool execution tracking: toolCallId -> component
      pendingTools = new Map();
-@@ -437,7 +511,7 @@ export class InteractiveMode {
+@@ -465,7 +539,7 @@ export class InteractiveMode {
          this.ui.setClearOnShrink(this.settingsManager.getClearOnShrink());
          this.headerContainer = new Container();
          this.loadedResourcesContainer = new Container();
@@ -2530,7 +2538,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          this.documentContainer = new Container();
          this.documentContainer.addChild(this.headerContainer);
          this.documentContainer.addChild(this.loadedResourcesContainer);
-@@ -503,7 +577,7 @@ export class InteractiveMode {
+@@ -531,7 +605,7 @@ export class InteractiveMode {
          return description ? `[${sourceTag}] ${description}` : `[${sourceTag}]`;
      }
      getBuiltInCommandConflictDiagnostics(extensionRunner) {
@@ -2539,7 +2547,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          return extensionRunner
              .getRegisteredCommands()
              .filter((command) => builtinNames.has(command.name))
-@@ -745,6 +819,15 @@ export class InteractiveMode {
+@@ -773,6 +847,15 @@ export class InteractiveMode {
          this.renderWidgets(); // Initialize with default spacer
          const viewport = createChatViewport({
              document: this.documentContainer,
@@ -2555,7 +2563,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
              pendingMessages: this.pendingMessagesContainer,
              status: this.statusContainer,
              widgetsAbove: this.widgetContainerAbove,
-@@ -814,7 +897,7 @@ export class InteractiveMode {
+@@ -843,7 +926,7 @@ export class InteractiveMode {
                  rawKeyHint("!", "to run bash"),
                  rawKeyHint("!!", "to run bash (no context)"),
                  hint("app.message.followUp", "to queue follow-up"),
@@ -2564,12 +2572,12 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                  hint("app.clipboard.pasteImage", "to paste files on macOS, images, or text"),
                  rawKeyHint("drop files", "to attach"),
              ].join("\n");
-@@ -2297,22 +2380,54 @@ export class InteractiveMode {
+@@ -2311,22 +2394,54 @@ export class InteractiveMode {
      /**
       * Show a selector for extensions.
       */
--    showExtensionSelector(title, options, opts, blocked = { kind: "question", message: title }) {
-+    showExtensionSelector(title, options, opts, blocked = { kind: "question", message: title }, confirm) {
+-    showExtensionSelector(title, options, opts) {
++    showExtensionSelector(title, options, opts, confirm) {
          return new Promise((resolve) => {
              if (opts?.signal?.aborted) {
                  resolve(undefined);
@@ -2597,7 +2605,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
              const onAbort = () => finish(undefined);
              opts?.signal?.addEventListener("abort", onAbort, { once: true });
 -            const selector = new ExtensionSelectorComponent(title, options, (option) => finish(option), () => finish(undefined), { tui: this.ui, timeout: opts?.timeout, onToggleToolsExpanded: () => this.toggleToolOutputExpansion() });
--            this.pushExtensionDialog(selector, blocked);
+-            this.pushExtensionDialog(selector, dialogBlockedStatus(opts?.blockedKind ?? "question", title));
 +            // The host draws the dialog; Pi keeps the promise, abort, timeout, blocked status and dialog stack.
 +            const presented = this.presentDialog("select", {
 +                kind: confirm ? "confirm" : "select",
@@ -2620,20 +2628,20 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
 +            else {
 +                dialog = new ExtensionSelectorComponent(title, options, (option) => finish(option), () => finish(undefined), { tui: this.ui, timeout: opts?.timeout, onToggleToolsExpanded: () => this.toggleToolOutputExpansion() });
 +            }
-+            this.pushExtensionDialog(dialog, blocked);
++            this.pushExtensionDialog(dialog, dialogBlockedStatus(opts?.blockedKind ?? "question", title));
          });
      }
      /**
-@@ -2322,7 +2437,7 @@ export class InteractiveMode {
-         const result = await this.showExtensionSelector(`${title}\n${message}`, ["Yes", "No"], opts, {
-             kind: "permission",
-             message: title,
+@@ -2336,7 +2451,7 @@ export class InteractiveMode {
+         const result = await this.showExtensionSelector(`${title}\n${message}`, ["Yes", "No"], {
+             ...opts,
+             blockedKind: opts?.blockedKind ?? "permission",
 -        });
 +        }, { title, message });
          return result === "Yes";
      }
      async promptForMissingSessionCwd(error) {
-@@ -2339,18 +2454,69 @@ export class InteractiveMode {
+@@ -2353,18 +2468,69 @@ export class InteractiveMode {
                  resolve(undefined);
                  return;
              }
@@ -2658,7 +2666,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
              const onAbort = () => finish(undefined);
              opts?.signal?.addEventListener("abort", onAbort, { once: true });
 -            const input = new ExtensionInputComponent(title, placeholder, (value) => finish(value), () => finish(undefined), { tui: this.ui, timeout: opts?.timeout });
--            this.pushExtensionDialog(input, { kind: "question", message: title });
+-            this.pushExtensionDialog(input, dialogBlockedStatus(opts?.blockedKind ?? "question", title));
 +            const presented = this.presentDialog("input", {
 +                title,
 +                ...(placeholder !== undefined ? { placeholder } : {}),
@@ -2677,7 +2685,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
 +            else {
 +                dialog = new ExtensionInputComponent(title, placeholder, (value) => finish(value), () => finish(undefined), { tui: this.ui, timeout: opts?.timeout });
 +            }
-+            this.pushExtensionDialog(dialog, { kind: "question", message: title });
++            this.pushExtensionDialog(dialog, dialogBlockedStatus(opts?.blockedKind ?? "question", title));
          });
      }
 +    /**
@@ -2707,7 +2715,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
      /**
       * Show a multi-line editor for extensions (with Ctrl+G support).
       */
-@@ -2446,13 +2612,13 @@ export class InteractiveMode {
+@@ -2460,13 +2626,13 @@ export class InteractiveMode {
       */
      showExtensionNotify(message, type) {
          if (type === "error") {
@@ -2724,7 +2732,8 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          }
      }
      /** Show a custom component with keyboard focus. Overlay mode renders on top of existing content. */
-@@ -2586,7 +2752,7 @@ export class InteractiveMode {
+@@ -2599,7 +2765,7 @@ export class InteractiveMode {
+                         if (action === "tree") {
                              this.showTreeSelector();
                          }
 -                        else {
@@ -2732,8 +2741,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                              this.showUserMessageSelector();
                          }
                          this.lastEscapeTime = 0;
-                     }
-@@ -2612,10 +2778,10 @@ export class InteractiveMode {
+@@ -2626,10 +2792,10 @@ export class InteractiveMode {
          this.defaultEditor.onAction("app.message.copy", () => void this.handleCopyCommand({ flashConfirmation: true, preferSelection: true }));
          this.defaultEditor.onAction("app.message.followUp", () => this.handleFollowUp());
          this.defaultEditor.onAction("app.message.dequeue", () => this.handleDequeue());
@@ -2747,7 +2755,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          this.defaultEditor.onChange = (text) => {
              const wasBashMode = this.isBashMode;
              this.isBashMode = text.trimStart().startsWith("!");
-@@ -2693,6 +2859,11 @@ export class InteractiveMode {
+@@ -2707,6 +2873,11 @@ export class InteractiveMode {
              text = text.trim();
              if (!text)
                  return;
@@ -2759,7 +2767,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
              // Handle commands
              if (text === "/settings") {
                  this.showSettingsSelector();
-@@ -2824,7 +2995,7 @@ export class InteractiveMode {
+@@ -2838,7 +3009,7 @@ export class InteractiveMode {
                  this.editor.setText("");
                  return;
              }
@@ -2768,7 +2776,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                  this.showSessionSelector();
                  this.editor.setText("");
                  return;
-@@ -2925,8 +3096,6 @@ export class InteractiveMode {
+@@ -2943,8 +3114,6 @@ export class InteractiveMode {
                  this.ui.requestRender();
                  break;
              case "entry_appended":
@@ -2777,7 +2785,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                  if (event.entry.type === "custom") {
                      this.addCustomEntryToChat(event.entry);
                      this.ui.requestRender();
-@@ -2940,26 +3109,8 @@ export class InteractiveMode {
+@@ -2958,26 +3127,8 @@ export class InteractiveMode {
                      this.ui.requestRender();
                  }
                  else if (event.entry.type === "compaction") {
@@ -2806,7 +2814,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                      this.footer.invalidate();
                      this.ui.requestRender();
                  }
-@@ -2984,7 +3135,10 @@ export class InteractiveMode {
+@@ -3002,7 +3153,10 @@ export class InteractiveMode {
                      this.ui.requestRender();
                  }
                  else if (event.message.role === "assistant") {
@@ -2818,7 +2826,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                      this.streamingMessage = event.message;
                      this.chatContainer.addChild(this.streamingComponent);
                      this.streamingComponent.updateContent(this.streamingMessage, true);
-@@ -3037,11 +3191,14 @@ export class InteractiveMode {
+@@ -3055,11 +3209,14 @@ export class InteractiveMode {
                          if (!errorMessage) {
                              errorMessage = this.streamingMessage.errorMessage || "Error";
                          }
@@ -2838,7 +2846,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                          }
                          this.pendingTools.clear();
                          this.maybeSuggestBugReport(this.streamingMessage);
-@@ -3147,35 +3304,26 @@ export class InteractiveMode {
+@@ -3165,35 +3322,26 @@ export class InteractiveMode {
                  this.clearStatusIndicator("compaction");
                  if (event.aborted) {
                      if (event.reason === "manual") {
@@ -2883,7 +2891,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                          this.chatContainer.addChild(new Spacer(1));
                          const errorMessage = event.errorMessage;
                          this.chatContainer.addChild(new ThemedText(() => theme.fg("error", errorMessage), 1, 0));
-@@ -3204,7 +3352,24 @@ export class InteractiveMode {
+@@ -3222,7 +3370,24 @@ export class InteractiveMode {
                  this.clearStatusIndicator("retry");
                  // Show error only on final failure (success shows normal response)
                  if (!event.success) {
@@ -2909,7 +2917,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                  }
                  this.ui.requestRender();
                  break;
-@@ -3264,7 +3429,9 @@ export class InteractiveMode {
+@@ -3282,7 +3447,9 @@ export class InteractiveMode {
       * If multiple status messages are emitted back-to-back (without anything else being added to the chat),
       * we update the previous status line instead of appending new ones to avoid log spam.
       */
@@ -2920,7 +2928,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          const children = this.chatContainer.children;
          const last = children.length > 0 ? children[children.length - 1] : undefined;
          const secondLast = children.length > 1 ? children[children.length - 2] : undefined;
-@@ -3283,6 +3450,29 @@ export class InteractiveMode {
+@@ -3301,6 +3468,29 @@ export class InteractiveMode {
          this.lastStatusText = text;
          this.ui.requestRender();
      }
@@ -2950,7 +2958,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
      addCustomEntryToChat(entry) {
          const renderer = this.session.extensionRunner.getEntryRenderer(entry.customType);
          if (!renderer) {
-@@ -3305,7 +3495,7 @@ export class InteractiveMode {
+@@ -3323,7 +3513,7 @@ export class InteractiveMode {
      addMessageToChat(message, options) {
          switch (message.role) {
              case "bashExecution": {
@@ -2959,7 +2967,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                  if (message.output) {
                      component.appendOutput(message.output);
                  }
-@@ -3324,7 +3514,7 @@ export class InteractiveMode {
+@@ -3343,7 +3533,7 @@ export class InteractiveMode {
              }
              case "compactionSummary": {
                  this.chatContainer.addChild(new Spacer(1));
@@ -2968,7 +2976,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                  component.setExpanded(this.toolOutputExpanded);
                  this.chatContainer.addChild(component);
                  break;
-@@ -3358,6 +3548,15 @@ export class InteractiveMode {
+@@ -3377,6 +3567,15 @@ export class InteractiveMode {
                          }
                      }
                      else {
@@ -2984,7 +2992,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                          const userComponent = new UserMessageComponent(textContent, this.getMarkdownThemeWithSettings(), this.outputPad, this.getMarkdownTransformers(), options?.messageId, options?.timestamp);
                          this.chatContainer.addChild(userComponent);
                      }
-@@ -3368,7 +3567,8 @@ export class InteractiveMode {
+@@ -3387,7 +3586,8 @@ export class InteractiveMode {
                  break;
              }
              case "assistant": {
@@ -2994,7 +3002,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                  this.chatContainer.addChild(assistantComponent);
                  break;
              }
-@@ -3381,6 +3581,33 @@ export class InteractiveMode {
+@@ -3400,6 +3600,33 @@ export class InteractiveMode {
              }
          }
      }
@@ -3028,7 +3036,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
      renderSessionItems(items, messageMeta, options = {}) {
          this.pendingTools.clear();
          const renderedPendingTools = new Map();
-@@ -3415,6 +3642,7 @@ export class InteractiveMode {
+@@ -3434,6 +3661,7 @@ export class InteractiveMode {
                      timestamp: meta?.timestamp,
                  });
                  // Render tool call components
@@ -3036,7 +3044,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                  for (const content of message.content) {
                      if (content.type === "toolCall") {
                          const component = new ToolExecutionComponent(content.name, content.id, content.arguments, {
-@@ -3425,24 +3653,29 @@ export class InteractiveMode {
+@@ -3444,24 +3672,29 @@ export class InteractiveMode {
                          component.setExpanded(this.toolOutputExpanded);
                          this.chatContainer.addChild(component);
                          if (message.stopReason === "aborted" || message.stopReason === "error") {
@@ -3078,7 +3086,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                  if (message.stopReason !== "aborted" && message.stopReason !== "error") {
                      const miss = cacheMisses.get(message);
                      if (miss)
-@@ -3582,19 +3815,177 @@ export class InteractiveMode {
+@@ -3601,19 +3834,177 @@ export class InteractiveMode {
          this.chatContainer.addChild(new ThemedText(() => theme.fg("warning", `${label}: ${reBilled}`), 1, 0));
      }
      renderInitialMessages() {
@@ -3136,7 +3144,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
 +        });
 +        if (entry.usage) {
 +            this.addCompactionCostNotice({ type: "compaction_cost", kind: "compaction", usage: entry.usage });
-+        }
+         }
 +        this.trimTranscript();
 +    }
 +    /**
@@ -3209,7 +3217,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
 +        if (history.chunks.length === 0) {
 +            this.chatContainer.children.splice(index, 1);
 +            this.transcriptHistory = undefined;
-         }
++        }
 +        else {
 +            this.updateLoadEarlierRow();
 +        }
@@ -3264,7 +3272,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
      }
      renderProjectTrustWarningIfNeeded() {
          if (this.settingsManager.isProjectTrusted() || !hasTrustRequiringProjectResources(this.sessionManager.getCwd())) {
-@@ -3619,7 +4010,7 @@ export class InteractiveMode {
+@@ -3638,7 +4029,7 @@ export class InteractiveMode {
      }
      rebuildChatFromMessages() {
          this.chatContainer.clear();
@@ -3273,7 +3281,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
      }
      // =========================================================================
      // Key handlers
-@@ -3676,7 +4067,7 @@ export class InteractiveMode {
+@@ -3698,7 +4089,7 @@ export class InteractiveMode {
          this.stop();
          await this.runtimeHost.dispose();
          const resumeCommand = formatResumeCommand(this.sessionManager);
@@ -3282,7 +3290,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
              // Own line so the command can be selected with a triple-click (#12237).
              process.stdout.write(`${chalk.dim("To resume this session:")}\n${resumeCommand}\n`);
          }
-@@ -3849,6 +4240,10 @@ export class InteractiveMode {
+@@ -3878,6 +4269,10 @@ export class InteractiveMode {
          }
      }
      handleDequeue() {
@@ -3293,7 +3301,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          const restored = this.restoreQueuedMessagesToEditor();
          if (restored === 0) {
              this.showStatus("No queued messages to restore");
-@@ -3871,12 +4266,12 @@ export class InteractiveMode {
+@@ -3900,31 +4295,31 @@ export class InteractiveMode {
      cycleThinkingLevel() {
          const newLevel = this.session.cycleThinkingLevel();
          if (newLevel === undefined) {
@@ -3308,7 +3316,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          }
      }
      async cycleModel(direction) {
-@@ -3884,18 +4279,18 @@ export class InteractiveMode {
+         try {
              const result = await this.session.cycleModel(direction);
              if (result === undefined) {
 -                const msg = this.session.scopedModels.length > 0 ? "Only one model in scope" : "Only one model available";
@@ -3331,7 +3339,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          }
      }
      toggleToolOutputExpansion() {
-@@ -3961,12 +4356,16 @@ export class InteractiveMode {
+@@ -3990,12 +4385,16 @@ export class InteractiveMode {
          this.editor.setText("");
          this.ui.requestRender();
      }
@@ -3350,7 +3358,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          this.chatContainer.addChild(new Spacer(1));
          this.chatContainer.addChild(new ThemedText(() => theme.fg("warning", `Warning: ${warningMessage}`), 1, 0));
          this.ui.requestRender();
-@@ -4025,7 +4424,7 @@ export class InteractiveMode {
+@@ -4054,7 +4453,7 @@ export class InteractiveMode {
       * Clears both session queue and compaction queue.
       */
      clearAllQueues() {
@@ -3359,7 +3367,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          const compactionSteering = this.compactionQueuedMessages
              .filter((msg) => msg.mode === "steer")
              .map((msg) => msg.text);
-@@ -4045,6 +4444,8 @@ export class InteractiveMode {
+@@ -4074,6 +4473,8 @@ export class InteractiveMode {
              this.pendingMessagesContainer.addChild(component);
          }
          const { steering: steeringMessages, followUp: followUpMessages } = this.getAllQueuedMessages();
@@ -3368,7 +3376,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          if (steeringMessages.length > 0 || followUpMessages.length > 0) {
              this.pendingMessagesContainer.addChild(new Spacer(1));
              for (const message of steeringMessages) {
-@@ -4061,6 +4462,13 @@ export class InteractiveMode {
+@@ -4090,6 +4491,13 @@ export class InteractiveMode {
          }
      }
      restoreQueuedMessagesToEditor(options) {
@@ -3382,7 +3390,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          const { steering, followUp } = this.clearAllQueues();
          const allQueued = [...steering, ...followUp];
          if (allQueued.length === 0) {
-@@ -4213,10 +4621,11 @@ export class InteractiveMode {
+@@ -4242,10 +4650,11 @@ export class InteractiveMode {
      showSettingsSelector() {
          this.showSelector((done) => {
              let selector;
@@ -3395,17 +3403,17 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                  autoCompact: this.session.autoCompactionEnabled,
                  defaultModel,
                  currentModel: this.session.model,
-@@ -4259,7 +4668,8 @@ export class InteractiveMode {
-                 fullscreenCopyOnSelect: this.settingsManager.getFullscreenCopyOnSelect(),
+@@ -4287,7 +4696,8 @@ export class InteractiveMode {
                  fullscreenWheelScrollLines: this.settingsManager.getFullscreenWheelScrollLines(),
                  warnings: this.settingsManager.getWarnings(),
+                 notices: this.settingsManager.getNotices(),
 -            }, {
 +            };
 +            const callbacks = {
                  onAutoCompactChange: (enabled) => {
                      this.session.setAutoCompactionEnabled(enabled);
                      this.footer.setAutoCompactEnabled(enabled);
-@@ -4413,6 +4823,7 @@ export class InteractiveMode {
+@@ -4434,6 +4844,7 @@ export class InteractiveMode {
                  onTuiModeChange: (mode) => {
                      if (!this.switchTuiMode(mode)) {
                          selector?.getSettingsList().updateValue("tui-mode", this.ui.mode);
@@ -3413,7 +3421,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
                          this.showStatus("Close active overlays before changing TUI mode");
                          return;
                      }
-@@ -4445,7 +4856,20 @@ export class InteractiveMode {
+@@ -4471,7 +4882,20 @@ export class InteractiveMode {
                      done();
                      this.ui.requestRender();
                  },
@@ -3435,7 +3443,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
              return { component: selector, focus: selector.getSettingsList() };
          });
      }
-@@ -4458,7 +4882,7 @@ export class InteractiveMode {
+@@ -4484,7 +4908,7 @@ export class InteractiveMode {
          const normalized = searchTerm.trim().toLowerCase();
          const level = availableLevels.find((candidate) => candidate.toLowerCase() === normalized);
          if (!level) {
@@ -3444,7 +3452,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
              return;
          }
          this.selectThinkingLevel(level, false);
-@@ -4468,10 +4892,10 @@ export class InteractiveMode {
+@@ -4494,10 +4918,10 @@ export class InteractiveMode {
              this.session.setThinkingLevel(level, { persist });
              this.footer.invalidate();
              this.updateEditorBorderColor();
@@ -3457,7 +3465,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          }
      }
      showThinkingSelector() {
-@@ -4480,10 +4904,25 @@ export class InteractiveMode {
+@@ -4506,10 +4930,25 @@ export class InteractiveMode {
                  this.selectThinkingLevel(level, persist);
                  done();
              };
@@ -3485,7 +3493,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
              return { component: selector, focus: selector };
          });
      }
-@@ -4498,11 +4937,11 @@ export class InteractiveMode {
+@@ -4524,11 +4963,11 @@ export class InteractiveMode {
                  await this.session.setModel(model, { persist: false });
                  this.footer.invalidate();
                  this.updateEditorBorderColor();
@@ -3499,7 +3507,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
              }
              return;
          }
-@@ -4515,7 +4954,7 @@ export class InteractiveMode {
+@@ -4541,7 +4980,7 @@ export class InteractiveMode {
          const cachedMatch = findExactModelReferenceMatch(searchTerm, cachedModels);
          if (cachedMatch || this.session.scopedModels.length > 0)
              return cachedMatch;
@@ -3508,7 +3516,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          const controller = new AbortController();
          let timedOut = false;
          const timeout = setTimeout(() => {
-@@ -4525,16 +4964,16 @@ export class InteractiveMode {
+@@ -4551,16 +4990,16 @@ export class InteractiveMode {
          try {
              const result = await refreshModelCatalogs(this.session.modelRuntime, controller.signal);
              if (result.aborted && timedOut) {
@@ -3528,7 +3536,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          }
          finally {
              clearTimeout(timeout);
-@@ -4630,20 +5069,36 @@ export class InteractiveMode {
+@@ -4656,20 +5095,36 @@ export class InteractiveMode {
                      this.footer.invalidate();
                      this.updateEditorBorderColor();
                      done();
@@ -3571,7 +3579,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
              return { component: selector, focus: selector, dispose: () => selector.dispose() };
          });
      }
-@@ -5954,7 +6409,7 @@ export class InteractiveMode {
+@@ -5984,7 +6439,7 @@ export class InteractiveMode {
  | \`${externalEditor}\` | Edit message in external editor |
  | \`${copyMessage}\` | Copy selection or last assistant message |
  | \`${followUp}\` | Queue follow-up message |
@@ -3580,7 +3588,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
  | \`${pasteImage}\` | Paste files on macOS, images, or text from clipboard |
  | \`/\` | Slash commands |
  | \`!\` | Run bash command |
-@@ -6057,7 +6512,7 @@ export class InteractiveMode {
+@@ -6087,7 +6542,7 @@ export class InteractiveMode {
          if (eventResult?.result) {
              const result = eventResult.result;
              // Create UI component for display
@@ -3589,7 +3597,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
              this.bashComponent.setExpanded(this.toolOutputExpanded);
              if (this.session.isStreaming) {
                  this.pendingMessagesContainer.addChild(this.bashComponent);
-@@ -6079,7 +6534,7 @@ export class InteractiveMode {
+@@ -6109,7 +6564,7 @@ export class InteractiveMode {
          }
          // Normal execution path (possibly with custom operations)
          const isDeferred = this.session.isStreaming;
@@ -3599,7 +3607,7 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..875ce674dfd49be5abcf5ef547da96a7
          if (isDeferred) {
              // Show in pending area when agent is streaming
 diff --git a/dist/utils/image-process.js b/dist/utils/image-process.js
-index 65b15afe6f7532d030e841d3ac163b462e833849..75c1e84ccc88e7e0c4b2798dfada5ee62b769672 100644
+index 65b15af..75c1e84 100644
 --- a/dist/utils/image-process.js
 +++ b/dist/utils/image-process.js
 @@ -1,3 +1,4 @@

@@ -162,8 +162,8 @@ function settingsConfig(currentTheme: string): SettingsConfig {
     autoResizeImages: true, blockImages: false, enableSkillCommands: true, steeringMode: "all", followUpMode: "all",
     transport: "sse", sessionShareDestination: "auto", httpIdleTimeoutMs: 300_000, cacheWarmingMode: "off",
     thinkingLevel: "off", availableThinkingLevels: ["off"], modelThinkingLevels: {}, currentTheme, terminalTheme: "dark",
-    availableThemes: ["dark", "light"], hideThinkingBlock: false, mermaidRenderingMode: "off", showCacheMissNotices: false,
-    collapseChangelog: false, enableInstallTelemetry: false, doubleEscapeAction: "tree", treeFilterMode: "default",
+    availableThemes: ["dark", "light"], hideThinkingBlock: false, mermaidRenderingMode: "off", notices: {},
+    collapseChangelog: false, doubleEscapeAction: "tree", treeFilterMode: "default",
     showHardwareCursor: false, editorPaddingX: 0, outputPad: 1, autocompleteMaxVisible: 5, quietStartup: false,
     defaultProjectTrust: "ask", clearOnShrink: false, showTerminalProgress: false, tuiMode: "regular",
     fullscreenExitOutput: "transcript", fullscreenScrollbar: "auto", fullscreenCopyOnSelect: false,
@@ -179,7 +179,7 @@ function settingsCallbacks(overrides: Partial<SettingsCallbacks>): SettingsCallb
     onTransportChange: ignore, onSessionShareDestinationChange: ignore, onHttpIdleTimeoutMsChange: ignore,
     onCacheWarmingModeChange: ignore, onModelThinkingLevelChange: ignore, onModelThinkingLevelRemove: ignore,
     onThemeChange: ignore, onHideThinkingBlockChange: ignore, onMermaidRenderingModeChange: ignore,
-    onShowCacheMissNoticesChange: ignore, onCollapseChangelogChange: ignore, onEnableInstallTelemetryChange: ignore,
+    onNoticeChange: ignore, onCollapseChangelogChange: ignore,
     onDoubleEscapeActionChange: ignore, onTreeFilterModeChange: ignore, onShowHardwareCursorChange: ignore,
     onEditorPaddingXChange: ignore, onOutputPadChange: ignore, onAutocompleteMaxVisibleChange: ignore,
     onQuietStartupChange: ignore, onDefaultProjectTrustChange: ignore, onClearOnShrinkChange: ignore,
@@ -226,8 +226,8 @@ test("the host's Warnings list changes Pi's warning state, which the next openin
   const first = openSubmenu(model.items, "warnings");
   const request = host.requests[0];
   expect(request?.title).toBe("Warnings");
-  expect(request?.items.map(item => [item.id, item.currentValue])).toEqual([["anthropic-extra-usage", "true"]]);
-  request?.change("anthropic-extra-usage", "false");
+  expect(request?.items.map(item => [item.id, item.currentValue])).toEqual([["anthropicExtraUsage", "true"]]);
+  request?.change("anthropicExtraUsage", "false");
   expect(changes).toEqual([{ anthropicExtraUsage: false }]);
   expect(request?.items[0]?.currentValue).toBe("false");
   Reflect.set(first.submenu, "focused", true);
@@ -238,6 +238,18 @@ test("the host's Warnings list changes Pi's warning state, which the next openin
 
   openSubmenu(model.items, "warnings");
   expect(host.requests[1]?.items[0]?.currentValue).toBe("false");
+});
+
+test("the host draws Pi's Notices list, and a change goes through Pi's notice dispatch", () => {
+  const host = nestedHost(), changes: [string, boolean][] = [];
+  const model = createSettingsModel(settingsConfig("dark"), settingsCallbacks({ onNoticeChange: (key, shown) => { changes.push([key, shown]); } }),
+    undefined, host.present);
+  openSubmenu(model.items, "notices");
+  const request = host.requests[0];
+  expect(request?.title).toBe("Notices");
+  expect(request?.items.map(item => item.id)).toEqual(["cacheMisses", "cacheWarming", "compactionCosts", "reasoningDrops"]);
+  request?.change("compactionCosts", "true");
+  expect(changes).toEqual([["compactionCosts", true]]);
 });
 
 test("a nested hook that throws leaves Pi's own Warnings list", () => {

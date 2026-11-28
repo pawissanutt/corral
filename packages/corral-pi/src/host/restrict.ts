@@ -33,12 +33,11 @@ export function restrictEnvironment(env: NodeJS.ProcessEnv, provider?: ProviderI
 export function restrictedSettings() {
   return {
     cacheWarming: "off" as const,
-    enableInstallTelemetry: false,
     enableAnalytics: false,
     enableSkillCommands: false,
     quietStartup: true,
-    // Surface significant prompt-cache misses so a cache regression is visible at once.
-    showCacheMissNotices: true,
+    // Surface prompt-cache misses, dropped reasoning and compaction cost so a cache or cost regression is visible at once.
+    notices: { cacheMisses: true, cacheWarming: false, compactionCosts: true, reasoningDrops: true },
     transport: "sse" as const,
     extensions: [] as string[],
   };

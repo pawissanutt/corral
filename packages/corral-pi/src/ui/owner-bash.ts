@@ -69,7 +69,10 @@ function modelOf(state: BashExecutionState, cwd: string, how: "row" | "note" | "
   const saved = state.fullOutputPath;
   const target = commandLine(state.command, cwd);
   const noteRows: BodyLine[] = how === "note" ? [{ text: state.excludeFromContext ? `you ran this · ${NOT_SENT}` : "you ran this" }] : [];
-  const cutRows: BodyLine[] = state.truncated ? [{ text: saved ? "output cut · full output saved" : "output cut", tone: "warning" }] : [];
+  // Pi tried to save the whole output and could not: say why rather than leave the cut unexplained.
+  const unsaved = !saved && state.fullOutputError ? `full output not saved: ${state.fullOutputError}` : undefined;
+  const cutRows: BodyLine[] = state.truncated
+    ? [{ text: saved ? "output cut · full output saved" : unsaved ? `output cut · ${unsaved}` : "output cut", tone: "warning" }] : [];
   const dataRows = end.state === "running" ? tailLines(state.lines.join("\n"), RUNNING_TAIL)
     : end.state === "failed" ? tailLines(state.lines.join("\n"), FAILED_TAIL) : [];
   const body = [...noteRows, ...cutRows, ...dataRows];
@@ -96,7 +99,8 @@ function modelOf(state: BashExecutionState, cwd: string, how: "row" | "note" | "
       ...(output.trim() ? [{ text: "" }, ...textLines(output)] : []),
       ...(state.truncated
         ? [{ text: "" }, { text: "output cut", tone: "warning" as const },
-          ...(saved ? [{ text: "full output saved:", tone: "warning" as const }, { text: saved, tone: "text" as const }] : [])]
+          ...(saved ? [{ text: "full output saved:", tone: "warning" as const }, { text: saved, tone: "text" as const }]
+            : unsaved ? [{ text: unsaved, tone: "warning" as const }] : [])]
         : []),
     ],
   };

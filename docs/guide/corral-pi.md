@@ -224,6 +224,9 @@ queue follow-ups, stop a turn, answer questions and dialogs, inspect its work,
 and choose a model. Build sessions can also be started, resumed, finished and
 removed there. Ask opens the conversation in a drawer.
 
+Corral turns on Pi's `cacheMisses`, `compactionCosts` and `reasoningDrops`
+transcript notices; `/settings` → **Notices** lists them.
+
 The Pi `/settings` page and audible bell are terminal-only. Sign in to a
 provider in a terminal with `corral-pi login --provider <id>`; the owner shell
 `!command` also remains terminal-only.
@@ -283,7 +286,7 @@ If there is no eligible favorite to switch to, the current model stays selected.
 `/model` still lets you select models you haven't favorited. Resuming a Build or
 restarting a chat restores its last selection.
 
-On GPT-6.2, repeated top-level `instructions` are not cacheable. Pi 1.6.0's
+On GPT-6.2, repeated top-level `instructions` are not cacheable. Pi 1.6.0+'s
 `openai-codex` adapter sends the session's instructions as a leading developer
 message, including after compaction. You do not need to switch to API billing
 or remove project guidance to get cache reuse.

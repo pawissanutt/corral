@@ -226,8 +226,9 @@ async function expectRestricted(): Promise<void> {
   expect(resources.extensions).toHaveLength(1);
   for (const builtin of BUILTIN_EXTENSIONS) expect(resources.extensions.join(" ")).not.toContain(builtin);
   expect(state.settings).toEqual({
-    cacheWarming: "off", enableInstallTelemetry: false, enableAnalytics: false, enableSkillCommands: false,
-    quietStartup: true, showCacheMissNotices: true, transport: "sse", extensions: [], compaction: { enabled: true },
+    cacheWarming: "off", enableAnalytics: false, enableSkillCommands: false,
+    quietStartup: true,
+    notices: { cacheMisses: true, cacheWarming: false, compactionCosts: true, reasoningDrops: true }, transport: "sse", extensions: [], compaction: { enabled: true },
     steeringMode: "all", followUpMode: "all",
   });
   for (const tool of ["fixture_forbidden", "bash"]) {

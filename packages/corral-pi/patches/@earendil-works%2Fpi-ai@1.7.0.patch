@@ -12,10 +12,10 @@ index 704476d..0f9acad 100644
  export declare const streamSimple: StreamFunction<"openai-codex-responses", SimpleStreamOptions>;
  export interface OpenAICodexWebSocketDebugStats {
 diff --git a/dist/api/openai-codex-responses.js b/dist/api/openai-codex-responses.js
-index 532ea26..5d290d5 100644
+index 255f14d..18c7c8d 100644
 --- a/dist/api/openai-codex-responses.js
 +++ b/dist/api/openai-codex-responses.js
-@@ -365,6 +365,7 @@ export const streamSimple = (model, context, options) => {
+@@ -364,6 +364,7 @@ export const streamSimple = (model, context, options) => {
      }
      const base = {
          ...buildBaseOptions(model, context, options, apiKey),
@@ -23,7 +23,7 @@ index 532ea26..5d290d5 100644
          toolChoice: options?.toolChoice,
      };
      const clampedReasoning = options?.reasoning ? clampThinkingLevel(model, options.reasoning) : "off";
-@@ -455,7 +456,7 @@ function buildRequestBody(model, context, options, cacheSessionId, grammarToolIn
+@@ -444,7 +445,7 @@ function buildRequestBody(model, context, options, cacheSessionId, grammarToolIn
      }
      return body;
  }
@@ -33,10 +33,10 @@ index 532ea26..5d290d5 100644
          case "flex":
              return 0.5;
 diff --git a/dist/types.d.ts b/dist/types.d.ts
-index b410a7b..2cf4d88 100644
+index da7e14b..e762d86 100644
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts
-@@ -238,6 +238,8 @@ export interface ImagesOptions extends ProviderRequestOptions<ImageModel<ImageAp
+@@ -245,6 +245,8 @@ export interface ImagesOptions extends ProviderRequestOptions<ImageModel<ImageAp
  }
  export type ProviderImagesOptions = ImagesOptions & Record<string, unknown>;
  export interface SimpleStreamOptions extends StreamOptions {

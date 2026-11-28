@@ -1,4 +1,5 @@
 diff --git a/dist/components/box.js b/dist/components/box.js
+index 20e84a1..4402bb8 100644
 --- a/dist/components/box.js
 +++ b/dist/components/box.js
 @@ -1,4 +1,4 @@
@@ -7,7 +8,7 @@ diff --git a/dist/components/box.js b/dist/components/box.js
  import { flattenLines, visibleWidth } from "../utils.js";
  /**
   * Box component - a container that applies padding and background to all children
-@@ -49,6 +49,14 @@
+@@ -49,6 +49,14 @@ export class Box {
              child.invalidate?.();
          }
      }
@@ -23,9 +24,10 @@ diff --git a/dist/components/box.js b/dist/components/box.js
          const contentWidth = Math.max(1, event.width - this.paddingX * 2);
          const contentY = event.y - this.paddingY;
 diff --git a/dist/components/editor.js b/dist/components/editor.js
+index 33970b5..9ba29fc 100644
 --- a/dist/components/editor.js
 +++ b/dist/components/editor.js
-@@ -488,6 +488,12 @@
+@@ -489,6 +489,12 @@ export class Editor {
          }
          return result;
      }
@@ -39,6 +41,7 @@ diff --git a/dist/components/editor.js b/dist/components/editor.js
          const autocompleteStartRow = this.renderedVisibleLineCount + 2;
          if (this.autocompleteState &&
 diff --git a/dist/components/image.d.ts b/dist/components/image.d.ts
+index 0a1a84a..8ae85f5 100644
 --- a/dist/components/image.d.ts
 +++ b/dist/components/image.d.ts
 @@ -1,5 +1,5 @@
@@ -48,7 +51,7 @@ diff --git a/dist/components/image.d.ts b/dist/components/image.d.ts
  /**
   * Converts base64 image data to base64 PNG data, or returns null if it cannot.
   * Called synchronously during rendering.
-@@ -10,6 +10,8 @@
+@@ -10,6 +10,8 @@ export type ImageTranscoder = (base64Data: string, mimeType: string) => string |
   * Without one, such images render as text fallbacks.
   */
  export declare function setImageTranscoder(transcoder: ImageTranscoder | undefined): void;
@@ -57,7 +60,7 @@ diff --git a/dist/components/image.d.ts b/dist/components/image.d.ts
  export interface ImageTheme {
      fallbackColor: (str: string) => string;
  }
-@@ -34,6 +36,7 @@
+@@ -34,6 +36,7 @@ export declare class Image implements Component {
      constructor(base64Data: string, mimeType: string, theme: ImageTheme, options?: ImageOptions, dimensions?: ImageDimensions);
      /** Get the Kitty image ID used by this image (if any). */
      getImageId(): number | undefined;
@@ -66,6 +69,7 @@ diff --git a/dist/components/image.d.ts b/dist/components/image.d.ts
      render(width: number): readonly string[];
  }
 diff --git a/dist/components/image.js b/dist/components/image.js
+index 78719cd..ae543c6 100644
 --- a/dist/components/image.js
 +++ b/dist/components/image.js
 @@ -1,6 +1,13 @@
@@ -82,7 +86,7 @@ diff --git a/dist/components/image.js b/dist/components/image.js
  // Backstop for callers that recreate Image instances. Keyed by source data, least recently used first.
  const pngCache = new Map();
  /**
-@@ -41,6 +48,12 @@
+@@ -41,6 +48,12 @@ export class Image {
          this.dimensions = dimensions || getImageDimensions(base64Data, mimeType) || { widthPx: 800, heightPx: 600 };
          this.imageId = options.imageId;
      }
@@ -96,9 +100,10 @@ diff --git a/dist/components/image.js b/dist/components/image.js
      getImageId() {
          return this.imageId;
 diff --git a/dist/components/input.js b/dist/components/input.js
+index a27023e..91ffd46 100644
 --- a/dist/components/input.js
 +++ b/dist/components/input.js
-@@ -33,6 +33,10 @@
+@@ -33,6 +33,10 @@ export class Input {
          this.placeholder = options.placeholder ?? "";
          this.placeholderStyle = options.placeholderStyle ?? ((text) => text);
      }
@@ -110,9 +115,10 @@ diff --git a/dist/components/input.js b/dist/components/input.js
          return this.value;
      }
 diff --git a/dist/components/markdown.d.ts b/dist/components/markdown.d.ts
+index e2a21e4..0d97308 100644
 --- a/dist/components/markdown.d.ts
 +++ b/dist/components/markdown.d.ts
-@@ -83,6 +83,12 @@
+@@ -83,6 +83,12 @@ export declare class Markdown implements Component {
      private getStylePrefix;
      private getDefaultInlineStyleContext;
      private renderToken;
@@ -125,22 +131,23 @@ diff --git a/dist/components/markdown.d.ts b/dist/components/markdown.d.ts
      private renderInlineTokens;
      private getOrderedListMarker;
      private getUnorderedListMarker;
-@@ -102,6 +108,11 @@
+@@ -101,6 +107,11 @@ export declare class Markdown implements Component {
+      * consistently with the rest of the renderer.
       */
      private wrapCellText;
-     /**
++    /**
 +     * A table narrower than 50 columns: each row becomes a block of `<header>  <cell>` rows, with a blank row between
 +     * records.
 +     */
 +    private renderStackedTable;
-+    /**
+     /**
       * Render a table with width-aware cell wrapping.
       * Cells that don't fit are wrapped to multiple lines.
-      */
 diff --git a/dist/components/markdown.js b/dist/components/markdown.js
+index 59d4418..b936d1f 100644
 --- a/dist/components/markdown.js
 +++ b/dist/components/markdown.js
-@@ -2,7 +2,7 @@
+@@ -2,7 +2,7 @@ import { Marked, Tokenizer } from "marked";
  import markedCjkFriendly from "marked-cjk-friendly";
  import { renderLatex } from "../latex.js";
  import { getCapabilities, hyperlink, isImageLine } from "../terminal-image.js";
@@ -149,7 +156,7 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
  const STRICT_STRIKETHROUGH_REGEX = /^(~~)(?=[^\s~])((?:\\.|[^\\])*?(?:\\.|[^\s~\\]))\1(?=[^~]|$)/;
  class MarkdownTokenizer extends Tokenizer {
      url(src) {
-@@ -207,6 +207,158 @@
+@@ -210,6 +210,158 @@ markdownParser.use({
      tokenizer: { emStrong: markedCjkFriendly().tokenizer?.emStrong },
      extensions: [...LATEX_MARKDOWN_EXTENSIONS],
  });
@@ -308,7 +315,7 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
  export class Markdown {
      text;
      paddingX; // Left/right padding
-@@ -264,6 +416,7 @@
+@@ -267,6 +419,7 @@ export class Markdown {
          // Don't render anything if there's no actual text
          if (!text || text.trim() === "") {
              this.blocks = undefined;
@@ -316,7 +323,7 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
              const result = [];
              // Update cache
              this.cachedText = this.text;
-@@ -289,6 +442,7 @@
+@@ -292,6 +445,7 @@ export class Markdown {
          const blocks = new Map();
          this.blocks = new WeakRef(blocks);
          const contentLines = [];
@@ -324,7 +331,7 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
          for (let i = 0; i < tokens.length; i++) {
              const token = tokens[i];
              const nextTokenType = tokens[i + 1]?.type;
-@@ -299,10 +453,12 @@
+@@ -302,10 +456,12 @@ export class Markdown {
              }
              if (reuseBlocks)
                  blocks.set(token.raw, block);
@@ -337,7 +344,7 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
          // Add top/bottom padding (empty lines)
          const bgFn = this.defaultTextStyle?.bgColor;
          const emptyLine = " ".repeat(width);
-@@ -320,6 +476,137 @@
+@@ -323,6 +479,137 @@ export class Markdown {
          this.cachedLines = result;
          return result.length > 0 ? result : [""];
      }
@@ -475,7 +482,7 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
      /** Render one top-level block to output lines: wrapped, with margins, and padded or backgrounded to the width. */
      renderBlock(block, token, nextTokenType, width, contentWidth) {
          this.blockHighlightedCode = block.highlightedCode;
-@@ -334,7 +621,7 @@
+@@ -337,7 +624,7 @@ export class Markdown {
                  lines.push(line);
                  continue;
              }
@@ -484,7 +491,7 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
                  const lineWithMargins = leftMargin + wrappedLine + rightMargin;
                  if (bgFn) {
                      lines.push(applyBackgroundToLine(lineWithMargins, width, bgFn));
-@@ -480,27 +767,7 @@
+@@ -483,27 +770,7 @@ export class Markdown {
                  break;
              }
              case "code": {
@@ -513,7 +520,7 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
                  if (nextTokenType && nextTokenType !== "space") {
                      lines.push(""); // Add spacing after code blocks (unless space token follows)
                  }
-@@ -564,7 +831,7 @@
+@@ -567,7 +834,7 @@ export class Markdown {
                  }
                  for (const quoteLine of renderedQuoteLines) {
                      const styledLine = applyQuoteStyle(quoteLine);
@@ -522,7 +529,7 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
                      for (const wrappedLine of wrappedLines) {
                          lines.push(this.theme.quoteBorder("│ ") + wrappedLine);
                      }
-@@ -598,6 +865,51 @@
+@@ -601,6 +868,51 @@ export class Markdown {
          }
          return lines;
      }
@@ -574,7 +581,7 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
      renderInlineTokens(tokens, styleContext) {
          let result = "";
          const resolvedStyleContext = styleContext ?? this.getDefaultInlineStyleContext();
-@@ -745,7 +1057,7 @@
+@@ -748,7 +1060,7 @@ export class Markdown {
                  }
                  const itemLines = this.renderToken(itemToken, itemWidth, undefined, styleContext);
                  for (const line of itemLines) {
@@ -583,7 +590,7 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
                          const linePrefix = renderedAnyLine ? continuationPrefix : firstPrefix;
                          lines.push(linePrefix + wrappedLine);
                          renderedAnyLine = true;
-@@ -778,11 +1090,11 @@
+@@ -781,17 +1093,70 @@ export class Markdown {
      /**
       * Wrap a table cell to fit into a column.
       *
@@ -597,10 +604,10 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
          return lines.map((line, index) => {
              // Reset text styles after each non-final fragment, then restore the surrounding style before padding and borders.
              const styleReset = index < lines.length - 1 ? "\x1b[22;23;24;25;27;28;29;39m" : "";
-@@ -790,6 +1102,59 @@
+             return `${line}${styleReset}${stylePrefix}`;
          });
      }
-     /**
++    /**
 +     * A table narrower than STACKED_TABLE_WIDTH: each row becomes a block of `<header>  <cell>` rows, the header bold in a
 +     * column as wide as the longest header (at most a third of the width), with a blank row between records. When that
 +     * leaves the cells under 12 columns, each header takes its own row and its cell follows, indented two columns. A
@@ -653,11 +660,10 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
 +        }
 +        return lines;
 +    }
-+    /**
+     /**
       * Render a table with width-aware cell wrapping.
       * Cells that don't fit are wrapped to multiple lines.
-      */
-@@ -799,6 +1164,13 @@
+@@ -802,6 +1167,13 @@ export class Markdown {
          if (numCols === 0) {
              return lines;
          }
@@ -672,9 +678,10 @@ diff --git a/dist/components/markdown.js b/dist/components/markdown.js
          // = 2 + (n-1) * 3 + 2 = 3n + 1
          const borderOverhead = 3 * numCols + 1;
 diff --git a/dist/components/mouse-region.js b/dist/components/mouse-region.js
+index 8dde35c..43ca017 100644
 --- a/dist/components/mouse-region.js
 +++ b/dist/components/mouse-region.js
-@@ -10,6 +10,9 @@
+@@ -10,6 +10,9 @@ export class MouseRegion {
      render(width) {
          return this.child.render(width);
      }
@@ -685,6 +692,7 @@ diff --git a/dist/components/mouse-region.js b/dist/components/mouse-region.js
          const childResult = dispatchMouseEvent(this.child, event);
          return childResult ?? this.onMouse(event);
 diff --git a/dist/components/text.js b/dist/components/text.js
+index 7e995a3..865a487 100644
 --- a/dist/components/text.js
 +++ b/dist/components/text.js
 @@ -1,4 +1,4 @@
@@ -693,7 +701,7 @@ diff --git a/dist/components/text.js b/dist/components/text.js
  /**
   * Text component - displays multi-line text with word wrapping
   */
-@@ -41,6 +41,18 @@
+@@ -41,6 +41,18 @@ export class Text {
          this.cachedWidth = undefined;
          this.cachedLines = undefined;
      }
@@ -713,9 +721,10 @@ diff --git a/dist/components/text.js b/dist/components/text.js
          // Check cache
          if (this.cachedLines && this.cachedText === this.text && this.cachedWidth === width) {
 diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 5779c1f..8734ceb 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -5,7 +5,7 @@
+@@ -5,7 +5,7 @@ export { Box } from "./components/box.ts";
  export { CancellableLoader } from "./components/cancellable-loader.ts";
  export { Editor, type EditorOptions, type EditorTheme } from "./components/editor.ts";
  export { HStack } from "./components/h-stack.ts";
@@ -724,7 +733,7 @@ diff --git a/dist/index.d.ts b/dist/index.d.ts
  export { Input } from "./components/input.ts";
  export { Loader, type LoaderIndicatorOptions } from "./components/loader.ts";
  export { type DefaultTextStyle, Markdown, type MarkdownOptions, type MarkdownTheme } from "./components/markdown.ts";
-@@ -29,9 +29,9 @@
+@@ -30,9 +30,9 @@ export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "
  export { isAppleTerminalSession, ProcessTerminal, type Terminal } from "./terminal.ts";
  export { parseTerminalColorSchemeReport, type RgbColor, type TerminalColorScheme, type TerminalColors, } from "./terminal-colors.ts";
  export { allocateImageId, type CellDimensions, calculateImageRows, deleteAllKittyImages, deleteKittyImage, detectCapabilities, encodeITerm2, encodeKitty, getCapabilities, getCellDimensions, getGifDimensions, getImageDimensions, getJpegDimensions, getPngDimensions, getTerminalColorMode, getWebpDimensions, hyperlink, type ImageDimensions, type ImageProtocol, type ImageRenderOptions, imageFallback, renderImage, resetCapabilitiesCache, setCapabilities, setCapabilityOverrides, setCellDimensions, type TerminalCapabilities, } from "./terminal-image.ts";
@@ -738,9 +747,10 @@ diff --git a/dist/index.d.ts b/dist/index.d.ts
  //# sourceMappingURL=index.d.ts.map
 \ No newline at end of file
 diff --git a/dist/index.js b/dist/index.js
+index 48f5aaf..af26157 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -9,7 +9,7 @@
+@@ -9,7 +9,7 @@ export { Box } from "./components/box.js";
  export { CancellableLoader } from "./components/cancellable-loader.js";
  export { Editor } from "./components/editor.js";
  export { HStack } from "./components/h-stack.js";
@@ -749,7 +759,7 @@ diff --git a/dist/index.js b/dist/index.js
  export { Input } from "./components/input.js";
  export { Loader } from "./components/loader.js";
  export { Markdown } from "./components/markdown.js";
-@@ -46,5 +46,5 @@
+@@ -48,5 +48,5 @@ export { Container, CURSOR_MARKER, compositeTuiLine, isFocusable, isViewportTUI,
  export { TuiAltScreen } from "./tui-alt-screen.js";
  export { TuiMainScreen } from "./tui-main-screen.js";
  // Utilities
@@ -758,9 +768,10 @@ diff --git a/dist/index.js b/dist/index.js
  //# sourceMappingURL=index.js.map
 \ No newline at end of file
 diff --git a/dist/tui-alt-screen.d.ts b/dist/tui-alt-screen.d.ts
+index e1f117f..cf89ef8 100644
 --- a/dist/tui-alt-screen.d.ts
 +++ b/dist/tui-alt-screen.d.ts
-@@ -50,6 +50,7 @@
+@@ -50,6 +50,7 @@ export declare class TuiAltScreen extends TuiBase implements ViewportTUI {
      private imageProtocol;
      private savedCapabilities?;
      private readonly uploadedKittyImages;
@@ -768,7 +779,7 @@ diff --git a/dist/tui-alt-screen.d.ts b/dist/tui-alt-screen.d.ts
      private selectionAnchor?;
      private selectionFocus?;
      private selectionGranularity;
-@@ -153,6 +154,10 @@
+@@ -153,6 +154,10 @@ export declare class TuiAltScreen extends TuiBase implements ViewportTUI {
      private updateSelectionAutoScroll;
      private autoScrollSelection;
      private stopSelectionAutoScroll;
@@ -780,9 +791,10 @@ diff --git a/dist/tui-alt-screen.d.ts b/dist/tui-alt-screen.d.ts
      private getSelectionBounds;
      private getSelectionColumns;
 diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
+index 00161ec..d77186d 100644
 --- a/dist/tui-alt-screen.js
 +++ b/dist/tui-alt-screen.js
-@@ -51,6 +51,7 @@
+@@ -58,6 +58,7 @@ export class TuiAltScreen extends TuiBase {
      imageProtocol = null;
      savedCapabilities;
      uploadedKittyImages = new Map();
@@ -790,7 +802,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
      selectionAnchor;
      selectionFocus;
      selectionGranularity = "character";
-@@ -86,6 +87,7 @@
+@@ -93,6 +94,7 @@ export class TuiAltScreen extends TuiBase {
          this.implicitDocument = {
              render: (width) => super.render(width),
              handleMouse: (event) => super.handleMouse(event),
@@ -798,7 +810,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
              invalidate: () => {
                  for (const child of this.children)
                      child.invalidate();
-@@ -143,6 +145,8 @@
+@@ -150,6 +152,8 @@ export class TuiAltScreen extends TuiBase {
      setLayoutRoot(component) {
          if (this.layoutRoot === component)
              return;
@@ -807,7 +819,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
          this.layoutRoot = component;
          this.currentLayout = undefined;
          this.requestRender();
-@@ -172,6 +176,7 @@
+@@ -179,6 +183,7 @@ export class TuiAltScreen extends TuiBase {
              this.invalidate();
          }
          this.lastDocument = [];
@@ -815,7 +827,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
          this.selectionAnchor = undefined;
          this.selectionFocus = undefined;
          this.selectionGranularity = "character";
-@@ -501,6 +506,7 @@
+@@ -508,6 +513,7 @@ export class TuiAltScreen extends TuiBase {
              this.clearComponentMouseGesture();
              this.lastComponentClick = undefined;
              if (hadActiveSelection) {
@@ -823,7 +835,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
                  this.selectionAnchor = undefined;
                  this.selectionFocus = undefined;
                  this.selectionGranularity = "character";
-@@ -699,6 +705,7 @@
+@@ -706,6 +712,7 @@ export class TuiAltScreen extends TuiBase {
          return count;
      }
      clearTextSelection() {
@@ -831,7 +843,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
          this.stopSelectionAutoScroll();
          this.selectionPressActive = false;
          this.selectionAnchor = undefined;
-@@ -914,15 +921,7 @@
+@@ -921,15 +928,7 @@ export class TuiAltScreen extends TuiBase {
          const target = this.getScrollbarTargetAt(event.x, event.y);
          if (!target)
              return false;
@@ -848,7 +860,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
          this.setScrollbarHover(target.scrollView);
          const onThumb = event.y >= target.geometry.thumbTop && event.y < target.geometry.thumbTop + target.geometry.thumbHeight;
          const grabOffset = onThumb ? event.y - target.geometry.thumbTop : Math.floor(target.geometry.thumbHeight / 2);
-@@ -1102,6 +1101,74 @@
+@@ -1109,6 +1108,74 @@ export class TuiAltScreen extends TuiBase {
          this.selectionAutoScrollDirection = 0;
          this.selectionDragPointer = undefined;
      }
@@ -923,7 +935,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
      handleSelectionMouseEvent(event) {
          const button = event.button & 3;
          if (button !== 0 && !(event.release && button === 3))
-@@ -1123,8 +1190,7 @@
+@@ -1130,8 +1197,7 @@ export class TuiAltScreen extends TuiBase {
              const clickedUrl = isClick ? this.pressedUrl : undefined;
              this.pressedUrl = undefined;
              if (clickedUrl && this.openUrl) {
@@ -933,7 +945,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
                  try {
                      this.openUrl(clickedUrl);
                  }
-@@ -1166,7 +1232,9 @@
+@@ -1173,7 +1239,9 @@ export class TuiAltScreen extends TuiBase {
          }
          this.stopSelectionAutoScroll();
          this.selectionPressActive = true;
@@ -944,7 +956,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
              ? getScrollViewsAt(this.currentLayout, event.x, event.y)[0]
              : undefined;
          const anchor = this.getSelectionPoint(event, scrollView);
-@@ -1184,6 +1252,9 @@
+@@ -1191,6 +1259,9 @@ export class TuiAltScreen extends TuiBase {
          this.requestRender();
      }
      getSelectionBounds() {
@@ -954,7 +966,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
          if (!this.selectionAnchor || !this.selectionFocus)
              return undefined;
          if (this.selectionAnchor.scrollView !== this.selectionFocus.scrollView)
-@@ -1216,6 +1287,27 @@
+@@ -1223,6 +1294,27 @@ export class TuiAltScreen extends TuiBase {
          const selection = this.getSelectionBounds();
          if (!selection)
              return undefined;
@@ -982,7 +994,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
          let sourceLines = this.previousScreen;
          if (selection.start.scrollView) {
              if (!this.currentLayout)
-@@ -1358,10 +1450,13 @@
+@@ -1365,10 +1457,13 @@ export class TuiAltScreen extends TuiBase {
          return `${result}\x1b[27m`;
      }
      applySelection(screen, layout = this.currentLayout) {
@@ -996,7 +1008,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
          let minRow = 0;
          let maxRow = screen.length - 1;
          let minColumn = 0;
-@@ -1376,19 +1471,27 @@
+@@ -1383,19 +1478,27 @@ export class TuiAltScreen extends TuiBase {
              maxRow = Math.min(screen.length - 1, box.rect.y + box.rect.height - 1, box.clip.y + box.clip.height - 1);
              minColumn = Math.max(0, box.rect.x, box.clip.x);
              maxColumn = Math.min(this.terminal.columns, box.rect.x + box.rect.width, box.clip.x + box.clip.width);
@@ -1028,7 +1040,7 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
          return screen.map((line, row) => {
              if (row < minRow ||
                  row > maxRow ||
-@@ -1398,7 +1501,15 @@
+@@ -1405,7 +1508,15 @@ export class TuiAltScreen extends TuiBase {
                  return line;
              }
              const lineWidth = visibleWidth(line);
@@ -1046,9 +1058,10 @@ diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
                  return line;
              const before = sliceByColumn(line, 0, columns.start, true);
 diff --git a/dist/tui.d.ts b/dist/tui.d.ts
+index 0934f1d..7e28d45 100644
 --- a/dist/tui.d.ts
 +++ b/dist/tui.d.ts
-@@ -65,6 +65,13 @@
+@@ -65,6 +65,13 @@ export interface TuiMouseDispatchResult extends TuiMouseEventResult {
  export declare function dispatchMouseEvent(component: Component, event: TuiMouseEvent): TuiMouseDispatchResult | undefined;
  /** Recreate local coordinates for a previously dispatched mouse target. */
  export declare function retargetMouseEvent(event: TuiMouseEvent, target: TuiMouseDispatchTarget): TuiMouseEvent;
@@ -1062,22 +1075,23 @@ diff --git a/dist/tui.d.ts b/dist/tui.d.ts
  export interface Component {
      /**
       * Render the component to lines for the given viewport width
-@@ -77,6 +84,11 @@
+@@ -76,6 +83,11 @@ export interface Component {
+     handleInput?(data: string): void;
      /** Optional normalized mouse handler. */
      handleMouse?(event: TuiMouseEvent): TuiMouseEventResult | undefined;
-     /**
++    /**
 +     * Optional semantic selection: the rows of the one content block at local row `y` when drawn `width` cells wide,
 +     * in local coordinates, including rows scrolled out of view. A press there selects only that block's text.
 +     */
 +    selectionRows?(width: number, y: number): readonly SelectionRow[] | undefined;
-+    /**
+     /**
       * If true, component receives key release events (Kitty protocol).
       * Default is false - release events are filtered out.
-      */
 diff --git a/dist/tui.js b/dist/tui.js
+index e36f266..75b14ab 100644
 --- a/dist/tui.js
 +++ b/dist/tui.js
-@@ -135,6 +135,16 @@
+@@ -135,6 +135,16 @@ export function dispatchMouseToChildLines(layout, event) {
      }
      return undefined;
  }
@@ -1094,7 +1108,7 @@ diff --git a/dist/tui.js b/dist/tui.js
  /**
   * Container - a component that contains other components
   */
-@@ -158,6 +168,11 @@
+@@ -158,6 +168,11 @@ export class Container {
              child.invalidate?.();
          }
      }
@@ -1107,9 +1121,10 @@ diff --git a/dist/tui.js b/dist/tui.js
          if (event.y < 0 || event.y >= event.height)
              return undefined;
 diff --git a/dist/utils.d.ts b/dist/utils.d.ts
+index 6f8e3a7..b9d57c9 100644
 --- a/dist/utils.d.ts
 +++ b/dist/utils.d.ts
-@@ -16,6 +16,14 @@
+@@ -16,6 +16,14 @@ export declare const autocompleteBoundaryRegex: RegExp;
  export declare function visibleWidth(str: string): number;
  /** Remove ANSI, OSC, and APC control sequences while preserving visible text. */
  export declare function stripTerminalSequences(str: string): string;
@@ -1125,9 +1140,10 @@ diff --git a/dist/utils.d.ts b/dist/utils.d.ts
  export declare function replaceControlCharacters(str: string): string;
  interface GraphemeCellRange {
 diff --git a/dist/utils.js b/dist/utils.js
+index 20a0ec9..11bc0d0 100644
 --- a/dist/utils.js
 +++ b/dist/utils.js
-@@ -1425,4 +1425,33 @@
+@@ -1425,4 +1425,33 @@ export function extractSegments(line, beforeEnd, afterStart, afterLen, strictAft
      }
      return { before, beforeWidth, after, afterWidth };
  }
