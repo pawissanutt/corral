@@ -60,21 +60,8 @@ fn lines(app: AppState, added: &str, removed: &str) -> AnyElement {
 
 pub(super) fn files(app: AppState, tab: &FilesTab) -> AnyElement {
     let mut out: Vec<AnyElement> = Vec::new();
-    if tab.totals.is_some() || tab.all.is_some() {
-        let summary = view()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .children(
-                tab.totals
-                    .as_ref()
-                    .map(|(added, removed)| lines(app, added, removed)),
-            )
-            .child(view().flex_1().min_w(px(0.0)))
-            .children(tab.all.as_ref().map(|(words, action)| {
-                link(app, words, ButtonKind::Ghost, "side-files-all", action)
-            }));
-        out.push(inset(app, summary));
+    if let Some((added, removed)) = &tab.totals {
+        out.push(inset(app, lines(app, added, removed)));
     }
     if let Some((hue, note)) = &tab.note {
         out.push(inset(

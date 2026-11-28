@@ -330,7 +330,7 @@ pub(in crate::screens::agents) fn copy_reply(
     let copy = crate::ui::composer::copier(app);
     view()
         .flex_row()
-        .when(app.form != Form::Terminal, |row| row.mt(px(2.0)))
+        .flex_shrink_0()
         .child(button_with(
             app,
             Reply::label(partial),

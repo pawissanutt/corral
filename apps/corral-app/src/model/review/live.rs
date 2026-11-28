@@ -196,6 +196,16 @@ pub(super) fn notice(shown: &Shown) -> Option<Notice> {
     let error = cache.and_then(|cache| cache.error.as_ref());
     let Some(review) = shown.review else {
         return Some(match error {
+            Some(error)
+                if error.code == "not_found"
+                    || error.message.contains("no completed worker run") =>
+            {
+                Notice {
+                    text: "No candidate diff yet — changes appear here after a worker completes a run.".into(),
+                    hue: Hue::Neutral,
+                    action: None,
+                }
+            }
             Some(error) => Notice {
                 text: format!("Could not load this candidate: {}", error.message),
                 hue: Hue::Fail,

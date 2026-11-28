@@ -26,6 +26,8 @@ pub(super) fn screen(app: AppState, scope: Memo<Scope>) -> AnyElement {
     let said = computed(move || {
         let scope = scope.get();
         app.feed.with(|feed| {
+            let since = home::since(feed, &scope);
+            let tiles = home::tiles(feed, &scope, &since, &home::cost(feed));
             (
                 home::title(&scope),
                 home::summary(feed, &scope),
@@ -34,11 +36,12 @@ pub(super) fn screen(app: AppState, scope: Memo<Scope>) -> AnyElement {
                     .map(|id| home::project_facts(feed, id))
                     .unwrap_or_default(),
                 scope.clone(),
+                tiles,
             )
         })
     });
     let top = dynamic(move || {
-        let (title, summary, facts, scope) = said.get();
+        let (title, summary, facts, scope, tiles) = said.get();
         untracked(move || {
             let ask = ask_project(app, &scope).map(|ask| view().flex_row().child(ask));
             view()
@@ -46,8 +49,8 @@ pub(super) fn screen(app: AppState, scope: Memo<Scope>) -> AnyElement {
                 .child(
                     view()
                         .px(px(18.0))
-                        .pb(px(6.0))
-                        .gap(px(4.0))
+                        .pb(px(8.0))
+                        .gap(px(6.0))
                         .child(
                             text(summary)
                                 .test_id("home-summary")
@@ -70,6 +73,7 @@ pub(super) fn screen(app: AppState, scope: Memo<Scope>) -> AnyElement {
                                 .text_color(color(Token::Ink3)),
                             )
                         })
+                        .child(telemetry_strip(app, &tiles))
                         .children(ask),
                 )
                 .into_element()
@@ -219,6 +223,73 @@ fn row(app: AppState, id: Id) -> AnyElement {
         .border_b_color(color(Token::Rule))
         .child(line_view)
         .child(answer)
+        .into_element()
+}
+
+fn telemetry_strip(app: AppState, tiles: &[home::Tile]) -> AnyElement {
+    let picked = ["needs", "working", "cost"]
+        .into_iter()
+        .filter_map(|key| tiles.iter().find(|tile| tile.key == key))
+        .collect::<Vec<_>>();
+    if picked.is_empty() {
+        return view().into_element();
+    }
+    view()
+        .flex_row()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(color(Token::Rule))
+        .bg(color(Token::Surface))
+        .overflow_hidden()
+        .children(picked.into_iter().enumerate().map(|(at, tile)| {
+            let to = tile.go;
+            let cell = view()
+                .flex_1()
+                .basis(px(0.0))
+                .min_w(px(0.0))
+                .px(px(10.0))
+                .py(px(8.0))
+                .gap(px(2.0))
+                .when(at > 0, |cell| {
+                    cell.border_l_1().border_color(color(Token::Rule))
+                })
+                .child(
+                    text(tile.label.to_uppercase())
+                        .number_of_lines(1u32)
+                        .truncate()
+                        .font_family(FONT_TEXT)
+                        .text_size(px(9.5))
+                        .letter_spacing(px(0.4))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(Token::Ink4)),
+                )
+                .child(
+                    text(tile.value.clone())
+                        .number_of_lines(1u32)
+                        .truncate()
+                        .font_family(FONT_MONO)
+                        .tabular_nums()
+                        .text_size(px(16.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(if tile.you { Token::You } else { Token::Ink })),
+                )
+                .child(
+                    text(tile.sub.clone())
+                        .number_of_lines(1u32)
+                        .truncate()
+                        .font_family(FONT_TEXT)
+                        .text_size(px(10.5))
+                        .text_color(color(Token::Ink3)),
+                );
+            match to {
+                Some(dest) => cell
+                    .role(AccessibilityRole::Link)
+                    .cursor_pointer()
+                    .on_press(move || app.go(dest))
+                    .into_element(),
+                None => cell.into_element(),
+            }
+        }))
         .into_element()
 }
 

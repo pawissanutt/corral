@@ -29,7 +29,7 @@ pub const OPTIONAL: [(&str, &str); 9] = [
     ("age", "Age"),
 ];
 
-const HIDDEN_BY_DEFAULT: [&str; 2] = ["profile", "cost"];
+const HIDDEN_BY_DEFAULT: [&str; 4] = ["size", "difficulty", "profile", "cost"];
 
 /// The optional columns the owner chose to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +137,12 @@ mod tests {
     fn choices_toggle_survive_storage_and_restore_the_default() {
         let mut chosen = Chosen::default();
         assert!(chosen.shows("priority") && chosen.shows("title"));
-        assert!(!chosen.shows("cost") && !chosen.shows("profile"));
+        assert!(
+            !chosen.shows("cost")
+                && !chosen.shows("profile")
+                && !chosen.shows("size")
+                && !chosen.shows("difficulty")
+        );
         chosen.toggle("priority");
         chosen.toggle("cost");
         chosen.toggle("title");

@@ -323,20 +323,45 @@ fn slot(form: Form, column: &Column, at: usize, shown: Memo<Vec<bool>>) -> View 
 fn table_head(app: AppState, columns: &[Column], shown: Memo<Vec<bool>>) -> AnyElement {
     let form = app.form;
     let names = columns.iter().enumerate().map(|(at, column)| {
-        let name = text(column.heading(form == Form::Terminal))
-            .role(AccessibilityRole::ColumnHeader)
-            .number_of_lines(1u32);
-        let name = match form {
-            Form::Terminal => name.text_color(color(Token::Ink3)),
-            Form::Desktop | Form::Phone => name
-                .font_family(FONT_TEXT)
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color(Token::Ink3)),
+        let header_cell = if column.key == "pipeline" && form == Form::Desktop {
+            view()
+                .role(AccessibilityRole::ColumnHeader)
+                .label("Pipeline: run, gate, review, land")
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .children(["R", "G", "V", "L"].into_iter().map(|letter| {
+                    view()
+                        .w(px(12.0))
+                        .items_center()
+                        .child(
+                            text(letter)
+                                .number_of_lines(1u32)
+                                .font_family(FONT_MONO)
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(Token::Ink3)),
+                        )
+                        .into_element()
+                }))
+                .into_element()
+        } else {
+            let name = text(column.heading(form == Form::Terminal))
+                .role(AccessibilityRole::ColumnHeader)
+                .number_of_lines(1u32);
+            match form {
+                Form::Terminal => name.text_color(color(Token::Ink3)).into_element(),
+                Form::Desktop | Form::Phone => name
+                    .font_family(FONT_TEXT)
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color(Token::Ink3))
+                    .into_element(),
+            }
         };
         slot(form, column, at, shown)
             .test_id(&format!("col-{}", column.key))
-            .child(name)
+            .child(header_cell)
             .into_element()
     });
     let row = view()

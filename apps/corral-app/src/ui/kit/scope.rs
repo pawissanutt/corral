@@ -153,14 +153,13 @@ fn trigger(app: AppState, face: ScopeFace) -> AnyElement {
             .child(icon(Icon::Project, 18.0, ink))
             .into_element(),
         ScopeFace::Bar => face_view
-            .h(px(control_height(if form == Form::Phone {
-                28.0
-            } else {
-                24.0
-            })))
-            .max_w(px(220.0))
+            .when(form == Form::Phone, |v| {
+                v.min_h(px(TARGET)).max_w(px(148.0)).px(px(10.0))
+            })
+            .when(form != Form::Phone, |v| {
+                v.h(px(control_height(24.0))).max_w(px(220.0)).px(px(8.0))
+            })
             .gap(px(6.0))
-            .px(px(8.0))
             .rounded(px(6.0))
             .bg(ink.opacity(0.08))
             .hover(hover)

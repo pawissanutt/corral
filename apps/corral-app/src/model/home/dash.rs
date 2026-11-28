@@ -163,6 +163,7 @@ pub fn tiles(feed: &Feed, scope: &Scope, since: &Since, cost: &Cost) -> Vec<Tile
                     SessionState::Unavailable,
                 ]
                 .into_iter()
+                .filter(|state| *state != SessionState::Unavailable || by(*state) > 0)
                 .map(|state| format!("{} {}", by(state), state.word().to_lowercase()))
                 .collect::<Vec<_>>()
                 .join(" · "),

@@ -37,7 +37,10 @@ pub use start::{
     Choice, EffortField, ModelField, ModelPick, NameField, NewBuildForm, NewItem, NewMenu,
     NewPress, Place, PlaceField, ProjectField, Start, StartAction, StartButton, form, new_menu,
 };
-pub use switcher::{AGENTS_KEY, Pins, Switcher, exact, switcher};
+pub use switcher::{
+    AGENTS_KEY, FilteredView, KindFilter, Pins, SessionKind, Switcher, SwitcherGroup, exact,
+    switcher,
+};
 
 /// Sessions' interaction state: the list's folds, the latest control per session, the rewind
 /// sheet, the New build sheet and the Remove sheet.

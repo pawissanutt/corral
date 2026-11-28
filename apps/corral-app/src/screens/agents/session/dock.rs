@@ -17,7 +17,7 @@ use nsh_core::prelude::*;
 use crate::model::Form;
 use crate::model::hue::Hue;
 use crate::model::session::{
-    Dock, Focus, HostBar, QuestionDock, QueueControl, QueueDock, QueueItem, SessionPage,
+    Action, Dock, Focus, HostBar, QueueControl, QueueDock, QueueItem, SessionPage,
 };
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, button, menu_trigger};
@@ -63,14 +63,21 @@ pub(super) fn dock(app: AppState, page: Memo<SessionPage>, measured: bool) -> An
             })
     });
     let queue = (form != Form::Phone).then(|| queue(app, page));
+    let expanded = signal(false);
+    effect(move || {
+        let opened =
+            dock.with(|d| d.choice.is_some() || d.answer.is_some() || d.decision.is_some());
+        if opened && expanded.get_untracked() {
+            expanded.set(false);
+        }
+    });
     let column = view()
         .test_id("session-dock")
         .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
         .child(cards::choice(app, page))
         .child(plan_review::choices(app, page))
-        .child(waiting(app, dock))
+        .child(attention_tray(app, dock, expanded))
         .child(exit::progress(app, page))
-        .child(questions(app, dock))
         .children(queue)
         .child(reading(app, dock))
         .child(inert(app, dock));
@@ -136,96 +143,174 @@ fn head(form: Form, content: String) -> Text {
     }
 }
 
-/// The docked choices not opened, one line each (`▲ docs asks: … · Alt+A to answer`), then
-/// `+n more`; pressing a line opens its card.
-fn waiting(app: AppState, dock: Memo<Dock>) -> AnyElement {
-    let form = app.form;
-    let lines = computed(move || dock.with(|d| (d.waiting.clone(), d.more.clone())));
-    dynamic(move || {
-        let (lines, more) = lines.get();
-        (!lines.is_empty()).then(|| {
-            untracked(|| {
-                let rows: Vec<AnyElement> = lines
-                    .into_iter()
-                    .map(|line| {
-                        let action = line.action;
-                        view()
-                            .test_id(&line.id)
-                            .role(AccessibilityRole::Button)
-                            .label(line.text.clone())
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .cursor_pointer()
-                            .on_press(move || run(app, action.clone()))
-                            .when(form == Form::Phone, |row| row.min_h(px(TARGET)))
-                            .when(form == Form::Desktop, |row| {
-                                row.px(px(10.0))
-                                    .py(px(4.0))
-                                    .rounded(px(6.0))
-                                    .bg(color(Token::YouBg))
-                                    .hover(|s| s.bg(color(Token::Hover)))
-                            })
-                            .child(
-                                words(form, line.text, hue_ink(Hue::You))
-                                    .flex_1()
-                                    .min_w(px(0.0)),
-                            )
-                            .child(words(form, "▴".to_owned(), color(Token::Ink3)))
-                            .into_element()
-                    })
-                    .collect();
-                view()
-                    .gap(px(if form == Form::Terminal { 0.0 } else { 4.0 }))
-                    .children(rows)
-                    .children(more.map(|more| words(form, more, color(Token::Ink3))))
-                    .into_element()
-            })
-        })
-    })
+#[derive(Clone, PartialEq)]
+struct TrayItem {
+    id: String,
+    label: String,
+    note: Option<String>,
+    action: Option<Action>,
 }
 
-/// The owner questions: the head with `Alt+A to answer`, then up to three questions, each its
-/// title (and `answer recorded; delivery pending` once it is); pressing one opens its answer card.
-/// The question whose card is open is not listed again.
-fn questions(app: AppState, dock: Memo<Dock>) -> AnyElement {
-    let shown = computed(move || {
+/// Waiting choices and owner questions collapsed into one compact 36-44pt Attention Tray (`1/N`),
+/// expandable on demand (`All N`) so stacked orange banners never crush the conversation.
+fn attention_tray(app: AppState, dock: Memo<Dock>, expanded: Signal<bool>) -> AnyElement {
+    let form = app.form;
+    let items = computed(move || {
         dock.with(|d| {
-            let open = d.answer.as_ref().map(|answer| answer.card.as_str());
-            d.questions.clone().map(|mut questions| {
-                questions
-                    .items
-                    .retain(|item| Some(item.card.as_str()) != open);
-                questions
-            })
+            let open = d.answer.as_ref().map(|a| a.card.as_str());
+            let mut list: Vec<TrayItem> = Vec::new();
+            let mut extra: Vec<String> = Vec::new();
+            if let Some(questions) = &d.questions {
+                for q in &questions.items {
+                    if Some(q.card.as_str()) != open {
+                        list.push(TrayItem {
+                            id: q.id.clone(),
+                            label: q.label.clone(),
+                            note: q.note.clone(),
+                            action: q.action.clone(),
+                        });
+                    }
+                }
+                if let Some(more) = &questions.more {
+                    extra.push(more.clone());
+                }
+            }
+            for w in &d.waiting {
+                list.push(TrayItem {
+                    id: w.id.clone(),
+                    label: w.text.clone(),
+                    note: None,
+                    action: Some(w.action.clone()),
+                });
+            }
+            if let Some(more) = &d.more {
+                extra.push(more.clone());
+            }
+            (list, extra)
         })
     });
     dynamic(move || {
-        let questions = shown.get().filter(|q| !q.items.is_empty())?;
-        Some(untracked(|| question_dock(app, questions)))
+        let (list, extra) = items.get();
+        let total = list.len();
+        if total == 0 {
+            return None;
+        }
+        let open = expanded.get();
+        Some(untracked(move || {
+            if !open {
+                return collapsed_tray(app, form, &list[0], total, expanded);
+            }
+            expanded_tray(app, form, &list, &extra, total, expanded)
+        }))
     })
+    .into_element()
 }
 
-fn question_dock(app: AppState, questions: QuestionDock) -> AnyElement {
-    let form = app.form;
+fn collapsed_tray(
+    app: AppState,
+    form: Form,
+    lead: &TrayItem,
+    total: usize,
+    expanded: Signal<bool>,
+) -> AnyElement {
+    let badge_text = if total > 1 {
+        format!("▲ 1/{total}")
+    } else {
+        "▲".to_owned()
+    };
+    let badge = words(form, badge_text, hue_ink(Hue::You))
+        .font_weight(FontWeight::BOLD)
+        .flex_shrink_0();
+    let label = match &lead.note {
+        Some(note) => format!("{} · {note}", lead.label),
+        None => lead.label.clone(),
+    };
+    let title = words(form, label.clone(), color(Token::Ink))
+        .flex_1()
+        .min_w(px(0.0));
+    let cue = (form == Form::Desktop && lead.action.is_some()).then(|| {
+        words(form, "Alt+A".to_owned(), color(Token::Ink3))
+            .flex_shrink_0()
+            .into_element()
+    });
+    let lead_btn = view()
+        .test_id(&lead.id)
+        .flex_row()
+        .flex_1()
+        .min_w(px(0.0))
+        .items_center()
+        .gap(px(8.0))
+        .child(title)
+        .children(cue);
+    let lead_btn = match &lead.action {
+        Some(action) => {
+            let action = action.clone();
+            lead_btn
+                .role(AccessibilityRole::Button)
+                .label(label)
+                .cursor_pointer()
+                .on_press(move || run(app, action.clone()))
+        }
+        None => lead_btn,
+    };
+    let toggle = (total > 1).then(|| {
+        button(
+            app,
+            format!("All {total} ▾"),
+            ButtonKind::Ghost,
+            "btn-dock-all",
+            move || expanded.set(true),
+        )
+    });
+    let row = view()
+        .test_id("session-questions")
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .when(form == Form::Phone, |r| r.min_h(px(TARGET)))
+        .child(badge)
+        .child(lead_btn)
+        .children(toggle);
+    match form {
+        Form::Terminal => row.into_element(),
+        Form::Desktop | Form::Phone => row
+            .px(px(10.0))
+            .py(px(5.0))
+            .rounded(px(8.0))
+            .bg(color(Token::YouBg))
+            .border_1()
+            .border_color(color(Token::You).opacity(0.45))
+            .into_element(),
+    }
+}
+
+fn expanded_tray(
+    app: AppState,
+    form: Form,
+    list: &[TrayItem],
+    extra: &[String],
+    total: usize,
+    expanded: Signal<bool>,
+) -> AnyElement {
     let top = view()
         .flex_row()
         .items_center()
         .gap(px(8.0))
         .child(
-            words(form, format!("▲ {}", questions.header), hue_ink(Hue::You))
+            words(form, format!("▲ {total} waiting on you"), hue_ink(Hue::You))
                 .font_weight(FontWeight::SEMIBOLD)
                 .flex_1()
                 .min_w(px(0.0)),
         )
-        .children(
-            questions
-                .hint
-                .map(|hint| words(form, hint.to_owned(), color(Token::Ink3))),
-        );
-    let items: Vec<AnyElement> = questions
-        .items
-        .into_iter()
+        .child(button(
+            app,
+            "Hide ▴",
+            ButtonKind::Quiet,
+            "btn-dock-all",
+            move || expanded.set(false),
+        ));
+    let rows: Vec<AnyElement> = list
+        .iter()
         .map(|item| {
             let spoken = match &item.note {
                 Some(note) => format!("{}, {note}", item.label),
@@ -240,18 +325,20 @@ fn question_dock(app: AppState, questions: QuestionDock) -> AnyElement {
                         .clone()
                         .map(|note| words(form, note, color(Token::Ink3))),
                 );
-            let line = match item.action {
-                Some(action) => line
-                    .role(AccessibilityRole::Button)
-                    .label(spoken)
-                    .cursor_pointer()
-                    .on_press(move || run(app, action.clone())),
+            let line = match &item.action {
+                Some(action) => {
+                    let action = action.clone();
+                    line.role(AccessibilityRole::Button)
+                        .label(spoken)
+                        .cursor_pointer()
+                        .on_press(move || run(app, action.clone()))
+                }
                 None => line,
             };
             match form {
                 Form::Terminal => line.pl(term::cells(2.0)).into_element(),
                 Form::Desktop => line
-                    .px(px(10.0))
+                    .px(px(8.0))
                     .py(px(4.0))
                     .rounded(px(6.0))
                     .hover(|s| s.bg(color(Token::Hover)))
@@ -269,11 +356,11 @@ fn question_dock(app: AppState, questions: QuestionDock) -> AnyElement {
         .test_id("session-questions")
         .gap(px(if form == Form::Terminal { 0.0 } else { 2.0 }))
         .child(top)
-        .children(items)
+        .children(rows)
         .children(
-            questions
-                .more
-                .map(|more| words(form, more, color(Token::Ink3)).into_element()),
+            extra
+                .iter()
+                .map(|more| words(form, more.clone(), color(Token::Ink3)).into_element()),
         );
     match form {
         Form::Terminal => card.into_element(),
@@ -283,7 +370,7 @@ fn question_dock(app: AppState, questions: QuestionDock) -> AnyElement {
             .rounded(px(8.0))
             .bg(color(Token::YouBg))
             .border_1()
-            .border_color(color(Token::Rule2))
+            .border_color(color(Token::You).opacity(0.45))
             .into_element(),
     }
 }

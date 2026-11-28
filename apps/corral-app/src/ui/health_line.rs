@@ -83,6 +83,8 @@ pub fn health_line(app: AppState, layout: HealthLayout) -> AnyElement {
         HealthLayout::Strip => view()
             .test_id("health")
             .role(AccessibilityRole::Button)
+            .min_h(px(TOUCH_TARGET))
+            .justify_center()
             .cursor_pointer()
             .focus_visible(|s| {
                 s.outline(px(FOCUS_RING))
@@ -160,12 +162,15 @@ impl<'a> Extras<'a> {
     /// The phone's parts: reach, attention, the clock and the source label.
     fn strip(snapshot: &'a Snapshot) -> Option<Extras<'a>> {
         let health = &snapshot.health;
+        let source = health::sample_tag(snapshot)
+            .map(|tag| tag.word)
+            .or(health.source.as_deref());
         snapshot.connected().then_some(Extras {
             reach: health.reach.as_deref(),
             e2e: health.e2e,
             attention: health.attention.as_deref(),
             clock: health.clock.as_deref(),
-            source: health.source.as_deref(),
+            source,
             source_hint: None,
         })
     }

@@ -44,6 +44,16 @@ const TABLE_CELLS: f32 = 54.0;
 /// form's size, semibold headings a step or two larger, inline code in mono on a quiet fill,
 /// links in the focus colour, quotes behind a rule. A terminal keeps its own type.
 pub(crate) fn provide_styles(app: AppState) {
+    provide_styles_with(app, 3.0, 1.5, 0.5);
+}
+
+/// Tighter heading scale for embedded Markdown inside Task Overview (strictly below the 15 pt
+/// page title).
+pub(crate) fn provide_embedded_styles(app: AppState) {
+    provide_styles_with(app, 1.5, 0.5, 0.0);
+}
+
+fn provide_styles_with(app: AppState, h1_add: f32, h2_add: f32, h3_add: f32) {
     if app.form == Form::Terminal {
         return;
     }
@@ -60,9 +70,9 @@ pub(crate) fn provide_styles(app: AppState) {
                 s.font_weight(FontWeight::SEMIBOLD)
                     .text_color(color(Token::Ink))
             })
-            .part(Part::Heading1, move |s| s.text_size(px(size + 3.0)))
-            .part(Part::Heading2, move |s| s.text_size(px(size + 1.5)))
-            .part(Part::Heading3, move |s| s.text_size(px(size + 0.5)))
+            .part(Part::Heading1, move |s| s.text_size(px(size + h1_add)))
+            .part(Part::Heading2, move |s| s.text_size(px(size + h2_add)))
+            .part(Part::Heading3, move |s| s.text_size(px(size + h3_add)))
             .part(Part::Strong, |s| s.font_weight(FontWeight::SEMIBOLD))
             .part(Part::Code, move |s| {
                 s.font_family(FONT_MONO)

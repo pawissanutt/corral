@@ -117,9 +117,14 @@ fn views(app: AppState, page: Memo<SessionPage>, wide: Memo<bool>) -> AnyElement
             return Vec::new();
         }
         page.with(|p| {
+            let details_open = p.details.as_ref().is_some_and(|d| d.shown);
             p.tabs
                 .iter()
-                .filter(|item| matches!(item.tab.slug(), "files" | "changes"))
+                .filter(|item| match item.tab.slug() {
+                    "files" => true,
+                    "changes" => !details_open || item.selected,
+                    _ => false,
+                })
                 .map(|item| ViewTrigger {
                     slug: item.tab.slug(),
                     label: item.tab.label(),
@@ -258,18 +263,6 @@ pub(super) fn head(app: AppState, page: Memo<SessionPage>, wide: Memo<bool>) -> 
         .gap(px(8.0))
         .h(px(46.0))
         .px(px(18.0))
-        .child(when(
-            move || {
-                app.feed
-                    .with(|feed| feed.link != crate::model::daemon::Link::Down)
-            },
-            move || {
-                crate::shell::desktop::sidebar_toggle(
-                    app,
-                    computed(move || crate::shell::sidebar_collapsed(app)),
-                )
-            },
-        ))
         .child(button_with(
             app,
             back.0,
@@ -314,7 +307,6 @@ pub(super) fn head(app: AppState, page: Memo<SessionPage>, wide: Memo<bool>) -> 
         )
         .child(view().flex_1().min_w(px(0.0)))
         .child(facts(app, page, header))
-        .child(crate::shell::agents_trigger(app, "agents-open-head"))
         .child(views(app, page, wide))
         .child(details_button(app, page))
         .children(crate::model::dock::supported(app.form).then(|| side_pane_toggle(app, page)))
@@ -422,7 +414,7 @@ fn facts(app: AppState, page: Memo<SessionPage>, header: Memo<Header>) -> AnyEle
         .flex_row()
         .when(form == Form::Terminal, |row| row.flex_shrink_0())
         .when(form == Form::Desktop, |row| {
-            row.flex_shrink(1.0).min_w(px(0.0))
+            row.flex_shrink(1.0).min_w(px(0.0)).overflow_hidden()
         })
         .items_center()
         .gap(px(if form == Form::Terminal { 8.0 } else { 10.0 }))
@@ -472,6 +464,8 @@ fn state(app: AppState, session: &Id, header: &Header, finish: Option<Action>) -
         let words = text(content)
             .test_id("session-state")
             .number_of_lines(1u32)
+            .truncate()
+            .min_w(px(0.0))
             .text_color(hue_words(form, hue));
         match form {
             Form::Terminal => words,
@@ -524,6 +518,9 @@ fn state(app: AppState, session: &Id, header: &Header, finish: Option<Action>) -
     let face = view()
         .flex_row()
         .items_center()
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
+        .overflow_hidden()
         .gap(px(if form == Form::Terminal { 8.0 } else { 5.0 }))
         .children(state_mark(app, word.spinner, word.glyph, word.hue))
         .child(words(word.words.clone(), word.hue));

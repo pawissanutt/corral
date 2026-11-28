@@ -315,6 +315,7 @@ fn agent_message(
     column_of: impl Fn(View) -> View,
     head_words: Memo<Rich>,
     live: Memo<bool>,
+    trailing: AnyElement,
     items: Vec<AnyElement>,
 ) -> AnyElement {
     let form = app.form;
@@ -325,7 +326,9 @@ fn agent_message(
         .child(dynamic(move || {
             line(app, &head_words.get(), 11.5, Token::Ink3)
         }))
-        .child(when(move || live.get(), move || prose::caret(app)));
+        .child(when(move || live.get(), move || prose::caret(app)))
+        .child(view().flex_1().min_w(px(0.0)))
+        .child(trailing);
     if form == Form::Terminal {
         return view()
             .child(

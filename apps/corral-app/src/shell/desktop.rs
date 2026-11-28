@@ -58,15 +58,7 @@ pub fn shell(app: AppState) -> AnyElement {
         .flex_1()
         .min_h(px(0.0))
         .bg(color(Token::Shell))
-        .child(when(
-            move || {
-                !matches!(app.live_page(), Some(crate::model::Live::Session(_)))
-                    || app
-                        .feed
-                        .with(|feed| feed.link == crate::model::daemon::Link::Down)
-            },
-            move || top_bar(app, workspace, collapsed),
-        ))
+        .child(top_bar(app, workspace, collapsed))
         .child(
             view()
                 .flex_1()
@@ -118,7 +110,6 @@ fn top_bar(app: AppState, workspace: Memo<Option<Workspace>>, collapsed: Memo<bo
                         .text_color(color(Token::ShellInk)),
                 ),
         )
-        .child(scope_switcher(app, ScopeFace::Bar))
         .child(dynamic(move || {
             workspace.get().map(|ws| workspace_path(app, ws))
         }))
@@ -141,6 +132,17 @@ fn bar_pane_toggle(app: AppState) -> AnyElement {
     let ink = color(Token::ShellInk);
     let quiet = color(Token::ShellInk2);
     let open = computed(move || app.pane_open());
+    let held = computed(move || app.dock_tabs().len());
+    let tab_count = dynamic(move || {
+        let held = held.get();
+        (held > 0).then(|| {
+            text(held.to_string())
+                .test_id("side-pane-count")
+                .text_size(px(text_size(app.form) - 2.0))
+                .text_color(quiet)
+        })
+    })
+    .into_element();
     view()
         .h(px(control_height(28.0)))
         .flex_shrink_0()
@@ -177,6 +179,7 @@ fn bar_pane_toggle(app: AppState) -> AnyElement {
                 .text_size(px(text_size(app.form) - 1.0))
                 .text_color(quiet),
         )
+        .child(tab_count)
         .child(key_hint(dock::KEY))
         .into_element()
 }
@@ -230,7 +233,6 @@ fn sidebar(
         .child(scope_switcher(app, ScopeFace::Sidebar))
         .child(scroll().flex_1().min_h(px(0.0)).child(rows))
         .child(agents_opener(app))
-        .child(pane_opener(app))
         .child(palette_opener(app))
         .child(place_row(app, current, Area::Settings))
         .child(when(
@@ -352,20 +354,6 @@ fn rail(app: AppState, current: Memo<Area>, shown: Memo<Vec<Area>>) -> AnyElemen
                 move || app.open_agents(),
             )
             .child(icon(Icon::Agents, 18.0, color(Token::ShellInk2))),
-        )
-        .child(
-            rail_button(
-                app,
-                Hint {
-                    name: dock::PANE,
-                    key: Some(dock::KEY.to_owned()),
-                },
-                move || SharedString::from(dock::PANE),
-                "side-pane-toggle".into(),
-                move || app.pane_open(),
-                move || app.toggle_pane(),
-            )
-            .child(icon(Icon::Split, 18.0, color(Token::ShellInk2))),
         )
         .child(
             rail_button(
@@ -587,31 +575,6 @@ fn agents_opener(app: AppState) -> AnyElement {
         "agents-open",
         None,
         move || app.open_agents(),
-    )
-}
-
-/// The side pane's row under Agents: shows or hides it, with the number of sessions it holds.
-fn pane_opener(app: AppState) -> AnyElement {
-    let held = computed(move || app.dock_tabs().len());
-    let count = dynamic(move || {
-        let held = held.get();
-        (held > 0).then(|| {
-            text(held.to_string())
-                .test_id("side-pane-count")
-                .text_size(px(text_size(app.form) - 2.0))
-                .text_color(color(Token::ShellInk2))
-        })
-    })
-    .into_element();
-    let open = computed(move || app.pane_open());
-    opener(
-        app,
-        dock::PANE,
-        Icon::Split,
-        dock::KEY,
-        "side-pane-toggle",
-        Some((count, open)),
-        move || app.toggle_pane(),
     )
 }
 

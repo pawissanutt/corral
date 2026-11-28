@@ -12,7 +12,7 @@ use crate::model::tasks::{self, meta, page};
 use crate::model::work::Press;
 use crate::model::{Form, Hue, Id};
 use crate::screens::cites::rows;
-use crate::screens::markdown::{markdown, provide_styles};
+use crate::screens::markdown::{markdown, provide_embedded_styles};
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, button};
 use crate::ui::kit::chip::chip;
@@ -141,7 +141,7 @@ fn description(app: AppState, id: Id) -> AnyElement {
         app.feed
             .with(|feed| tasks::facts(feed, id.as_str()).and_then(|facts| facts.body))
     });
-    provide_styles(app);
+    provide_embedded_styles(app);
     dynamic(move || {
         let Some(body) = body.get() else {
             return block(

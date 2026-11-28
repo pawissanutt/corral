@@ -22,10 +22,8 @@ use self::nav::{Entry, Nav};
 use super::{area_pages, confirmation, lock, refusal, stale, toast};
 use crate::{
     model::{
-        Area, Availability, DataState, Destination, Live, Overlay, PhoneTab, Route,
-        SettingsSection,
-        agents::switcher::AGENTS_LABEL,
-        nav::{ASK_BUTTON, ASK_BUTTON_LABEL, phone_tabs},
+        Area, Availability, DataState, Destination, Live, PhoneTab, Route, SettingsSection,
+        agents::switcher::AGENTS_LABEL, nav::phone_tabs,
     },
     screens::{self, PhoneBar, PhonePage, settings},
     state::AppState,
@@ -36,7 +34,7 @@ use crate::{
         kit::{
             notice,
             page::{head, pushed_head, search},
-            page_phone::{follow_scroll, page_scroll, short_window},
+            page_phone::{follow_scroll, short_window},
             rows::list_row,
             scope::{ScopeFace, scope_switcher},
             text::plain,
@@ -46,19 +44,6 @@ use crate::{
     },
 };
 
-/// Room left under content the shell scrolls, so its last row stays pressable above the Ask
-/// button (`.phone:has(.askfab) .pbody.pv > .stalefx`).
-const ASK_CLEARANCE: f32 = 64.0;
-/// The floating Ask button (`.askfab`): height, its distance from the page's trailing and bottom
-/// edges, its paddings, icon and label.
-const ASK_HEIGHT: f32 = 46.0;
-const ASK_RIGHT: f32 = 14.0;
-const ASK_BOTTOM: f32 = 12.0;
-const ASK_ICON: f32 = 20.0;
-const ASK_LABEL: f32 = 15.0;
-/// Narrower than this, the Ask button is its icon alone in a 46 pt circle, so it covers less of
-/// the rows' trailing figures.
-const ASK_NARROW: f32 = 380.0;
 /// What the mock does to the board while corrald is down or this device offline (`.stalefx`).
 const STALE_SATURATION: f32 = 0.35;
 const STALE_OPACITY: f32 = 0.78;
@@ -366,16 +351,12 @@ fn frame(
         follow_scroll(app.form, nsh_core::prelude::scroll())
             .flex_1()
             .min_h(px(0.0))
-            .child(view().when(ask, |v| v.pb(px(ASK_CLEARANCE))).child(body))
+            .child(view().child(body))
             .into_element()
     } else {
         body
     };
-    let bar_shown = bar.as_ref().map(|bar| bar.shown);
-    let tucked = computed(move || {
-        page_scroll().with(|s| s.reading)
-            || (short_window() && bar_shown.is_some_and(|shown| shown.get()))
-    });
+    let _ = ask;
     view()
         .flex_1()
         .min_h(px(0.0))
@@ -398,13 +379,7 @@ fn frame(
                             |s| s.saturate(STALE_SATURATION).opacity(STALE_OPACITY),
                         )
                         .child(content),
-                )
-                .when(ask, |v| {
-                    v.child(when(
-                        move || !app.is_open(Overlay::Ask) && !app.share.get() && !tucked.get(),
-                        move || ask_button(app),
-                    ))
-                }),
+                ),
         )
         .children(bar.map(page_bar))
         .into_element()
@@ -463,7 +438,7 @@ fn page_list(nav: Nav, area: Area) -> AnyElement {
             })
             .flex_1()
             .min_h(px(0.0))
-            .child(view().pb(px(ASK_CLEARANCE)).child(list))
+            .child(view().child(list))
             .into_element(),
         None,
         true,
@@ -502,46 +477,6 @@ fn ring(s: StyleRefinement) -> StyleRefinement {
     s.outline(px(2.0))
         .outline_color(color(Token::Focus))
         .outline_offset(px(2.0))
-}
-
-/// Ask floats at the trailing edge just above the tab bar or the page's bar (`.askfab`); on a
-/// narrow phone it is the icon alone, named the same for screen readers.
-fn ask_button(app: AppState) -> AnyElement {
-    let ink = color(Token::BtnInk);
-    let narrow = move || window().width.0 < ASK_NARROW;
-    view()
-        .absolute()
-        .right(px(ASK_RIGHT))
-        .bottom(px(ASK_BOTTOM))
-        .mr_safe_area()
-        .h(px(ASK_HEIGHT))
-        .pl(px(14.0))
-        .pr(px(18.0))
-        .style_when(narrow, |s| s.px(px((ASK_HEIGHT - ASK_ICON) / 2.0)))
-        .flex_row()
-        .items_center()
-        .gap(px(7.0))
-        .rounded_full()
-        .bg(color(Token::Btn))
-        .shadow_lg()
-        .shadow_color(color(Token::Shell))
-        .role(AccessibilityRole::Button)
-        .label(ASK_BUTTON_LABEL)
-        .test_id("ask-open")
-        .cursor_pointer()
-        .active(|s| s.opacity(0.85))
-        .focus_visible(ring)
-        .on_press(move || app.open_ask())
-        .child(icon(Icon::Ask, ASK_ICON, ink))
-        .child(
-            text(ASK_BUTTON)
-                .font_family(FONT_TEXT)
-                .text_size(px(ASK_LABEL))
-                .font_weight(FontWeight::BOLD)
-                .text_color(ink)
-                .style_when(narrow, |s| s.hidden()),
-        )
-        .into_element()
 }
 
 /// Tracked: the tabs this workspace has (`nav::phone_tabs`): the four places, or without

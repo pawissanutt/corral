@@ -31,17 +31,17 @@ fn narrow_dock_dismisses_without_undocking_or_leaving_the_page() {
     app.press("id:pane-close").unwrap();
     assert_eq!(app.screen().count("id:dock-pane").unwrap(), 0);
     app.press("id:nav-tasks").unwrap();
-    app.press("id:side-pane-toggle").unwrap();
+    app.press("id:side-pane-open-bar").unwrap();
     app.wait_for("id:dock-tab-B-k3x9").unwrap();
     app.press("id:dock-pane >> id:btn-open-page").unwrap();
     assert_eq!(app.screen().count("id:dock-pane").unwrap(), 0);
     assert_eq!(app.screen().count("id:list-tasks").unwrap(), 0);
-    app.press("id:side-pane-toggle").unwrap();
+    app.press("id:side-pane-open-bar").unwrap();
     app.wait_for("id:dock-transcript").unwrap();
     app.press_key("escape").unwrap();
     assert_eq!(app.screen().count("id:dock-pane").unwrap(), 0);
     assert_eq!(app.screen().count("id:list-sessions").unwrap(), 0);
-    app.press("id:side-pane-toggle").unwrap();
+    app.press("id:side-pane-open-bar").unwrap();
     app.wait_for("id:dock-tab-B-k3x9").unwrap();
     app.wait_for("id:dock-transcript").unwrap();
     app.press("id:dock-details-toggle").unwrap();
@@ -151,7 +151,7 @@ fn escape_returns_to_the_profile_list_while_the_pane_is_aside() {
             ("corral.settings", "config"),
         ],
     );
-    app.press("id:side-pane-toggle").unwrap();
+    app.press("id:side-pane-open-bar").unwrap();
     app.wait_for("id:side-pane >> id:cite-T-14").unwrap();
     app.press("id:side-pane >> id:cite-T-14").unwrap();
     app.wait_for("id:task-page >> id:more-T-14").unwrap();
@@ -190,7 +190,7 @@ fn a_citation_pressed_in_the_page_leaves_a_narrow_pane_over_it() {
     app.wait_for_gone("id:palette-input", Duration::from_secs(5))
         .unwrap();
     app.wait_for("id:cite-T-2:3#acceptance").unwrap();
-    app.press("id:side-pane-toggle").unwrap();
+    app.press("id:side-pane-open-bar").unwrap();
     app.wait_for("id:side-pane >> id:cite-T-14").unwrap();
     app.type_text("id:ask-input", "still here").unwrap();
     app.press("id:task-page >> id:cite-T-2:3#acceptance")
@@ -223,7 +223,7 @@ fn a_pane_citation_from_unsaved_configuration_steps_aside_only_once_it_leaves() 
     app.press("id:seg-config-profiles-pi-luna").unwrap();
     app.type_text(model, "-custom").unwrap();
     let drafted = app.screen().input_text(model).unwrap().unwrap().to_owned();
-    app.press("id:side-pane-toggle").unwrap();
+    app.press("id:side-pane-open-bar").unwrap();
     app.wait_for("id:side-pane >> id:cite-T-14").unwrap();
 
     app.press("id:side-pane >> id:cite-T-14").unwrap();
@@ -354,6 +354,7 @@ fn the_switcher_opens_a_code_session_in_the_side_pane() {
     let mut app = preview(desktop(), &[("corral.destination", "tasks")]);
     app.wait_for("id:list-tasks").unwrap();
     app.press_key("ctrl+g").unwrap();
+    app.press("id:switch-kind-code").unwrap();
     app.press("id:switch-side-B-code").unwrap();
     app.wait_for("id:dock-tab-B-code").unwrap();
     app.wait_for("id:dock-transcript").unwrap();
@@ -377,7 +378,7 @@ fn full_pane_start_from_dirty_configuration_opens_the_exact_session() {
     let model = "id:field-config-profiles.pi-luna.model";
     app.type_text(model, "-custom").unwrap();
     let drafted = app.screen().input_text(model).unwrap().unwrap().to_owned();
-    app.press("id:side-pane-toggle").unwrap();
+    app.press("id:side-pane-open-bar").unwrap();
     for n in 0..7 {
         if n == 6 {
             app.press("id:dock-tab-ask").unwrap();
@@ -432,4 +433,28 @@ fn the_panes_plus_starts_a_build_on_a_tab_of_its_own() {
         app.wait_for("text:walk").unwrap();
         app.wait_for("id:list-tasks").unwrap();
     }
+}
+
+/// The switcher folds Gone conversations behind a toggle, keeps live ones grouped by kind, and
+/// surfaces matching Gone conversations automatically while filtering.
+#[test]
+fn the_switcher_filters_by_text_and_folds_gone_until_opened() {
+    let mut app = preview(desktop(), &[("corral.destination", "tasks")]);
+    app.wait_for("id:list-tasks").unwrap();
+    app.press_key("ctrl+g").unwrap();
+    app.wait_for("id:switch-filter").unwrap();
+    app.wait_for("id:switch-B-k3x9").unwrap();
+    app.wait_for("id:switch-A-15").unwrap();
+    app.wait_for("id:switch-gone-toggle").unwrap();
+    assert_eq!(app.screen().count("id:switch-B-k2a1").unwrap(), 0);
+
+    app.type_text("id:switch-filter", "docs-sweep").unwrap();
+    app.wait_for("id:switch-B-k2a1").unwrap();
+    assert_eq!(app.screen().count("id:switch-A-15").unwrap(), 0);
+
+    app.clear("id:switch-filter").unwrap();
+    app.wait_for_gone("id:switch-B-k2a1", Duration::from_secs(5))
+        .unwrap();
+    app.press("id:switch-gone-toggle").unwrap();
+    app.wait_for("id:switch-B-k2a1").unwrap();
 }

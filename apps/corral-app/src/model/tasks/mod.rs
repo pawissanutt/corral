@@ -498,7 +498,7 @@ pub fn columns(scope: &Scope) -> Vec<Column> {
         Column::flex("now", "Now", 110.0, 14.0, 1.0)
             .most(360.0, 40.0)
             .gives_way(4),
-        Column::fixed("pipeline", "run gate rev land", 104.0, 7.0).short("stages"),
+        Column::fixed("pipeline", "R G V L", 72.0, 7.0).short("stages"),
         Column::fixed("size", "Size", 40.0, 5.0).gives_way(6),
         Column::fixed("difficulty", "Difficulty", 70.0, 9.0)
             .short("Diff.")

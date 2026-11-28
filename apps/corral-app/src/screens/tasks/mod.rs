@@ -340,13 +340,25 @@ fn row(app: AppState, key: &Id, columns: &[list::Column]) -> Row {
                     line.as_ref().map(|line| {
                         let lines =
                             phone_lines(app, shown.clone(), line.title.clone(), line.now.clone());
-                        let facts = meta::line(line.size.as_deref(), line.difficulty, &line.tags);
+                        let mut parts: Vec<String> = Vec::new();
+                        if let Some(size) = line.size.as_deref() {
+                            parts.push(format!("size {size}"));
+                        }
+                        if let Some(difficulty) = line.difficulty {
+                            parts.push(difficulty.as_str().to_owned());
+                        }
+                        if !line.tags.is_empty() {
+                            parts.push(line.tags.join(", "));
+                        }
+                        let facts = parts.join(" · ");
                         view()
                             .flex_1()
                             .min_w(px(0.0))
                             .gap(px(2.0))
                             .child(lines)
-                            .child(view().flex_row().child(cell_text(app, facts, true)))
+                            .when(!facts.is_empty(), |col| {
+                                col.child(view().flex_row().child(cell_text(app, facts, true)))
+                            })
                             .children(line.pipeline[1].open.clone().map(|open| {
                                 button(
                                     app,
@@ -515,8 +527,14 @@ fn cell(
                     .map(|line| pipeline_marks(app, &line.pipeline))
             })
         }),
-        "size" => fact(|line| Some(meta::size_word(line.size.as_deref())), true),
-        "difficulty" => fact(|line| Some(meta::difficulty_word(line.difficulty)), true),
+        "size" => fact(|line| line.size.clone(), true),
+        "difficulty" => fact(
+            |line| {
+                line.difficulty
+                    .map(|difficulty| difficulty.as_str().to_owned())
+            },
+            true,
+        ),
         "project" => fact(|line| line.project.clone(), true),
         "profile" => fact(|line| line.profile.clone(), true),
         "cost" => hinted(app, cell_mono(app, tasks::ABSENT, true), tasks::COST_ABSENT),

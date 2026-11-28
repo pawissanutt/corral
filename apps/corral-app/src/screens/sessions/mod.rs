@@ -23,18 +23,18 @@ use crate::screens::agents::{self, Compact, ask_session, ask_view};
 use crate::state::AppState;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
-use crate::ui::kit::chip::chip;
 use crate::ui::kit::list::{
     ListPage, Row, cell_mono, cell_text, cell_title, list_page_with_sections, phone_lines,
 };
-use crate::ui::kit::next::{more_button, next_button, row_next_button};
+use crate::ui::kit::marks::hue_ink;
+use crate::ui::kit::next::{more_button, more_button_with, next_button, row_next_button};
 use crate::ui::kit::notice::{error, notice};
 use crate::ui::kit::page::head;
 use crate::ui::kit::status::{session_mark, session_word_mark};
 use crate::ui::kit::table::kv;
 use crate::ui::kit::text::{dim, mono, plain};
 use crate::ui::term;
-use crate::ui::tokens::{MEASURE_FORM, Token, color};
+use crate::ui::tokens::{FONT_TEXT, MEASURE_FORM, Token, color};
 
 /// The same filtered order for the list and its keyboard navigation.
 pub(crate) fn listing(app: AppState) -> sessions::Listing {
@@ -128,9 +128,7 @@ pub fn screen(app: AppState) -> AnyElement {
             notice,
         },
         Some(failed(app, standing)),
-        Some(Rc::new(move |section| {
-            (section.fold != Some(false)).then(|| controls::sort_bar(app, section.key.clone()))
-        })),
+        None,
     )
 }
 
@@ -411,7 +409,28 @@ fn inspector(app: AppState, id: &Id) -> AnyElement {
             let lead = match &shown.question {
                 Some(question) => view()
                     .test_id("inspect-question")
-                    .child(chip(app, question.clone(), crate::model::Hue::You))
+                    .min_w(px(0.0))
+                    .gap(px(5.0))
+                    .when(form != Form::Terminal, |card| {
+                        card.px(px(12.0))
+                            .py(px(10.0))
+                            .rounded(px(8.0))
+                            .bg(color(Token::YouBg))
+                            .border_1()
+                            .border_color(color(Token::You).opacity(0.45))
+                    })
+                    .child(
+                        text("▲ WAITING ON YOU")
+                            .number_of_lines(1u32)
+                            .when(form != Form::Terminal, |t| {
+                                t.font_family(FONT_TEXT)
+                                    .text_size(px(10.5))
+                                    .letter_spacing(px(0.4))
+                            })
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(hue_ink(Hue::You)),
+                    )
+                    .child(plain(app, question.clone()).min_w(px(0.0)))
                     .into_element(),
                 None => plain(app, shown.state.clone()).into_element(),
             };
@@ -450,6 +469,11 @@ fn inspector(app: AppState, id: &Id) -> AnyElement {
                 .children(
                     row.next
                         .as_ref()
+                        .filter(|next| {
+                            !matches!(next.press, crate::model::work::Press::Open(_))
+                                && !(row.line.state == SessionState::Blocked
+                                    && next.label == "Answer")
+                        })
                         .map(|next| next_button(app, row.line.id.as_str(), next, false)),
                 )
                 .children(
@@ -465,7 +489,12 @@ fn inspector(app: AppState, id: &Id) -> AnyElement {
                     "btn-open-page",
                     move || app.open_live(live.clone()),
                 ))
-                .child(more_button(app, record, false));
+                .child(more_button_with(
+                    app,
+                    record,
+                    false,
+                    !crate::model::dock::supported(app.form),
+                ));
             let facts = shown
                 .facts
                 .iter()

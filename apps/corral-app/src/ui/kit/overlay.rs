@@ -156,6 +156,27 @@ pub fn modal(
     on_close: impl Fn() + 'static,
     content: impl Fn() -> Modal + 'static,
 ) -> AnyElement {
+    modal_with_width(app, None, open, on_close, content)
+}
+
+/// [`modal`] with a custom desktop width (bounded cleanly by window width).
+pub fn modal_wide(
+    app: AppState,
+    width: f32,
+    open: impl Fn() -> bool + 'static,
+    on_close: impl Fn() + 'static,
+    content: impl Fn() -> Modal + 'static,
+) -> AnyElement {
+    modal_with_width(app, Some(width), open, on_close, content)
+}
+
+fn modal_with_width(
+    app: AppState,
+    width: Option<f32>,
+    open: impl Fn() -> bool + 'static,
+    on_close: impl Fn() + 'static,
+    content: impl Fn() -> Modal + 'static,
+) -> AnyElement {
     let on_close: Rc<dyn Fn()> = Rc::new(on_close);
     match app.form {
         Form::Phone => {
@@ -179,7 +200,7 @@ pub fn modal(
                 if app.form == Form::Terminal {
                     terminal_dialog(app, content(), on_close)
                 } else {
-                    desktop_dialog(app, content(), on_close)
+                    desktop_dialog(app, width, content(), on_close)
                 }
             })
         })
@@ -261,7 +282,13 @@ fn toast_face(app: AppState, message: String) -> AnyElement {
 }
 
 /// The desktop dialog: scrim, centred panel, actions at the trailing edge.
-fn desktop_dialog(app: AppState, modal: Modal, on_close: Rc<dyn Fn()>) -> AnyElement {
+fn desktop_dialog(
+    app: AppState,
+    width: Option<f32>,
+    modal: Modal,
+    on_close: Rc<dyn Fn()>,
+) -> AnyElement {
+    let dialog_width = width.unwrap_or(DIALOG_WIDTH);
     let Modal {
         test_id,
         title,
@@ -328,7 +355,11 @@ fn desktop_dialog(app: AppState, modal: Modal, on_close: Rc<dyn Fn()>) -> AnyEle
     });
     let panel = view()
         .test_id(&test_id)
-        .w(px(DIALOG_WIDTH))
+        .w(move || {
+            px((window().width.0 - 2.0 * DIALOG_MARGIN)
+                .min(dialog_width)
+                .max(280.0))
+        })
         .max_h(move || px((window().height.0 - 2.0 * DIALOG_MARGIN).max(160.0)))
         .px(px(20.0))
         .pt(px(18.0))

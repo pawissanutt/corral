@@ -19,7 +19,7 @@ use crate::ui::icons::Icon;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with};
 use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::more::press;
-use crate::ui::kit::next::{more_button, next_button};
+use crate::ui::kit::next::{more_button_with, next_button};
 use crate::ui::kit::status::{look_mark, pipeline_marks};
 use crate::ui::kit::text::dim;
 use crate::ui::term;
@@ -298,7 +298,12 @@ fn head(app: AppState, card: &Card, opened: bool, record: work::Record) -> AnyEl
                     "btn-open-page",
                     move || app.open_live(live.clone()),
                 ))
-                .child(more_button(app, record, true))
+                .child(more_button_with(
+                    app,
+                    record,
+                    true,
+                    !crate::model::dock::supported(app.form),
+                ))
         })
         .into_element()
 }

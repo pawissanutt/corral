@@ -169,7 +169,16 @@ pub fn page(app: AppState, id: Id) -> AnyElement {
                                 true,
                                 command_menu::menu(app, page, commands, false),
                             ))
-                            .child(bottom(app, page, id.clone(), commands, false, true, true))
+                            .child(bottom(
+                                app,
+                                page,
+                                id.clone(),
+                                commands,
+                                false,
+                                true,
+                                true,
+                                false,
+                            ))
                             .child(alerts(app, page))
                     })
                 }
@@ -262,7 +271,7 @@ pub fn phone(app: AppState, id: Id) -> PhonePage {
         .border_color(color(Token::Rule))
         .child(dock::dock(app, page, false))
         .child(command_menu::menu(app, page, commands, false))
-        .child(bottom(app, page, id, commands, false, true, false))
+        .child(bottom(app, page, id, commands, false, true, false, false))
         .into_element();
     PhonePage {
         title,
@@ -310,7 +319,16 @@ pub fn compact(app: AppState, id: Id, page: Memo<SessionPage>, form: Compact) ->
         })
         .child(dock::dock(app, page, false))
         .child(command_menu::menu(app, page, commands, ask))
-        .child(bottom(app, page, id.clone(), commands, ask, !card, false))
+        .child(bottom(
+            app,
+            page,
+            id.clone(),
+            commands,
+            ask,
+            !card,
+            false,
+            card,
+        ))
         .when(!matches!(form, Compact::Composer | Compact::Card), |tail| {
             tail.child(status::bar(app, page, false))
         });
@@ -724,6 +742,7 @@ fn alerts(app: AppState, page: Memo<SessionPage>) -> AnyElement {
 /// host can be started again. `commands` are the `/` rows the draft matches; `ask` is Ask's
 /// composer; `takes_focus` lets the composer take the keyboard while the page gives it the keys;
 /// `measured` keeps it under the transcript's measure (the page).
+#[allow(clippy::too_many_arguments)]
 fn bottom(
     app: AppState,
     page: Memo<SessionPage>,
@@ -732,6 +751,7 @@ fn bottom(
     ask: bool,
     takes_focus: bool,
     measured: bool,
+    card: bool,
 ) -> AnyElement {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Place {
@@ -760,9 +780,14 @@ fn bottom(
     let focused = computed(move || takes_focus && page.with(|p| p.focus == Focus::Composer));
     let command = command_menu::chosen(commands);
     let bar = computed(move || page.with(|p| p.bar.clone()));
+    let has_waiting =
+        computed(move || page.with(|p| !p.dock.waiting.is_empty() || p.dock.questions.is_some()));
     dynamic(move || {
         let place = place.get();
         let id = id.clone();
+        if card && place == Place::Composer && has_waiting.get() {
+            return view().into_element();
+        }
         untracked(|| {
             let shown = match place {
                 Place::Confirm => decision::confirm(app, page),
