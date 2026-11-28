@@ -119,8 +119,8 @@ profile = "default"
 
 Each child profile names a `provider/id`. `description` tells the parent what the profile is
 for: delegated work that matches no route goes to the profile whose description clearly fits
-it, so a profile described as UI work receives an unrouted UI slice. A profile without a
-description is selected only by a route. Optional
+it, so a profile described as UI work receives an unrouted UI slice. A profile other than
+`default` without a description is selected only by a route. Optional
 `role` supplies guidance for children launched by the Build `task` tool (nonblank inline
 text, up to 2,000 characters). It does not change the host-generated `build_review` brief
 or grant tools, expand ownership, or override host restrictions. The composed Build
@@ -148,9 +148,9 @@ first clearly applicable route in file order, in either mode:
 | `profile` | A name in `[build.profiles]` or `default`; this is not the standalone Explore tool's `code` or `docs` setting. |
 | `strategy` | `when_delegating` (default) picks the kind and profile for work already being delegated. `prefer_child` can justify one meaningful standalone slice or a substantive bounded read-only question. Neither delegates trivial work nor allows overlapping writers. |
 
-Invalid delegation settings or unknown profile references refuse launch. A valid route
-can still be unavailable at runtime; the parent reports it rather than silently substituting
-another child profile. It can continue inline only when allowed by the existing controls.
+Invalid delegation settings or unknown profile references refuse launch. A valid route,
+or a profile the parent chose by its description, can still be unavailable at runtime; the
+parent reports it rather than silently substituting another child profile, `default` included. It can continue inline only when allowed by the existing controls.
 To roll back proactive mode, remove `mode` or set it to `"standard"`; routes still apply.
 Remove the entire `[build.delegation]` section and its route tables to restore standard mode
 without routes. The concurrency cap is independent of this rollback. See [build sessions](build-sessions.md#delegation)

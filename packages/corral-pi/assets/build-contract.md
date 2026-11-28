@@ -81,7 +81,8 @@ owner's request. In either mode, the first clearly applicable route wins per ass
 bounded read-only question, but never trivial work or overlapping writers. Do not force a
 match. When no route applies, pass the listed child profile whose description clearly fits
 the assignment, such as a UI profile for a UI slice. Use the `default` child profile only
-when no description fits. A profile listed without a description is selected only by a route.
+when no description fits. Any other profile listed without a description is selected only by
+a route.
 
 Use `task` to start a child. Pass a matching route's exact `kind` and `profile` to `task`.
 Use `kind: "explore"` with `owns: []` to scout a specific fact or trace a named path its
