@@ -66,7 +66,7 @@ export function fleetTools(runtime: FleetRuntime, allowedKinds: readonly ChildKi
       promptGuidelines: [
         ...(guidance === "build" && proactive ? ["When multiple independent outputs are ready, dispatch them together with shared context, exclusive writer paths and a per-child acceptance check. Keep integration for the parent."] : []),
         ...(guidance === "build" ? [
-          "For Build implementation and bounded read-only exploration, follow the effective Build delegation policy. Pass a matching route's exact kind and profile to task. For an unmatched assignment, pass the listed profile whose description clearly fits it and use default only when none fits. Report an unavailable route or profile instead of substituting another profile.",
+          "For Build implementation and bounded read-only exploration, follow the effective Build delegation policy. Pass a matching route's exact kind and profile to task. For an unmatched assignment, pass the listed profile whose description clearly fits it; otherwise pass default. Report an unavailable route or profile instead of substituting another profile.",
           "Give slice children disjoint owned outputs and an acceptance check. Use kind explore and owns: [] for bounded scouting its tools can complete, not as the default for analytical work. Children inherit none of your conversation.",
           "Keep useful separate work for yourself. Use after only for real dependencies, and unique lowercase ids for the entire session.",
         ] : [
