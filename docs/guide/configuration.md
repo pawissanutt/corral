@@ -117,7 +117,10 @@ kind = "slice"
 profile = "default"
 ```
 
-Each child profile names a `provider/id`. `description` helps the parent choose; optional
+Each child profile names a `provider/id`. `description` tells the parent what the profile is
+for: delegated work that matches no route goes to the profile whose description clearly fits
+it, so a profile described as UI work receives an unrouted UI slice. A profile without a
+description is selected only by a route. Optional
 `role` supplies guidance for children launched by the Build `task` tool (nonblank inline
 text, up to 2,000 characters). It does not change the host-generated `build_review` brief
 or grant tools, expand ownership, or override host restrictions. The composed Build
@@ -131,7 +134,7 @@ children, and isn't carried to another provider on fallback. For quick, bounded
 codebase exploration, start with `effort = "low"` and use `"medium"` for harder tracing.
 A named profile with no effort asks Pi for `off`, subject to the model's supported levels. You can configure
 `[build.profiles.default]`; otherwise `default` inherits the parent's launch model and effort.
-It is also used for delegated work that matches no route.
+It is also used for delegated work that matches no route and fits no profile description.
 
 `standard` (the default) keeps the usual delegation judgment; `proactive` encourages
 starting substantial independent slices or useful bounded read-only exploration earlier.

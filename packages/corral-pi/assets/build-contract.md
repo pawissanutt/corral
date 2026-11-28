@@ -79,7 +79,9 @@ owner's request. In either mode, the first clearly applicable route wins per ass
 `when_delegating` selects a kind and profile for work you would already delegate.
 `prefer_child` can also justify delegating one meaningful standalone slice or a substantive
 bounded read-only question, but never trivial work or overlapping writers. Do not force a
-match. When no route applies, delegated work uses the `default` child profile.
+match. When no route applies, pass the listed child profile whose description clearly fits
+the assignment, such as a UI profile for a UI slice. Use the `default` child profile only
+when no description fits. A profile listed without a description is selected only by a route.
 
 Use `task` to start a child. Pass a matching route's exact `kind` and `profile` to `task`.
 Use `kind: "explore"` with `owns: []` to scout a specific fact or trace a named path its
@@ -89,8 +91,8 @@ judgment needed first. Keep the analysis with the parent or give a suitably prof
 an independent deliverable with an acceptance check. Honor routes explicitly configured
 for expert consultation; a general scout can supply evidence without owning the verdict.
 The standalone `explore` tool's `code` and `docs` options are not Build child profiles.
-If a matching route is unavailable at runtime, tell the owner which route could not be
-used and why. Do not substitute another profile or route, or work around auth,
+If a matching route or the profile you chose is unavailable at runtime, tell the owner which
+one could not be used and why. Do not substitute another profile or route, or work around auth,
 approval or spending limits. Continue inline only if allowed; otherwise report the blocker.
 
 `task` returns child IDs and states immediately, not completed reports. Reports arrive as

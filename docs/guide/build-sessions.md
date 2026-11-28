@@ -84,13 +84,14 @@ or the start directory outside Git):
 mode = "proactive"
 ```
 
-You do not need to configure any profiles or routes. The parent uses the `default`
-child profile for unmatched work: a configured `default` if present, otherwise the
-parent's launch model and effort. [Optional routes](configuration.md#build) describe
-scoped assignments and select a child kind and profile in either mode. The parent
-interprets the routes and calls `task`; the host does not automatically start children.
-If a configured route is unavailable, the parent reports it rather than substituting a
-profile, and only continues inline when allowed.
+You do not need to configure any profiles or routes. [Optional routes](configuration.md#build)
+describe scoped assignments and select a child kind and profile in either mode. For work
+that matches no route, the parent picks the configured profile whose `description` clearly
+fits the assignment, and otherwise the `default` child profile: a configured `default` if
+present, otherwise the parent's launch model and effort. The parent interprets the routes
+and descriptions and calls `task`; the host does not automatically start children.
+If a configured route or the chosen profile is unavailable, the parent reports it rather
+than substituting a profile, and only continues inline when allowed.
 
 In proactive mode the parent settles shared decisions, then dispatches ready outputs together
 before investigating each itself. A `task` batch can supply `context` once (up to 8,192
