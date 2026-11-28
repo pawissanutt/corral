@@ -184,7 +184,7 @@ pub(super) fn handles(
         .border_2()
         .border_dashed()
         .border_color(color(Token::Focus))
-        .bg(color(Token::Surface))
+        .bg(color(Token::Bg).opacity(0.16))
         .child(name)
         .child(tools)
         // Only where a span shows as itself does the edge follow the pointer; narrower, the

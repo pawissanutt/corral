@@ -19,7 +19,8 @@ use crate::model::session::{
 use crate::model::text::span;
 use crate::model::{Form, Id};
 use crate::state::AppState;
-use crate::ui::kit::button::{ButtonKind, button};
+use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
+use crate::ui::kit::hint::hinted;
 use crate::ui::kit::notice::notice;
 use crate::ui::kit::overlay::{self, Modal};
 use crate::ui::kit::text::dim;
@@ -131,9 +132,8 @@ pub(super) fn dock_details(app: AppState, page: Memo<SessionPage>) -> AnyElement
     dynamic(move || {
         let shown = shown.get()?;
         Some(untracked(|| {
-            view()
-                .when(shown, |pane| pane.flex_1().min_h(px(0.0)))
-                .child(button(
+            let toggle = if app.form == Form::Terminal {
+                button(
                     app,
                     crate::model::dock::DETAILS,
                     ButtonKind::Quiet,
@@ -146,7 +146,58 @@ pub(super) fn dock_details(app: AppState, page: Memo<SessionPage>) -> AnyElement
                             ),
                         );
                     },
-                ))
+                )
+            } else {
+                let caret = text(if shown { "▾" } else { "▸" })
+                    .flex_shrink_0()
+                    .font_family(FONT_TEXT)
+                    .text_size(px(11.0))
+                    .text_color(color(Token::Ink3));
+                let label = text(crate::model::dock::DETAILS)
+                    .number_of_lines(1u32)
+                    .font_family(FONT_TEXT)
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color(Token::Ink));
+                view()
+                    .test_id("dock-details-toggle")
+                    .role(AccessibilityRole::Button)
+                    .label(format!(
+                        "{}, {}",
+                        crate::model::dock::DETAILS,
+                        if shown { "open" } else { "folded" }
+                    ))
+                    .accessibility_state(move || AccessibilityState {
+                        expanded: Some(shown),
+                        ..AccessibilityState::default()
+                    })
+                    .flex_row()
+                    .flex_none()
+                    .h(px(32.0))
+                    .px(px(14.0))
+                    .items_center()
+                    .gap(px(8.0))
+                    .bg(color(Token::Surface))
+                    .border_b(px(1.0))
+                    .border_color(color(Token::Rule))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(color(Token::Hover)))
+                    .on_press(move || {
+                        run(
+                            app,
+                            crate::model::session::Action::Sidebar(
+                                crate::model::session::SidebarAction::Toggle,
+                            ),
+                        );
+                    })
+                    .child(caret)
+                    .child(label)
+                    .into_element()
+            };
+            view()
+                .flex_col()
+                .when(shown, |pane| pane.flex_1().min_h(px(0.0)))
+                .child(toggle)
                 .when(shown, |pane| {
                     pane.child(
                         scroll()
@@ -344,13 +395,27 @@ fn face(app: AppState, shown: Memo<Option<DetailSection>>, folded: bool) -> AnyE
         .child(label)
         .child(summary);
     let open = section.view.clone().map(|action| {
-        button(
+        if form == Form::Terminal {
+            return button(
+                app,
+                "Open",
+                ButtonKind::Quiet,
+                format!("btn-details-{slug}"),
+                move || run(app, action.clone()),
+            );
+        }
+        let face = button_with(
             app,
-            "Open",
+            "↗",
             ButtonKind::Quiet,
+            ButtonOptions {
+                compact: form == Form::Desktop,
+                ..ButtonOptions::default()
+            },
             format!("btn-details-{slug}"),
             move || run(app, action.clone()),
-        )
+        );
+        hinted(app, face, format!("Open {}", section.label))
     });
     let line = view()
         .flex_row()

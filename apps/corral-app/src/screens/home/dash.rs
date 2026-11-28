@@ -159,15 +159,21 @@ fn tiles(app: AppState, scope: Memo<Scope>) -> AnyElement {
 
 /// One number with its label and the line under it; Usage draws its tiles with it too.
 pub(crate) fn tile(app: AppState, tile: Tile) -> AnyElement {
-    tile_frame(app, tile, false)
+    tile_frame(app, tile, false, false, false)
 }
 
 /// A number as a board widget: it fills the columns and the row height it is given.
 pub(super) fn filled_tile(app: AppState, tile: Tile) -> AnyElement {
-    tile_frame(app, tile, true)
+    tile_frame(app, tile, true, false, false)
 }
 
-fn tile_frame(app: AppState, tile: Tile, fill: bool) -> AnyElement {
+/// A number inside the unified desktop Telemetry Strip: borderless except for a hairline divider
+/// between neighbors and a top accent rule when items wait on the owner.
+pub(super) fn strip_tile(app: AppState, tile: Tile, first: bool) -> AnyElement {
+    tile_frame(app, tile, true, true, first)
+}
+
+fn tile_frame(app: AppState, tile: Tile, fill: bool, strip: bool, first: bool) -> AnyElement {
     let form = app.form;
     let spoken = format!(
         "{}: {}, {}. {}",
@@ -182,6 +188,7 @@ fn tile_frame(app: AppState, tile: Tile, fill: bool) -> AnyElement {
     let sub = text(tile.sub)
         .number_of_lines(1u32)
         .truncate()
+        .flex_shrink(1.0)
         .min_w(px(0.0))
         .text_color(color(Token::Ink3));
     let frame = match form {
@@ -204,17 +211,29 @@ fn tile_frame(app: AppState, tile: Tile, fill: bool) -> AnyElement {
                     .child(value.font_weight(FontWeight::BOLD))
                     .child(sub),
             ),
-        Form::Desktop | Form::Phone => view()
-            .when(!fill, |frame| frame.w(px(TILE)).max_w(px(TILE_MOST)))
-            .gap(px(1.0))
-            .px(px(12.0))
-            .pt(px(9.0))
-            .pb(px(10.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(color(if tile.you { Token::You } else { Token::Rule }))
-            .bg(color(Token::Surface))
-            .child(
+        Form::Desktop | Form::Phone => {
+            let v = view()
+                .when(!fill && !strip, |frame| {
+                    frame.w(px(TILE)).max_w(px(TILE_MOST))
+                })
+                .gap(px(1.0))
+                .px(px(12.0))
+                .pb(px(10.0))
+                .when(strip, |v| {
+                    v.pt(px(if tile.you { 7.0 } else { 9.0 }))
+                        .when(!first, |v| v.border_l_1().border_color(color(Token::Rule)))
+                        .when(tile.you, |v| {
+                            v.border_t(px(2.0)).border_t_color(color(Token::You))
+                        })
+                })
+                .when(!strip, |v| {
+                    v.pt(px(9.0))
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(color(if tile.you { Token::You } else { Token::Rule }))
+                        .bg(color(Token::Surface))
+                });
+            v.child(
                 text(tile.label.to_uppercase())
                     .number_of_lines(1u32)
                     .truncate()
@@ -228,8 +247,8 @@ fn tile_frame(app: AppState, tile: Tile, fill: bool) -> AnyElement {
                 value
                     .font_family(FONT_MONO)
                     .tabular_nums()
-                    .text_size(px(22.0))
-                    .line_height(px(27.0)),
+                    .text_size(px(20.0))
+                    .line_height(px(24.0)),
             )
             .child(
                 view()
@@ -239,8 +258,9 @@ fn tile_frame(app: AppState, tile: Tile, fill: bool) -> AnyElement {
                     .min_w(px(0.0))
                     .children(tile.meter.map(meter))
                     .children((!tile.spark.is_empty()).then(|| spark(&tile.spark)))
-                    .child(sub.font_family(FONT_TEXT).text_size(px(12.0))),
-            ),
+                    .child(sub.font_family(FONT_TEXT).text_size(px(11.5))),
+            )
+        }
     };
     let frame = frame
         .test_id(&format!("stat-{}", tile.key))
@@ -256,8 +276,12 @@ fn tile_frame(app: AppState, tile: Tile, fill: bool) -> AnyElement {
             .cursor_pointer()
             .when(form != Form::Terminal, |frame| {
                 frame.hover(|s| {
-                    s.bg(color(Token::Surface2))
-                        .border_color(color(Token::Rule2))
+                    let s = s.bg(color(Token::Surface2));
+                    if strip {
+                        s
+                    } else {
+                        s.border_color(color(Token::Rule2))
+                    }
                 })
             })
             .on_press(move || app.go(to))

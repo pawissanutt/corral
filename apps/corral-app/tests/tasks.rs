@@ -450,7 +450,7 @@ fn the_columns_control_keeps_its_choice_on_this_device_until_restored() {
             .entries()
             .get("corral.tasks.columns")
             .map(String::as_str),
-        Some("now,pipeline,size,difficulty,project")
+        Some("now,pipeline,project")
     );
     drop(app);
 
@@ -477,7 +477,7 @@ fn a_narrow_page_keeps_every_rows_priority_with_the_column_chosen_or_hidden() {
     app.set_viewport(Size::new(Points(560.0), Points(900.0)))
         .unwrap();
     app.wait_until("the others give way", Duration::from_secs(5), |screen| {
-        !column_shown(screen, "size")
+        !column_shown(screen, "project")
     })
     .unwrap();
     assert!(column_shown(app.screen(), "priority"));

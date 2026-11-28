@@ -186,14 +186,15 @@ fn customize_arranges_the_board_and_keeps_it_on_this_device() {
     );
     app.press("id:btn-board-edit").unwrap();
     app.wait_for("id:board-tray").unwrap();
-    // Under Customize a widget keeps its frame but is not shown, so it takes no presses or focus.
+    app.wait_for("id:board-edit-needs-you").unwrap();
+    // Under Customize widgets remain live-previewed behind handles and inert to presses.
     let covered = app.screen().layout_nodes();
     assert!(
         covered
             .iter()
             .find(|node| node.test_id.as_deref() == Some("list-home"))
-            .is_some_and(|node| node.hidden),
-        "the Needs you cards are inert while arranging"
+            .is_some_and(|node| !node.hidden),
+        "the Needs you cards stay visible as a live preview while arranging"
     );
 
     let grip = bounds(&app, "board-grip-stat-cost").center();

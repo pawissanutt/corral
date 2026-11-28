@@ -13,17 +13,16 @@
 
 use nsh_core::prelude::*;
 
-use crate::model::Form;
+use crate::model::nav::{ASK_BUTTON, ASK_BUTTON_LABEL};
+use crate::model::{Form, Overlay};
 use crate::state::AppState;
+use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::{notice, page_phone};
 use crate::ui::term;
 use crate::ui::tokens::{FONT_TEXT, Token, color};
 
 pub use crate::ui::kit::page_phone::{group_head, pushed_head, search, section};
 
-/// Room the phone leaves under scrolling content for the floating Ask button (`.askfab`), so the
-/// last row stays pressable above it.
-const ASK_CLEARANCE: f32 = 64.0;
 /// Desktop points per terminal Cell for a fixed column: a 400 pt list keeps 33 Cells.
 const POINTS_PER_COLUMN_CELL: f32 = 12.0;
 /// Stacked in a terminal, a list takes the rows it has up to two fifths of the height and the
@@ -88,7 +87,7 @@ pub fn head(
             .into_element(),
         Form::Phone => view()
             .flex_none()
-            .child(phone_head(title, actions))
+            .child(phone_head(app, title, actions))
             .child(notice::connection(app))
             .into_element(),
         Form::Terminal => view()
@@ -207,7 +206,11 @@ fn desktop_head_row(title: SharedString, sub: Option<String>, actions: Vec<AnyEl
 /// edge, on its last line. Once the page has scrolled past [`COLLAPSE_AFTER`] the title folds to
 /// the 17 pt bold of a navigation bar and the head tightens, giving the rows the room; it opens
 /// again back at the top (the shell resets the scroll on every tab or page change).
-pub(super) fn phone_head(title: SharedString, actions: Vec<AnyElement>) -> AnyElement {
+pub(super) fn phone_head(
+    app: AppState,
+    title: SharedString,
+    mut actions: Vec<AnyElement>,
+) -> AnyElement {
     let collapsed = computed(|| page_phone::page_scroll().with(|s| s.offset > COLLAPSE_AFTER));
     let title = text(title)
         .test_id("page-title")
@@ -225,6 +228,7 @@ pub(super) fn phone_head(title: SharedString, actions: Vec<AnyElement>) -> AnyEl
                 .line_height(px(22.0))
                 .letter_spacing(px(-0.2))
         });
+    actions.insert(0, ask_pill(app));
     view()
         .flex_row()
         .flex_none()
@@ -238,6 +242,48 @@ pub(super) fn phone_head(title: SharedString, actions: Vec<AnyElement>) -> AnyEl
         .child(title)
         .child(spacer())
         .child(actions_row(Form::Phone, actions, 2.0))
+        .into_element()
+}
+
+/// Ask action in the phone page header so it never occludes scrolling list rows or Action CTAs.
+fn ask_pill(app: AppState) -> AnyElement {
+    let ink = color(Token::BtnInk);
+    let hidden = computed(move || app.is_open(Overlay::Ask) || app.share.get());
+    view()
+        .min_h(px(44.0))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .style_when(move || hidden.get(), |s| s.hidden())
+        .role(AccessibilityRole::Button)
+        .label(ASK_BUTTON_LABEL)
+        .test_id("ask-open")
+        .cursor_pointer()
+        .active(|s| s.opacity(0.85))
+        .focus_visible(|s| {
+            s.outline(px(2.0))
+                .outline_color(color(Token::Focus))
+                .outline_offset(px(2.0))
+        })
+        .on_press(move || app.open_ask())
+        .child(
+            view()
+                .h(px(34.0))
+                .px(px(12.0))
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .rounded_full()
+                .bg(color(Token::Btn))
+                .child(icon(Icon::Ask, 15.0, ink))
+                .child(
+                    text(ASK_BUTTON)
+                        .font_family(FONT_TEXT)
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(ink),
+                ),
+        )
         .into_element()
 }
 
@@ -429,11 +475,6 @@ pub fn measure_fill(app: AppState, max: f32, content: AnyElement) -> AnyElement 
 /// another. `test_id` goes on the scroll view.
 pub fn pane(app: AppState, test_id: &str, content: AnyElement) -> AnyElement {
     let inner = view().child(content);
-    let inner = if app.form == Form::Phone {
-        inner.pb(px(ASK_CLEARANCE))
-    } else {
-        inner
-    };
     page_phone::follow_scroll(app.form, scroll())
         .test_id(test_id)
         .flex_1()
@@ -448,7 +489,7 @@ pub fn body(app: AppState, test_id: &str, content: AnyElement) -> AnyElement {
     let inner = view().child(content);
     let inner = match app.form {
         Form::Desktop => inner.px(px(24.0)).pt(px(18.0)).pb(px(30.0)),
-        Form::Phone => inner.pb(px(ASK_CLEARANCE)),
+        Form::Phone => inner.pb(px(16.0)),
         Form::Terminal => inner.px(term::cells(1.0)),
     };
     page_phone::follow_scroll(app.form, scroll())

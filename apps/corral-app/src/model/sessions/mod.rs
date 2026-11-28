@@ -34,13 +34,19 @@ const SOURCES: [&str; 2] = ["agents", "assistant"];
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct State {
     pub filter: String,
+    pub sort: Sort,
     pub sorts: BTreeMap<String, Sort>,
     pub unfolded: BTreeSet<String>,
 }
 
 impl State {
     pub fn sort(&self, group: &str) -> Sort {
-        self.sorts.get(group).copied().unwrap_or_default()
+        self.sorts.get(group).copied().unwrap_or(self.sort)
+    }
+
+    pub fn set_sort(&mut self, sort: Sort) {
+        self.sort = sort;
+        self.sorts.clear();
     }
 
     pub fn set_mode(&mut self, mode: &str) {

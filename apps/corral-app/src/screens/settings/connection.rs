@@ -120,7 +120,12 @@ fn disconnected(app: AppState) -> AnyElement {
             ButtonKind::Ghost,
             ButtonOptions::default(),
             "btn-preview",
-            move || app.set_data(DataState::Fixture),
+            move || {
+                batch(|| {
+                    app.set_data(DataState::Fixture);
+                    app.go(crate::model::Destination::Home);
+                });
+            },
         )],
     ));
     frame(app, "Connection", 12.0, parts)

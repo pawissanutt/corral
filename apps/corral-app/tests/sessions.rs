@@ -155,6 +155,23 @@ fn sessions_group_by_state_and_gone_folds_until_opened() {
     app.wait_for("id:inspector").unwrap();
     app.press("id:agent-T-14_R1").unwrap();
     app.wait_for("id:btn-open-page").unwrap();
+    assert_eq!(
+        app.screen()
+            .count("id:inspector >> id:next-T-14_R1")
+            .unwrap(),
+        0,
+        "inspector must not repeat Open beside Open page"
+    );
+    app.press("id:inspector >> id:more-T-14_R1").unwrap();
+    app.wait_for("id:btn-terminate").unwrap();
+    assert_eq!(
+        app.screen().count("id:btn-open-beside").unwrap(),
+        0,
+        "inspector More must not repeat Open in side pane beside the split button"
+    );
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:btn-terminate", Duration::from_secs(5))
+        .unwrap();
     assert!(!in_tree(&app, "page-back"), "the first press only selects");
     app.press("id:agent-T-14_R1").unwrap();
     app.wait_for("id:page-back").unwrap();

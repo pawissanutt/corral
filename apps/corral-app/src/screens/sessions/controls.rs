@@ -29,7 +29,7 @@ fn field(app: AppState) -> AnyElement {
     )
 }
 
-/// The toolbar: the search field (`field-sessions`) and the mode filter.
+/// The toolbar: the search field (`field-sessions`), the mode filter, and the single Sort control.
 pub(super) fn filter_bar(app: AppState, shown: Memo<sessions::Listing>) -> AnyElement {
     let form = app.form;
     let chips = computed(move || shown.with(|shown| shown.chips.clone()));
@@ -55,6 +55,7 @@ pub(super) fn filter_bar(app: AppState, shown: Memo<sessions::Listing>) -> AnyEl
             track(app, Size::Bar, "Session mode", options.collect())
         })
     });
+    let sort = sort_control(app);
     let bar = view().flex_none();
     match form {
         Form::Desktop => bar
@@ -68,6 +69,7 @@ pub(super) fn filter_bar(app: AppState, shown: Memo<sessions::Listing>) -> AnyEl
             .border_color(color(Token::Rule))
             .child(field(app))
             .child(modes)
+            .child(sort)
             .into_element(),
         Form::Phone => bar
             .gap(px(10.0))
@@ -76,6 +78,7 @@ pub(super) fn filter_bar(app: AppState, shown: Memo<sessions::Listing>) -> AnyEl
             .pb(px(10.0))
             .child(field(app))
             .child(modes)
+            .child(sort)
             .into_element(),
         // The modes wrap under the field, and onto further rows, where the list is narrow.
         Form::Terminal => bar
@@ -87,64 +90,45 @@ pub(super) fn filter_bar(app: AppState, shown: Memo<sessions::Listing>) -> AnyEl
             .px(term::cells(1.0))
             .child(field(app))
             .child(modes)
+            .child(sort)
             .into_element(),
     }
 }
 
-/// A section's sort, at the trailing edge of its heading.
-pub(super) fn sort_bar(app: AppState, group: String) -> AnyElement {
-    dynamic(move || {
-        let sort = app.agents.with(|state| state.list.sort(&group));
-        let group = group.clone();
-        untracked(move || {
-            let lead = (app.form == Form::Desktop).then(|| {
-                let words = text("Sort")
-                    .number_of_lines(1u32)
-                    .text_color(color(Token::Ink4));
-                match app.form {
-                    Form::Terminal => words.into_element(),
-                    Form::Desktop | Form::Phone => words
-                        .font_family(FONT_TEXT)
-                        .text_size(px(11.0))
-                        .into_element(),
-                }
-            });
-            let options = sessions::Sort::ALL.into_iter().map(|choice| {
-                let group = group.clone();
-                option(
-                    app,
-                    Size::Small,
-                    if app.form == Form::Desktop {
-                        choice.label()
-                    } else {
-                        choice.short()
-                    }
-                    .to_owned(),
-                    None,
-                    move || sort == choice,
-                    format!("seg-sort-{group}-{}", choice.slug()),
-                    move || {
-                        app.agents.update(|state| {
-                            state.list.sorts.insert(group.clone(), choice);
-                        })
-                    },
-                )
-            });
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(if app.form == Form::Terminal { 0.0 } else { 6.0 }))
-                .children(lead)
-                .child(track(
-                    app,
-                    Size::Small,
-                    format!("Sort {group}"),
-                    options.collect(),
-                ))
-                .into_element()
-        })
-    })
-    .into_element()
+/// One shared sort control in the toolbar rather than repeating per section.
+fn sort_control(app: AppState) -> AnyElement {
+    let sort = computed(move || app.agents.with(|state| state.list.sort));
+    let lead = (app.form == Form::Desktop).then(|| {
+        text("Sort")
+            .number_of_lines(1u32)
+            .font_family(FONT_TEXT)
+            .text_size(px(11.5))
+            .text_color(color(Token::Ink3))
+            .into_element()
+    });
+    let options = sessions::Sort::ALL.into_iter().map(|choice| {
+        option(
+            app,
+            Size::Bar,
+            if app.form == Form::Desktop {
+                choice.label()
+            } else {
+                choice.short()
+            }
+            .to_owned(),
+            None,
+            move || sort.get() == choice,
+            format!("seg-sort-{}", choice.slug()),
+            move || app.agents.update(|state| state.list.set_sort(choice)),
+        )
+    });
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(if app.form == Form::Terminal { 0.0 } else { 6.0 }))
+        .children(lead)
+        .child(track(app, Size::Bar, "Sort sessions", options.collect()))
+        .into_element()
 }
 
 /// `build` as `Build`: a mode's name as a control shows it.

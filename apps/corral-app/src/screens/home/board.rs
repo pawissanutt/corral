@@ -19,7 +19,7 @@ use crate::ui::kit::page;
 use crate::ui::tokens::{MEASURE_PAGE, Token, color};
 
 use super::board_edit::{self, Moving};
-use super::dash::{composer, filled_tile};
+use super::dash::{composer, filled_tile, strip_tile};
 use super::parts::{ask_project, empty, surface};
 use super::{cards, panels};
 
@@ -92,7 +92,11 @@ fn customize(app: AppState, editing: bool) -> AnyElement {
         test_id,
         move || app.board.set_editing(!editing),
     );
-    crate::ui::kit::hint::hinted(app, button, board::CUSTOMIZE_HINT)
+    if editing {
+        button
+    } else {
+        crate::ui::kit::hint::hinted(app, button, board::CUSTOMIZE_HINT)
+    }
 }
 
 /// The widgets in order, each in a cell as wide as its span.
@@ -108,11 +112,22 @@ fn grid(app: AppState, scope: Memo<Scope>) -> AnyElement {
     let cells: Cells = Rc::new(RefCell::new(HashMap::new()));
     let items = computed(move || app.board.board.with(|b| b.items.clone()));
     let none = computed(move || items.with(Vec::is_empty) && !app.board.editing.get());
-    let rows = each(
-        move || items.get(),
-        |item: &Item| item.widget,
-        move |item, _| cell(app, scope, item, width, moving, cells.clone()),
-    );
+    let unified = computed(move || !app.board.editing.get() && board::spans_follow(width.get()));
+    let rows = dynamic(move || {
+        if unified.get() {
+            let items = items.get();
+            return untracked(move || unified_rows(app, scope, &items));
+        }
+        let cells = cells.clone();
+        untracked(move || {
+            each(
+                move || items.get(),
+                |item: &Item| item.widget,
+                move |item, _| cell(app, scope, item, width, moving, cells.clone()),
+            )
+            .into_element()
+        })
+    });
     view()
         .test_id("home-dashboard")
         .flex_row()
@@ -138,6 +153,144 @@ fn grid(app: AppState, scope: Memo<Scope>) -> AnyElement {
                 })
             })
         }))
+        .into_element()
+}
+
+/// The calm wide-desktop Home layout: leading KPI tiles share one unified Telemetry Strip bar,
+/// Needs you pairs with Working stacked above compact status/cost/project panels to eliminate
+/// empty column voids, and remaining widgets flow on the 12-column grid.
+fn unified_rows(app: AppState, scope: Memo<Scope>, items: &[Item]) -> AnyElement {
+    let mut out: Vec<AnyElement> = Vec::new();
+    let tile_end = items
+        .iter()
+        .take_while(|item| item.widget.tile().is_some())
+        .count();
+    if tile_end > 0 {
+        out.push(telemetry_strip(app, scope, &items[..tile_end]));
+    }
+    let rest = &items[tile_end..];
+    let paired = rest
+        .first()
+        .is_some_and(|i| i.widget == Widget::NeedsYou && i.span == 6)
+        && rest
+            .get(1)
+            .is_some_and(|i| i.widget == Widget::Working && i.span == 6);
+    let after = if paired {
+        let compact = rest[2..]
+            .iter()
+            .take(3)
+            .take_while(|i| {
+                matches!(i.widget, Widget::ByStatus | Widget::Cost | Widget::Project) && i.span <= 6
+            })
+            .count();
+        let right_items = &rest[1..2 + compact];
+        let right_panels = &right_items[1..];
+        let mut stacked = vec![
+            view()
+                .test_id(&format!("board-{}", right_items[0].widget.slug()))
+                .w(relative(1.0))
+                .p(px(GAP / 2.0))
+                .flex_col()
+                .min_w(px(0.0))
+                .child(content(app, scope, right_items[0].widget))
+                .into_element(),
+        ];
+        if !right_panels.is_empty() {
+            let panel_count = right_panels.len();
+            stacked.push(
+                view()
+                    .w(relative(1.0))
+                    .flex_row()
+                    .flex_wrap()
+                    .min_w(px(0.0))
+                    .children(right_panels.iter().enumerate().map(|(idx, item)| {
+                        let full = panel_count % 2 == 1 && idx == panel_count - 1;
+                        view()
+                            .test_id(&format!("board-{}", item.widget.slug()))
+                            .w(relative(if full { 1.0 } else { 0.5 }))
+                            .p(px(GAP / 2.0))
+                            .flex_col()
+                            .min_w(px(0.0))
+                            .child(content(app, scope, item.widget))
+                            .into_element()
+                    }))
+                    .into_element(),
+            );
+        }
+        out.push(
+            view()
+                .w(relative(1.0))
+                .flex_row()
+                .items_start()
+                .min_w(px(0.0))
+                .child(
+                    view()
+                        .test_id(&format!("board-{}", rest[0].widget.slug()))
+                        .w(relative(0.5))
+                        .p(px(GAP / 2.0))
+                        .flex_col()
+                        .min_w(px(0.0))
+                        .child(content(app, scope, rest[0].widget)),
+                )
+                .child(
+                    view()
+                        .w(relative(0.5))
+                        .flex_col()
+                        .min_w(px(0.0))
+                        .children(stacked),
+                )
+                .into_element(),
+        );
+        &rest[2 + compact..]
+    } else {
+        rest
+    };
+    out.extend(after.iter().map(|item| {
+        view()
+            .test_id(&format!("board-{}", item.widget.slug()))
+            .flex_col()
+            .min_w(px(0.0))
+            .p(px(GAP / 2.0))
+            .w(relative(f32::from(item.span) / f32::from(COLUMNS)))
+            .child(content(app, scope, item.widget))
+            .into_element()
+    }));
+    view()
+        .w(relative(1.0))
+        .flex_row()
+        .flex_wrap()
+        .min_w(px(0.0))
+        .children(out)
+        .into_element()
+}
+
+fn telemetry_strip(app: AppState, scope: Memo<Scope>, items: &[Item]) -> AnyElement {
+    let strip = view()
+        .w(relative(1.0))
+        .flex_row()
+        .min_w(px(0.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(color(Token::Rule))
+        .bg(color(Token::Surface))
+        .overflow_hidden()
+        .children(items.iter().enumerate().map(|(at, item)| {
+            let key = item.widget.tile().unwrap_or_default();
+            let cell_view = strip_number(app, scope, key, at == 0);
+            view()
+                .test_id(&format!("board-{}", item.widget.slug()))
+                .flex_grow(f32::from(item.span))
+                .basis(px(0.0))
+                .min_w(px(0.0))
+                .flex_col()
+                .child(cell_view)
+                .into_element()
+        }));
+    view()
+        .w(relative(1.0))
+        .p(px(GAP / 2.0))
+        .min_w(px(0.0))
+        .child(strip)
         .into_element()
 }
 
@@ -173,9 +326,16 @@ fn cell(
                 .flex_grow(1.0)
                 .flex_col()
                 .min_w(px(0.0))
-                // Under Customize the widget keeps its frame but takes no presses or keyboard
-                // focus, so arranging never opens a page or runs a step.
-                .style_with(move |s| if editing.get() { s.invisible() } else { s })
+                // Under Customize the widget keeps its live preview dimmed behind handles and
+                // takes no presses or keyboard focus.
+                .style_with(move |s| {
+                    if editing.get() {
+                        s.opacity(0.55).pointer_events(PointerEvents::None)
+                    } else {
+                        s
+                    }
+                })
+                .accessibility_elements_hidden(move || editing.get())
                 .child(content(app, scope, widget)),
         )
         .child(dynamic(move || {
@@ -222,6 +382,23 @@ fn number(app: AppState, scope: Memo<Scope>, key: &'static str) -> AnyElement {
     dynamic(move || {
         let tile = shown.get()?;
         Some(untracked(|| filled_tile(app, tile)))
+    })
+    .into_element()
+}
+
+fn strip_number(app: AppState, scope: Memo<Scope>, key: &'static str, first: bool) -> AnyElement {
+    let shown = computed(move || {
+        let scope = scope.get();
+        app.feed.with(|feed| {
+            let since = home::since(feed, &scope);
+            home::tiles(feed, &scope, &since, &home::cost(feed))
+                .into_iter()
+                .find(|tile| tile.key == key)
+        })
+    });
+    dynamic(move || {
+        let tile = shown.get()?;
+        Some(untracked(|| strip_tile(app, tile, first)))
     })
     .into_element()
 }

@@ -333,7 +333,8 @@ fn message_row(
         column_of,
         head_words,
         live,
-        vec![items(), footer(), copy],
+        copy,
+        vec![items(), footer()],
     )
 }
 
