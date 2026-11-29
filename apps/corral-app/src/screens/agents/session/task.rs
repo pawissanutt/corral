@@ -82,6 +82,11 @@ fn head(app: AppState, tab: &TaskTab) -> AnyElement {
         view()
             .gap(px(if app.form == Form::Terminal { 0.0 } else { 8.0 }))
             .child(part(app, &tab.part, "task"))
+            .children(
+                tab.acp_mode
+                    .as_ref()
+                    .map(|mode| super::cards::quiet(app.form, mode.clone())),
+            )
             .children(links)
             .into_element(),
     )

@@ -28,9 +28,13 @@ pub(crate) struct Subscriptions<'a> {
     terminals: app::TerminalTopics,
     sessions: app::SessionTopics,
     // Only the connection loop writes frames, including deferred RPC replies.
+    pub(crate) acp_probe: crate::config::acp_probe::Pending,
     pub(crate) model_discovery: crate::config::pi_hosted_tool_models::Pending,
     pub(crate) operations: PendingOperations,
     waker: Option<Arc<Waker>>,
+    acp_settings: bool,
+    acp_worker: bool,
+    session_acp: bool,
     session_fleet: bool,
     session_state: bool,
     session_transcript: bool,
@@ -52,6 +56,10 @@ impl<'a> Subscriptions<'a> {
             model_discovery: Default::default(),
             operations: Default::default(),
             waker: None,
+            acp_settings: false,
+            acp_worker: false,
+            session_acp: false,
+            acp_probe: Default::default(),
             session_fleet: false,
             session_state: false,
             session_transcript: false,
@@ -65,6 +73,7 @@ impl<'a> Subscriptions<'a> {
     }
 
     pub(crate) fn set_capabilities(&mut self, caps: &[String]) {
+        self.acp_settings = caps.iter().any(|cap| cap == wire::app::ACP_SETTINGS_V1);
         self.session_fleet = caps.iter().any(|cap| cap == wire::app::SESSION_FLEET_V1);
         self.session_transcript = caps
             .iter()
@@ -90,6 +99,26 @@ impl<'a> Subscriptions<'a> {
         if !self.host {
             self.rows.retain(|sub| sub.topic != Topic::Host);
         }
+    }
+
+    pub(crate) fn set_negotiated_acp(&mut self, welcome: &wire::Welcome) {
+        self.session_acp = welcome.caps.iter().any(|cap| cap == wire::SESSION_ACP_V1);
+        self.acp_worker = welcome
+            .caps
+            .iter()
+            .any(|cap| cap == wire::app::ACP_WORKER_V1);
+    }
+
+    pub(crate) fn has_acp_worker(&self) -> bool {
+        self.acp_worker
+    }
+
+    pub(crate) fn has_session_acp(&self) -> bool {
+        self.session_acp
+    }
+
+    pub(crate) fn has_acp_settings(&self) -> bool {
+        self.acp_settings
     }
 
     pub(crate) fn has_system(&self) -> bool {
@@ -191,6 +220,7 @@ impl<'a> Subscriptions<'a> {
                 dispatch::respond_op(conn, id, outcome)
             })?;
         }
+        self.acp_probe.flush(self.shared, conn)?;
         self.model_discovery.flush(conn)?;
         let mut i = 0;
         while i < self.rows.len() {

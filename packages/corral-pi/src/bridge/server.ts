@@ -44,6 +44,8 @@ export interface BridgeServerOptions {
   readonly handlers?: BridgeHandlers;
   readonly liveEvents?: EventRing;
   readonly inputReplyMs?: number;
+  /** A host without recovery authority must leave even an unreachable socket untouched. */
+  readonly refuseExistingSocket?: boolean;
 }
 
 export interface BridgeServer {
@@ -107,11 +109,12 @@ export function preparePrivateDirectory(path: string): void {
   }
 }
 
-async function prepareSocket(path: string, liveError: Error): Promise<void> {
+async function prepareSocket(path: string, liveError: Error, refuseExisting = false): Promise<void> {
   preparePrivateDirectory(dirname(path));
   const uid = process.getuid?.();
   const old = socketStat(path);
   if (!old) return;
+  if (refuseExisting) throw liveError;
   if (!old.isSocket() || old.uid !== uid) throw new Error(`not an owned Unix socket: ${path}`);
   // A live listener may still be starting up; connection alone is enough to leave it intact.
   if (await canConnect(path)) throw liveError;
@@ -123,7 +126,7 @@ async function prepareSocket(path: string, liveError: Error): Promise<void> {
 
 export async function startBridge(options: BridgeServerOptions): Promise<BridgeServer> {
   const liveError = new Error(`session already live; corral stop ${options.sessionId}`);
-  await prepareSocket(options.path, liveError);
+  await prepareSocket(options.path, liveError, options.refuseExistingSocket);
   let handlers = options.handlers;
   let liveEvents = options.liveEvents;
   let remote: RemoteRegistry | undefined;

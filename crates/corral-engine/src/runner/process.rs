@@ -132,7 +132,7 @@ fn spawn(mut command: Command, dir: PathBuf) -> Result<SessionRef> {
 fn process_session(session: &SessionRef) -> Result<(u32, &Path)> {
     match session {
         SessionRef::Process { pid, dir } => Ok((*pid, dir)),
-        SessionRef::Herdr { .. } | SessionRef::Pi { .. } => Err(refuse(
+        SessionRef::Herdr { .. } | SessionRef::Pi { .. } | SessionRef::Acp { .. } => Err(refuse(
             "this session is not owned by the process runner; set runner.mode to \"herdr\" in .corral-next/corral.toml",
             Vec::new(),
         )),

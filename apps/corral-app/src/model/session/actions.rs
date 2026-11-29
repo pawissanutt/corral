@@ -10,11 +10,14 @@
 
 use corral_protocol::detail::DetailRef;
 use corral_protocol::session_host::{SessionAction, SessionActionRequest};
+use corral_protocol::session_state::SendPolicy;
 
 use crate::model::Id;
-use crate::model::agents::{Control, control_label};
+use crate::model::agents::{Control, acp_unavailable, control_verbs, is_acp};
 use crate::model::daemon::Feed;
 use crate::model::effect::Effect;
+use crate::model::hue::Hue;
+use crate::model::work::Press;
 
 use super::transcript::EXPAND_ALL;
 use super::{
@@ -105,6 +108,9 @@ pub enum CommandAction {
 /// Why an operation the host declares as `capability` cannot run now; `absent` when the
 /// session's host does not offer it at all, so the row stays listed with why.
 fn blocked(cx: &Cx<'_>, capability: &str, absent: &str) -> Option<String> {
+    if is_acp(cx.feed, cx.id) {
+        return acp_unavailable(cx.feed, cx.id, capability, absent);
+    }
     match cx.can(capability) {
         Can::Absent => Some(absent.to_owned()),
         Can::Unavailable(why) => Some(why),
@@ -118,7 +124,7 @@ fn blocked(cx: &Cx<'_>, capability: &str, absent: &str) -> Option<String> {
 
 /// Whether the page has a live session with a composer: not a child's transcript, not a log.
 fn talks(cx: &Cx<'_>) -> bool {
-    *cx.role != SessionRole::Child && !cx.log_only()
+    *cx.role != SessionRole::Child && (!cx.log_only() || is_acp(cx.feed, cx.id))
 }
 
 fn with(
@@ -137,7 +143,13 @@ fn model(cx: &Cx<'_>) -> Option<ActionGroup> {
         return None;
     }
     let session = cx.id.clone();
-    let blocked = picker::unavailable(cx);
+    let blocked = acp_unavailable(
+        cx.feed,
+        cx.id,
+        "model",
+        "use the ACP agent's startup configuration to choose a model",
+    )
+    .or_else(|| picker::unavailable(cx));
     let no_effort = cx
         .state
         .is_some_and(|state| state.effort_levels.is_empty())
@@ -268,16 +280,15 @@ fn plan_mode(cx: &Cx<'_>) -> ActionRow {
                 what: "Plan mode",
             }),
         ),
-        None,
+        is_acp(cx.feed, cx.id).then_some("/plan"),
         blocked(cx, "plan_mode", "this session's host has no plan mode"),
     )
 }
 
 /// Compact context (`/compact`, optional instructions after it in the `/` menu) and plan mode.
 fn message(cx: &Cx<'_>) -> Option<ActionGroup> {
-    talks(cx).then(|| ActionGroup {
-        title: "Message",
-        rows: vec![
+    talks(cx).then(|| {
+        let mut rows = vec![
             host_row(
                 cx,
                 "compact",
@@ -289,7 +300,23 @@ fn message(cx: &Cx<'_>) -> Option<ActionGroup> {
                 "Compact",
             ),
             plan_mode(cx),
-        ],
+        ];
+        if *cx.role == SessionRole::Build && is_acp(cx.feed, cx.id) {
+            rows.push(host_row(
+                cx,
+                "finish",
+                "Finish…",
+                "/finish",
+                "exit",
+                "ACP does not support Pi's Finish flow; use Stop session in the Run menu",
+                SessionAction::ExitOpen,
+                "Finish",
+            ));
+        }
+        ActionGroup {
+            title: "Message",
+            rows,
+        }
     })
 }
 
@@ -430,31 +457,30 @@ fn display(cx: &Cx<'_>) -> ActionGroup {
     }
 }
 
-/// Why Rewind… cannot run: the one reading the reducer also applies before it asks.
-fn rewinds_blocked(cx: &Cx<'_>) -> Option<String> {
-    crate::model::agents::rewind_blocked(cx.feed, cx.id.as_str())
-}
-
 fn run(cx: &Cx<'_>) -> ActionGroup {
-    let kind = crate::model::agents::kind(cx.feed, cx.id.as_str());
-    let mut rows: Vec<ActionRow> = cx
-        .controls()
+    let acp = is_acp(cx.feed, cx.id);
+    let mut rows: Vec<ActionRow> = control_verbs(cx.feed, cx.id)
         .into_iter()
-        .map(|control| {
-            let mut found = row(
-                control.slug(),
-                control_label(control, kind),
-                (control == Control::Cancel).then_some("esc"),
-                Action::Control {
-                    session: cx.id.clone(),
-                    control,
-                },
-            );
-            if control == Control::Rewinds {
-                found.command = Some("/rewind");
-                found.unavailable = rewinds_blocked(cx);
-            }
-            found
+        .filter_map(|verb| {
+            let Press::Control { session, control } = verb.press else {
+                return None;
+            };
+            let rewind = control == Control::Rewinds;
+            let unavailable = if rewind && !acp {
+                crate::model::agents::rewind_blocked(cx.feed, cx.id)
+            } else {
+                verb.reason
+            };
+            Some(with(
+                row(
+                    verb.slug,
+                    verb.label,
+                    (control == Control::Cancel && unavailable.is_none()).then_some("esc"),
+                    Action::Control { session, control },
+                ),
+                rewind.then_some("/rewind"),
+                unavailable,
+            ))
         })
         .collect();
     // A quick chat that has not ended can be ended; it stays readable as its `A-n`.
@@ -503,6 +529,7 @@ pub fn actions(cx: &Cx<'_>) -> SessionActions {
     .flatten()
     .collect();
     let parts: Vec<ActionGroup> = PARTS.iter().filter_map(|part| part(cx)).collect();
+    let acp = is_acp(cx.feed, cx.id);
     // One command, one row: a part's own row wins over the session-wide one.
     let claimed: Vec<&'static str> = parts
         .iter()
@@ -516,7 +543,14 @@ pub fn actions(cx: &Cx<'_>) -> SessionActions {
                 .is_none_or(|command| !claimed.contains(&command))
         });
     }
-    for group in parts {
+    for mut group in parts {
+        if acp {
+            for found in &mut group.rows {
+                if let Some((cap, fallback)) = found.command.and_then(slash_capability) {
+                    found.unavailable = acp_unavailable(cx.feed, cx.id, cap, fallback);
+                }
+            }
+        }
         match groups.iter_mut().find(|known| known.title == group.title) {
             Some(known) => known.rows.extend(group.rows),
             None => groups.push(group),
@@ -563,7 +597,119 @@ fn host_action(
     }
 }
 
+pub(super) fn command_unavailable(feed: &Feed, action: &CommandAction) -> Option<String> {
+    let (session, cap, fallback) = match action {
+        CommandAction::Host {
+            session, action, ..
+        } => {
+            let (cap, fallback) = crate::model::agents::session_action_capability(action);
+            (session, cap, fallback)
+        }
+        CommandAction::Board(session) => (
+            session,
+            "board",
+            "this ACP host does not manage a board; open Tasks instead",
+        ),
+        _ => return None,
+    };
+    acp_unavailable(feed, session, cap, fallback)
+}
+
+/// The same live capability check for the composer and direct Send actions. Idle messages
+/// use `Steer` on the wire; the host calls that first prompt `send`, not `steer`.
+pub(super) fn acp_send_unavailable(
+    feed: &Feed,
+    session: &str,
+    policy: SendPolicy,
+    to: Option<&str>,
+    attachments: bool,
+) -> Option<String> {
+    if to.is_some()
+        && let Some(why) = acp_unavailable(
+            feed,
+            session,
+            "child_control",
+            "send to the main ACP session instead",
+        )
+    {
+        return Some(why);
+    }
+    if attachments
+        && let Some(why) = acp_unavailable(
+            feed,
+            session,
+            "attachments",
+            "send text only to this ACP host",
+        )
+    {
+        return Some(why);
+    }
+    let open = feed
+        .live
+        .get(session)
+        .and_then(|live| live.state.as_ref())
+        .is_some_and(|state| state.open);
+    let (cap, fallback) = match policy {
+        SendPolicy::Steer if open => ("steer", "ACP cannot steer an open turn; use Queue instead"),
+        SendPolicy::Steer => (
+            "send",
+            "wait for the ACP host to report it can take a message",
+        ),
+        SendPolicy::FollowUp => (
+            "follow_up",
+            "wait until this ACP session can accept a follow-up",
+        ),
+        SendPolicy::Other => (
+            "other",
+            "this message policy is not supported by the ACP host",
+        ),
+    };
+    acp_unavailable(feed, session, cap, fallback)
+}
+
+/// Pi command names with control semantics must not fall through to plain text on ACP.
+pub(super) fn slash_capability(command: &str) -> Option<(&'static str, &'static str)> {
+    match command.to_ascii_lowercase().as_str() {
+        "/rewind" => Some(("rewind", "ACP cannot rewind; read the earlier messages")),
+        "/compact" => Some(("compact", "ACP cannot compact context from Corral")),
+        "/board" => Some((
+            "board",
+            "this ACP host does not manage a board; open Tasks instead",
+        )),
+        "/finish" => Some((
+            "exit",
+            "ACP does not support Pi's Finish flow; use Stop session in the Run menu",
+        )),
+        "/model" => Some((
+            "model",
+            "use the ACP agent's startup configuration to choose a model",
+        )),
+        "/plan" => Some((
+            "plan_mode",
+            "ACP does not support Pi plan mode; ask for a plan in a message",
+        )),
+        "/corral-export" => Some((
+            "export",
+            "this ACP host does not export sessions; copy the transcript instead",
+        )),
+        "/questions" => Some(("cards", "this ACP host has no owner question cards")),
+        "/settings" | "/login" => Some((
+            "pi_settings",
+            "manage the ACP agent's settings or sign-in outside this session",
+        )),
+        _ => None,
+    }
+}
+
 pub(super) fn act(state: &mut State, action: CommandAction, feed: &Feed) -> Vec<Effect> {
+    if let Some(why) = command_unavailable(feed, &action) {
+        let session = match &action {
+            CommandAction::Host { session, .. } | CommandAction::Board(session) => session,
+            _ => return Vec::new(),
+        };
+        state.ui_mut(session).notices.push(Hue::Held, why, feed.now);
+        return Vec::new();
+    }
     match action {
         CommandAction::Host {
             session,
@@ -609,4 +755,33 @@ pub(super) fn act(state: &mut State, action: CommandAction, feed: &Feed) -> Vec<
     }
 }
 
-pub(super) use picker::act as picker_act;
+pub(super) fn picker_unavailable<'a>(
+    feed: &Feed,
+    action: &'a PickerAction,
+) -> Option<(&'a Id, String)> {
+    let (session, cap) = match action {
+        PickerAction::Open { session, .. }
+        | PickerAction::Choose(session)
+        | PickerAction::Pick { session, .. }
+        | PickerAction::Effort { session, .. }
+        | PickerAction::CycleEffort(session)
+        | PickerAction::NextModel { session, .. } => (session, "model"),
+        PickerAction::Favorite { session, .. } => (session, "model_favorite"),
+        _ => return None,
+    };
+    let why = acp_unavailable(
+        feed,
+        session,
+        cap,
+        "use the ACP agent's startup configuration for model choices",
+    )?;
+    Some((session, why))
+}
+
+pub(super) fn picker_act(state: &mut State, action: PickerAction, feed: &Feed) -> Vec<Effect> {
+    if let Some((session, why)) = picker_unavailable(feed, &action) {
+        state.ui_mut(session).notices.push(Hue::Held, why, feed.now);
+        return Vec::new();
+    }
+    picker::act(state, action, feed)
+}

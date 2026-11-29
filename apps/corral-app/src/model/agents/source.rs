@@ -174,11 +174,16 @@ impl<'a> Source<'a> {
     /// question once the state comes. None for a run of another harness, whose prompt is its
     /// terminal's, and for a host whose state briefs no owner question.
     pub fn asked(self, feed: &daemon::Feed) -> Option<Asked> {
-        let pi = match (self.run, self.chat) {
-            (Some(row), _) => matches!(row.run.session, Some(SessionRef::Pi { .. })),
+        let hosted = match (self.run, self.chat) {
+            (Some(row), _) => row
+                .run
+                .session
+                .as_ref()
+                .and_then(SessionRef::host_endpoint)
+                .is_some(),
             (None, chat) => chat.is_some(),
         };
-        if !pi {
+        if !hosted {
             return None;
         }
         if let Some(card) = self.chat.and_then(|chat| chat.question_id.clone()) {

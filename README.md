@@ -63,6 +63,10 @@ sample data**: the real screens on sample tasks, never your workspace. It is an 
 your local install, not a hosted demo.
 [More on the sample preview](apps/corral-app/README.md#sample-preview).
 
+**Use Antigravity CLI or OpenCode:** opt in to [ACP profiles for Build, Code and task workers](docs/guide/external-harnesses.md),
+or install the [checkout-local Corral skill](docs/guide/native-agent-skill.md) to inspect your board
+and attach approved artifacts from a session you started yourself. Neither path changes your Pi defaults.
+
 Corral is a prototype: interfaces and configuration may still change, so back up your
 workspace before upgrading.
 

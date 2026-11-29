@@ -2,9 +2,8 @@
 //! never by its pane: Cancel ends the current turn, Pause also holds automated input until
 //! Resume (a message the owner types resumes it too), Terminate ends the host and keeps the
 //! transcript, Relaunch starts a lost host again, Rewind restores the start of an earlier turn
-//! (also restoring the tree when the checkpoint is backed by Git). Which controls a menu
-//! offers follows the role and what the rows report; whether the host supports one is
-//! corrald's to say, and its refusal is shown with its reason.
+//! (also restoring the tree when the checkpoint is backed by Git). Legacy menus follow their
+//! rows. ACP menus list unsupported controls with reasons and only enable explicit host claims.
 
 use corral_protocol::rows::{AgentRow, AssistantKind, AssistantLocation, AssistantState};
 use corral_protocol::session::{
@@ -23,6 +22,7 @@ use crate::model::hue::Hue;
 use crate::model::work::{Press, VerbAction};
 
 use super::State;
+use super::menu::{ACP_CONTROLS, is_acp};
 
 /// One owner control of a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,13 +195,28 @@ pub fn control_label(control: Control, kind: Option<Kind>) -> String {
     }
 }
 
-/// The controls that apply to the session now, in menu order. Pause is not a reviewer's:
-/// a reviewer is cancelled by its task's hold already. Rewind is a worker's. Relaunch is for a
-/// host that is lost, Cancel for one working or waiting. A worker shows Pause or Resume as its
-/// row's `paused` says; a daemon that does not report it gets both. A chat's row says, so it
-/// offers one. A run (`<task>_<run>`) corrald no longer lists has ended, terminated or stopped:
-/// Relaunch is what applies to it, a new run of the same role and profile.
+/// A control's words for `session`: an ACP session is stopped, never terminated or resumed, and
+/// its Relaunch only explains that takeover is unavailable.
+pub fn session_label(feed: &Feed, session: &str, control: Control) -> String {
+    if is_acp(feed, session) {
+        match control {
+            Control::Terminate => return "Stop session".into(),
+            Control::Relaunch => return "Relaunch".into(),
+            _ => {}
+        }
+    }
+    control_label(control, kind(feed, session))
+}
+
+/// Runnable ACP controls, or the legacy set inferred from the role and row status.
 pub fn controls(feed: &Feed, session: &str) -> Vec<Control> {
+    if is_acp(feed, session) {
+        return ACP_CONTROLS
+            .iter()
+            .copied()
+            .filter(|control| control.acp_unavailable(feed, session).is_none())
+            .collect();
+    }
     match kind(feed, session) {
         Some(Kind::Chat | Kind::Build | Kind::Code) => chat_controls(feed, session),
         Some(kind) => feed
@@ -318,17 +333,25 @@ fn chat_base_controls(feed: &Feed, session: &str) -> Vec<Control> {
 
 /// The controls as Session menu entries.
 pub fn control_verbs(feed: &Feed, session: &Id) -> Vec<VerbAction> {
-    let kind = kind(feed, session);
-    controls(feed, session)
+    let acp = is_acp(feed, session);
+    let listed = if acp {
+        ACP_CONTROLS.to_vec()
+    } else {
+        controls(feed, session)
+    };
+    listed
         .into_iter()
         .map(|control| {
-            // A served capability the host cannot run now stays listed with its reason.
-            let why = (control == Control::Rewinds)
-                .then(|| rewind_can(feed, session).flatten())
-                .flatten();
+            let why = if acp {
+                control.acp_unavailable(feed, session)
+            } else if control == Control::Rewinds {
+                rewind_can(feed, session).flatten()
+            } else {
+                None
+            };
             VerbAction {
                 slug: control.slug(),
-                label: control_label(control, kind),
+                label: session_label(feed, session, control),
                 enabled: why.is_none(),
                 reason: why,
                 press: Press::Control {
@@ -352,12 +375,16 @@ pub struct ControlAsk {
 
 /// The confirm sheet's words for `control` of `session`.
 pub fn ask(feed: &Feed, session: Id, key: Id, control: Control) -> ControlAsk {
-    let title = format!("{} {session}", control_label(control, kind(feed, &session)));
+    let title = format!("{} {session}", session_label(feed, &session, control));
     let mut rows = vec![(
         "runs".to_owned(),
         format!("{} {}", control.method(), control.params(&session)),
     )];
-    let effect = control.effect(kind(feed, &session));
+    let effect = if control == Control::Terminate && is_acp(feed, &session) {
+        "Stops the ACP host. The transcript stays readable; stopping does not resume or replace the session."
+    } else {
+        control.effect(kind(feed, &session))
+    };
     if !effect.is_empty() {
         rows.push(("effect".to_owned(), effect.to_owned()));
     }
@@ -377,6 +404,8 @@ pub struct ControlSent {
     pub control: Control,
     /// Why it never left this device, when it did not.
     pub unsent: Option<String>,
+    // The closing host may leave the inventory before the receipt arrives.
+    pub acp: bool,
     /// Whether its outcome was already told.
     pub told: bool,
 }
@@ -398,7 +427,7 @@ pub enum Outcome {
 }
 
 /// The outcome of `control` from its reply.
-pub fn outcome(control: Control, operation: Option<&Operation>) -> Outcome {
+pub fn outcome(control: Control, operation: Option<&Operation>, acp: bool) -> Outcome {
     let Some(operation) = operation.filter(|operation| !operation.loading) else {
         return Outcome::Pending;
     };
@@ -413,6 +442,7 @@ pub fn outcome(control: Control, operation: Option<&Operation>) -> Outcome {
     }
     Outcome::Done(match control {
         Control::Cancel => match operation.decode::<SessionCancelReply>() {
+            Some(reply) if acp => reply.reason.unwrap_or_else(|| "ACP cancel sent".into()),
             Some(reply) if reply.cancelled => match reply.turn {
                 Some(turn) => format!("Turn {turn} cancelled; the host is idle"),
                 None => "Turn cancelled; the host is idle".into(),
@@ -429,6 +459,7 @@ pub fn outcome(control: Control, operation: Option<&Operation>) -> Outcome {
         },
         Control::Resume => "Resumed · held input is delivered in order".into(),
         Control::ResumeCode => "Code session resumed".into(),
+        Control::Terminate if acp => "Stopped · the transcript stays readable".into(),
         Control::Terminate => {
             "Terminated · the transcript stays; Relaunch starts the session again".into()
         }
@@ -461,12 +492,16 @@ pub fn status(state: &State, session: &str, feed: &Feed) -> Option<(Hue, String)
     if matches!(sent.control, Control::Rewinds) {
         return None;
     }
-    let what = sent.control.label();
+    let what = session_label(feed, session, sent.control);
     if let Some(why) = &sent.unsent {
         return Some((Hue::Fail, format!("{what} · not sent: {why}")));
     }
     Some(
-        match outcome(sent.control, feed.operations.get(sent.key.as_str())) {
+        match outcome(
+            sent.control,
+            feed.operations.get(sent.key.as_str()),
+            sent.acp,
+        ) {
             Outcome::Pending => (Hue::Neutral, format!("{what} · sending…")),
             Outcome::Done(line) => (
                 if matches!(sent.control, Control::Pause) {
@@ -498,6 +533,7 @@ impl State {
                 key,
                 control,
                 unsent,
+                acp: false,
                 told: false,
             },
         );
@@ -511,8 +547,12 @@ impl State {
             if sent.told || sent.unsent.is_some() {
                 continue;
             }
-            let outcome = outcome(sent.control, feed.operations.get(sent.key.as_str()));
-            let title = format!("{} {session}", sent.control.label());
+            let outcome = outcome(
+                sent.control,
+                feed.operations.get(sent.key.as_str()),
+                sent.acp,
+            );
+            let title = format!("{} {session}", session_label(feed, session, sent.control));
             match outcome {
                 Outcome::Pending => continue,
                 Outcome::Refused(refusal) if sent.control != Control::Rewinds => {
@@ -613,6 +653,7 @@ pub fn rewind_sheet(state: &State, feed: &Feed) -> Option<RewindSheet> {
     match outcome(
         Control::Rewinds,
         feed.operations.get(rewinding.key.as_str()),
+        is_acp(feed, &rewinding.session),
     ) {
         Outcome::Pending => sheet.status = Some("Asking the host for its turns…".into()),
         Outcome::Refused(refusal) => sheet.status = Some(format!("Refused: {}", refusal.reason)),

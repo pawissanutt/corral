@@ -1,3 +1,7 @@
+mod eligibility;
+#[cfg(test)]
+mod tests;
+
 use std::fmt::Write as _;
 
 use anyhow::{Context, Result};
@@ -10,7 +14,7 @@ use crate::{
     artifacts::{ArtifactOwner, ArtifactTarget},
     as_refusal,
     checkout::Checkout,
-    dispatch::{LaunchRequest, PendingLaunch},
+    dispatch::{LaunchRequest, PendingLaunch, worker::candidate::is_acp_worker},
     events::EventKind,
     pipeline::{GATE_FAILED, OperationFailure, PIPELINE_FAILED},
     prompt::{PromptReferences, rereview_request},
@@ -27,7 +31,7 @@ pub(crate) enum SendBack<'a> {
 
 impl Engine {
     pub fn done(&self, id: &str, summary: &str) -> Result<Option<Run>> {
-        let _writer = self.checkout_writer(id)?;
+        let _writer = self.candidate_locks(id)?;
         let mut _exact_writer = None;
         let (run, submitted) =
             self.store.transaction(|store| {
@@ -44,14 +48,21 @@ impl Engine {
                 }
                 self.require_worktree(&run)?;
                 let checkout = Checkout::from_run(&run)?;
-                _exact_writer = Some(self.checkout_repo_writer(&checkout.repo, id)?);
-                checkout.verify_branch()?;
-                corral_git::commit_all(&run.worktree, &format!("{id} {}", task.title))
-                    .context("commit task changes")?;
-                let head =
-                    corral_git::rev_sha(&run.worktree, "HEAD").context("read submitted HEAD")?;
-                run.base_sha = checkout.merge_base()?;
-                let diff = corral_git::diff_text(&run.worktree, &run.base_sha)
+                let (head, snapshot) = if is_acp_worker(&run) {
+                    let (head, base, snapshot) = self.capture_acp_candidate(&run)?;
+                    run.base_sha = base;
+                    (head, Some(snapshot))
+                } else {
+                    _exact_writer = Some(self.checkout_repo_writer(&checkout.repo, id)?);
+                    checkout.verify_branch()?;
+                    corral_git::commit_all(&run.worktree, &format!("{id} {}", task.title))
+                        .context("commit task changes")?;
+                    let head = corral_git::rev_sha(&run.worktree, "HEAD").context("read submitted HEAD")?;
+                    run.base_sha = checkout.merge_base()?;
+                    (head, None)
+                };
+                let worktree = snapshot.as_ref().map_or(run.worktree.as_path(), |dir| dir.path());
+                let diff = corral_git::diff_text(worktree, &run.base_sha)
                     .context("read submitted diff")?;
                 let target = || ArtifactTarget {
                     owner: ArtifactOwner::Task(id),
@@ -71,7 +82,7 @@ impl Engine {
                 // that interval so an attachment can recover its exact submission,
                 // including when a retained worker submits the same head again.
                 let artifact_scan_after_seq = store.latest_seq()?;
-                for path in self.scan_artifacts(&run.worktree, &run.base_sha, &head)? {
+                for path in self.scan_artifacts(worktree, &run.base_sha, &head)? {
                     if let Err(error) = self.add_scanned_artifact_in(store, target(), &path) {
                         let Some(refusal) = as_refusal(&error) else {
                             return Err(error);
@@ -103,7 +114,7 @@ impl Engine {
     }
 
     pub fn gate(&self, id: &str) -> Result<Check> {
-        let _writer = self.checkout_writer(id)?;
+        let _writer = self.candidate_locks(id)?;
         let check = self.with_pipeline_lock(id, || {
             let task = self.store.require_task(id)?;
             let run = self.last_worker(&self.store, &task)?;
@@ -119,7 +130,8 @@ impl Engine {
                 Ok(check) => {
                     if task.blocked.as_ref().is_some_and(|blocked| {
                         matches!(blocked.reason.as_str(), GATE_FAILED | PIPELINE_FAILED)
-                    }) {
+                    }) && (!is_acp_worker(&run) || check.result == CheckResult::Pass)
+                    {
                         self.store.transaction(|store| {
                             let mut current = store.require_task(id)?;
                             if current.blocked == task.blocked {
@@ -194,7 +206,7 @@ impl Engine {
     }
 
     pub(crate) fn review_after_gate(&self, id: &str, checked: Option<&str>) -> Result<()> {
-        self.request_review(id, None, Actor::Auto, None, checked)
+        self.request_review(id, None, Actor::Auto, None, checked, true)
             .map(|_| ())
     }
 
@@ -205,7 +217,22 @@ impl Engine {
         actor: Actor,
         selected: Option<&str>,
     ) -> Result<Run> {
-        self.request_review(id, profile, actor, selected, None)?
+        // Give ACP requests the role-specific reason even when the checkout's
+        // writer fence would already prevent entering the launch transaction.
+        let task = self.store.require_task(id)?;
+        let project = self.project_for(&task)?;
+        if let Some(name) = profile.or(project.as_ref().and_then(|p| p.reviewer.as_deref()))
+            && self.is_acp_review_profile(name)
+        {
+            let fenced = self
+                .store
+                .latest_run(id, Role::Worker)?
+                .as_ref()
+                .is_some_and(is_acp_worker);
+            let block = self.acp_reviewer_block(id, name, fenced);
+            return Err(acp_review_refusal(block));
+        }
+        self.request_review(id, profile, actor, selected, None, false)?
             .ok_or_else(|| {
                 refuse(
                     "submit the current candidate with done before requesting review",
@@ -221,6 +248,7 @@ impl Engine {
         actor: Actor,
         selected: Option<&str>,
         checked: Option<&str>,
+        automatic: bool,
     ) -> Result<Option<Run>> {
         self.launch_transaction(id, |store, pending| {
             let mut task = store.require_task(id)?;
@@ -290,6 +318,16 @@ impl Engine {
                         false,
                     )
                 })?;
+            if self.is_acp_review_profile(&profile) {
+                let block = self.acp_reviewer_block(id, &profile, false);
+                if !automatic {
+                    return Err(acp_review_refusal(block));
+                }
+                if !store.has_verdict_since_done(id, task.round)? {
+                    self.block_in(store, &mut task, Some(&worker.id), block, actor)?;
+                }
+                return Ok(None);
+            }
             if let Some(mut reviewer) = store.latest_run(id, Role::Reviewer)?
                 && reviewer.ended.is_none()
             {
@@ -702,6 +740,13 @@ impl Store {
             [id], |row| row.get(0),
         ).context("read submitted review candidate")
     }
+}
+
+fn acp_review_refusal(block: Blocked) -> anyhow::Error {
+    let reason = block.detail.map_or(block.reason.clone(), |detail| {
+        format!("{}: {detail}", block.reason)
+    });
+    refuse(reason, block.next)
 }
 
 fn review_history(store: &Store, id: &str) -> Result<Option<String>> {

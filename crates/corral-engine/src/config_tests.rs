@@ -601,6 +601,7 @@ fn rendering_preserves_every_argument_in_unquoted_and_legacy_quoted_templates() 
             command: format!("printf '%s\\0' {placeholders}"),
             model_flag: Some("--model".into()),
             effort_flag: Some("--effort".into()),
+            ..Harness::default()
         };
         let rendered = render_command(&harness, &profile, &context).unwrap();
         assert_eq!(

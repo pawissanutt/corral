@@ -113,6 +113,10 @@ pub fn apply(doc: &mut DocumentMut, change: &Change) {
 }
 
 pub fn profiles(doc: &DocumentMut) -> Vec<String> {
+    // The literal harness key `pi` can be overridden to launch an external agent.
+    if document::get(doc, &Path::entry("harnesses", "pi", "acp_argv")).is_some() {
+        return Vec::new();
+    }
     let mut profiles = document::names(doc, "profiles");
     if !profiles.iter().any(|name| name == "pi") {
         profiles.insert(0, "pi".into());
@@ -174,11 +178,15 @@ pub fn preview_problems(root: &Json) -> Vec<ConfigProblem> {
     let agents = root["automation"]["agents"].as_object();
     for (id, agent) in agents.into_iter().flatten() {
         let profile = agent["profile"].as_str().unwrap_or_default();
-        if root["profiles"]
+        let harness = root["profiles"]
             .get(profile)
-            .and_then(|p| p["harness"].as_str())
-            != Some("pi")
-        {
+            .and_then(|p| p["harness"].as_str());
+        if harness.is_some_and(|name| !root["harnesses"][name]["acp_argv"].is_null()) {
+            problem(
+                format!("automation.agents.{id}.profile"),
+                "ACP automation is unavailable: this host does not provide isolated rule execution and verified activation receipts.",
+            );
+        } else if harness != Some("pi") {
             problem(
                 format!("automation.agents.{id}.profile"),
                 "Choose a named Pi profile",
@@ -223,4 +231,26 @@ pub fn preview_problems(root: &Json) -> Vec<ConfigProblem> {
         }
     }
     problems
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acp_override_named_pi_is_not_an_automation_profile() {
+        let doc = "[harnesses.pi]\nacp_argv = ['agy','acp']\n[profiles.triage]\nharness = 'pi'"
+            .parse()
+            .unwrap();
+        assert!(profiles(&doc).is_empty());
+        let problems = preview_problems(&serde_json::json!({
+            "profiles":{"triage":{"harness":"pi"}}, "harnesses":{"pi":{"acp_argv":["agy","acp"]}},
+            "automation":{"agents":{"ops":{"profile":"triage","instructions":"Inspect the board"}}}
+        }));
+        assert_eq!(problems.len(), 1);
+        assert_eq!(
+            problems[0].key.as_deref(),
+            Some("automation.agents.ops.profile")
+        );
+    }
 }

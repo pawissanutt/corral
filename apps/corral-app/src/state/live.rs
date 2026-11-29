@@ -5,12 +5,13 @@
 
 use corral_protocol::assistant::ContextRef;
 use corral_protocol::detail::{DetailGet, DetailRef};
+use corral_protocol::session_host as host;
 
 use nsh_core::prelude::*;
 
 use super::AppState;
 use crate::client::requests;
-use crate::model::agents::Control;
+use crate::model::agents::{Control, acp_unavailable, is_acp, session_action_capability};
 use crate::model::daemon::{ClientError, DetailCache, Feed, Operation};
 use crate::model::effect::QueueRequest;
 use crate::model::health::{self, Availability};
@@ -366,6 +367,13 @@ impl AppState {
                 control,
                 confirmed,
             } => {
+                let blocked = self
+                    .feed
+                    .with_untracked(|feed| control.acp_unavailable(feed, &session));
+                if let Some(why) = blocked {
+                    self.toast(why);
+                    return;
+                }
                 if control.asks() && !confirmed {
                     let ask = self.feed.with_untracked(|feed| {
                         crate::model::agents::ask(feed, session, key, control)
@@ -452,32 +460,76 @@ impl AppState {
                     });
                 }
             }
-            Effect::SessionCardAnswer { key, answer } => {
-                self.session_request(
-                    key,
-                    corral_protocol::session_host::SESSION_CARD_ANSWER,
-                    answer,
-                );
-            }
+            Effect::SessionCardAnswer { key, answer } => self.host_request(
+                key,
+                host::SESSION_CARD_ANSWER,
+                &answer.id,
+                ("cards", "this ACP host has no owner question cards"),
+                &answer,
+            ),
             Effect::SessionQueue { key, request } => {
                 let method = request.method();
                 match request {
-                    QueueRequest::Withdraw(withdraw) => self.session_request(key, method, withdraw),
-                    QueueRequest::Move(step) => self.session_request(key, method, step),
+                    QueueRequest::Withdraw(item) => self.host_request(
+                        key,
+                        method,
+                        &item.id,
+                        ("queue", "this ACP host is not accepting queue changes"),
+                        &item,
+                    ),
+                    QueueRequest::Move(item) => self.host_request(
+                        key,
+                        method,
+                        &item.id,
+                        (
+                            "queue_move",
+                            "ACP follow-ups cannot be reordered; withdraw the item instead",
+                        ),
+                        &item,
+                    ),
                 }
             }
-            Effect::SessionAction { key, request } => {
-                self.session_request(key, corral_protocol::session_host::SESSION_ACTION, request);
-            }
-            Effect::SessionModel { key, request } => {
-                self.session_request(key, corral_protocol::session_host::SESSION_MODEL, request);
-            }
-            Effect::SessionChild { key, act } => {
-                self.session_request(key, corral_protocol::session_host::SESSION_CHILD, act);
-            }
-            Effect::SessionJob { key, act } => {
-                self.session_request(key, corral_protocol::session_host::SESSION_JOB, act);
-            }
+            Effect::SessionAction { key, request } => self.host_request(
+                key,
+                host::SESSION_ACTION,
+                &request.id,
+                session_action_capability(&request.action),
+                &request,
+            ),
+            Effect::SessionAcpOption { key, request } => self.host_request(
+                key,
+                corral_protocol::acp::SESSION_ACP_OPTION,
+                &request.id,
+                ("acp_option", "This ACP host cannot change options now."),
+                &request,
+            ),
+            Effect::SessionModel { key, request } => self.host_request(
+                key,
+                host::SESSION_MODEL,
+                &request.id,
+                (
+                    "model",
+                    "use the ACP agent's startup configuration to choose a model",
+                ),
+                &request,
+            ),
+            Effect::SessionChild { key, act } => self.host_request(
+                key,
+                host::SESSION_CHILD,
+                &act.id,
+                ("child_control", "control the main ACP session instead"),
+                &act,
+            ),
+            Effect::SessionJob { key, act } => self.host_request(
+                key,
+                host::SESSION_JOB,
+                &act.id,
+                (
+                    "job_control",
+                    "manage jobs in your terminal; the ACP host offers no job controls",
+                ),
+                &act,
+            ),
             Effect::BuildRemove { key, remove } => {
                 self.session_request(key, corral_protocol::build::BUILD_REMOVE, remove);
             }
@@ -489,7 +541,21 @@ impl AppState {
     /// Sends a session control under its key and remembers it as the session's latest, so the
     /// session shows how it ended; one that cannot leave says why there instead.
     pub(super) fn send_control(&self, session: Id, key: Id, control: Control) {
-        let unsent = if self.fixture() {
+        let (acp, blocked, turn) = self.feed.with_untracked(|feed| {
+            let acp = is_acp(feed, &session);
+            let turn = (acp && control == Control::Cancel)
+                .then(|| {
+                    feed.live
+                        .get(&session)
+                        .and_then(|live| live.state.as_ref())
+                        .map(|state| state.turn)
+                })
+                .flatten();
+            (acp, control.acp_unavailable(feed, &session), turn)
+        });
+        let unsent = if blocked.is_some() {
+            blocked
+        } else if self.fixture() {
             self.feed.update(|feed| {
                 crate::model::preview::control(feed, &key, session.as_str(), control)
             });
@@ -497,15 +563,42 @@ impl AppState {
         } else if let Some(refusal) = self.link_refusal() {
             Some(refusal.to_owned())
         } else {
+            let mut params = control.params(session.as_str());
+            if let Some(turn) = turn {
+                params["turn"] = turn.into();
+            }
             let sent = requests::send(requests::ClientRequest::Session {
                 request_id: key.to_string(),
                 method: control.method(),
-                params: control.params(session.as_str()),
+                params,
             });
             (!sent).then(|| "the app's connection task is not running".to_owned())
         };
-        self.agents
-            .update(|state| state.control_sent(session, key, control, unsent));
+        self.agents.update(|state| {
+            state.control_sent(session.clone(), key, control, unsent);
+            if let Some(sent) = state.controls.get_mut(&session) {
+                sent.acp = acp;
+            }
+        });
+    }
+
+    /// A part's keyboard shortcut or cached button can outlive its host capability.
+    fn host_request(
+        &self,
+        key: Id,
+        method: &'static str,
+        session: &str,
+        (capability, fallback): (&str, &str),
+        request: impl serde::Serialize,
+    ) {
+        let blocked = self
+            .feed
+            .with_untracked(|feed| acp_unavailable(feed, session, capability, fallback));
+        if let Some(why) = blocked {
+            self.session_unsent(key, method, why);
+        } else {
+            self.session_request(key, method, request);
+        }
     }
 
     /// Sends a session or build request under `key`, whose reply the page reads from
@@ -518,22 +611,26 @@ impl AppState {
                 .then(|| "Not sent: the app's connection task is not running.".to_owned()),
         };
         if let Some(message) = unsent {
-            self.feed.update(|feed| {
-                feed.operations.insert(
-                    key,
-                    Operation {
-                        method: method.into(),
-                        loading: false,
-                        value: None,
-                        error: Some(ClientError {
-                            code: "unsent".into(),
-                            message,
-                        }),
-                        refusal: None,
-                    },
-                );
-            });
+            self.session_unsent(key, method, message);
         }
+    }
+
+    fn session_unsent(&self, key: Id, method: &'static str, message: String) {
+        self.feed.update(|feed| {
+            feed.operations.insert(
+                key,
+                Operation {
+                    method: method.into(),
+                    loading: false,
+                    value: None,
+                    error: Some(ClientError {
+                        code: "unsent".into(),
+                        message,
+                    }),
+                    refusal: None,
+                },
+            );
+        });
     }
 
     /// Why a call that needs the connection cannot leave now.

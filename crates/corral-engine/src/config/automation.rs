@@ -1,6 +1,5 @@
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
 
-use anyhow::{Result, bail};
 use corral_types::ConfigProblem;
 use serde::{Deserialize, Serialize};
 
@@ -39,35 +38,28 @@ pub struct Rule {
     pub cron: Option<String>,
 }
 
-impl Config {
-    pub(super) fn validate_loaded_automation(self, path: &Path) -> Result<Self> {
-        let mut problems = Vec::new();
-        validate(&self, &mut problems);
-        if !problems.is_empty() {
-            let details = problems.iter().map(ToString::to_string).collect::<Vec<_>>();
-            bail!(
-                "invalid configuration {}:\n{}",
-                path.display(),
-                details.join("\n")
-            );
-        }
-        Ok(self)
+/// An automation role needs more than a usable interactive or worker host.
+/// Resolve the configured harness, even for the built-in `pi` profile name.
+pub fn profile_refusal(config: &Config, name: &str) -> Option<String> {
+    let Some(profile) = config.profiles.get(name) else {
+        return Some(format!("unknown profile {name:?}"));
+    };
+    if profile.uses_acp(config.harnesses.get(&profile.harness)) {
+        return Some(
+            "ACP automation disabled: isolated role policy and budget enforcement are unavailable; \
+             the ACP host does not support submit_automation_v2 or retirement, and durable \
+             automation receipts and deduplication are unverified"
+                .into(),
+        );
     }
+    (profile.harness != "pi").then(|| format!("profile {name:?} must use the pi harness"))
 }
 
 pub(super) fn validate(config: &Config, problems: &mut Vec<ConfigProblem>) {
     for (id, spec) in &config.automation.agents {
         let key = format!("automation.agents.{id}");
         check_id(id, &key, problems);
-        let profile_error = match config.profiles.get(&spec.profile) {
-            None => Some(format!("unknown profile {:?}", spec.profile)),
-            Some(profile) if profile.harness != "pi" => Some(format!(
-                "profile {:?} must use the pi harness",
-                spec.profile
-            )),
-            Some(_) => None,
-        };
-        if let Some(error) = profile_error {
+        if let Some(error) = profile_refusal(config, &spec.profile) {
             problems.push(problem(format!("{key}.profile"), error));
         }
         if !(1..=8192).contains(&spec.instructions.trim().len()) {

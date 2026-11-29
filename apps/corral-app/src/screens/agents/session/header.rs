@@ -315,6 +315,25 @@ pub(super) fn head(app: AppState, page: Memo<SessionPage>, wide: Memo<bool>) -> 
         .into_element()
 }
 
+/// Chosen and effective ACP mode are separate from interactive/headless session mode.
+pub(super) fn acp_line(app: AppState, page: Memo<SessionPage>) -> AnyElement {
+    let mode = computed(move || page.with(|p| p.header.acp_mode.clone()));
+    dynamic(move || {
+        let mode = mode.get()?;
+        Some(untracked(|| {
+            view()
+                .flex_none()
+                .px(if app.form == Form::Terminal {
+                    term::cells(1.0)
+                } else {
+                    px(16.0)
+                })
+                .child(super::cards::quiet(app.form, mode).test_id("session-acp-mode"))
+                .into_element()
+        }))
+    })
+}
+
 /// The phone's state line under the shell's head: the state word (or a current notice), the
 /// needs-you count and the session's id.
 pub(super) fn phone_line(app: AppState, page: Memo<SessionPage>) -> AnyElement {

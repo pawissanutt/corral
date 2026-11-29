@@ -3,6 +3,14 @@
 Configure the workspace engine in `.corral-next/corral.toml` and the Pi host in
 `.corral-next/pi.toml`. See the [daemon guide](daemon.md) for browser and device access.
 
+## External harness profiles (ACP)
+
+Opt in under **Settings → Configuration → Harnesses** and use **Profiles** to inspect,
+edit and probe the saved choices. See [ACP setup, launches and rollback](external-harnesses.md).
+An ACP profile is a workspace `[profiles]` entry; it is not a `[build.profiles]` entry in
+`pi.toml`, and does not use legacy runner wrappers. To keep your session in its native
+harness instead, use the [opt-in skill and approved CLI artifact workflow](native-agent-skill.md).
+
 ## Running slots (`corral-next`)
 
 In `.corral-next/corral.toml`, `[limits].running` caps the number of tasks in flight across

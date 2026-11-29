@@ -1,6 +1,7 @@
 //! Settings: the workspace configuration and its editor, this daemon, devices and pairing,
 //! push, and this device's connection.
 
+pub mod acp;
 pub mod automation;
 pub mod connect;
 pub mod document;
@@ -30,6 +31,7 @@ pub struct State {
     pub edits: Edits,
     /// `corral.toml` and its unsaved draft.
     pub config: editor::Editor,
+    pub acp_probe: acp::Probe,
     pub skills: skills::Editors,
     pub skill_fixture: skills::Fixture,
 }

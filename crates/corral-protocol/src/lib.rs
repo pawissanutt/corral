@@ -1,4 +1,5 @@
 //! Shared wire contract for the daemon and its clients; independent of store internals.
+pub mod acp;
 pub mod app;
 pub mod assistant;
 pub mod attachment;
@@ -25,9 +26,9 @@ pub mod session_state;
 pub mod subscription;
 
 pub use app::{
-    AGENTS_V1, ASSISTANT_V1, AUTOMATION_V1, BUILD_V1, CHANGES_V1, CLOSED_V1, PLANS_V1, PROJECTS_V1,
-    REVIEW_V1, SESSION_FLEET_V1, SESSION_STATE_V1, SESSION_TRANSCRIPT_V1, SETTINGS_V1, TIMELINE_V1,
-    USAGE_V1,
+    ACP_SETTINGS_V1, ACP_WORKER_V1, AGENTS_V1, ASSISTANT_V1, AUTOMATION_V1, BUILD_V1, CHANGES_V1,
+    CLOSED_V1, PLANS_V1, PROJECTS_V1, REVIEW_V1, SESSION_ACP_V1, SESSION_FLEET_V1,
+    SESSION_STATE_V1, SESSION_TRANSCRIPT_V1, SETTINGS_V1, TIMELINE_V1, USAGE_V1,
 };
 pub use corral_types::{
     Applied, Artifact, Blocked, Check, Event, Next, Op, Refusal, Run, SessionStatus, Status, Task,

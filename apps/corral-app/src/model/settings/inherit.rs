@@ -85,6 +85,14 @@ pub fn unset(path: &Path, live: &Live, feed: &Feed) -> String {
         ["extensions", rest @ ..] => super::extensions::unset(rest).unwrap_or("unset").into(),
         ["profiles", _, "model" | "effort"] => "unset · the harness's default".into(),
         ["profiles", _, "args"] => "No extra arguments.".into(),
+        ["harnesses", name, "model_flag" | "effort_flag"]
+            if live
+                .draft
+                .get(&Path::entry("harnesses", name, "acp_argv"))
+                .is_some() =>
+        {
+            "unset · ACP options are negotiated, not command flags".into()
+        }
         ["harnesses", _, "model_flag" | "effort_flag"] => {
             "unset · profiles of this harness cannot set it".into()
         }

@@ -326,6 +326,8 @@ impl AppState {
                 Ok(vec![])
             }
             CONFIG_GET
+            | HARNESS_ACP_PROBE
+            | SESSION_ACP_OPTION
             | CONFIG_PUT
             | PI_HOSTED_TOOLS
             | PI_HOSTED_TOOL_MODELS

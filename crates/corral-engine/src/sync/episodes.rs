@@ -35,6 +35,7 @@ enum Cause {
     PiResponseTooLarge,
     PiStarting,
     PiRefused,
+    AcpUnconfirmed,
     TimedOut,
     PermissionDenied,
     TransportUnavailable,
@@ -52,6 +53,9 @@ impl Cause {
             Self::PiResponseTooLarge => "Pi state response is too large",
             Self::PiStarting => "Pi host is starting",
             Self::PiRefused => "Pi host refused the state request",
+            Self::AcpUnconfirmed => {
+                "ACP host state unavailable; checkout writer release unconfirmed"
+            }
             Self::TimedOut => "session read timed out",
             Self::PermissionDenied => "session read permission denied",
             Self::TransportUnavailable => "session transport is unavailable",
@@ -111,6 +115,10 @@ impl Failure {
             return fixed(HerdrUnavailable);
         }
         Self::fingerprint(Unknown, &error.root_cause().to_string())
+    }
+
+    pub(super) fn from_acp_error(error: &anyhow::Error) -> Self {
+        Self::fingerprint(Cause::AcpUnconfirmed, &error.root_cause().to_string())
     }
 
     /// Never persist an external error message, path, or arbitrary protocol code.

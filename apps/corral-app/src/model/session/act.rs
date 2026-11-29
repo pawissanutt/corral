@@ -8,7 +8,7 @@ use corral_protocol::detail::{DetailGet, DetailRef};
 use corral_protocol::session_host::SessionSend;
 use corral_protocol::session_state::SendPolicy;
 
-use crate::model::agents::Control;
+use crate::model::agents::{Control, acp_unavailable};
 use crate::model::assistant::{self, EndState};
 use crate::model::daemon::Feed;
 use crate::model::effect::Effect;
@@ -139,6 +139,12 @@ pub enum Action {
     Back,
     /// The dock: its cards, the queue, the exit.
     Dock(DockAction),
+    /// Apply one advertised ACP option, conditional on the value the owner saw.
+    AcpOption {
+        request: corral_protocol::acp::SessionAcpOption,
+        generation: Option<u32>,
+        seen_seq: Option<u64>,
+    },
     Sidebar(SidebarAction),
     Changes(ChangesAction),
     Files(super::FilesAction),
@@ -359,6 +365,10 @@ impl State {
                 Vec::new()
             }
             Action::Control { session, control } => {
+                if let Some(why) = control.acp_unavailable(feed, &session) {
+                    self.ui_mut(&session).notices.push(Hue::Held, why, feed.now);
+                    return Vec::new();
+                }
                 if matches!(control, Control::Rewinds | Control::Rewind(..)) {
                     self.ui_mut(&session).rewind_armed = None;
                     if let Some(why) = crate::model::agents::rewind_blocked(feed, session.as_str())
@@ -392,6 +402,11 @@ impl State {
             Action::TaskMenu(task) => vec![Effect::VerbMenu(Record::Task(task))],
             Action::Back => vec![Effect::Back],
             Action::Dock(action) => dock::act(self, action, feed),
+            Action::AcpOption {
+                request,
+                generation,
+                seen_seq,
+            } => super::acp_options::set(self, request, generation, seen_seq, feed),
             Action::Sidebar(action) => sidebar::act(self, action, feed),
             Action::Changes(action) => changes::act(self, action, feed),
             Action::Files(action) => super::files::act(self, action, feed),
@@ -464,6 +479,19 @@ impl State {
         if self.input_block(session, ask, chats, feed).is_some() {
             return Vec::new();
         }
+        // The slash menu may still be drawn from the state before a capability changed.
+        let blocked = actions.iter().find_map(|action| match action {
+            Action::Control { session, control } => control.acp_unavailable(feed, session),
+            Action::Command(command) => super::actions::command_unavailable(feed, command),
+            Action::Picker(picker) => {
+                super::actions::picker_unavailable(feed, picker).map(|(_, why)| why)
+            }
+            _ => None,
+        });
+        if let Some(why) = blocked {
+            self.ui_mut(session).notices.push(Hue::Held, why, feed.now);
+            return Vec::new();
+        }
         actions
             .into_iter()
             .flat_map(|action| self.act(action, feed))
@@ -485,11 +513,53 @@ impl State {
         if super::actions::model_change_pending(self.ui(session.as_str()), feed) {
             return Vec::new();
         }
+        if self.ui(&session).dock.compose.is_some()
+            && let Some(why) = acp_unavailable(
+                feed,
+                &session,
+                "cards",
+                "this ACP host has no owner question cards",
+            )
+        {
+            self.ui_mut(&session).notices.push(Hue::Held, why, feed.now);
+            return Vec::new();
+        }
         if let Some(effects) = dock::compose_send(self, &session, &text, feed) {
             return effects;
         }
         let text = text.trim().to_owned();
         if text.is_empty() && attachments.is_empty() {
+            return Vec::new();
+        }
+        let command = text
+            .split_whitespace()
+            .next()
+            .and_then(super::actions::slash_capability);
+        if let Some(why) = command
+            .and_then(|(cap, fallback)| acp_unavailable(feed, &session, cap, fallback))
+            .or_else(|| {
+                if super::composer::shell_typed(&text) {
+                    acp_unavailable(
+                        feed,
+                        &session,
+                        "shell",
+                        "run shell commands in your own terminal",
+                    )
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                super::actions::acp_send_unavailable(
+                    feed,
+                    &session,
+                    policy,
+                    self.ui(&session).to.as_deref(),
+                    !attachments.is_empty(),
+                )
+            })
+        {
+            self.ui_mut(&session).notices.push(Hue::Held, why, feed.now);
             return Vec::new();
         }
         // `/rewind [n]` is the host's own command, which Pi would run without the confirmation

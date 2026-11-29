@@ -1,14 +1,18 @@
 # Build sessions
 
-A build session is a Pi conversation for working directly in a checkout without a
-Corral task or dispatch slot. The app and terminal use the same kind of session:
-you can watch and drive a terminal-started build from the app, or attach a terminal
-to a stopped app-started build by resuming it.
+A Build session works in a checkout without a Corral task or dispatch slot. Pi is the
+default. In the app, choose an [opt-in external harness profile](external-harnesses.md#start-build-or-code)
+for ACP Build or Code; ACP has different controls and checkout recovery rules. For agents started
+outside Corral, see the [opt-in Corral skill and CLI workflow](native-agent-skill.md).
+
+The rest of this guide is for Pi. You can watch and drive a terminal-started Pi build
+from the app, or resume a stopped app-started Pi build from the terminal.
 
 ## Start
 
-In the app, choose **Agents › New › New build session…**. Choose a project,
-name, model and whether to use a new worktree or the checkout.
+In the app, choose **Agents › New › New build session…**. Leave **Profile** on
+**Pi (default)** and choose a project, name, model and whether to use a new worktree
+or the checkout.
 
 From a terminal in the checkout, for example:
 

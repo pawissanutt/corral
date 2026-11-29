@@ -22,10 +22,11 @@ use serde_json::{Value, json};
 
 use crate::{server, state::Shared};
 
+mod acp_launch;
 mod attachments;
 mod diagram;
 mod diagram_compare;
-mod fake_host;
+pub(crate) mod fake_host;
 #[path = "conn/pending_op_tests.rs"]
 mod pending_op;
 mod pi_build;
@@ -210,6 +211,7 @@ fn dispatch(id: &str) -> Op {
         id: id.into(),
         profile: None,
         base: None,
+        acp_mode: None,
     }
 }
 
@@ -452,6 +454,35 @@ profile = 'also-absent'
     assert_eq!(
         client.ok::<ConfigDocument>(wire::config::CONFIG_GET, wire::config::ConfigGet {}),
         before
+    );
+}
+
+#[test]
+fn config_put_checks_the_saved_revision_without_probing_acp() {
+    let fixture = Fixture::new();
+    let mut client = Client::connect(&fixture.unix_server());
+    let before: ConfigDocument = client.ok(wire::config::CONFIG_GET, wire::config::ConfigGet {});
+    let updated: ConfigDocument = client.ok(wire::config::CONFIG_PUT, ConfigDocument {
+        revision: before.revision.clone(),
+        toml: format!("{}\n[harnesses.probe_fixture]\nacp_argv = ['not-an-installed-provider']\n[profiles.probe_fixture]\nharness = 'probe_fixture'\n", before.toml),
+    });
+    assert!(
+        fixture
+            .shared
+            .acp_probes
+            .matching(&corral_engine::Config::parse(&updated.toml).unwrap())
+            .is_empty()
+    );
+    assert_eq!(
+        client
+            .call(wire::config::CONFIG_PUT, before)
+            .unwrap_err()
+            .code,
+        rpc::ErrorCode::Conflict
+    );
+    assert_eq!(
+        client.ok::<ConfigDocument>(wire::config::CONFIG_GET, wire::config::ConfigGet {}),
+        updated
     );
 }
 

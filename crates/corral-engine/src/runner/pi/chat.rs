@@ -38,6 +38,7 @@ impl PiRunner<'_> {
             project,
             automation,
         } = launch;
+        profile.reject_acp_launch(Some(harness))?;
         private_dir(dir, true)?;
         let dir = dir.canonicalize().context("resolve Pi chat directory")?;
         let socket = chat_socket(socket_root, &dir)?;

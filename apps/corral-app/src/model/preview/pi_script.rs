@@ -40,6 +40,7 @@ impl Question {
     /// The owner question card the host serves for it, opened at `at`.
     pub(super) fn card(&self, at: &str) -> SessionCard {
         SessionCard {
+            permission: None,
             id: self.id.clone(),
             kind: CardKind::Question,
             title: self.text.clone(),

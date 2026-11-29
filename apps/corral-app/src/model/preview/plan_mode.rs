@@ -86,6 +86,7 @@ fn option(id: &str, label: &str, detail: &str) -> CardOption {
 fn card(doc: &str, model: Option<&str>, at: String) -> SessionCard {
     let body = head(doc, CARD_BODY);
     SessionCard {
+        permission: None,
         id: format!("plan-{REVISION}-3fa9c1d2"),
         kind: CardKind::PlanReview,
         title: TITLE.into(),

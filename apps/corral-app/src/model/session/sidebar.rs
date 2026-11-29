@@ -193,6 +193,7 @@ pub struct Details {
     /// Shown now: the owner's choice, else the page's width.
     pub shown: bool,
     pub sections: Vec<DetailSection>,
+    pub acp: Option<super::AcpOptions>,
     /// Alt+B, the head's Details and the panel's close.
     pub toggle: Action,
 }
@@ -368,7 +369,8 @@ fn content(cx: &Cx<'_>, panel: &Panel, section: Section) -> Option<SectionConten
 /// conversation and a log, which have no parts.
 pub fn details(cx: &Cx<'_>, panel: &Panel) -> Option<Details> {
     let offered = offered(cx);
-    if offered.is_empty() {
+    let acp = super::acp_options::options(cx);
+    if offered.is_empty() && acp.is_none() {
         return None;
     }
     let sections = offered
@@ -391,6 +393,7 @@ pub fn details(cx: &Cx<'_>, panel: &Panel) -> Option<Details> {
     Some(Details {
         shown: panel.shown(),
         sections,
+        acp,
         toggle: Action::Sidebar(SidebarAction::Toggle),
     })
 }

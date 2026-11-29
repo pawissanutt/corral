@@ -204,7 +204,9 @@ pub(super) fn serve(mut stream: UnixStream, shared: Arc<Shared>) -> Result<()> {
             wire::HELLO => match serde_json::from_value::<wire::Hello>(request.params) {
                 Ok(hello) if hello.proto.major == wire::PROTO_MAJOR => {
                     topics.set_capabilities(&hello.caps);
-                    reply(&mut stream, request.id, dispatch::welcome(&shared, hello))?;
+                    let welcome = dispatch::welcome(&shared, hello);
+                    topics.set_negotiated_acp(&welcome);
+                    reply(&mut stream, request.id, welcome)?;
                     welcomed = true;
                 }
                 Ok(_) => {

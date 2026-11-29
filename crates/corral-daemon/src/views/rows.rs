@@ -245,7 +245,7 @@ fn read(shared: &Shared, topic: Topic, builds: bool) -> Result<Rows> {
 
 fn settings(shared: &Shared) -> Result<Rows> {
     let document = crate::config::get(shared)?;
-    let (config, problem, extensions, automations, ask_chat_profile) =
+    let (config, problem, extensions, automations, ask_chat_profile, acp_probes) =
         match Config::parse(&document.toml) {
             Ok(parsed) => (
                 object(&parsed)?,
@@ -255,6 +255,7 @@ fn settings(shared: &Shared) -> Result<Rows> {
                 crate::assistant::configured_toml(&document.toml)
                     .unwrap_or(false)
                     .then(|| crate::assistant::default_profile(shared, &parsed).to_owned()),
+                shared.acp_probes.matching(&parsed),
             ),
             Err(problem) => (
                 Default::default(),
@@ -262,6 +263,7 @@ fn settings(shared: &Shared) -> Result<Rows> {
                 Vec::new(),
                 Vec::new(),
                 None,
+                Vec::new(),
             ),
         };
     let built_in = Config::default();
@@ -276,11 +278,15 @@ fn settings(shared: &Shared) -> Result<Rows> {
         project_defaults: Some(object(&built_in.project_defaults())?),
         problem,
         harness_facts,
+        acp_probes,
         pi_config,
         ask_chat_profile,
         extensions,
         automations,
     };
+    while !row.acp_probes.is_empty() && super::json_len(&row)? > super::REPLY_MAX {
+        row.acp_probes.pop();
+    }
     if row.ask_chat_profile.is_some() && super::json_len(&row)? > super::REPLY_MAX {
         row.ask_chat_profile = None;
     }
@@ -477,6 +483,7 @@ pub(super) fn task_rows(engine: &Engine, mut tasks: Vec<Task>) -> Result<Vec<Tas
             let recovery_session = engine
                 .store
                 .recovery_run(&task)?
+                .filter(|run| !matches!(&run.session, Some(corral_types::SessionRef::Acp { .. })))
                 .map(|r| format!("{}_{}", r.task, r.id));
             let plan_children = plans.remove(&task.id).map(|counts| {
                 counts

@@ -172,6 +172,7 @@ impl Tail {
             return Ok(None);
         }
         self.len = transcript.metadata.len();
+        let record_limit = transcript.record_limit;
         let mut file = transcript.file;
         file.seek(SeekFrom::Start(self.offset))
             .context("seeking appended transcript")?;
@@ -184,9 +185,17 @@ impl Tail {
                 break;
             }
             let mut bytes = Vec::new();
-            reader
-                .read_until(b'\n', &mut bytes)
-                .context("reading appended transcript")?;
+            if let Some(max) = record_limit {
+                (&mut reader).take(max + 1).read_until(b'\n', &mut bytes)?;
+                ensure!(
+                    bytes.len() as u64 <= max,
+                    "ACP transcript record exceeds byte bound"
+                );
+            } else {
+                reader
+                    .read_until(b'\n', &mut bytes)
+                    .context("reading appended transcript")?;
+            }
             if bytes.last() != Some(&b'\n') {
                 return Ok(Some(changes));
             }

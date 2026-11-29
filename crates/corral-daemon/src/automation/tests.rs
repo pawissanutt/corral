@@ -80,6 +80,154 @@ fn forbidden(_: &str, _: &str, _: Option<&str>, _: &str, _: &str) -> Delivery {
     panic!("unexpected send")
 }
 
+const ACP_PI_OVERRIDE: &str = "\n[harnesses.pi]\nacp_argv = ['not-an-installed-provider']\n";
+
+#[test]
+fn config_save_refuses_acp_override_and_on_disk_override_cannot_deliver() {
+    use corral_protocol::subscription::Topic;
+
+    use crate::{assistant::automation as chat, config as saved, views::Rows};
+
+    let f = crate::tests::Fixture::new();
+    let mut document = saved::get(f.shared()).unwrap();
+    document.toml.push_str(
+        "\n[automation.agents.agent]\nprofile = 'pi'\ninstructions = 'synthetic private policy'\n\
+         [automation.rules.rule]\nagent = 'agent'\nevent = 'blocked'\nenabled = true\n",
+    );
+    let eligible = saved::put(f.shared(), document).unwrap();
+    let mut unsupported = eligible.clone();
+    unsupported.toml.push_str(ACP_PI_OVERRIDE);
+    let refusal = saved::put(f.shared(), unsupported.clone()).unwrap_err();
+    let problems = refusal
+        .downcast_ref::<corral_engine::Refusal>()
+        .unwrap()
+        .problems
+        .as_ref()
+        .unwrap();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(
+        problems[0].key.as_deref(),
+        Some("automation.agents.agent.profile")
+    );
+    let reason = &problems[0].message;
+    assert!(reason.starts_with("ACP automation disabled: "));
+    assert_eq!(saved::get(f.shared()).unwrap(), eligible);
+
+    // Simulate an out-of-band edit to a previously enabled rule. A direct
+    // delivery attempt must refuse before allocating a chat or sending input.
+    let state_dir = f.root().join(crate::STATE_DIR);
+    fs::write(state_dir.join("corral.toml"), unsupported.toml).unwrap();
+    let settings = f
+        .shared()
+        .row_cache
+        .get(f.shared(), Topic::Settings)
+        .unwrap();
+    let Rows::Settings(rows) = settings.as_ref() else {
+        panic!("expected Settings snapshot");
+    };
+    let health = &rows[0].automations[0];
+    assert_eq!(health.rule, "rule");
+    assert_eq!(health.outcome.as_deref(), Some("blocked"));
+    assert_eq!(health.error.as_ref(), Some(reason));
+    let lock = fence(&state_dir).unwrap();
+    let error = chat::deliver(
+        f.shared(),
+        "rule",
+        "invalid-policy",
+        None,
+        "dummy-id",
+        "synthetic trigger",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains(reason), "{error}");
+    assert!(!error.contains("synthetic"), "{error}");
+    assert!(chat::allocated_chat(f.shared(), "rule").unwrap().is_none());
+    assert!(!fs::read_dir(&lock.dir).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".admit-")
+    }));
+}
+
+#[test]
+fn unchecked_acp_override_cannot_stage_or_fire_and_does_not_replace_an_unknown_claim() {
+    let f = Fixture::new(None);
+    assert!(!f.tick(0, forbidden));
+    let unknown = f.event(EventKind::Blocked);
+    assert!(f.tick(1, |_, _, _, _, _| Delivery {
+        outcome: "delivery unknown".into(),
+        error: Some("no definitive acknowledgement".into()),
+        chat: None,
+    }));
+    let path = f.dir.path().join("automation/rule.json");
+    let before = fs::read(&path).unwrap();
+    assert_eq!(f.record().claim, Some(format!("event:{unknown}")));
+    let next = f.event(EventKind::Blocked);
+
+    // Bypass validation as Settings does while inspecting a hand-edited file.
+    let mut config = f.config.clone();
+    config.harnesses.insert(
+        "pi".into(),
+        Config::parse(ACP_PI_OVERRIDE).unwrap().harnesses["pi"].clone(),
+    );
+    let sentinel = "synthetic private policy";
+    config
+        .automation
+        .agents
+        .get_mut("agent")
+        .unwrap()
+        .instructions = sentinel.repeat(1024);
+    let lock = fence(f.dir.path()).unwrap();
+    let now = Timestamp::from_second(120).unwrap();
+    let error = stage(&lock, [0; 32], [1; 32], &config, next, now).unwrap_err();
+    let reason = error.to_string();
+    assert!(reason.starts_with("ACP automation disabled: "), "{reason}");
+    assert!(!reason.contains(sentinel));
+    assert!(!lock.dir.join(".activation-pending").exists());
+    // A would-be delivery (including any prompt or admission grant) is unreachable.
+    let error = pass(&lock, &f.store, &config, None, || now, &mut forbidden).unwrap_err();
+    assert_eq!(error.to_string(), reason);
+    let status = &health(f.dir.path(), &config).unwrap()["rule"];
+    assert_eq!(status.outcome.as_deref(), Some("blocked"));
+    assert_eq!(status.error.as_deref(), Some(reason.as_str()));
+    assert!(status.last_at.is_none() && status.chat.is_none());
+    assert_eq!(fs::read(&path).unwrap(), before);
+    drop(lock);
+
+    // Reopen the store and restore eligible Pi. The existing unknown isn't a
+    // new activation, and only a new blocked event can be sent.
+    let f = Fixture {
+        store: Store::open(&f.dir.path().join("test.db")).unwrap(),
+        ..f
+    };
+    assert_eq!(
+        health(f.dir.path(), &f.config).unwrap()["rule"]
+            .outcome
+            .as_deref(),
+        Some("delivery unknown")
+    );
+    let mut sent = Vec::new();
+    assert!(f.tick(2, |_, _, _, _, text| {
+        sent.push(
+            serde_json::from_str::<serde_json::Value>(text).unwrap()["seq"]
+                .as_u64()
+                .unwrap(),
+        );
+        assert!(text.len() <= 2048);
+        assert!(!text.contains("private policy"));
+        Delivery {
+            outcome: "sent".into(),
+            error: None,
+            chat: None,
+        }
+    }));
+    assert_eq!(sent, [next]);
+    assert!(!f.tick(3, forbidden));
+}
+
 #[test]
 fn claim_precedes_delivery_and_restart_never_retries() {
     let f = Fixture::new(None);

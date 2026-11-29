@@ -86,6 +86,12 @@ fn settle(state: &mut String, error: &mut Option<String>) {
 
 pub(crate) fn detail(parent: &Session, child: &str) -> Result<SessionChildDetail> {
     ensure!(valid_child_id(child), "invalid: expected a child id");
+    if parent.acp.is_some() {
+        return Err(corral_engine::refuse(
+            super::acp::unsupported("delegated children"),
+            vec![],
+        ));
+    }
     let error = match host_call_on(parent, "child", json!({"child": child}), HostCall::Read) {
         Ok(detail) => return Ok(detail),
         Err(error) => error,
@@ -115,6 +121,9 @@ pub(crate) fn detail(parent: &Session, child: &str) -> Result<SessionChildDetail
 }
 
 pub(crate) fn fleet(parent: &Session) -> Option<SessionFleet> {
+    if parent.acp.is_some() {
+        return None;
+    }
     #[derive(Deserialize)]
     struct Roster {
         children: Vec<SessionChild>,

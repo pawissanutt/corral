@@ -9,7 +9,7 @@ use toml_edit::{DocumentMut, Item};
 
 use super::document::{self, Path};
 use super::editor::{Editor, Part, Typed};
-use super::{extensions, harnesses};
+use super::{acp, extensions, harnesses};
 use crate::model::daemon::Feed;
 
 /// What a field edits.
@@ -91,8 +91,9 @@ const PROJECT_KEYS: [&str; 11] = [
     "max_rounds",
     "branch_prefix",
 ];
-const PROFILE_KEYS: [&str; 4] = ["harness", "model", "effort", "args"];
-const HARNESS_KEYS: [&str; 3] = ["command", "model_flag", "effort_flag"];
+const PROFILE_KEYS: [&str; 6] = ["harness", "acp_mode", "model", "effort", "args", "fallback"];
+const LEGACY_HARNESS_KEYS: [&str; 3] = ["command", "model_flag", "effort_flag"];
+const HARNESS_KEYS: [&str; 4] = ["command", "model_flag", "effort_flag", "acp_argv"];
 const RULE_KEYS: [&str; 6] = [
     "kind",
     "size",
@@ -127,6 +128,9 @@ fn label(key: &str) -> &'static str {
         "reviewer" => "Reviewer",
         "env" => "Environment",
         "harness" => "Harness",
+        "acp_argv" => "ACP argv",
+        "acp_mode" => "Default mode ID",
+        "fallback" => "Pi model fallback",
         "model" => "Model",
         "effort" => "Effort",
         "args" => "Arguments",
@@ -315,6 +319,7 @@ fn listed(editor: &Editor, doc: &DocumentMut, part: Part) -> Entries {
 fn entry(doc: &DocumentMut, feed: &Feed, part: Part, name: &str, profiles: &[String]) -> Group {
     let root = part.root().unwrap_or_default();
     let at = |key: &str| Path::entry(root, name, key);
+    let acp = part == Part::Profiles && acp::is_acp(doc, name);
     let fields = match part {
         Part::Projects => PROJECT_KEYS
             .iter()
@@ -353,8 +358,14 @@ fn entry(doc: &DocumentMut, feed: &Feed, part: Part, name: &str, profiles: &[Str
             })
             .collect(),
         Part::Profiles => PROFILE_KEYS
-            .iter()
-            .map(|key| match *key {
+            .into_iter()
+            .filter(|key| match *key {
+                "acp_mode" => acp || document::get(doc, &at(key)).is_some(),
+                "args" if acp => !document::lines(document::get(doc, &at(key))).is_empty(),
+                "fallback" => acp && document::get(doc, &at(key)).is_some(),
+                _ => true,
+            })
+            .map(|key| match key {
                 "harness" => {
                     let mut harnesses = document::names(doc, "harnesses");
                     if let Some(built_in) = built_in_table(feed, "harnesses") {
@@ -364,8 +375,17 @@ fn entry(doc: &DocumentMut, feed: &Feed, part: Part, name: &str, profiles: &[Str
                     }
                     field(at(key), key, Kind::Text).offer("Harnesses", harnesses)
                 }
+                "acp_mode" if acp => field(at(key), key, Kind::Text)
+                    .note("Exact agent-reported ID. Leave blank to use the agent's policy without requesting a mode."),
+                "acp_mode" => field(at(key), key, Kind::Text)
+                    .note("Unsupported by this harness. Clear this ID or select an ACP harness."),
+                "model" | "effort" if acp => field(at(key), key, Kind::Text)
+                    .note("Exact agent-reported ID, not a Corral or Pi selector. Blank means no override."),
+                "args" if acp => lines(doc, at(key), key, "Add argument")
+                    .note("ACP profiles do not support extra profile arguments. Remove these entries and edit ACP argv under Harnesses instead."),
                 "args" => lines(doc, at(key), key, "Add argument")
                     .note("one argument per line, after the model and effort flags"),
+                "fallback" => field(at(key), key, Kind::Text),
                 _ => field(at(key), key, Kind::Text),
             })
             .collect(),
@@ -378,9 +398,29 @@ fn entry(doc: &DocumentMut, feed: &Feed, part: Part, name: &str, profiles: &[Str
     }
 }
 
-pub fn harness_fields(name: &str) -> Vec<Field> {
-    HARNESS_KEYS
+pub fn acp_argv_field(name: &str, count: usize) -> Field {
+    field(
+        Path::entry("harnesses", name, "acp_argv"),
+        "acp_argv",
+        Kind::Lines { count, add: "Add argv entry" },
+    )
+    .note("First entry: executable. Then one literal argument per entry. Corral does not parse shell syntax or expand placeholders. Leave Command and flags unset for ACP.")
+}
+
+/// The legacy launch keys a harness's setup shows. A harness uses either `acp_argv` or
+/// `command`, so an ACP one shows only the legacy keys that already hold a value (a stray one
+/// can still be cleared); any other shows them all.
+pub fn legacy_shown(acp: bool, present: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    LEGACY_HARNESS_KEYS
         .into_iter()
+        .filter(|key| !acp || present(key))
+        .collect()
+}
+
+pub fn harness_fields(name: &str, shown: &[&str]) -> Vec<Field> {
+    LEGACY_HARNESS_KEYS
+        .into_iter()
+        .filter(|key| shown.contains(key))
         .map(|key| {
             let control = field(Path::entry("harnesses", name, key), key, Kind::Text);
             if key == "command" {

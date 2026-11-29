@@ -2,7 +2,10 @@
 use anyhow::{Context, Result, ensure};
 use corral_engine::{
     Store,
-    config::{Config, automation::matches_minute},
+    config::{
+        Config,
+        automation::{AgentSpec, matches_minute, profile_refusal},
+    },
 };
 use corral_types::{Event, EventKind};
 use jiff::Timestamp;
@@ -101,17 +104,26 @@ fn record(path: &Path) -> Result<Option<Record>> {
     read(path, 64 * 1024)
 }
 
+fn eligible_agent<'a>(config: &'a Config, agent: &str) -> Result<&'a AgentSpec> {
+    let agent = config
+        .automation
+        .agents
+        .get(agent)
+        .context("missing automation agent")?;
+    if let Some(reason) = profile_refusal(config, &agent.profile) {
+        anyhow::bail!("{reason}");
+    }
+    Ok(agent)
+}
+
 pub(crate) fn effective(config: &Config, id: &str) -> Result<String> {
     let rule = config
         .automation
         .rules
         .get(id)
         .context("missing automation rule")?;
-    let agent = config
-        .automation
-        .agents
-        .get(&rule.agent)
-        .context("missing automation agent")?;
+    // Recheck at the activation/admission fence, even for an unchecked config.
+    let agent = eligible_agent(config, &rule.agent)?;
     let profile = config
         .profiles
         .get(&agent.profile)
@@ -130,9 +142,21 @@ pub(crate) fn health(state_dir: &Path, config: &Config) -> Result<BTreeMap<Strin
     config
         .automation
         .rules
-        .keys()
-        .map(|id| {
+        .iter()
+        .map(|(id, rule)| {
             ensure!(safe_id(id), "invalid automation rule ID: {id:?}");
+            // Settings can inspect an on-disk document that failed Config::load.
+            // Do not show a stale successful/unknown delivery as current eligibility.
+            if let Err(error) = eligible_agent(config, &rule.agent) {
+                return Ok((
+                    id.clone(),
+                    Health {
+                        outcome: Some("blocked".into()),
+                        error: Some(error.to_string()),
+                        ..Health::default()
+                    },
+                ));
+            }
             let status = record(&dir.join(format!("{id}.json")))?
                 .map(|r| {
                     let mut health = r.health;

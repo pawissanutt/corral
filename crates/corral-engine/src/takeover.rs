@@ -11,13 +11,13 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
-use crate::{Engine, as_refusal, refuse};
+use crate::{Engine, SessionRef, as_refusal, refuse, runner::acp::UNCONFIRMED_WRITER};
 #[cfg(unix)]
 use crate::{Run, Runner, Status, Task};
 
 pub(crate) mod identity;
 
-const RESERVED: &str =
+pub(crate) const RESERVED: &str =
     "task checkout is reserved by an assistant session; hand it back before retrying";
 
 /// The host compares the entire snapshot after locking and before writing.
@@ -57,6 +57,49 @@ impl Engine {
     }
 
     pub(crate) fn try_checkout_writer(&self, id: &str) -> Result<Option<Vec<CheckoutGuard>>> {
+        let locks = self.try_checkout_locks(id)?;
+        if locks.is_some() {
+            self.require_acp_writer_released(id)?;
+        }
+        Ok(locks)
+    }
+
+    /// Stop may contact a live host under the ordinary locks; it must not write
+    /// its checkout or remove the fence. ACK, run end and socket loss do not
+    /// distinguish stopped process groups from surviving detached writers.
+    pub(crate) fn checkout_stop_locks(&self, id: &str) -> Result<Vec<CheckoutGuard>> {
+        self.try_checkout_locks(id)?
+            .ok_or_else(|| refuse(RESERVED, vec![]))
+    }
+
+    fn require_acp_writer_released(&self, id: &str) -> Result<()> {
+        // A rollback could not prove that an idle launch stopped, or the
+        // launching process crashed. Do not let a legacy fresh retry reset
+        // the checkout before discovering the retained directory collision.
+        let next = self.store.next_run_id(id)?;
+        let marker = self
+            .state_dir
+            .join("runs")
+            .join(id)
+            .join(next)
+            .join(crate::runner::acp::WORKER_INTENT_FILE);
+        match fs::symlink_metadata(marker) {
+            Ok(_) => return Err(refuse(UNCONFIRMED_WRITER, vec![])),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error).context("inspect pending ACP worker reservation"),
+        }
+        if self
+            .store
+            .list_runs(id)?
+            .iter()
+            .any(|run| matches!(run.session, Some(SessionRef::Acp { .. })))
+        {
+            return Err(refuse(UNCONFIRMED_WRITER, vec![]));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn try_checkout_locks(&self, id: &str) -> Result<Option<Vec<CheckoutGuard>>> {
         let task = self.store.require_task(id)?;
         let mut repos = Vec::new();
         // A reprojected task may still have an older checkout. Protect both routes;
@@ -101,7 +144,10 @@ impl Engine {
     }
 
     pub(crate) fn checkout_repo_writer(&self, repo: &Path, id: &str) -> Result<CheckoutGuard> {
-        try_writer(&repo_lock_path(repo, id)?)?.ok_or_else(|| refuse(RESERVED, vec![]))
+        let guard =
+            try_writer(&repo_lock_path(repo, id)?)?.ok_or_else(|| refuse(RESERVED, vec![]))?;
+        self.require_acp_writer_released(id)?;
+        Ok(guard)
     }
 
     // Landing onto another task's checked-out branch also writes that checkout.
@@ -204,6 +250,7 @@ impl Engine {
                 lock_inode: None,
             });
         };
+        self.require_acp_writer_released(id)?;
         let repo = self.require_registered_path(&task, &run)?;
         ensure!(
             checkout.as_os_str() == run.worktree.as_os_str(),
@@ -281,7 +328,7 @@ impl Engine {
     }
 
     #[cfg(unix)]
-    fn require_takeover_sessions_closed(&self, id: &str) -> Result<()> {
+    pub(crate) fn require_takeover_sessions_closed(&self, id: &str) -> Result<()> {
         use std::collections::HashSet;
 
         let runs = self.store.list_runs(id)?;
@@ -317,6 +364,9 @@ impl Engine {
                 .session
                 .as_ref()
                 .with_context(|| format!("run {} has no verifiable session placement", run.id))?;
+            if matches!(session, SessionRef::Acp { .. }) {
+                return Err(refuse(UNCONFIRMED_WRITER, vec![]));
+            }
             if !self
                 .session_runner()
                 .checkout_session_gone(session)

@@ -2,7 +2,13 @@
 use super::*;
 use crate::views::json_len;
 use anyhow::anyhow;
-use corral_engine::runner::pi::{BuildLaunch, PiRefusal, PiRunner};
+use corral_engine::{
+    Config,
+    runner::{
+        acp as launcher,
+        pi::{BuildLaunch, PiRefusal, PiRunner},
+    },
+};
 use corral_protocol::{
     app::SESSION_PART_MAX,
     build::{BuildRemove, BuildRemoved, BuildStart, CodeStart},
@@ -24,6 +30,8 @@ pub(crate) fn start_code(shared: &Shared, request: CodeStart) -> Result<Assistan
     start_host(
         shared,
         BuildStart {
+            harness_profile: request.harness_profile,
+            acp_mode: request.acp_mode,
             project: Some(request.project),
             name: request.name,
             here: true,
@@ -47,7 +55,29 @@ fn launch_host(shared: &Shared, launch: BuildLaunch<'_>, code: bool) -> Result<S
     Ok(session)
 }
 
+pub(crate) fn acp_host_available(shared: &Shared) -> bool {
+    acp_host_executable(shared).is_ok()
+}
+
+fn acp_host_executable(_shared: &Shared) -> Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(path) = _shared.acp_host_override.get() {
+        ensure!(path.is_file(), "Install or upgrade the Corral ACP host");
+        return Ok(path.clone());
+    }
+    launcher::host_executable()
+}
+
 fn start_host(shared: &Shared, request: BuildStart, code: bool) -> Result<AssistantRow> {
+    if let Some(profile) = request.harness_profile.as_deref() {
+        return start_acp(shared, &request, profile, code);
+    }
+    if request.acp_mode.is_some() {
+        return Err(refuse(
+            "Select an ACP workspace profile before setting ACP mode",
+            vec![],
+        ));
+    }
     let cwd = if let Some(project) = &request.project {
         shared
             .root()
@@ -95,6 +125,172 @@ fn start_host(shared: &Shared, request: BuildStart, code: bool) -> Result<Assist
     Ok(build.row(shared, Some(&session)))
 }
 
+fn start_acp(
+    shared: &Shared,
+    request: &BuildStart,
+    profile: &str,
+    code: bool,
+) -> Result<AssistantRow> {
+    if request.profile.is_some() || !request.fallback.is_empty() {
+        return Err(refuse(
+            "An ACP start cannot select a Pi build profile or fallback",
+            vec![],
+        ));
+    }
+    if [
+        request.acp_mode.as_deref(),
+        request.model.as_deref(),
+        request.effort.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|value| value.trim().is_empty() || !acp::option_id(value))
+    {
+        return Err(refuse(
+            "Choose a valid agent-reported ACP mode, model or effort ID",
+            vec![],
+        ));
+    }
+    let _lock = shared
+        .build_ops
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    // Read one saved snapshot for project resolution and host startup. Do not expose
+    // configuration parser diagnostics: they may quote credential-bearing argv.
+    let config = Config::load(&shared.root().join(crate::STATE_DIR).join("corral.toml"))
+        .map_err(|_| refuse("ACP start requires valid saved workspace configuration; check Settings → Configuration", vec![]))?;
+    if !config
+        .profiles
+        .get(profile)
+        .and_then(|profile| config.harnesses.get(&profile.harness))
+        .is_some_and(|harness| harness.acp_argv.is_some())
+    {
+        return Err(refuse(
+            "Select a configured ACP workspace profile in Settings → Configuration",
+            vec![],
+        ));
+    }
+    let cwd = if let Some(project) = &request.project {
+        let project = config
+            .effective_project(project)
+            .map_err(|_| refuse("Select a configured project checkout", vec![]))?;
+        shared.root().join(project.path)
+    } else {
+        shared.root().to_owned()
+    };
+    let cwd = cwd
+        .canonicalize()
+        .ok()
+        .filter(|path| path.is_dir())
+        .ok_or_else(|| {
+            refuse(
+                "The selected project checkout is unavailable; check its configured path",
+                vec![],
+            )
+        })?;
+    let host = acp_host_executable(shared)?;
+    let data_root = shared.build_data_root()?;
+    let build_root = data_root.join("build");
+    if request.here {
+        require_checkout_vacant(shared, &build_root, &cwd)?;
+    }
+    let (id, _) = reserve(&build_root)?;
+    let socket_root = shared.private_chat_sockets();
+    let launch = launcher::AcpBuildLaunch {
+        workspace: shared.root(),
+        cwd: &cwd,
+        data_root: &data_root,
+        socket_root: socket_root.as_deref(),
+        id: &id,
+        project: request.project.as_deref(),
+        name: request.name.as_deref(),
+        here: request.here,
+        harness_profile: profile,
+        model: request.model.as_deref(),
+        effort: request.effort.as_deref(),
+        acp_mode: request.acp_mode.as_deref(),
+    };
+    let started = if code {
+        launcher::start_code_with_host(&config, launch, &host)
+    } else {
+        launcher::start_build_with_host(&config, launch, &host)
+    };
+    // ACP startup may have made a checkout and durable record even on error.
+    // Do not consume raw host logs, delete records, or attempt a Pi launch.
+    shared.publish();
+    let (session, _) = started?;
+    let build = require_at(shared, &data_root, &id)?;
+    require_mode(&build, code)?;
+    ensure!(
+        build.is_acp(),
+        "ACP host did not persist an ACP session record"
+    );
+    Ok(build.row(shared, Some(&session)))
+}
+
+fn require_checkout_vacant(shared: &Shared, build_root: &Path, cwd: &Path) -> Result<()> {
+    // The host holds the checkout fence for its lifetime. Check existing records
+    // as well, especially for Pi hosts predating that fence. The store can be shared
+    // across workspaces that target the same project checkout.
+    let entries = match fs::read_dir(build_root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).context("inspect records for existing checkout writers"),
+    };
+    for entry in entries {
+        let entry = entry.context("read checkout writer record entry")?;
+        let name = entry.file_name();
+        let Some(id) = name.to_str().filter(|id| is_build(id)) else {
+            continue;
+        };
+        let Some(build) = Build::read_any(build_root, id).map_err(|_| {
+            refuse(
+                format!(
+                    "Cannot verify checkout ownership for {id}; recover its damaged record first"
+                ),
+                vec![],
+            )
+        })?
+        else {
+            continue;
+        };
+        let overlaps = |path: &str| {
+            let path = Path::new(path);
+            let canonical = path.canonicalize();
+            let path = canonical.as_deref().unwrap_or(path);
+            path.is_absolute() && cwd.starts_with(path)
+        };
+        if !overlaps(&build.record.worktree)
+            && !(build.record.here && overlaps(&build.record.repo_root))
+        {
+            continue;
+        }
+        let writer = if let Some(session) = build.acp_session() {
+            !session.ended
+        } else {
+            // An unreachable older Pi socket is not proof that its process is gone.
+            !matches!(build.live(shared), Ok(None))
+                || build
+                    .record
+                    .pid
+                    .and_then(|raw| i32::try_from(raw).ok())
+                    .and_then(rustix::process::Pid::from_raw)
+                    .is_some_and(|pid| {
+                        rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH)
+                    })
+        };
+        if writer {
+            return Err(refuse(
+                format!(
+                    "Checkout already has a possible writer ({id}); stop or recover that session first"
+                ),
+                vec![],
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn relaunch(shared: &Shared, id: &str) -> Result<SessionRelaunched> {
     restart_host(shared, id, false)
 }
@@ -118,6 +314,9 @@ fn restart_host(shared: &Shared, id: &str, code: bool) -> Result<SessionRelaunch
         .lock()
         .unwrap_or_else(|err| err.into_inner());
     let build = require(shared, id)?;
+    if build.is_acp() {
+        return Err(refuse(acp::RESUME_UNSAFE, vec![]));
+    }
     require_mode(&build, code)?;
     if build.live(shared)?.is_none() {
         let data_root = shared.build_data_root()?;
@@ -168,6 +367,29 @@ pub(crate) fn terminate(shared: &Shared, id: &str) -> Result<()> {
         .lock()
         .unwrap_or_else(|err| err.into_inner());
     let build = require(shared, id)?;
+    if let Some(session) = build.acp_session() {
+        let retained = session.acp.as_ref().expect("ACP session record");
+        if retained.stopped() {
+            return Ok(());
+        }
+        let ack: Result<ShutdownAck> =
+            forward::host_call_on(&session, "shutdown", json!({}), forward::HostCall::Act);
+        if !ack.is_ok_and(|ack| ack.shutting_down) {
+            return Err(refuse(acp::STOP_UNCERTAIN, vec![]));
+        }
+        // Acceptance from the socket does not settle shutdown. Require the same host
+        // instance to record stopped after cleanup. No signal or checkout release here.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if retained.confirmed_stop(&build.dir) {
+                shared.publish();
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        shared.publish();
+        return Err(refuse(acp::STOP_UNCERTAIN, vec![]));
+    }
     reject_code(build.record.trusted_code)?;
     if let Some((session, _)) = build.live(shared)? {
         let SessionRef::Pi { socket, inner, .. } = &session else {
@@ -220,6 +442,11 @@ pub(crate) fn terminate(shared: &Shared, id: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(Deserialize, serde::Serialize)]
+struct ShutdownAck {
+    shutting_down: bool,
+}
+
 pub(crate) fn remove(shared: &Shared, request: BuildRemove) -> Result<BuildRemoved> {
     remove_with(shared, request, Command::output)
 }
@@ -239,6 +466,12 @@ pub(crate) fn remove_with(
     );
     let data_root = shared.build_data_root()?;
     let build = require_at(shared, &data_root, &request.id)?;
+    if build.is_acp() {
+        return Err(refuse(
+            "ACP checkout removal is unavailable until writer release can be verified",
+            vec![],
+        ));
+    }
     reject_code(build.record.trusted_code)?;
     if build.live(shared)?.is_some() {
         return Err(refuse("stop the build session before removing it", vec![]));

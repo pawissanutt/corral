@@ -43,6 +43,10 @@ nonempty list for that field. Omitted and empty lists don't constrain that field
 rules match as before. First matching rule wins; the explicit dispatch or task profile still
 takes precedence.
 
+For a per-task external harness trial, [choose an ACP profile at dispatch](external-harnesses.md#dispatch-a-task-worker)
+without changing routing. To inspect a task or attach an approved artifact from an agent you
+started yourself, use the [opt-in Corral skill and CLI workflow](native-agent-skill.md) instead.
+
 ## Agent filing
 
 Before filing, check `corral-next list --all --json` for likely duplicates (including Done and

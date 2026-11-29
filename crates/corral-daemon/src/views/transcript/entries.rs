@@ -438,7 +438,7 @@ pub(super) fn message(
                 .map(|time| time.to_string())
         });
     let model = string(body, "model");
-    let stop_reason = string(body, "stopReason");
+    let stop_reason = string(body, "acpStopReason").or_else(|| string(body, "stopReason"));
     let usage = match body.get("usage") {
         Some(usage) if json_len(usage)? <= 1024 => Some(usage.clone()),
         _ => None,

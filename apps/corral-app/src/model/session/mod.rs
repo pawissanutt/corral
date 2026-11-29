@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use corral_protocol::app::SESSION_V1;
 use corral_protocol::detail::{DetailRef, HostPresence, SessionPage as Served};
-use corral_protocol::rows::{AgentRow, AssistantKind, AssistantRow, AssistantState, BuildFacts};
+use corral_protocol::rows::{AgentRow, AssistantRow, AssistantState, BuildFacts};
 use corral_protocol::session_state::{ExitBrief, SessionState};
 use corral_types::{Run, SessionStatus};
 
@@ -21,8 +21,9 @@ use crate::model::daemon::{DetailCache, Feed, Link};
 use crate::model::effect::Env;
 use crate::model::hue::Hue;
 use crate::model::id::IdSupply;
-use crate::model::work::session_task;
 
+mod acp_options;
+mod acp_permission;
 mod act;
 mod actions;
 mod activity;
@@ -36,6 +37,7 @@ mod dock;
 mod echo;
 mod events;
 mod exit;
+mod facts;
 mod files;
 pub(crate) mod files_large;
 mod fleet;
@@ -59,6 +61,8 @@ mod task;
 pub mod transcript;
 mod usage;
 
+#[cfg(test)]
+mod acp_tests;
 #[cfg(test)]
 mod actions_tests;
 #[cfg(test)]
@@ -94,6 +98,8 @@ mod task_tests;
 #[cfg(test)]
 mod usage_tests;
 
+pub use acp_options::AcpOptions;
+pub use acp_permission::DETAILS_INCOMPLETE;
 pub use act::Action;
 pub use actions::{
     ActionGroup, ActionRow, CommandAction, PickRow, Picker, PickerAction, PickerKind, PickerUi,
@@ -122,6 +128,7 @@ pub use dock::{
 pub use echo::{Echo, EchoState, Sent};
 pub use events::{EventsAction, EventsUi, HostEvents, host_events};
 pub use exit::{ExitOutcome, ExitProgress, ExitStep, ExitSummary, StepState, progress};
+pub use facts::Facts;
 pub use files::{
     Crumb, FileEditor, FileIcon, FilesAction, FilesContent, FilesView, TreeItem, TreeRow,
 };
@@ -445,74 +452,6 @@ pub struct Cx<'a> {
     pub task: Option<&'a Id>,
 }
 
-/// The facts a page context is made from, owned so the context can borrow them.
-pub struct Facts {
-    pub role: SessionRole,
-    pub task: Option<Id>,
-}
-
-impl Facts {
-    pub fn of(feed: &Feed, id: &Id) -> Self {
-        let cache = feed.detail(&DetailRef::Session { id: id.to_string() });
-        let page = transcript::page(cache);
-        let row = crate::model::assistant::row(feed, id.as_str());
-        let run = feed.agents.get(id.as_str());
-        let ended = run
-            .is_none()
-            .then(|| ended_run(feed, id.as_str()))
-            .flatten();
-        let task = run
-            .map(|row| row.run.task.clone())
-            .or_else(|| ended.map(|run| run.task.clone()))
-            .or_else(|| page.and_then(|page| page.task.clone()))
-            .or_else(|| session_task(id).map(str::to_owned))
-            .map(|task| Id::from(task.as_str()));
-        Self {
-            role: role_of(id.as_str(), page, row, run.map(|row| &row.run).or(ended)),
-            task,
-        }
-    }
-}
-
-fn role_of(
-    id: &str,
-    page: Option<&Served>,
-    row: Option<&AssistantRow>,
-    run: Option<&Run>,
-) -> SessionRole {
-    if row.is_some_and(crate::model::agents::is_code) {
-        return SessionRole::Code;
-    }
-    if let Some(page) = page {
-        return SessionRole::of(&page.role);
-    }
-    if id.contains("/child/") {
-        return SessionRole::Child;
-    }
-    if let Some(row) = row {
-        return match row.kind {
-            AssistantKind::Build => SessionRole::Build,
-            _ => SessionRole::Assistant,
-        };
-    }
-    if id.starts_with("B-") {
-        return SessionRole::Build;
-    }
-    if id == crate::model::assistant::QUICK || id.starts_with("A-") {
-        return SessionRole::Assistant;
-    }
-    if let Some(run) = run {
-        return SessionRole::of(run.role.as_str());
-    }
-    if id.ends_with("/reviewer") {
-        return SessionRole::Reviewer;
-    }
-    if session_task(id).is_some() {
-        return SessionRole::Worker;
-    }
-    SessionRole::Other("agent".into())
-}
-
 fn host_of(
     page: Option<&Served>,
     row: Option<&AssistantRow>,
@@ -526,7 +465,7 @@ fn host_of(
         return Host::Ended;
     }
     // A run whose harness speaks no Pi socket has no host the page could report.
-    if let Some(run) = run.filter(|run| log::without_pi(run)) {
+    if let Some(run) = run.filter(|run| log::without_host(run)) {
         return match run.status {
             SessionStatus::Gone => Host::NotRunning,
             _ => Host::Running,
@@ -614,7 +553,7 @@ impl<'a> Cx<'a> {
 
     /// A session without a Pi host: its page is its read-only log.
     pub fn log_only(&self) -> bool {
-        self.ended.is_some() || self.run.is_some_and(log::without_pi)
+        self.ended.is_some() || self.run.is_some_and(log::without_host)
     }
 
     /// The session's served title, or the task's title; `untitled` when neither is available.

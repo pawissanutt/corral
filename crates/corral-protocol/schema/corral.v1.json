@@ -1,6 +1,327 @@
 {
   "components": {
     "schemas": {
+      "AcpConfigOption": {
+        "description": "One advertised select setting. IDs and values are exact, opaque, and scoped\nto the agent/catalog. Names and descriptions are untrusted plain text.",
+        "properties": {
+          "category": {
+            "description": "Agent-supplied category, if known; never infer a category from an ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current_value": {
+            "description": "Effective value reported by the agent, not the profile request.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/AcpOptionValue"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "current_value",
+          "values"
+        ],
+        "type": "object"
+      },
+      "AcpHarnessFacts": {
+        "properties": {
+          "host": {
+            "$ref": "#/components/schemas/AcpHostStatus"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/AcpProtocolStatus",
+            "description": "Discovery does not start a process, negotiate ACP, or check authentication."
+          }
+        },
+        "required": [
+          "host",
+          "protocol"
+        ],
+        "type": "object"
+      },
+      "AcpHostStatus": {
+        "oneOf": [
+          {
+            "const": "missing_host",
+            "description": "No executable corral-pi host matched the daemon's filesystem lookup.",
+            "type": "string"
+          },
+          {
+            "const": "executable_present",
+            "description": "An executable corral-pi file was found; its ACP support was not checked.",
+            "type": "string"
+          },
+          {
+            "const": "not_probed",
+            "description": "No conclusive host lookup was available.",
+            "type": "string"
+          }
+        ]
+      },
+      "AcpOptionValue": {
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "AcpPermission": {
+        "description": "Bounded, untrusted display data. Absent fields (or no paths) mean unknown.\nThe host must withhold grant when essential detail is missing or clipped.",
+        "properties": {
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cwd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "harness": {
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "harness"
+        ],
+        "type": "object"
+      },
+      "AcpPermissionDecision": {
+        "enum": [
+          "allow_once",
+          "denied",
+          "expired",
+          "other"
+        ],
+        "type": "string"
+      },
+      "AcpPermissionReason": {
+        "enum": [
+          "owner",
+          "unattended",
+          "details_unavailable",
+          "request_limit",
+          "duplicate_request",
+          "timeout",
+          "cancelled",
+          "shutdown",
+          "agent_lost",
+          "turn_ended",
+          "other"
+        ],
+        "type": "string"
+      },
+      "AcpPermissionReceipt": {
+        "description": "Outcome of one permission request, not of the proposed action or the turn.",
+        "properties": {
+          "card_id": {
+            "type": "string"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/AcpPermissionDecision"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/AcpPermissionReason"
+          },
+          "timestamp": {
+            "description": "RFC 3339 timestamp.",
+            "type": "string"
+          },
+          "turn": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "card_id",
+          "turn",
+          "timestamp",
+          "decision",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "AcpProbe": {
+        "description": "One profile's last explicit probe, not proof of a successful authenticated turn.",
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/AcpProbeOutcome"
+          },
+          "probed_at": {
+            "description": "RFC 3339 timestamp.",
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile",
+          "probed_at",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "AcpProbeFailure": {
+        "description": "Public, fixed failure codes. Never put provider error messages here.",
+        "enum": [
+          "invalid_spec",
+          "startup_timeout",
+          "startup_failed",
+          "agent_rejected",
+          "protocol_version",
+          "invalid_session_identity",
+          "option_not_advertised",
+          "option_unverified",
+          "transport_lost",
+          "cleanup_unconfirmed",
+          "host_unavailable",
+          "host_timeout",
+          "host_output_invalid",
+          "other"
+        ],
+        "type": "string"
+      },
+      "AcpProbeOutcome": {
+        "oneOf": [
+          {
+            "properties": {
+              "settings": {
+                "$ref": "#/components/schemas/AcpSessionSettings"
+              },
+              "status": {
+                "const": "ok",
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "settings"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "reason": {
+                "$ref": "#/components/schemas/AcpProbeFailure"
+              },
+              "status": {
+                "const": "error",
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "other",
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "AcpProtocolStatus": {
+        "enum": [
+          "not_probed"
+        ],
+        "type": "string"
+      },
+      "AcpSessionSettings": {
+        "description": "Startup requests and a bounded catalog of observed session settings, also\nreturned after an acknowledged option change. Changing a session value does\nnot change the startup requests or write the profile.",
+        "properties": {
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/AcpConfigOption"
+            },
+            "type": "array"
+          },
+          "requested": {
+            "$ref": "#/components/schemas/AcpStartupOptions"
+          }
+        },
+        "required": [
+          "requested",
+          "options"
+        ],
+        "type": "object"
+      },
+      "AcpStartupOptions": {
+        "description": "Resolved startup requests: session override, then profile, then no setter.\nThis is not an effective value or evidence that an option was advertised.",
+        "properties": {
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Activity": {
         "properties": {
           "phase": {
@@ -995,6 +1316,13 @@
               }
             ]
           },
+          "harness": {
+            "description": "The persisted harness selection, when recorded (`acp` for a hosted ACP Build).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "here": {
             "type": "boolean"
           },
@@ -1333,6 +1661,13 @@
       },
       "BuildStart": {
         "properties": {
+          "acp_mode": {
+            "description": "Agent-native mode ID; absent inherits the profile or agent default.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "effort": {
             "type": [
               "string",
@@ -1345,6 +1680,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "harness_profile": {
+            "description": "Workspace ACP profile, distinct from the Pi build profile below.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "here": {
             "description": "Use the existing checkout and its current branch instead of a new worktree.",
@@ -1599,6 +1941,7 @@
           "child_question",
           "board_plan",
           "plan_review",
+          "permission",
           "other"
         ],
         "type": "string"
@@ -2053,7 +2396,20 @@
       },
       "CodeStart": {
         "properties": {
+          "acp_mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "harness_profile": {
+            "description": "Workspace ACP profile; absent preserves the Pi launcher.",
             "type": [
               "string",
               "null"
@@ -5570,10 +5926,34 @@
           }
         ]
       },
+      "HarnessAcpProbe": {
+        "additionalProperties": false,
+        "description": "Explicit owner probe of a configured ACP profile. No prompt is sent.",
+        "properties": {
+          "profile": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "type": "object"
+      },
       "HarnessFact": {
         "properties": {
+          "acp": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AcpHarnessFacts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ACP host observation, distinct from the configured agent executable above."
+          },
           "executable": {
-            "description": "Literal command program when identifiable; never includes arguments or assignments.",
+            "description": "Literal shell command program or ACP agent argv[0] when identifiable; never includes later arguments.",
             "type": [
               "string",
               "null"
@@ -8643,6 +9023,31 @@
         ],
         "type": "string"
       },
+      "SessionAcpOption": {
+        "additionalProperties": false,
+        "description": "An idle-only compare-and-set against a single advertised ACP setting.",
+        "properties": {
+          "config_id": {
+            "type": "string"
+          },
+          "expected_value": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "config_id",
+          "value",
+          "expected_value"
+        ],
+        "type": "object"
+      },
       "SessionActed": {
         "properties": {
           "ok": {
@@ -8918,7 +9323,7 @@
         "type": "object"
       },
       "SessionCard": {
-        "description": "A card is at most 12 KiB serialized; `body_more` signals a clipped body.",
+        "description": "A card is at most 12 KiB serialized; `body_more` signals a clipped body or\n(for permission cards) incomplete or clipped action details.",
         "properties": {
           "body": {
             "description": "At most 8 KiB.",
@@ -8956,6 +9361,17 @@
           },
           "opened_at": {
             "type": "string"
+          },
+          "permission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AcpPermission"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ACP permission cards only; render as untrusted plain text, never markup."
           },
           "questions": {
             "description": "One to four questions.",
@@ -10388,6 +10804,13 @@
                   "state": {
                     "const": "ended",
                     "type": "string"
+                  },
+                  "stop_reason": {
+                    "description": "The host's reason for ending the turn, when it reports one.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -10531,6 +10954,13 @@
                   "state": {
                     "const": "updated",
                     "type": "string"
+                  },
+                  "status": {
+                    "description": "Agent-reported nonterminal status, distinct from tool output.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -11310,6 +11740,24 @@
       },
       "SessionState": {
         "properties": {
+          "acp": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AcpSessionSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ACP-only: requested startup settings and the agent's effective option catalog."
+          },
+          "acp_permission_receipts": {
+            "description": "Latest ACP permission outcomes, at most eight in host order.",
+            "items": {
+              "$ref": "#/components/schemas/AcpPermissionReceipt"
+            },
+            "type": "array"
+          },
           "activity": {
             "anyOf": [
               {
@@ -11543,6 +11991,13 @@
       },
       "SettingsSnapshot": {
         "properties": {
+          "acp_probes": {
+            "description": "Latest probe per effective ACP profile. An absent entry is not probed.",
+            "items": {
+              "$ref": "#/components/schemas/AcpProbe"
+            },
+            "type": "array"
+          },
           "ask_chat_profile": {
             "description": "Effective profile for new daemon-managed Ask/Chat sessions, not board dispatch.",
             "type": [
@@ -13288,6 +13743,13 @@
               "null"
             ]
           },
+          "reported": {
+            "description": "Explicit `false` means usage is unavailable and the required counts are placeholders.\nOmitted by legacy hosts, whose figures retain their usual meaning.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "tokens": {
             "format": "uint64",
             "minimum": 0,
@@ -13991,6 +14453,54 @@
         {
           "code": "unauthenticated",
           "message": "unauthenticated"
+        },
+        {
+          "code": "internal",
+          "message": "internal"
+        }
+      ]
+    },
+    {
+      "name": "harness.acp.probe",
+      "params": [
+        {
+          "name": "profile",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AcpProbe"
+        }
+      },
+      "x-notification": false,
+      "x-params-schema": {
+        "$ref": "#/components/schemas/HarnessAcpProbe"
+      },
+      "x-wire-errors": [
+        {
+          "code": "invalid_params",
+          "message": "invalid_params"
+        },
+        {
+          "code": "not_found",
+          "message": "not_found"
+        },
+        {
+          "code": "refused",
+          "message": "refused"
+        },
+        {
+          "code": "busy",
+          "message": "busy"
+        },
+        {
+          "code": "unavailable",
+          "message": "unavailable"
         },
         {
           "code": "internal",
@@ -17353,6 +17863,79 @@
       ]
     },
     {
+      "name": "session.acp.option",
+      "params": [
+        {
+          "name": "config_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "expected_value",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "value",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AcpSessionSettings"
+        }
+      },
+      "x-notification": false,
+      "x-params-schema": {
+        "$ref": "#/components/schemas/SessionAcpOption"
+      },
+      "x-wire-errors": [
+        {
+          "code": "invalid_params",
+          "message": "invalid_params"
+        },
+        {
+          "code": "not_found",
+          "message": "not_found"
+        },
+        {
+          "code": "refused",
+          "message": "refused"
+        },
+        {
+          "code": "busy",
+          "message": "busy"
+        },
+        {
+          "code": "conflict",
+          "message": "conflict"
+        },
+        {
+          "code": "unavailable",
+          "message": "unavailable"
+        },
+        {
+          "code": "internal",
+          "message": "internal"
+        }
+      ]
+    },
+    {
       "name": "session.card.answer",
       "params": [
         {
@@ -17729,6 +18312,17 @@
       "name": "build.start",
       "params": [
         {
+          "name": "acp_mode",
+          "required": false,
+          "schema": {
+            "description": "Agent-native mode ID; absent inherits the profile or agent default.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "effort",
           "required": false,
           "schema": {
@@ -17747,6 +18341,17 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        {
+          "name": "harness_profile",
+          "required": false,
+          "schema": {
+            "description": "Workspace ACP profile, distinct from the Pi build profile below.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
@@ -17843,9 +18448,30 @@
       "name": "code.start",
       "params": [
         {
+          "name": "acp_mode",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "effort",
           "required": false,
           "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "harness_profile",
+          "required": false,
+          "schema": {
+            "description": "Workspace ACP profile; absent preserves the Pi launcher.",
             "type": [
               "string",
               "null"

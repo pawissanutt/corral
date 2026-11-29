@@ -270,7 +270,7 @@ fn facts(cx: &Cx<'_>, context: Option<&SessionContext>) -> Vec<ContextFact> {
     let usage = cx
         .state
         .map(|state| &state.usage)
-        .filter(|usage| usage.context_window > 0);
+        .filter(|usage| usage.is_reported() && usage.context_window > 0);
     facts.push(match usage {
         Some(usage) => {
             let percent = usage

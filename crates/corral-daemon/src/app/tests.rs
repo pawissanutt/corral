@@ -212,7 +212,8 @@ fn static_admission_has_room_for_a_full_startup_burst() {
 }
 
 #[test]
-fn paired_browser_is_owner_until_revocation_closes_it() {
+fn paired_browser_is_owner_for_acp_until_revocation_closes_it() {
+    use crate::tests::fake_host::FakeAcp;
     let fixture = crate::tests::Fixture::new();
     fixture.unix_server();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -321,10 +322,12 @@ fn paired_browser_is_owner_until_revocation_closes_it() {
 
     let (socket, noise) = noise_start(&code, &key.private, false);
     let (mut browser, _) = Client::finish(socket, noise);
-    let welcome = browser.call(wire::HELLO, hello());
+    let mut supported = hello();
+    supported.caps.push(wire::app::ACP_SETTINGS_V1.into());
+    let welcome = browser.call(wire::HELLO, supported);
     assert_eq!(
         welcome["result"]["caps"],
-        json!([wire::TASKS_V1, DEVICE_V1])
+        json!([wire::TASKS_V1, DEVICE_V1, wire::app::ACP_SETTINGS_V1])
     );
     let app_session = browser.call(wire::app::APP_SESSION, json!({}));
     assert_eq!(app_session["result"]["device"]["id"], device.id);
@@ -363,6 +366,37 @@ fn paired_browser_is_owner_until_revocation_closes_it() {
             .get("error")
             .is_none()
     );
+
+    let host = FakeAcp::start_with_controls(fixture.shared(), true, FakeAcp::INSTANCE, true);
+    assert_eq!(
+        browser.call(
+            wire::acp::SESSION_ACP_OPTION,
+            json!({
+                "id":FakeAcp::ID, "config_id":"mode", "expected_value":"one", "value":"two"
+            })
+        )["result"]["options"][0]["current_value"],
+        "two"
+    );
+    assert_eq!(
+        browser.call(
+            wire::session_host::SESSION_CARD_ANSWER,
+            json!({
+                "id":FakeAcp::ID,
+                "card":format!("acp-permission:{}:{}", FakeAcp::INSTANCE, FakeAcp::NONCE),
+                "answers":[{"options":["deny"]}]
+            })
+        )["result"]["status"],
+        "answered"
+    );
+    {
+        let requests = host.requests.lock().unwrap();
+        let actors: Vec<_> = requests
+            .iter()
+            .filter(|r| r["command"] != "hello")
+            .map(|r| r["args"]["device"].as_str().unwrap())
+            .collect();
+        assert_eq!(actors, vec![device.id.as_str(), device.id.as_str()]);
+    }
 
     let revoked = browser.call(DEVICE_REVOKE, DeviceRevoke { device: device.id });
     assert!(revoked.get("error").is_none(), "{revoked}");

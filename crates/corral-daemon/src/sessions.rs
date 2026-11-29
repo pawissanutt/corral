@@ -29,6 +29,7 @@ use crate::{
     views::{self, NotFound},
 };
 
+pub(crate) mod acp;
 pub(crate) mod children;
 pub(crate) mod forward;
 
@@ -40,6 +41,7 @@ pub(crate) struct Session {
     pub dir: Option<PathBuf>,
     pub session: Option<SessionRef>,
     pub transcript: Option<PathBuf>,
+    pub acp: Option<acp::Retained>,
     pub ended: bool,
     pub unreachable: bool,
 }
@@ -138,26 +140,58 @@ fn resolve_for(shared: &Shared, scope: &str, managed_exit: bool) -> Result<Sessi
     if is_chat(scope) {
         return assistant::resolve(shared, scope);
     }
-    let run = run(&shared.engine()?, scope)?;
+    let engine = shared.engine()?;
+    let run = run(&engine, scope)?;
     let ended = run.ended.is_some();
-    let (dir, transcript) = if let Some(SessionRef::Pi { dir, .. }) = &run.session {
-        (
+    let role = match run.role {
+        Role::Worker => "worker",
+        Role::Reviewer => "reviewer",
+    };
+    let (dir, transcript, acp) = match &run.session {
+        Some(SessionRef::Pi { dir, .. }) => (
             Some(dir.clone()),
             host_record(dir)?.map(|host| host.session_file),
-        )
-    } else {
-        (None, None)
+            None,
+        ),
+        Some(SessionRef::Acp { dir, socket, inner }) => {
+            let pid = match &**inner {
+                SessionRef::Process { pid, .. } => *pid,
+                // This milestone admits only daemon-owned process placements.
+                _ => 0,
+            };
+            let retained = acp::Retained::read(
+                dir,
+                acp::Expected {
+                    id: &format!("{}_{}", run.task, run.id),
+                    role,
+                    profile: Some(&run.profile),
+                    cwd: &run.worktree,
+                    socket: Some(socket),
+                    pid: Some(pid),
+                    instance_id: None,
+                    binding: Some((&run.task, &run.id)),
+                },
+            )
+            .with_worker_authority(
+                run.clone(),
+                engine.require_acp_worker_input_ready(&run).is_ok(),
+            );
+            (
+                Some(dir.clone()),
+                acp::Retained::transcript(dir),
+                Some(retained),
+            )
+        }
+        _ => (None, None, None),
     };
     Ok(Session {
         id: format!("{}_{}", run.task, run.id),
-        role: match run.role {
-            Role::Worker => "worker",
-            Role::Reviewer => "reviewer",
-        },
+        role,
         task: Some(run.task),
         run: Some(run.id),
         dir,
         transcript,
+        acp,
         ended,
         unreachable: false,
         session: run.session,
@@ -165,6 +199,9 @@ fn resolve_for(shared: &Shared, scope: &str, managed_exit: bool) -> Result<Sessi
 }
 
 fn resolve_child(parent: Session, child: &str) -> Result<Session> {
+    if parent.acp.is_some() {
+        return Err(refuse(acp::unsupported("delegated children"), vec![]));
+    }
     #[derive(Deserialize, serde::Serialize)]
     struct ChildFile {
         session_file: PathBuf,
@@ -221,6 +258,7 @@ fn resolve_child(parent: Session, child: &str) -> Result<Session> {
         dir: Some(dir),
         session: None,
         transcript: Some(file),
+        acp: None,
         ended: false,
         unreachable: false,
     })
@@ -289,6 +327,9 @@ pub(crate) fn send(shared: &Shared, device: &str, request: SessionSend) -> Resul
         return assistant::send_session(shared, device, &request);
     }
     let session = resolve(shared, &request.id)?;
+    if session.acp.is_some() {
+        return send_acp(shared, device, &session, &request);
+    }
     session.pi_endpoint()?;
     let placement = session
         .session
@@ -306,6 +347,115 @@ pub(crate) fn send(shared: &Shared, device: &str, request: SessionSend) -> Resul
             .filter(|_| session.role == "worker" && request.to.is_none()),
         &request,
     )
+}
+
+fn send_acp(
+    shared: &Shared,
+    device: &str,
+    session: &Session,
+    request: &SessionSend,
+) -> Result<SessionSent> {
+    ensure!(
+        !request.cmd_id.starts_with("initial:"),
+        "invalid: initial ACP input IDs are reserved for dispatch"
+    );
+    if !request.attachments.is_empty() || request.to.is_some() {
+        return Err(refuse(
+            acp::unsupported("attachments and directed input"),
+            vec![],
+        ));
+    }
+    let mut args = json!({
+        "text": request.text,
+        "origin": "owner",
+        "busy_policy": if request.policy == SendPolicy::FollowUp { "follow_up" } else { "steer" },
+        "input_id": request.cmd_id,
+        "device": device,
+    });
+    if let Some(typed_at) = &request.typed_at {
+        args["typed_at"] = json!(typed_at);
+    }
+    // Leave framing headroom, including for heavily escaped text. No Pi spill files.
+    ensure!(
+        device.len() <= 64 && views::json_len(&args)? <= 60 * 1024,
+        "invalid: ACP input exceeds v2 framing bound"
+    );
+    let worker = session.task.as_deref().zip(session.run.as_deref());
+    let unknown = || {
+        refuse(
+            "ACP input delivery unknown; do not resend automatically",
+            vec![],
+        )
+    };
+    let reply: SubmitReply = if let Some((task, run)) = worker {
+        // Keep the owner's reply in the task lifecycle. The engine locks and checks this
+        // exact committed run before its verified on-socket submission.
+        session.host_endpoint()?;
+        shared
+            .engine()?
+            .reply_tagged(
+                task,
+                run,
+                &request.text,
+                InputTag {
+                    input_id: &request.cmd_id,
+                    to: None,
+                    typed_at: request.typed_at.as_deref(),
+                    device: Some(device),
+                    follow_up: request.policy == SendPolicy::FollowUp,
+                    attachments: &[],
+                },
+            )
+            .map_err(
+                |error| match error.downcast_ref::<corral_types::Refusal>() {
+                    Some(refusal) => refuse(&refusal.reason, vec![]),
+                    None => unknown(),
+                },
+            )?
+    } else {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let stream = session.connect_host(deadline).map_err(|error| {
+            if builds::disconnected(&error) {
+                refuse(acp::HOST_UNAVAILABLE, vec![])
+            } else {
+                error
+            }
+        })?;
+        Client::request_on(stream, "submit_input", args, deadline).map_err(|error| {
+            match error.downcast_ref::<PiRefusal>() {
+                Some(refusal) if refusal.code == "bad_input" => refuse(&refusal.reason, vec![]),
+                _ => unknown(),
+            }
+        })?
+    };
+    if reply.input.as_deref() != Some(&request.cmd_id) {
+        return Err(refuse(
+            "ACP input acknowledgment did not match; delivery unknown",
+            vec![],
+        ));
+    }
+    let disposition = match reply.disposition {
+        Disposition::Started => InputDisposition::Started,
+        Disposition::Queued => InputDisposition::Queued,
+        Disposition::Handled => InputDisposition::Handled,
+        Disposition::Pending => InputDisposition::Pending,
+        Disposition::Rejected => {
+            return Err(refuse(
+                reply.reason.unwrap_or_else(|| "ACP rejected input".into()),
+                vec![],
+            ));
+        }
+    };
+    shared.publish();
+    if worker.is_some() {
+        shared.nudge(None);
+    }
+    Ok(SessionSent {
+        session: session.id.clone(),
+        entry: assistant::input_entry_id(&session.id, &request.cmd_id),
+        disposition,
+        turn: reply.turn,
+    })
 }
 
 pub(crate) fn send_on(
@@ -385,6 +535,13 @@ impl Session {
     }
 
     fn pi_endpoint(&self) -> Result<(&Path, &Path)> {
+        if self.acp.is_some() {
+            return Err(refuse(acp::unsupported("this Pi control"), vec![]));
+        }
+        self.host_endpoint()
+    }
+
+    pub(crate) fn host_endpoint(&self) -> Result<(&Path, &Path)> {
         refuse_child(&self.id)?;
         if self.ended {
             return Err(refuse(
@@ -392,18 +549,41 @@ impl Session {
                 vec![],
             ));
         }
-        match self.session.as_ref() {
-            Some(SessionRef::Pi { socket, dir, .. }) => Ok((socket, dir)),
-            Some(_) => Err(refuse(
-                "session has no Pi socket; use Terminate to stop its host",
-                vec![],
-            )),
-            None => Err(no_pi_host()),
+        self.session
+            .as_ref()
+            .and_then(SessionRef::host_endpoint)
+            .ok_or_else(|| {
+                if self.acp.is_some() {
+                    refuse(
+                        "ACP host identity unavailable; retained history only",
+                        vec![],
+                    )
+                } else if self.session.is_some() {
+                    refuse(
+                        "session has no Pi socket; use Terminate to stop its host",
+                        vec![],
+                    )
+                } else {
+                    no_pi_host()
+                }
+            })
+    }
+
+    pub(crate) fn connect_host(
+        &self,
+        deadline: std::time::Instant,
+    ) -> Result<std::os::unix::net::UnixStream> {
+        let (socket, _) = self.host_endpoint()?;
+        match &self.acp {
+            Some(acp) => acp.connect(socket, deadline),
+            None => forward::connect(socket, deadline),
         }
     }
 
     pub(crate) fn transcript_scope(&self) -> Option<&Path> {
-        self.dir.as_deref().filter(|_| self.role == "child")
+        self.dir
+            .as_deref()
+            .filter(|_| self.role == "child" || self.acp.is_some())
     }
 
     pub(crate) fn is_empty_quick(&self) -> bool {
@@ -413,6 +593,28 @@ impl Session {
     pub(crate) fn transcript_view(&self) -> (Option<PathBuf>, HostPresence, Option<String>) {
         if self.is_empty_quick() {
             return (None, HostPresence::NotRunning, None);
+        }
+        if let Some(acp) = &self.acp {
+            let (presence, refusal) = if self.ended || acp.stopped() {
+                (HostPresence::NotRunning, acp.offline_state().last_error)
+            } else {
+                let deadline = std::time::Instant::now() + Duration::from_millis(250);
+                match self
+                    .host_endpoint()
+                    .and_then(|(socket, _)| acp.observe(socket, deadline))
+                {
+                    Ok(refusal) => (HostPresence::Running, refusal),
+                    Err(error) => {
+                        let presence = if builds::disconnected(&error) {
+                            HostPresence::NotRunning
+                        } else {
+                            HostPresence::Unreachable
+                        };
+                        (presence, acp.offline_state().last_error)
+                    }
+                }
+            };
+            return (self.transcript.clone(), presence, refusal);
         }
         if matches!(self.role, "build" | "code") && self.session.is_some() {
             // Build resolution already observed hello and validated the socket's identity.
@@ -452,6 +654,14 @@ impl Session {
 
 pub(crate) fn cancel(shared: &Shared, request: SessionCancel) -> Result<SessionCancelReply> {
     let session = resolve(shared, &request.id)?;
+    if session.acp.is_some() {
+        let args = request
+            .turn
+            .map_or_else(|| json!({}), |turn| json!({"turn": turn}));
+        let reply = forward::host_call_on(&session, "cancel", args, forward::HostCall::Act)?;
+        shared.publish();
+        return Ok(reply);
+    }
     let client = session.pi()?;
     let reply = match request.turn {
         None => serde_json::from_value(client.cancel()?).context("decode Pi cancel reply")?,
@@ -478,6 +688,9 @@ pub(crate) fn pause(shared: &Shared, id: &str) -> Result<SessionPauseReply> {
 
 pub(crate) fn resume(shared: &Shared, id: &str) -> Result<SessionResumeReply> {
     let session = resolve(shared, id)?;
+    if session.acp.is_some() {
+        return Err(refuse(acp::RESUME_UNSAFE, vec![]));
+    }
     builds::reject_code(session.role == "code")?;
     let reply =
         serde_json::from_value(session.pi()?.resume()?).context("decode Pi resume reply")?;
@@ -511,6 +724,9 @@ pub(crate) fn relaunch(shared: &Shared, id: &str) -> Result<SessionRelaunched> {
     }
     let engine = shared.engine()?;
     let run = run(&engine, id)?;
+    if matches!(run.session, Some(SessionRef::Acp { .. })) {
+        return Err(refuse(acp::RESUME_UNSAFE, vec![]));
+    }
     let next = engine.relaunch_run(&run)?;
     shared.publish();
     shared.nudge(None);

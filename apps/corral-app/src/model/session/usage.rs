@@ -141,10 +141,18 @@ fn open(cx: &Cx<'_>) -> bool {
     cx.ui.tab == Tab::Chat && cx.ui.sub == Some(SubView::Usage)
 }
 
+/// An explicit unavailable state takes precedence over previously held usage reads.
+pub(super) fn unreported(cx: &Cx<'_>) -> bool {
+    cx.state.is_some_and(|state| !state.usage.is_reported())
+}
+
 /// The total the status bar shows: the read the Usage view shows while it is open (so the two
 /// name one figure), else the host's state brief, which follows the session live. `None` when
-/// the host reported neither.
+/// the host reported neither or explicitly marked usage unavailable.
 pub fn total(cx: &Cx<'_>) -> Option<Total> {
+    if unreported(cx) {
+        return None;
+    }
     if open(cx)
         && let Some(total) = read(cx).and_then(read_total)
     {
@@ -327,7 +335,9 @@ pub fn usage_view(cx: &Cx<'_>) -> UsageView {
         Hue::Neutral
     };
     let target = match cx.can(CAPABILITY) {
+        Can::Unavailable(why) if unreported(cx) => Err(why),
         Can::Absent => Err("this session's host does not report usage".to_owned()),
+        _ if unreported(cx) => Err("this session's host does not report usage".to_owned()),
         _ => Ok(target(cx)),
     };
     let part = part(cx, target, Some(CAPABILITY), summary(cx), hue);
@@ -363,6 +373,9 @@ pub fn usage_view(cx: &Cx<'_>) -> UsageView {
 
 /// What the view reads while it shows.
 pub fn fetches(cx: &Cx<'_>) -> Vec<Action> {
+    if unreported(cx) {
+        return Vec::new();
+    }
     load(cx, Ok(target(cx)), Some(CAPABILITY))
         .into_iter()
         .collect()
@@ -374,7 +387,7 @@ pub(super) fn act(_: &mut State, action: UsageAction, _: &Feed) -> Vec<Effect> {
 
 /// `Open usage` among the views, where the host serves it.
 pub fn actions(cx: &Cx<'_>) -> Option<ActionGroup> {
-    if matches!(cx.can(CAPABILITY), Can::Absent) {
+    if unreported(cx) || matches!(cx.can(CAPABILITY), Can::Absent) {
         return None;
     }
     Some(ActionGroup {

@@ -209,7 +209,7 @@ pub fn commands(
     }
     if live && managed {
         live_needs_you(&mut rows, feed, query);
-        live_verbs(&mut rows, record, feed, form);
+        live_verbs(&mut rows, record, feed, form, session.is_none());
     }
     rows.extend(
         crate::model::nav::destinations(feed)
@@ -438,16 +438,19 @@ fn live_verbs(
     record: Option<&crate::model::work::Record>,
     feed: &Feed,
     form: Form,
+    show_blocked: bool,
 ) {
     use crate::model::work::{Press, Record, record_verbs};
     let workspace = Record::Workspace;
     let record = record.unwrap_or(&workspace);
     let verbs = record_verbs(record, feed).into_iter();
-    // A verb the record cannot take stays out: the palette has no room to say why.
+    // List-context ACP rows need the same explanation as the open session's catalog.
+    let show_blocked = show_blocked
+        && matches!(record, Record::Session(id) if crate::model::agents::is_acp(feed, id));
     rows.extend(
         verbs
             .filter(|verb| {
-                verb.enabled
+                (verb.enabled || show_blocked)
                     && (crate::model::dock::supported(form)
                         || !matches!(verb.press, Press::OpenBeside(_)))
             })
@@ -456,13 +459,19 @@ fn live_verbs(
                     (_, Press::Menu(_)) | (Record::Workspace, _) => verb.label,
                     (Record::Task(id) | Record::Session(id), _) => format!("{} {id}", verb.label),
                 };
-                row(
+                let label = match verb.reason.filter(|_| !verb.enabled) {
+                    Some(why) => format!("{label} · unavailable: {why}"),
+                    None => label,
+                };
+                let mut command = row(
                     format!("verb:{}", verb.slug),
                     "Actions",
                     label,
                     None,
                     Action::Work(verb.press),
-                )
+                );
+                command.unavailable = !verb.enabled;
+                command
             }),
     );
     if !matches!(record, Record::Workspace) {

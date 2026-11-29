@@ -42,6 +42,7 @@ pub(super) fn op(
             id,
             profile: chosen(0),
             base: chosen(1),
+            acp_mode: values.get(2).filter(|id| !id.is_empty()).cloned(),
         },
         Verb::Reply => Op::Reply { id, text: words(0) },
         Verb::Done => Op::Done {
@@ -316,8 +317,28 @@ mod tests {
                 id: "T-12".into(),
                 profile: Some("codex-terra".into()),
                 base: None,
+                acp_mode: None,
             })
         );
+    }
+
+    #[test]
+    fn acp_dispatch_override_preserves_the_exact_id_without_freezing_defaults() {
+        let task = Record::Task(Id::new("T-12"));
+        let initial = ["external", "release", ""].map(str::to_owned);
+        let mut values = initial.clone();
+        for mode in [None, Some("  native/Auto mode  ")] {
+            values[2] = mode.unwrap_or_default().to_owned();
+            assert_eq!(
+                op(&task, Verb::Dispatch, &values, &initial),
+                Ok(Op::Dispatch {
+                    id: "T-12".into(),
+                    profile: None,
+                    base: None,
+                    acp_mode: mode.map(str::to_owned)
+                })
+            );
+        }
     }
 
     /// The Actions menu's Approve opens on the run's base: left as it is, the engine lands onto

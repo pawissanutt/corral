@@ -108,6 +108,112 @@ fn resolved_profile(feed: &Feed, task: &corral_types::Task) -> Option<String> {
         .or_else(|| default_of(feed, "profile"))
 }
 
+fn profile_row<'a>(feed: &'a Feed, profile: &str) -> Option<&'a Value> {
+    config(feed)?.get("profiles")?.get(profile)
+}
+
+pub(crate) fn is_acp_profile(feed: &Feed, profile: &str) -> bool {
+    profile_row(feed, profile).is_some_and(|row| {
+        row.get("acp_mode").is_some_and(|mode| !mode.is_null())
+            || row
+                .get("harness")
+                .and_then(Value::as_str)
+                .and_then(|name| config(feed)?.get("harnesses")?.get(name)?.get("acp_argv"))
+                .is_some_and(|argv| !argv.is_null())
+    })
+}
+
+/// Fail closed before sending an operation whose ACP semantics an old daemon could ignore.
+/// This is a compatibility gate, not the authoritative task routing/profile check.
+pub fn dispatch_needs_acp(feed: &Feed, op: &Value) -> bool {
+    let Some(dispatch) = op.get("dispatch") else {
+        return false;
+    };
+    if !dispatch["acp_mode"].is_null() {
+        return true;
+    }
+    if let Some(profile) = dispatch["profile"].as_str() {
+        return is_acp_profile(feed, profile);
+    }
+    let Some(id) = dispatch["id"].as_str() else {
+        return false;
+    };
+    let profile = feed.board.task(id).and_then(|row| {
+        row.row
+            .resolved_profile
+            .clone()
+            .or_else(|| resolved_profile(feed, row.task()))
+    });
+    match profile {
+        Some(profile) => is_acp_profile(feed, &profile),
+        None => config(feed)
+            .and_then(|cfg| cfg.get("profiles")?.as_object())
+            .is_some_and(|profiles| profiles.keys().any(|name| is_acp_profile(feed, name))),
+    }
+}
+
+/// Observed mode IDs are suggestions only. Blank preserves the workspace default without
+/// sending the probe's current value (which belongs to its scratch session).
+pub fn dispatch_mode(feed: &Feed, profile: &str) -> (String, Vec<String>) {
+    use corral_protocol::acp::AcpProbeOutcome;
+
+    if !feed.capable(corral_protocol::app::ACP_WORKER_V1) {
+        return (
+            "ACP mode overrides require a daemon with worker.acp.v1.".into(),
+            vec![],
+        );
+    }
+    if profile.is_empty() {
+        return (
+            "Routing chooses the profile; a native mode override requires an ACP worker.".into(),
+            vec![],
+        );
+    }
+    if !is_acp_profile(feed, profile) {
+        return (
+            "Only ACP worker profiles support a native mode override.".into(),
+            vec![],
+        );
+    }
+    let inherited = profile_row(feed, profile)
+        .and_then(|row| row.get("acp_mode")?.as_str())
+        .map_or_else(
+            || "agent default".into(),
+            |mode| format!("profile mode {mode}"),
+        );
+    let probe = feed
+        .settings
+        .as_ref()
+        .and_then(|row| row.acp_probes.iter().find(|probe| probe.profile == profile));
+    let Some(probe) = probe else {
+        return (format!("Blank inherits {inherited} · Not probed"), vec![]);
+    };
+    let observed = match &probe.outcome {
+        AcpProbeOutcome::Ok { settings } => {
+            let mut modes = settings
+                .options
+                .iter()
+                .filter(|option| option.category.as_deref() == Some("mode"));
+            match (modes.next(), modes.next()) {
+                (Some(option), None) => {
+                    option.values.iter().map(|value| value.id.clone()).collect()
+                }
+                _ => vec![],
+            }
+        }
+        _ => vec![],
+    };
+    let note = if observed.is_empty() {
+        "Last probe has no mode choices"
+    } else {
+        "Last probe choices are not session settings"
+    };
+    (
+        format!("Blank inherits {inherited} · {note} ({})", probe.probed_at),
+        observed,
+    )
+}
+
 impl FormContext {
     /// The choices for `task`, or for a new task when there is none.
     pub fn new(feed: &Feed, task: Option<&corral_types::Task>) -> Self {
@@ -178,6 +284,39 @@ mod tests {
             },
         );
         feed
+    }
+
+    #[test]
+    fn acp_dispatch_mode_reports_workspace_inheritance_not_probe_current_value() {
+        let mut feed = feed(json!([]));
+        feed.capabilities
+            .insert(corral_protocol::app::ACP_WORKER_V1.into());
+        let row = feed.settings.as_mut().unwrap();
+        row.config = json!({"profiles":{"external":{"harness":"fixture","acp_mode":"built-in"}},
+            "harnesses":{"fixture":{"acp_argv":["scripted-fixture"]}}})
+        .as_object()
+        .unwrap()
+        .clone();
+        assert_eq!(
+            dispatch_mode(&feed, "external"),
+            (
+                "Blank inherits profile mode built-in · Not probed".into(),
+                vec![]
+            )
+        );
+        let row = feed.settings.as_mut().unwrap();
+        row.acp_probes = serde_json::from_value(json!([{
+            "profile":"external", "probed_at":"2026-10-14T08:00:00Z",
+            "outcome":{"status":"ok","settings":{"requested":{},"options":[{
+                "id":"native.mode","category":"mode","name":"Native mode", "current_value":"observed-A",
+                "values":[{"id":"observed-A","name":"Observed"}]
+            }]}}
+        }])).unwrap();
+        let (note, choices) = dispatch_mode(&feed, "external");
+        assert!(note.contains("Blank inherits profile mode built-in"));
+        assert!(note.contains("Last probe choices are not session settings"));
+        assert!(!note.contains("observed-A"));
+        assert_eq!(choices, ["observed-A"]);
     }
 
     /// The dispatch form marks the profile the engine would pick and starts from the project's

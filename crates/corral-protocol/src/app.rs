@@ -15,6 +15,12 @@ pub const PROJECTS_V1: &str = "projects.v1";
 pub const AGENTS_V1: &str = "agents.v1";
 pub const SESSION_V1: &str = "session.v1";
 pub const SESSION_FLEET_V1: &str = "session.fleet.v1";
+/// Reserved for ACP session operations. Filesystem discovery alone does not grant this capability.
+pub const SESSION_ACP_V1: &str = "session.acp.v1";
+/// Opt into ACP probe, option controls and typed permission cards; not a launch capability.
+pub const ACP_SETTINGS_V1: &str = "acp.settings.v1";
+/// The daemon can bind an ACP profile and native mode to a dispatched worker.
+pub const ACP_WORKER_V1: &str = "worker.acp.v1";
 /// Grants live state and its events, session parts, and session host operations whenever requested.
 pub const SESSION_STATE_V1: &str = "session.state.v1";
 /// The session topic carries the transcript's tail as ordered operations

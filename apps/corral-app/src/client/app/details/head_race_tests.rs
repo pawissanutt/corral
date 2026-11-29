@@ -72,6 +72,7 @@ fn legacy_private_latest_does_not_swallow_a_later_turn_end_refresh() {
                 SessionLiveKind::LiveTurn {
                     turn: 1,
                     state: SessionLiveTurnState::Ended {
+                        stop_reason: None,
                         aborted: false,
                         error: None,
                     },

@@ -174,7 +174,9 @@ pub(super) fn serve(
                         hello.caps.clear();
                     }
                     topics.set_capabilities(&hello.caps);
-                    reply(&mut conn, id, dispatch::welcome(&shared, hello))?;
+                    let welcome = dispatch::welcome(&shared, hello);
+                    topics.set_negotiated_acp(&welcome);
+                    reply(&mut conn, id, welcome)?;
                     welcomed = true;
                 }
                 Ok(_) => {

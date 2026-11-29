@@ -201,6 +201,7 @@ pub fn page(app: AppState, id: Id) -> AnyElement {
             }
         })
         .child(header::head(app, page, wide))
+        .child(header::acp_line(app, page))
         .child(banner(app, page))
         .child(when(move || ledger_open.get(), {
             let id = id.clone();
@@ -259,6 +260,7 @@ pub fn phone(app: AppState, id: Id) -> PhonePage {
         .min_h(px(0.0))
         .flex_col()
         .child(header::phone_line(app, page))
+        .child(header::acp_line(app, page))
         .child(banner(app, page))
         .child(view_bar(app, page))
         .child(main(app, page))

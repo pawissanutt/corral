@@ -1,4 +1,4 @@
-use crate::{Engine, Op, Outcome, Role, Run, Status, Store, Task, refuse};
+use crate::{Engine, Op, Outcome, Role, Run, SessionRef, Status, Store, Task, refuse};
 use anyhow::Result;
 
 pub(crate) const LOST_WORKER: &str = "agent session ended without corral done";
@@ -10,9 +10,11 @@ impl Store {
         let Some(role) = blocked_role(task, false) else {
             return Ok(None);
         };
-        Ok(self
-            .latest_run(&task.id, role)?
-            .filter(|r| r.ended.is_some() && r.outcome == Some(Outcome::Failed)))
+        Ok(self.latest_run(&task.id, role)?.filter(|r| {
+            r.ended.is_some()
+                && r.outcome == Some(Outcome::Failed)
+                && !matches!(r.session, Some(SessionRef::Acp { .. }))
+        }))
     }
 
     /// Called inside the launch transaction, before any worktree or process effects.
@@ -26,6 +28,7 @@ impl Store {
             && self.latest_run(&task.id, role)?.is_some_and(|run| {
                 run.id == expected
                     && run.ended.is_some()
+                    && !matches!(run.session, Some(SessionRef::Acp { .. }))
                     && matches!(run.outcome, Some(Outcome::Failed | Outcome::Stopped))
             })
         {
@@ -71,6 +74,12 @@ fn blocked_role(task: &Task, stopped: bool) -> Option<Role> {
 impl Engine {
     /// A session-scoped button must not supersede the replacement on a repeated click.
     pub fn relaunch_run(&self, run: &Run) -> Result<Run> {
+        if matches!(run.session, Some(SessionRef::Acp { .. })) {
+            return Err(refuse(
+                "ACP resume is unavailable: the recorded writer has not been proven released",
+                vec![],
+            ));
+        }
         if run.ended.is_none() {
             self.reconcile(run)?;
         }

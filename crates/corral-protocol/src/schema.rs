@@ -139,6 +139,19 @@ fn document() -> Value {
             &common,
         ),
         method::<config::ConfigDocument, ()>(&mut generator, config::CONFIG_PUT, false, &common),
+        method::<acp::HarnessAcpProbe, acp::AcpProbe>(
+            &mut generator,
+            acp::HARNESS_ACP_PROBE,
+            false,
+            &[
+                InvalidParams,
+                NotFound,
+                Refused,
+                Busy,
+                Unavailable,
+                Internal,
+            ],
+        ),
         method::<config::PiStartupRequest, config::PiStartupConfig>(
             &mut generator,
             config::PI_STARTUP,
@@ -450,6 +463,20 @@ fn document() -> Value {
             session_host::SESSION_MODEL,
             false,
             &session_host_errors,
+        ),
+        method::<acp::SessionAcpOption, acp::AcpSessionSettings>(
+            &mut generator,
+            acp::SESSION_ACP_OPTION,
+            false,
+            &[
+                InvalidParams,
+                NotFound,
+                Refused,
+                Busy,
+                Conflict,
+                Unavailable,
+                Internal,
+            ],
         ),
         method::<session_host::SessionCardAnswer, session_host::SessionCardAnswered>(
             &mut generator,

@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { BuildLaunch, BuildSessionRecord } from "./types.ts";
 import { isProviderId } from "../auth/providers.ts";
@@ -13,8 +13,8 @@ export function sessionDir(dataRoot: string, id: string): string {
   return join(dataRoot, "build", id);
 }
 
-export function createSession(launch: BuildLaunch, worktree: Pick<BuildSessionRecord, "worktree" | "branch" | "base">,
-  id?: string): BuildSessionRecord {
+export function createSessionRecord(launch: Pick<BuildLaunch, "repoRoot" | "name" | "here" | "bare" | "trustedCode" | "project" | "workspaceRoot">,
+  worktree: Pick<BuildSessionRecord, "worktree" | "branch" | "base">, id?: string): BuildSessionRecord {
   const now = new Date();
   id ??= `B-${now.getTime().toString(36)}${randomInt(36 * 36).toString(36).padStart(2, "0")}`;
   validateBuildId(id);
@@ -23,11 +23,31 @@ export function createSession(launch: BuildLaunch, worktree: Pick<BuildSessionRe
   return { version: 1, id, name, ...(title ? { title } : {}), created: now.toISOString(), updated: now.toISOString(),
     repoRoot: launch.repoRoot, ...worktree, here: launch.here, ...(launch.bare ? { bare: true } : {}),
     ...(launch.trustedCode ? { trustedCode: true } : {}),
-    route: {
-      provider: launch.provider, model: launch.model, effort: launch.effort, aws: launch.aws, fallback: launch.fallback,
-      ...(launch.noFallback ? { noFallback: true } : {}),
-    },
     ...(launch.project ? { project: launch.project } : {}), ...(launch.workspaceRoot ? { workspaceRoot: launch.workspaceRoot } : {}) };
+}
+
+export function createSession(launch: BuildLaunch, worktree: Pick<BuildSessionRecord, "worktree" | "branch" | "base">,
+  id?: string): BuildSessionRecord {
+  return { ...createSessionRecord(launch, worktree, id), route: {
+    provider: launch.provider, model: launch.model, effort: launch.effort, aws: launch.aws, fallback: launch.fallback,
+    ...(launch.noFallback ? { noFallback: true } : {}),
+  } };
+}
+
+/** Publish a new host's checkout record atomically, without replacing another host's record. */
+export function saveFreshSession(dir: string, record: BuildSessionRecord): void {
+  const path = join(dir, "session.json");
+  const temporary = join(dir, `.session-${randomBytes(12).toString("hex")}.tmp`);
+  const parent = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const fd = openSync(temporary, "wx", 0o600);
+    try {
+      try { writeFileSync(fd, `${JSON.stringify(record)}\n`); fsyncSync(fd); }
+      finally { closeSync(fd); }
+      linkSync(temporary, path);
+    } finally { rmSync(temporary, { force: true }); }
+    fsyncSync(parent);
+  } finally { closeSync(parent); }
 }
 
 export function loadSession(dataRoot: string, id: string): BuildSessionRecord {
@@ -46,7 +66,11 @@ export function loadSession(dataRoot: string, id: string): BuildSessionRecord {
     || (record.cleaned !== undefined && record.cleaned !== true)
     || (record.bare === true && (record.workspaceRoot !== undefined || record.project !== undefined))
     || (record.project !== undefined && typeof record.project !== "string")
-    || (record.title !== undefined && typeof record.title !== "string")) throw new Error(`Invalid build session record: ${id}`);
+    || (record.title !== undefined && typeof record.title !== "string")
+    || (record.harness !== undefined && (record.harness !== "acp" || record.route !== undefined ||
+      typeof record.harnessProfile !== "string" || !record.harnessProfile.trim() || record.cwd !== record.worktree ||
+      (record.role !== "build" && record.role !== "code") || (record.role === "code") !== (record.trustedCode === true) ||
+      typeof record.instanceId !== "string" || !record.instanceId))) throw new Error(`Invalid build session record: ${id}`);
   if (record.route) {
     if (!isProviderId(record.route.provider) || typeof record.route.model !== "string" ||
         (record.route.noFallback !== undefined && typeof record.route.noFallback !== "boolean") ||
@@ -78,10 +102,11 @@ export function listSessions(dataRoot: string): BuildSessionRecord[] {
   return records.sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated) || Date.parse(b.created) - Date.parse(a.created) || b.id.localeCompare(a.id));
 }
 
-export function saveSession(dataRoot: string, record: BuildSessionRecord): void {
+export function saveSession(dataRoot: string, record: BuildSessionRecord, fresh = false): void {
   const dir = sessionDir(dataRoot, record.id);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
+  if (fresh) return saveFreshSession(dir, record);
   const path = join(dir, "session.json");
   let socketState = {};
   try {

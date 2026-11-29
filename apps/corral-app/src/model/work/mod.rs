@@ -11,7 +11,8 @@ mod verbs;
 mod views;
 mod when;
 
-pub use verb_context::FormContext;
+pub(crate) use verb_context::is_acp_profile;
+pub use verb_context::{FormContext, dispatch_mode, dispatch_needs_acp};
 pub use verb_forms::{STATUSES, VerbComposer, base_choices};
 pub use verbs::{
     Choice, Record, Verb, VerbAction, VerbField, palette_record, record_verbs, session_task,
@@ -125,6 +126,7 @@ impl Step {
                 id,
                 profile: None,
                 base: None,
+                acp_mode: None,
             },
             Step::Approve => Op::Approve { id, onto: None },
         }
@@ -393,6 +395,7 @@ mod tests {
             id: "T-3".into(),
             profile: None,
             base: None,
+            acp_mode: None,
         });
         assert!(matches!(
             state.next(&forced, true).as_slice(),

@@ -173,6 +173,12 @@ pub struct RunLine {
     pub test_id: String,
 }
 
+impl RunLine {
+    pub fn open(&self) -> Live {
+        Live::Session(self.session.clone())
+    }
+}
+
 const fn role_word(role: Role) -> &'static str {
     match role {
         Role::Worker => "worker",
@@ -220,6 +226,9 @@ pub fn runs(feed: &Feed, id: &str) -> Vec<RunLine> {
                 run.profile.clone(),
                 format!("started {}", work::when_at(run.started, feed)),
             ];
+            if matches!(run.session, Some(corral_types::SessionRef::Acp { .. })) {
+                words.insert(1, "ACP".into());
+            }
             words.extend(run.outcome.map(|outcome| outcome_word(outcome).to_owned()));
             if live {
                 words.push("live".to_owned());
@@ -434,6 +443,36 @@ mod tests {
             head_sha: None,
             quiet_since: None,
         }
+    }
+
+    #[test]
+    fn acp_retained_worker_row_opens_the_common_session_without_a_live_agent() {
+        use corral_types::SessionRef;
+
+        let mut row = task_row(bare_task(
+            "T-1",
+            "t",
+            Status::Blocked,
+            jiff::Timestamp::UNIX_EPOCH,
+        ));
+        let mut worker = run("R1", Role::Worker, 1);
+        worker.ended = Some(worker.started);
+        worker.outcome = Some(Outcome::Stopped);
+        worker.session = Some(SessionRef::Acp {
+            socket: "/run/host.sock".into(),
+            dir: "/run".into(),
+            inner: Box::new(SessionRef::Process {
+                pid: 7,
+                dir: "/run".into(),
+            }),
+        });
+        row.run = Some(worker);
+        let mut feed = Feed::default();
+        feed.board.apply_batch(1, vec![Task::new(row)], &[]);
+        let row = &runs(&feed, "T-1")[0];
+        assert!(!row.live);
+        assert_eq!(row.open(), Live::Session(Id::from("T-1_R1")));
+        assert!(row.words.contains("ACP"));
     }
 
     /// The live reviewer, which the row names beside the worker, was missing from the runs, so

@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join, sep } from "node:path";
 import { canConnect } from "../bridge/server.ts";
 import { sessionSocket } from "../host/config.ts";
+import { buildWriterLease } from "../host/build-writer.ts";
 import { utf8Prefix } from "../roles/assistant/owner-action.ts";
 import { landingBaseFromRef, landingBaseLookups, landingBaseName } from "./git.ts";
 import { listSessions, loadSession, saveSession, sessionDir } from "./session-store.ts";
@@ -13,8 +14,9 @@ interface Removed { worktree: boolean; branch: boolean; record: boolean }
 interface BuildRemoved extends Removed { kept?: string; lines: string[] }
 
 type GitResult = { readonly status: number | null; readonly stdout: string; readonly stderr: string };
-function git(cwd: string, args: readonly string[]): GitResult {
-  const result = spawnSync("git", ["--no-optional-locks", "-C", cwd, ...args], { cwd, encoding: "utf8" });
+function git(cwd: string, args: readonly string[], writerFd?: number): GitResult {
+  const result = spawnSync("git", ["--no-optional-locks", "-C", cwd, ...args], { cwd, encoding: "utf8",
+    ...(writerFd === undefined ? {} : { stdio: ["pipe", "pipe", "pipe", writerFd] }) });
   if (result.error) throw result.error;
   return result;
 }
@@ -44,7 +46,10 @@ function baseBranch(record: BuildSessionRecord): string | undefined {
   return base;
 }
 
+const ACP_KEEP = "ACP checkout removal is unavailable until writer release can be verified";
+
 export function inspectBuildCleanup(record: BuildSessionRecord): CleanupPlan {
+  if (record.harness === "acp") return { reason: ACP_KEEP };
   if (record.here || record.repository === false) return { reason: "works in the checkout itself" };
   if (record.cleaned) return { reason: "build checkout already removed; record retained" };
   const entries = checked(git(record.repoRoot, ["worktree", "list", "--porcelain", "-z"]))
@@ -114,9 +119,14 @@ function applyCleanup(dataRoot: string, record: BuildSessionRecord, plan: Exclud
   removeRecord: boolean, dryRun: boolean, result?: Removed): string {
   const dir = sessionDir(dataRoot, record.id);
   const removed: string[] = [];
+  let lease: ReturnType<typeof buildWriterLease> | undefined;
   try {
+    if (record.harness === "acp") throw new Error(ACP_KEEP);
     if (plan.worktree) {
       if (exists(record.worktree)) {
+        // Recheck admission after inspection: an ACP Code session may have taken
+        // ownership of this previously stopped legacy Build checkout.
+        lease = buildWriterLease(record.worktree);
         const worktree = realpathSync(record.worktree);
         const paths = !removeRecord && record.sessionFile ? [dir, record.sessionFile] : [dir];
         if (paths.some(path => {
@@ -124,7 +134,7 @@ function applyCleanup(dataRoot: string, record: BuildSessionRecord, plan: Exclud
           return actual === worktree || actual.startsWith(worktree + sep);
         })) throw new Error("worktree contains the session record or transcript");
       }
-      if (!dryRun) checked(git(record.repoRoot, ["worktree", "remove", "--", record.worktree]));
+      if (!dryRun) checked(git(record.repoRoot, ["worktree", "remove", "--", record.worktree], lease?.fd));
       if (result) result.worktree = true;
       removed.push(`worktree ${record.worktree} (including ignored build output)`);
     }
@@ -140,7 +150,7 @@ function applyCleanup(dataRoot: string, record: BuildSessionRecord, plan: Exclud
     } else if (!dryRun) saveSession(dataRoot, { ...record, cleaned: true });
   } catch (error) {
     throw new Error(`${removed.length ? `removed ${removed.join(", ")}; stopped: ` : ""}${errorMessage(error)}`);
-  }
+  } finally { lease?.close(); }
   if (!removed.length) return "no worktree or branch remains; record kept";
   return `${dryRun ? "would remove" : "removed"} ${removed.join(", ")}${removeRecord ? "" : "; record kept"}`;
 }
@@ -186,6 +196,7 @@ export async function pruneBuildSession(dataRoot: string, id: string, dryRun: bo
   try {
     const record = loadSession(dataRoot, id);
     label += ` (${record.name})`;
+    if (record.harness === "acp") return keep(ACP_KEEP);
     if (await buildIsRunning(dataRoot, record)) return keep("running");
     if (!record.here && record.repository !== false && !record.cleaned &&
         worktreeOwners(listSessions(dataRoot)).get(record.worktree)?.id !== id) {
@@ -227,6 +238,7 @@ export async function pruneBuilds(dataRoot: string, dryRun: boolean, write: (lin
     const say = (detail: string) => write(`${listed.id} (${listed.name}): ${detail}`);
     try {
       const record = loadSession(dataRoot, listed.id);
+      if (record.harness === "acp") { kept++; say(`kept (${ACP_KEEP})`); continue; }
       if (await buildIsRunning(dataRoot, record)) {
         kept++; say("kept (running)"); continue;
       }

@@ -89,6 +89,7 @@ pub(super) fn cancel(feed: &mut Feed, id: &str, at: &str) -> Option<u64> {
     let ended = SessionLiveKind::LiveTurn {
         turn: turn.turn,
         state: SessionLiveTurnState::Ended {
+            stop_reason: None,
             aborted: true,
             error: None,
         },

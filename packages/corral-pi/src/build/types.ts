@@ -113,7 +113,13 @@ export interface BuildSessionRecord {
   readonly baseBranch?: string | null;
   readonly project?: string;
   readonly workspaceRoot?: string;
-  /** Frozen route identity; resume does not consult mutable profile defaults. */
+  /** Legacy Pi records omit harness; ACP records never store a Pi route. */
+  readonly harness?: "acp";
+  readonly harnessProfile?: string;
+  readonly cwd?: string;
+  readonly role?: "build" | "code";
+  readonly instanceId?: string;
+  /** Frozen Pi route identity; resume does not consult mutable profile defaults. */
   readonly route?: BuildRoute;
   /** Actual bridge address, including any explicit --socket. */
   readonly socket?: string;

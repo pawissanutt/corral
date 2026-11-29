@@ -83,6 +83,22 @@ fn op_submit_round_trips_known_zeros_without_serializing_unknown_counters() {
 }
 
 #[test]
+fn acp_dispatch_mode_is_preserved_only_when_explicit() {
+    for mode in [None, Some("agent/native:safe")] {
+        let mut wire =
+            json!({"op":{"dispatch":{"id":"T-42","profile":"agy","base":null}},"force":false});
+        if let Some(mode) = mode {
+            wire["op"]["dispatch"]["acp_mode"] = json!(mode);
+        }
+        let request: OpSubmit = serde_json::from_value(wire.clone()).unwrap();
+        assert!(
+            matches!(&request.op, Op::Dispatch { acp_mode, .. } if acp_mode.as_deref() == mode)
+        );
+        assert_eq!(serde_json::to_value(request).unwrap(), wire);
+    }
+}
+
+#[test]
 fn refused_response_keeps_both_next_operations_in_order() {
     let refusal = Refusal {
         reason: "dependency not done".into(),
@@ -94,6 +110,7 @@ fn refused_response_keeps_both_next_operations_in_order() {
             Next::force(Op::Dispatch {
                 id: "T-42".into(),
                 profile: None,
+                acp_mode: None,
                 base: None,
             }),
         ],

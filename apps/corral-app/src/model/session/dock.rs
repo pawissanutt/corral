@@ -133,6 +133,14 @@ pub enum Pending {
     Card {
         card: String,
     },
+    Permission {
+        card: String,
+        allow: bool,
+    },
+    AcpOption {
+        request: corral_protocol::acp::SessionAcpOption,
+        generation: Option<u32>,
+    },
     /// A fresh host status read, correlated to the approval that requested it.
     Probe {
         card: String,
@@ -242,6 +250,9 @@ pub struct DockUi {
     /// The host's status of this device's answer to a card that still waits (`answered`: the
     /// answer is recorded and its delivery pending).
     pub answered: BTreeMap<String, String>,
+    pub permission_settled: BTreeSet<String>,
+    /// Hold setters after an ACK while the live catalog still shows its old value.
+    pub acp_option_wait: Option<(String, String, Option<u32>)>,
     /// The briefed card ids when the cards were last asked for.
     pub asked: Option<Vec<String>>,
     /// An Answer from outside the page whose card the host's state does not brief yet: it
@@ -262,6 +273,8 @@ impl DockUi {
         plan_attempts: BTreeMap::new(),
         resolved_probes: BTreeMap::new(),
         answered: BTreeMap::new(),
+        permission_settled: BTreeSet::new(),
+        acp_option_wait: None,
         asked: None,
         wanted: None,
     };
@@ -312,6 +325,12 @@ pub enum DockAction {
     /// Choose an option of a docked choice or a select or confirm card: a destructive one asks
     /// first, one that needs a reason puts the composer in reason mode.
     Choose {
+        session: Id,
+        card: String,
+        option: String,
+    },
+    /// An exact answer to the displayed ACP permission card.
+    ChoosePermission {
         session: Id,
         card: String,
         option: String,
@@ -368,6 +387,8 @@ pub struct Dock {
     pub answer: Option<AnswerCard>,
     /// The destructive option waiting for this device's one confirmation.
     pub confirm: Option<CardConfirm>,
+    /// Most recent host-authored ACP permission receipt.
+    pub permission_receipt: Option<String>,
     /// Docked choices not opened, one line each (up to three): `▲ docs asks: … · Alt+A to answer`.
     pub waiting: Vec<AsideLine>,
     /// `+2 more` beyond the lines shown.
@@ -382,7 +403,8 @@ pub struct Dock {
 
 impl Dock {
     pub fn is_empty(&self) -> bool {
-        self.choice.is_none()
+        self.permission_receipt.is_none()
+            && self.choice.is_none()
             && self.plan.is_none()
             && self.questions.is_none()
             && self.queue.is_none()
@@ -453,7 +475,11 @@ fn kind(feed: &Feed, session: &str, id: &str) -> Option<CardKind> {
 pub(super) const fn docked(kind: CardKind) -> bool {
     matches!(
         kind,
-        CardKind::Exit | CardKind::ChildQuestion | CardKind::BoardPlan | CardKind::PlanReview
+        CardKind::Exit
+            | CardKind::ChildQuestion
+            | CardKind::BoardPlan
+            | CardKind::PlanReview
+            | CardKind::Permission
     )
 }
 
@@ -699,9 +725,14 @@ pub(super) fn act(state: &mut State, action: DockAction, feed: &Feed) -> Vec<Eff
             card,
             option,
         } => match kind(feed, session.as_str(), &card) {
-            Some(CardKind::PlanReview) => Vec::new(),
+            Some(CardKind::PlanReview | CardKind::Permission) => Vec::new(),
             _ => choice::choose(state, &session, &card, &option, feed),
         },
+        DockAction::ChoosePermission {
+            session,
+            card,
+            option,
+        } => super::acp_permission::choose(state, &session, &card, &option, feed),
         DockAction::ChoosePlan {
             session,
             card,
@@ -717,7 +748,9 @@ pub(super) fn act(state: &mut State, action: DockAction, feed: &Feed) -> Vec<Eff
         DockAction::Dismiss { session, card } => fold::dismiss(state, &session, card, feed),
         DockAction::Confirm { session, yes } => choice::confirm(state, &session, yes, feed),
         DockAction::Own { session, card } => {
-            choice::own(state, &session, card, feed);
+            if kind(feed, session.as_str(), &card) != Some(CardKind::Permission) {
+                choice::own(state, &session, card, feed);
+            }
             Vec::new()
         }
         DockAction::Leave(session) => {
@@ -861,7 +894,12 @@ fn probe_recovery(cx: &Cx<'_>) -> Option<CardsRead> {
 
 /// The dock of the session `cx` reads.
 pub fn dock(cx: &Cx<'_>) -> Dock {
-    let queue = queue::queue_dock(cx);
+    // The phone offers Queue instead of Steer to a working ACP session, so only there does its
+    // queue show.
+    let queue = queue::queue_dock(cx).filter(|_| {
+        cx.env.form != crate::model::nav::Form::Phone
+            || crate::model::agents::is_acp(cx.feed, cx.id.as_str())
+    });
     let wanted = fold::wanted_card(cx);
     let probe_read = probe_recovery(cx);
     let Some(state) = cx.state else {
@@ -907,6 +945,10 @@ pub fn dock(cx: &Cx<'_>) -> Dock {
         decision: dialog_card,
         answer,
         confirm: confirm(cx),
+        permission_receipt: state
+            .acp_permission_receipts
+            .last()
+            .map(super::acp_permission::receipt),
         waiting,
         more,
         oldest: state.cards.first().map(|brief| {

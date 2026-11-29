@@ -750,7 +750,10 @@ fn request_deadline(method: &str, params: &Value) -> u64 {
             .saturating_add(APP_REQUEST_MARGIN_MS),
         // These may start the session's host before they answer. Expiring sooner reports a
         // start as failed while corrald completes it.
-        wire::build::BUILD_START
+        // Include teardown: a probe is complete only after the scratch host exits.
+        wire::acp::HARNESS_ACP_PROBE => 50_000 + APP_REQUEST_MARGIN_MS,
+        wire::acp::SESSION_ACP_OPTION
+        | wire::build::BUILD_START
         | wire::build::CODE_START
         | wire::build::CODE_RESUME
         | wire::session::SESSION_RELAUNCH

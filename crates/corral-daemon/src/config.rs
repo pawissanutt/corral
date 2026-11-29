@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::state::Shared;
 
+pub(crate) mod acp_probe;
 pub(crate) mod pi_hosted_tool_models;
 pub(crate) mod pi_hosted_tools;
 pub(crate) mod pi_skills;
@@ -73,10 +74,19 @@ pub(crate) fn put(shared: &Shared, mut document: ConfigDocument) -> Result<Confi
         .set_permissions(permissions)
         .context("set candidate configuration permissions")?;
     file.as_file().sync_all()?;
-    let current = fingerprint(shared.root())?.context("missing corral.toml")?;
     let digest = Sha256::digest(document.toml.as_bytes()).into();
     let store = Store::open(&state.join("corral.db"))?;
     shared.update_config_fingerprint(|| {
+        let current = fingerprint(shared.root())?.context("missing corral.toml")?;
+        if document.revision.as_ref().is_some_and(|expected| {
+            let current = current
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            expected != &current
+        }) {
+            return Err(StaleRevision.into());
+        }
         // An immediate transaction excludes event writers through config publication.
         store.transaction(|store| {
             crate::automation::stage(
@@ -96,3 +106,14 @@ pub(crate) fn put(shared: &Shared, mut document: ConfigDocument) -> Result<Confi
     document.revision = Some(revision(&document.toml));
     Ok(document)
 }
+
+#[derive(Debug)]
+pub(crate) struct StaleRevision;
+
+impl std::fmt::Display for StaleRevision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Saved configuration changed. Reload it before saving.")
+    }
+}
+
+impl std::error::Error for StaleRevision {}

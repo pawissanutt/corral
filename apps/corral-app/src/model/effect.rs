@@ -157,6 +157,10 @@ pub enum Effect {
         key: Id,
         request: SessionActionRequest,
     },
+    SessionAcpOption {
+        key: Id,
+        request: corral_protocol::acp::SessionAcpOption,
+    },
     /// Change the session's model or effort (`session.model`); the reply (`SessionModelSet`) or
     /// the host's refusal is read under `key`.
     SessionModel {

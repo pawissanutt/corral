@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use corral_protocol::rows::{HarnessStatus, PiConfigStatus};
+use corral_protocol::rows::{AcpHostStatus, HarnessStatus, PiConfigStatus};
 use serde_json::Value;
 use toml_edit::DocumentMut;
 
@@ -319,6 +319,7 @@ impl Detection {
 pub struct Discovery {
     pub status: Detection,
     pub executable: Option<String>,
+    pub acp_note: Option<&'static str>,
 }
 
 fn discovery(doc: &DocumentMut, feed: &Feed, key: &str) -> Discovery {
@@ -356,7 +357,29 @@ fn discovery(doc: &DocumentMut, feed: &Feed, key: &str) -> Discovery {
         .and_then(|table| table.get(key))
         .and_then(|row| row.get("command"))
         .and_then(Value::as_str);
-    if served.is_none() || served != draft.as_deref() {
+    let draft_row = document::get(doc, &Path::of(&["harnesses", key]));
+    let draft_argv = draft_row.and_then(|row| row.get("acp_argv"));
+    let served_argv = settings
+        .config
+        .get("harnesses")
+        .and_then(|table| table.get(key))
+        .and_then(|row| row.get("acp_argv"))
+        .filter(|argv| !argv.is_null());
+    let matches = match (draft_argv, served_argv) {
+        (None, None) => served.is_some() && served == draft.as_deref(),
+        (Some(draft_argv), Some(served_argv)) if draft.as_deref().unwrap_or("").is_empty() => {
+            draft_argv
+                .as_array()
+                .zip(served_argv.as_array())
+                .is_some_and(|(a, b)| {
+                    a.iter()
+                        .map(toml_edit::Value::as_str)
+                        .eq(b.iter().map(Value::as_str))
+                })
+        }
+        _ => false,
+    };
+    if !matches {
         return Discovery {
             status: Detection::Draft,
             ..Discovery::default()
@@ -368,6 +391,13 @@ fn discovery(doc: &DocumentMut, feed: &Feed, key: &str) -> Discovery {
             HarnessStatus::NotFound => Detection::NotFound,
             HarnessStatus::Unknown => Detection::Unknown,
         },
+        acp_note: fact.acp.as_ref().map(|acp| match acp.host {
+            AcpHostStatus::MissingHost => "corral-pi host executable missing.",
+            AcpHostStatus::ExecutablePresent => {
+                "corral-pi host executable found. This does not establish ACP readiness."
+            }
+            AcpHostStatus::NotProbed => "Host availability unknown.",
+        }),
         executable: fact
             .resolved_path
             .clone()

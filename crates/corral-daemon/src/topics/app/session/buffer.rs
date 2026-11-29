@@ -96,13 +96,18 @@ impl Buffer {
     }
 
     pub(super) fn unavailable(&mut self) {
-        self.publish_offline(None);
+        self.publish_offline(None, None);
     }
 
-    fn publish_offline(&mut self, fleet: Option<(SessionFleet, usize)>) {
+    fn publish_offline(
+        &mut self,
+        fleet: Option<(SessionFleet, usize)>,
+        state: Option<(SessionState, usize)>,
+    ) {
         if !self.ready || self.generation.is_some() || self.gap.is_none() || self.fleet != fleet {
             self.fleet = fleet;
-            self.state = None;
+            self.state = state;
+            self.state_version = self.state_version.wrapping_add(1);
             self.clear(
                 None,
                 Some(SessionLiveGap {
@@ -113,12 +118,16 @@ impl Buffer {
                 }),
             );
             self.wake();
+        } else if self.state != state {
+            self.state = state;
+            self.state_version = self.state_version.wrapping_add(1);
+            self.wake();
         }
     }
 
     pub(super) fn publish(&mut self, page: LivePage) {
         if page.generation.is_none() && page.gap.is_some() {
-            self.publish_offline(page.fleet);
+            self.publish_offline(page.fleet, page.state);
             return;
         }
         let changed = !self.ready

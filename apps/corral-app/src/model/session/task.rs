@@ -65,6 +65,7 @@ pub struct TaskLink {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskTab {
     pub part: PartBody,
+    pub acp_mode: Option<String>,
     /// The task the story is built for; none when the session has no task run.
     pub task: Option<Id>,
     /// Oldest first; empty until the task's record is read.
@@ -186,6 +187,7 @@ pub fn task_tab(cx: &Cx<'_>) -> TaskTab {
     let task = bound(cx);
     TaskTab {
         part: part(cx, target(cx), None, summary(cx), Hue::Neutral),
+        acp_mode: super::acp_options::mode(cx),
         task: task.cloned(),
         attempts: task.map_or_else(Vec::new, |task| attempts(cx, task)),
         links: task.map_or_else(Vec::new, links),

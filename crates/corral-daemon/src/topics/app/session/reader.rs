@@ -16,7 +16,6 @@ use corral_protocol::{
         SessionLiveKind, SessionLiveToolState, SessionLiveTurnState,
     },
 };
-use corral_types::SessionRef;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{
@@ -92,7 +91,7 @@ struct HostEvent {
     journal: Option<JournalAnchor>,
 }
 
-/// Pi bridge metadata, not part of the app's session event protocol.
+/// Private bridge metadata, not part of the app's session event protocol.
 #[derive(Clone, Deserialize)]
 pub(super) struct JournalAnchor {
     pub(super) message: u64,
@@ -121,6 +120,7 @@ pub(super) struct LivePage {
 
 pub(super) struct LiveReader {
     socket: Option<PathBuf>,
+    instance: Option<String>,
     journal: Option<PathBuf>,
     resolved_journal: Option<PathBuf>,
     journal_id: String,
@@ -140,6 +140,7 @@ impl Default for LiveReader {
     fn default() -> Self {
         Self {
             socket: None,
+            instance: None,
             journal: None,
             resolved_journal: None,
             journal_id: String::new(),
@@ -191,7 +192,11 @@ impl LiveReader {
                 .is_ok_and(|p| p.generation.is_some() && p.gap.is_some())
         {
             self.journal = if page.as_ref().is_ok_and(|page| page.generation.is_some()) {
-                resolved.transcript_view().0
+                if resolved.acp.is_some() {
+                    resolved.transcript.clone()
+                } else {
+                    resolved.transcript_view().0
+                }
             } else {
                 resolved.transcript.clone()
             };
@@ -257,11 +262,35 @@ impl LiveReader {
             });
         }
         let live = self.read_host(resolved);
+        if let Some(acp) = &resolved.acp {
+            return match live {
+                Ok(page) => Ok(page),
+                Err(_) => {
+                    self.replay = true;
+                    Ok(LivePage {
+                        generation: None,
+                        events: Vec::new(),
+                        journal: Vec::new(),
+                        next: 0,
+                        host_tail: 0,
+                        more: false,
+                        gap: Some(SessionLiveGap {
+                            after: self.cursors.live,
+                            resumed: 0,
+                            missing: 0,
+                            reconcile: true,
+                        }),
+                        fleet: None,
+                        state: Some(bound_state(acp.offline_state())?),
+                    })
+                }
+            };
+        }
         match live {
             Err(_)
                 if !resolved.unreachable
                     && (resolved.ended
-                        || !matches!(resolved.session, Some(SessionRef::Pi { .. }))
+                        || resolved.host_endpoint().is_err()
                         || live.as_ref().is_err_and(crate::builds::disconnected)) =>
             {
                 let Some(fleet) = children::fleet(resolved) else {
@@ -290,22 +319,57 @@ impl LiveReader {
     }
 
     fn read_host(&mut self, resolved: &crate::sessions::Session) -> Result<LivePage> {
-        ensure!(!resolved.ended, "session ended");
-        let Some(SessionRef::Pi { socket, .. }) = &resolved.session else {
-            anyhow::bail!("session has no Pi socket");
-        };
-        let rebound = self.socket.as_ref().is_some_and(|prev| prev != socket);
+        let (socket, _) = resolved.host_endpoint()?;
+        let instance = resolved.acp.as_ref().and_then(|acp| acp.instance());
+        let rebound = self.socket.as_ref().is_some_and(|prev| prev != socket)
+            || self
+                .instance
+                .as_deref()
+                .is_some_and(|prev| Some(prev) != instance);
         let requested = if rebound || self.replay {
             Cursors::default()
         } else {
             self.cursors
         };
-        let lifecycle = request(socket, "events_since", requested.lifecycle)?;
-        let live = request(socket, "live_since", requested.live)?;
+        let (lifecycle, live) = if let Some(acp) = &resolved.acp {
+            let deadline = Instant::now() + LIVE_IO_TIMEOUT;
+            let (stream, input_ready) = acp.connect_live(socket, deadline)?;
+            let lifecycle = Client::request_on(
+                stream.try_clone()?,
+                "events_since",
+                Since {
+                    seq: requested.lifecycle,
+                },
+                deadline,
+            )?;
+            let mut live: HostPage = Client::request_on(
+                stream,
+                "live_since",
+                Since {
+                    seq: requested.live,
+                },
+                deadline,
+            )?;
+            live.fleet = None;
+            if let Some(state) = live.state.take() {
+                live.state = Some(acp.live_state(state, input_ready));
+            }
+            (lifecycle, live)
+        } else {
+            (
+                request(socket, "events_since", requested.lifecycle)?,
+                request(socket, "live_since", requested.live)?,
+            )
+        };
         let page = self.advance(requested, lifecycle, live, rebound, || {
-            children::fleet(resolved)
+            if resolved.acp.is_some() {
+                None
+            } else {
+                children::fleet(resolved)
+            }
         })?;
-        self.socket = Some(socket.clone());
+        self.socket = Some(socket.to_owned());
+        self.instance = instance.map(str::to_owned);
         Ok(page)
     }
 
@@ -460,11 +524,20 @@ pub(super) fn event_bytes(event: &SessionLiveEvent) -> Result<usize> {
             ..
         } => args.as_ref(),
         SessionLiveKind::LiveTool {
-            state: SessionLiveToolState::Updated { partial },
+            state: SessionLiveToolState::Updated { partial, status },
             ..
-        } => partial.as_ref(),
+        } => {
+            ensure!(
+                status.as_ref().is_none_or(|status| status.len() <= 32),
+                "live tool status exceeds byte bound"
+            );
+            partial.as_ref()
+        }
         SessionLiveKind::LiveTurn {
-            state: SessionLiveTurnState::Ended { error, .. },
+            state:
+                SessionLiveTurnState::Ended {
+                    error, stop_reason, ..
+                },
             ..
         } => {
             ensure!(
@@ -472,6 +545,10 @@ pub(super) fn event_bytes(event: &SessionLiveEvent) -> Result<usize> {
                     .as_ref()
                     .is_none_or(|text| text.len() <= LIVE_ERROR_BYTES),
                 "live error exceeds byte bound"
+            );
+            ensure!(
+                stop_reason.as_ref().is_none_or(|text| text.len() <= 96),
+                "live stop reason exceeds byte bound"
             );
             None
         }
@@ -553,6 +630,17 @@ pub(super) fn bound_state(mut state: SessionState) -> Result<(SessionState, usiz
         }
         bytes -= json_bytes(&card.title)? - 2; // Keep the field and its empty string.
         card.title.clear();
+    }
+    while bytes > LIVE_STATE_BYTES && !state.acp_permission_receipts.is_empty() {
+        state.acp_permission_receipts.remove(0);
+        bytes = json_bytes(&state)?;
+    }
+    if bytes > LIVE_STATE_BYTES && state.acp.take().is_some() {
+        // An incomplete catalog must never become the authority for an option setter.
+        for cap in state.can.iter_mut().filter(|cap| cap.id == "acp_option") {
+            cap.unavailable = Some("ACP option catalog exceeds the state bound".into());
+        }
+        bytes = json_bytes(&state)?;
     }
     ensure!(bytes <= LIVE_STATE_BYTES, "live state exceeds byte bound");
     Ok((state, bytes + 16))

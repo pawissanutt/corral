@@ -310,6 +310,7 @@ pub(super) fn proposal(project: Option<String>) -> BoardPlan {
 /// The question `docs` asks the owner, as the host docks it.
 fn child_question(at: String) -> SessionCard {
     SessionCard {
+        permission: None,
         id: "child-question-docs".into(),
         kind: CardKind::ChildQuestion,
         title: "Keep the old guide as a redirect?".into(),
@@ -342,6 +343,7 @@ fn child_question(at: String) -> SessionCard {
 /// The board plan card: File and start, File only, Dismiss.
 fn plan_card(at: String, project: Option<&str>) -> SessionCard {
     SessionCard {
+        permission: None,
         id: "board-plan-followup".into(),
         kind: CardKind::BoardPlan,
         title: "Follow up on the parity guide".into(),

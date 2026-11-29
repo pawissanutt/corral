@@ -32,6 +32,7 @@ pub fn effect(feed: &mut Feed, effect: &Effect) -> Result<(), String> {
         | Effect::SessionQueue { key, .. }
         | Effect::SessionAction { key, .. }
         | Effect::SessionModel { key, .. }
+        | Effect::SessionAcpOption { key, .. }
         | Effect::SessionChild { key, .. }
         | Effect::SessionJob { key, .. }
         | Effect::BuildRemove { key, .. } => operation(feed, key, effect),
@@ -120,6 +121,7 @@ pub fn operation(feed: &mut Feed, key: &Id, effect: &Effect) -> Result<(), Strin
         Effect::SessionQueue { request, .. } => request.method(),
         Effect::SessionAction { .. } => corral_protocol::session_host::SESSION_ACTION,
         Effect::SessionModel { .. } => corral_protocol::session_host::SESSION_MODEL,
+        Effect::SessionAcpOption { .. } => corral_protocol::acp::SESSION_ACP_OPTION,
         Effect::SessionChild { .. } => corral_protocol::session_host::SESSION_CHILD,
         Effect::SessionJob { .. } => corral_protocol::session_host::SESSION_JOB,
         Effect::BuildRemove { .. } => corral_protocol::build::BUILD_REMOVE,
@@ -208,6 +210,7 @@ fn execute_operation(feed: &mut Feed, effect: &Effect) -> Result<Value, String> 
         },
         Effect::SessionAction { request, .. } => super::build_ops::action(feed, request),
         Effect::SessionModel { request, .. } => super::parts_ops::model(feed, request),
+        Effect::SessionAcpOption { .. } => Err("The preview has no ACP agent.".into()),
         Effect::SessionChild { act, .. } => super::parts_ops::child(feed, act),
         Effect::SessionJob { act, .. } => super::parts_ops::job(feed, act),
         Effect::BuildRemove { remove, .. } => super::build_ops::remove(feed, remove),

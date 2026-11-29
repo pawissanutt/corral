@@ -113,6 +113,9 @@ pub(crate) enum Command {
         id: String,
         #[arg(long)]
         profile: Option<String>,
+        /// Override the selected ACP profile's native mode for this worker only.
+        #[arg(long)]
+        acp_mode: Option<String>,
         #[arg(long)]
         base: Option<String>,
         #[arg(long)]

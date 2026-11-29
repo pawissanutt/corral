@@ -8,7 +8,7 @@ use super::AppState;
 use crate::client::requests::{self, ClientRequest};
 use crate::model::act::Confirming;
 use crate::model::settings::editor::{Editor, Part};
-use crate::model::settings::{automation, document};
+use crate::model::settings::{acp::Preset, automation, document};
 use crate::model::{Destination, Id, NavState, SettingsSection};
 
 impl AppState {
@@ -89,6 +89,31 @@ impl AppState {
         })
     }
 
+    pub fn add_acp_preset(&self, preset: Preset) {
+        self.reduce(self.settings, |state, feed, _, _| {
+            state.add_acp_preset(preset, feed);
+            Vec::new()
+        });
+    }
+
+    /// Only a press on the profile's Probe control calls this; saves have no probe side effect.
+    pub fn probe_acp(&self, profile: &str) {
+        let fixture = self.fixture();
+        let mut request = None;
+        self.reduce(self.settings, |state, feed, _, _| {
+            request = state.begin_acp_probe(feed, profile, fixture);
+            Vec::new()
+        });
+        if let Some((key, request)) = request
+            && !requests::send(ClientRequest::AcpProbe {
+                request_id: key.to_string(),
+                request,
+            })
+        {
+            self.settings.update(|state| state.acp_probe.unsent());
+        }
+    }
+
     /// Sends `config.get`, or `config.put` with `put`, under `key`; the sample preview answers
     /// it locally. One that cannot leave settles the editor with why.
     pub(super) fn send_config(&self, key: Id, put: Option<String>) {
@@ -99,14 +124,20 @@ impl AppState {
         } else if let Some(refusal) = self.link_refusal() {
             Some(refusal.to_owned())
         } else {
+            let revision = self
+                .settings
+                .with_untracked(|state| state.config.save_revision(&key).map(str::to_owned));
+            if put.is_some() && revision.is_none() {
+                self.act(self.settings, |state, _| {
+                    state.config_unsent("Not saved: the draft has no base revision. Copy edits you want to keep and read the file again.".into())
+                });
+                return;
+            }
             let request_id = key.to_string();
             let sent = requests::send(match put {
                 Some(toml) => ClientRequest::ConfigPut {
                     request_id,
-                    request: corral_protocol::config::ConfigDocument {
-                        toml,
-                        revision: None,
-                    },
+                    request: corral_protocol::config::ConfigDocument { toml, revision },
                 },
                 None => ClientRequest::ConfigGet { request_id },
             });
@@ -119,6 +150,23 @@ impl AppState {
 
     /// Settles the editor once corrald answers the request it waits on.
     pub(super) fn settle_config(self) {
+        effect(move || {
+            let key = self
+                .settings
+                .with(|state| state.acp_probe.pending().cloned());
+            let Some(key) = key else { return };
+            let answered = self.feed.with(|feed| {
+                !feed.ready() || feed.operations.get(&key).is_some_and(|op| !op.loading)
+            });
+            if answered {
+                untracked(|| {
+                    self.reduce(self.settings, |state, feed, _, _| {
+                        state.acp_probe.settle(feed);
+                        Vec::new()
+                    });
+                });
+            }
+        });
         effect(move || {
             let Some(key) = self.settings.with(|state| {
                 state

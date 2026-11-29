@@ -1,4 +1,4 @@
-//! Bounded readback of the Pi transcript selected by the daemon's session resolver.
+//! Bounded readback of the normalized transcript selected by the session resolver.
 
 mod entries;
 pub(crate) mod tail;
@@ -38,12 +38,18 @@ pub(crate) fn tool_call_id(id: &str) -> Cow<'_, str> {
 struct Transcript {
     file: File,
     metadata: Metadata,
+    record_limit: Option<u64>,
 }
 
 impl Transcript {
     fn open(path: &Path, scope: Option<&Path>) -> Result<Self> {
         if let Some(dir) = scope {
-            return Self::from_file(crate::sessions::open_session_file(dir, path)?);
+            let mut transcript = Self::from_file(crate::sessions::open_session_file(dir, path)?)?;
+            if path == dir.join(crate::sessions::acp::TRANSCRIPT) {
+                crate::sessions::acp::validate_transcript(&transcript.metadata)?;
+                transcript.record_limit = Some(64 * 1024);
+            }
+            return Ok(transcript);
         }
         use rustix::fs::{Mode, OFlags};
 
@@ -72,7 +78,11 @@ impl Transcript {
             metadata.is_file(),
             "recorded transcript is not a regular file"
         );
-        Ok(Self { file, metadata })
+        Ok(Self {
+            file,
+            metadata,
+            record_limit: None,
+        })
     }
 
     fn ends_line(&mut self, offset: u64) -> Result<bool> {
@@ -90,6 +100,10 @@ impl Transcript {
         ensure!(
             start < end && end <= self.metadata.len(),
             "transcript entry is stale"
+        );
+        ensure!(
+            self.record_limit.is_none_or(|max| end - start <= max),
+            "ACP transcript record exceeds byte bound"
         );
         self.file
             .seek(SeekFrom::Start(start))

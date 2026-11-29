@@ -98,7 +98,7 @@ impl CheckoutIdentity {
     }
 
     #[cfg(unix)]
-    pub(super) fn load(store: &Store, run: &Run) -> Result<Option<Self>> {
+    pub(crate) fn load(store: &Store, run: &Run) -> Result<Option<Self>> {
         // The read-only host CLI can be the first upgraded component to open a
         // legacy store. A missing table is not permission to adopt its checkout.
         let registered: bool = store.connection.query_row(

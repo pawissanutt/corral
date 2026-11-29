@@ -56,7 +56,7 @@ struct Question {
 }
 
 impl PiRunner<'_> {
-    /// Read status and the pause flag from the same observation of the Pi host.
+    /// Read status and, for Pi, the pause flag from the same host observation.
     pub fn observe(&self, session: &SessionRef) -> Result<(SessionStatus, Option<bool>)> {
         self.observe_activity(session)
             .map(|(status, paused, _)| (status, paused))
@@ -66,13 +66,14 @@ impl PiRunner<'_> {
         &self,
         session: &SessionRef,
     ) -> Result<(SessionStatus, Option<bool>, Option<Activity>)> {
-        let SessionRef::Pi {
-            socket,
-            inner,
-            dir: _dir,
-        } = session
-        else {
-            return Ok((self.inner.status(session)?, None, None));
+        let (socket, inner, _dir) = match session {
+            SessionRef::Pi { socket, inner, dir } => (socket, inner, dir),
+            SessionRef::Acp { .. } => {
+                return Ok((crate::runner::acp::observe(session, None)?, None, None));
+            }
+            SessionRef::Herdr { .. } | SessionRef::Process { .. } => {
+                return Ok((self.inner.status(session)?, None, None));
+            }
         };
         let state: State = match Client::new(socket).request("get_state", json!({})) {
             Ok(state) => state,
@@ -116,9 +117,13 @@ impl PiRunner<'_> {
         text: &str,
         origin: Origin,
     ) -> Result<Option<Pickup>> {
-        let SessionRef::Pi { socket, dir, .. } = session else {
-            self.inner.send(session, text, origin)?;
-            return Ok(None);
+        let (socket, dir) = match session {
+            SessionRef::Pi { socket, dir, .. } => (socket, dir),
+            SessionRef::Acp { .. } => return Err(crate::runner::acp::bound_input_unavailable()),
+            SessionRef::Herdr { .. } | SessionRef::Process { .. } => {
+                self.inner.send(session, text, origin)?;
+                return Ok(None);
+            }
         };
         let before_turn = self
             .observe_activity(session)

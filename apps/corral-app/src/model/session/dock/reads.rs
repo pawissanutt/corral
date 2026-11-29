@@ -108,6 +108,15 @@ pub(in crate::model::session) fn settle(ui: &mut Ui, scope: &str, feed: &Feed) {
                     answered(ui, card, kind, status, feed.now);
                 }
             }
+            Pending::AcpOption {
+                request,
+                generation,
+            } => {
+                super::super::acp_options::settled(ui, request, generation, operation, feed.now);
+            }
+            Pending::Permission { card, allow } => {
+                super::super::acp_permission::settled(ui, card, allow, operation, feed.now);
+            }
             Pending::Probe { card, baseline } => {
                 if let Some(result) =
                     settle_probe(ui, scope, &key, &card, baseline, operation, feed)
@@ -134,6 +143,7 @@ pub(in crate::model::session) fn settle(ui: &mut Ui, scope: &str, feed: &Feed) {
             pending => queue::settled(ui, pending, operation, feed.now),
         }
     }
+    super::super::acp_options::observe(ui, scope, feed);
     let state = feed.live.get(scope).and_then(|live| live.state.as_ref());
     if let Some(state) = state {
         ui.dock.plan_attempts.retain(|card, attempt| {

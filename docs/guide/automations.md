@@ -2,6 +2,8 @@
 
 In **Settings → Configuration → Automations**, create an agent with a Pi profile and instructions, then add a rule that names it. Choose **Task blocked** to react to a new block, or **Cron (UTC)** to run on a schedule. Enable the rule and save the draft. Rules are workspace-wide and off by default. Preview edits a sample file; it never starts an agent.
 
+ACP task workers are not automation agents. An ACP profile can negotiate a session and still lack the isolated role policy, verified activation receipts, retirement, or budget controls a rule needs. Corral refuses that profile rather than starting a worker or a Pi chat in its place. Selecting an agent's native `auto` mode does not change this restriction.
+
 For example, use one agent to triage blockers as they happen and review the board each weekday. The two rules use separate named chats and do not consume coding slots. Their saved entries in `.corral-next/corral.toml` look like this:
 
 ```toml

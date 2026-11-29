@@ -611,8 +611,8 @@ pub(super) struct Raw<'a> {
     pub diff: Option<&'a str>,
     pub content: Option<&'a str>,
     pub ms: Option<u64>,
-    /// Which half of the call is not on this page.
-    pub note: Option<&'static str>,
+    /// Live status or, on replay, which half of the call is not on this page.
+    pub note: Option<&'a str>,
 }
 
 /// The row `row` as drawn: opened or folded by its key, with what it hides and how to open it.
@@ -788,7 +788,9 @@ pub(super) fn call(
         }
         _ => {}
     }
-    let note = if *paired {
+    let note = if let Some(status) = progress.and_then(|tool| tool.status.as_deref()) {
+        Some(status)
+    } else if *paired {
         None
     } else if arguments.trim().is_empty() {
         Some("its call is not on this page")

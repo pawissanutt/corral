@@ -5,22 +5,33 @@ use jiff::Timestamp;
 use serde_json::json;
 
 use crate::{
-    Actor, Blocked, Engine, LaunchSpec, Next, Op, Origin, Outcome, Role, Run, Runner, SessionRef,
-    Status, Store, Task, TaskEdit, as_refusal,
+    Actor, Engine, LaunchSpec, Next, Op, Origin, Outcome, Role, Run, Runner, SessionRef, Status,
+    Store, Task, TaskEdit, as_refusal,
     checkout::Checkout,
     config::{CommandContext, EffectiveProject, render_command, render_wrap, valid_env_key},
     events::EventKind,
     prompt::{PromptReferences, write_prompt},
     refuse,
     runner::{
-        InputTag,
+        InputTag, acp,
         pi::{PiRunner, SubmitReply},
     },
-    tasks::{next_force_approve, next_retry, next_review, set_lifecycle},
+    tasks::{next_retry, set_lifecycle},
 };
 
+mod base;
 mod pending;
+mod stop;
+pub(crate) mod worker;
+
+use base::dispatch_next;
 pub(crate) use pending::PendingLaunch;
+
+#[derive(Clone, Copy)]
+pub(crate) struct DispatchAcp<'a> {
+    pub enabled: bool,
+    pub mode: Option<&'a str>,
+}
 
 pub(crate) struct LaunchRequest<'a> {
     pub task: &'a Task,
@@ -40,7 +51,28 @@ impl Engine {
         base: Option<&str>,
         force: bool,
     ) -> Result<Run> {
-        self.dispatch_as(id, profile, base, force, self.actor)
+        self.dispatch_with_acp_mode(id, profile, base, force, None)
+    }
+
+    pub fn dispatch_with_acp_mode(
+        &self,
+        id: &str,
+        profile: Option<&str>,
+        base: Option<&str>,
+        force: bool,
+        acp_mode: Option<&str>,
+    ) -> Result<Run> {
+        self.dispatch_as(
+            id,
+            profile,
+            base,
+            force,
+            self.actor,
+            DispatchAcp {
+                enabled: true,
+                mode: acp_mode,
+            },
+        )
     }
 
     pub(crate) fn dispatch_as(
@@ -50,11 +82,13 @@ impl Engine {
         base: Option<&str>,
         force: bool,
         actor: Actor,
+        acp: DispatchAcp<'_>,
     ) -> Result<Run> {
         let op = |id: &str| Op::Dispatch {
             id: id.into(),
             profile: profile.map(str::to_owned),
             base: base.map(str::to_owned),
+            acp_mode: acp.mode.map(str::to_owned),
         };
         self.check_force(force, || op(id))?;
         self.launch_transaction(id, |store, pending| {
@@ -123,10 +157,12 @@ impl Engine {
                             id: id.into(),
                             profile: Some(profile),
                             base: base.map(str::to_owned),
+                            acp_mode: acp.mode.map(str::to_owned),
                         },
                         force,
                     )
                 })?;
+            let worker = self.acp_worker_options(&profile, actor, acp)?;
             let latest = store.latest_run(id, Role::Worker)?;
             let repo = self
                 .root
@@ -134,7 +170,7 @@ impl Engine {
                 .canonicalize()
                 .context("resolve project repository path")?;
             let branch = format!("{}{id}", project.branch_prefix);
-            let base = resolve_base(
+            let base = base::resolve_base(
                 &repo,
                 &branch,
                 base.or(task.base.as_deref()).or(project.base.as_deref()),
@@ -142,6 +178,7 @@ impl Engine {
                     id: id.into(),
                     profile: Some(profile.clone()),
                     base: Some(base),
+                    acp_mode: acp.mode.map(str::to_owned),
                 },
                 force,
             )?;
@@ -156,8 +193,12 @@ impl Engine {
                 last.branch == checkout.branch && last.worktree == checkout.path
             });
             pending.reserve_checkout(self.checkout_repo_writer(&checkout.repo, id)?);
+            #[cfg(unix)]
+            if worker.is_some() {
+                self.require_takeover_sessions_closed(id)?;
+            }
             self.prepare_checkout(&mut checkout, pending, reuse, false, None)?;
-            let run = self.start_run(
+            let run = self.start_run_selected(
                 store,
                 pending,
                 LaunchRequest {
@@ -169,6 +210,7 @@ impl Engine {
                     project: Some(&project),
                     fresh: false,
                 },
+                worker,
             )?;
             set_lifecycle(&mut task, Status::Running);
             if actor == Actor::Owner {
@@ -215,9 +257,18 @@ impl Engine {
     }
 
     pub fn reply_with_attachments(&self, id: &str, text: &str, paths: &[PathBuf]) -> Result<Run> {
-        self.reply_with(id, None, text, paths, |runner, session, origin, message| {
-            runner.send(session, message, origin)
-        })
+        self.reply_with(
+            id,
+            None,
+            text,
+            paths,
+            |runner, run, session, origin, message| {
+                if matches!(session, SessionRef::Acp { .. }) {
+                    return worker::send_owner_reply(run, message, None).map(|_| ());
+                }
+                runner.send(session, message, origin)
+            },
+        )
         .map(|(run, ())| run)
     }
 
@@ -233,7 +284,12 @@ impl Engine {
             Some(run),
             text,
             &[],
-            |runner, session, origin, message| runner.send_tagged(session, message, origin, tag),
+            |runner, run, session, origin, message| {
+                if matches!(session, SessionRef::Acp { .. }) {
+                    return worker::send_owner_reply(run, message, Some(tag));
+                }
+                runner.send_tagged(session, message, origin, tag)
+            },
         )
         .map(|(_, reply)| reply)
     }
@@ -244,9 +300,17 @@ impl Engine {
         expected_run: Option<&str>,
         text: &str,
         paths: &[PathBuf],
-        send: impl FnOnce(PiRunner<'_>, &SessionRef, Origin, &str) -> Result<T>,
+        send: impl FnOnce(PiRunner<'_>, &Run, &SessionRef, Origin, &str) -> Result<T>,
     ) -> Result<(Run, T)> {
-        let _writer = self.checkout_writer(id)?;
+        let acp_route = self
+            .store
+            .latest_run(id, Role::Worker)?
+            .is_some_and(|run| matches!(run.session, Some(SessionRef::Acp { .. })));
+        let _writer = if acp_route {
+            self.checkout_stop_locks(id)?
+        } else {
+            self.checkout_writer(id)?
+        };
         self.store.transaction(|store| {
             let mut task = store.require_task(id)?;
             let mut run = self.last_worker(store, &task)?;
@@ -256,8 +320,17 @@ impl Engine {
             if matches!(task.status, Status::Done | Status::Dropped) {
                 return Err(refuse("reply requires a live worker", vec![next_retry(id)]));
             }
-            let Some(session) = self.live_session(&run)? else {
-                return Err(refuse("reply requires a live worker", vec![next_retry(id)]));
+            let session = if acp_route {
+                if self.actor != Actor::Owner || !paths.is_empty() || !task.status.holds_slot() {
+                    return Err(refuse("ACP task reply requires the owner, an active task and text without attachments", vec![]));
+                }
+                self.require_acp_worker_input_ready(&run)?;
+                run.session.as_ref().context("no committed ACP worker session")?
+            } else {
+                let Some(session) = self.live_session(&run)? else {
+                    return Err(refuse("reply requires a live worker", vec![next_retry(id)]));
+                };
+                session
             };
             let origin = if self.actor == Actor::Auto {
                 Origin::Auto
@@ -265,8 +338,11 @@ impl Engine {
                 Origin::Owner
             };
             let message = self.message_with_attachments(store, id, text, paths)?;
-            let delivered = send(self.session_runner(), session, origin, &message)
+            let delivered = send(self.session_runner(), &run, session, origin, &message)
                 .map_err(|error| {
+                    if acp_route {
+                        return error;
+                    }
                     if let Some(refusal) = as_refusal(&error) {
                         refuse(
                             &refusal.reason,
@@ -293,7 +369,7 @@ impl Engine {
                 self.actor,
                 json!({"text":message}),
             )?;
-            if task.status == Status::Blocked {
+            if task.status == Status::Blocked && !acp_route {
                 set_lifecycle(&mut task, Status::Running);
                 if self.actor == Actor::Owner {
                     task.round = 0;
@@ -309,65 +385,6 @@ impl Engine {
                 )?;
             }
             Ok((run, delivered))
-        })
-    }
-
-    pub fn stop(&self, id: &str) -> Result<Run> {
-        self.stop_selected(id, None)
-    }
-
-    /// Stop the addressed live run, not another role's run on the same task.
-    pub fn stop_run(&self, id: &str, run: &str) -> Result<Run> {
-        self.stop_selected(id, Some(run))
-    }
-
-    fn stop_selected(&self, id: &str, selected: Option<&str>) -> Result<Run> {
-        let _writer = self.checkout_writer(id)?;
-        self.store.transaction(|store| {
-            let mut task = store.require_task(id)?;
-            let runs = store.live_runs_for_task(id)?;
-            for mut run in runs.into_iter().rev() {
-                if selected.is_some_and(|selected| selected != run.id)
-                    || self.live_session(&run)?.is_none()
-                {
-                    continue;
-                }
-                self.end_run(store, &mut run, Outcome::Stopped, true)?;
-                let reason = "stopped by owner";
-                self.event(
-                    store,
-                    Some(id),
-                    Some(&run.id),
-                    EventKind::Stopped,
-                    self.actor,
-                    json!({"reason":reason}),
-                )?;
-                let next = if run.role == Role::Reviewer {
-                    next_review(id)
-                } else {
-                    next_retry(id)
-                };
-                if task.status.holds_slot() {
-                    self.block_in(
-                        store,
-                        &mut task,
-                        Some(&run.id),
-                        Blocked {
-                            reason: reason.into(),
-                            detail: None,
-                            next: vec![next, next_force_approve(id)],
-                        },
-                        self.actor,
-                    )?;
-                }
-                return Ok(run);
-            }
-            let next = if store.latest_run(id, Role::Worker)?.is_some() {
-                next_retry(id)
-            } else {
-                dispatch_next(&task)
-            };
-            Err(refuse("stop requires a live session", vec![next]))
         })
     }
 
@@ -416,6 +433,8 @@ impl Engine {
                         false,
                     )
                 })?;
+            // Refuse before stopping the old worker or modifying its checkout.
+            self.config.reject_acp_launch(&profile)?;
             let project = self.project_for(&task)?;
             if !task.status.holds_slot() {
                 self.require_dispatch_slot(store, task.project.as_deref(), project.as_ref())?;
@@ -523,6 +542,16 @@ impl Engine {
         pending: &mut PendingLaunch,
         request: LaunchRequest<'_>,
     ) -> Result<Run> {
+        self.start_run_selected(store, pending, request, None)
+    }
+
+    fn start_run_selected(
+        &self,
+        store: &Store,
+        pending: &mut PendingLaunch,
+        request: LaunchRequest<'_>,
+        worker: Option<worker::WorkerOptions<'_>>,
+    ) -> Result<Run> {
         let LaunchRequest {
             task,
             checkout,
@@ -532,7 +561,6 @@ impl Engine {
             project,
             fresh,
         } = request;
-        pending.reserve_checkout(self.checkout_repo_writer(&checkout.repo, &task.id)?);
         let definition = self
             .config
             .profiles
@@ -543,6 +571,10 @@ impl Engine {
             .harnesses
             .get(&definition.harness)
             .with_context(|| format!("unknown harness {:?}", definition.harness))?;
+        if worker.is_none() || role != Role::Worker {
+            definition.reject_acp_launch(Some(harness))?;
+        }
+        pending.reserve_checkout(self.checkout_repo_writer(&checkout.repo, &task.id)?);
         let mut run = Run {
             id: store.next_run_id(&task.id)?,
             task: task.id.clone(),
@@ -568,19 +600,26 @@ impl Engine {
         fs::create_dir_all(&parent).context("create task run directory")?;
         let dir = parent.join(&run.id);
         let pi = definition.harness == "pi";
-        if pi {
+        if pi || worker.is_some() {
             crate::runner::pi::private_dir(&dir, false)?;
         } else {
             fs::create_dir(&dir)
                 .with_context(|| format!("create run directory {}", dir.display()))?;
         }
         pending.dir = Some(dir.clone());
-        let prompt_file = dir.join("prompt.md");
-        let bin = crate::binary_path()?;
         let mut references = PromptReferences::load(self, store, task, note)?;
         if crate::review_verdict::is_pi_reviewer(&run) {
             references.review_request = Some(store.pi_review_request(task)?);
         }
+        if let Some(options) = worker {
+            let identity =
+                checkout_identity.context("cannot verify ACP worker checkout identity")?;
+            self.start_acp_worker(store, pending, &mut run, &request, &references, options)?;
+            identity.record(store, &run)?;
+            return Ok(run);
+        }
+        let prompt_file = dir.join("prompt.md");
+        let bin = crate::binary_path()?;
         write_prompt(
             &prompt_file,
             &bin,
@@ -685,13 +724,20 @@ impl Engine {
         id: &str,
         execute: impl FnOnce(&Store, &mut PendingLaunch) -> Result<T>,
     ) -> Result<T> {
-        let _writer = self.checkout_writer(id)?;
+        let writer = self.checkout_writer(id)?;
         let mut pending = PendingLaunch::default();
-        self.store
+        let result = self
+            .store
             .transaction(|store| {
                 execute(store, &mut pending).map_err(|error| pending.rollback(self, error))
             })
-            .map_err(|error| pending.rollback(self, error))
+            .map_err(|error| pending.rollback(self, error))?;
+        let initial = pending.committed();
+        drop(writer);
+        if let Some(run) = initial {
+            self.recover_acp_initial(&run)?;
+        }
+        Ok(result)
     }
 
     pub(crate) fn last_worker(&self, store: &Store, task: &Task) -> Result<Run> {
@@ -709,16 +755,16 @@ impl Engine {
     }
 
     pub(crate) fn live_session<'a>(&self, run: &'a Run) -> Result<Option<&'a SessionRef>> {
-        if run.ended.is_none()
-            && let Some(session) = &run.session
-            && self
-                .session_runner()
-                .is_live(session)
-                .with_context(|| format!("read session {}:{}", run.task, run.id))?
-        {
-            return Ok(Some(session));
+        let Some(session) = run.session.as_ref().filter(|_| run.ended.is_none()) else {
+            return Ok(None);
+        };
+        let live = if matches!(session, SessionRef::Acp { .. }) {
+            acp::observe_run(run).map(|_| true)
+        } else {
+            self.session_runner().is_live(session)
         }
-        Ok(None)
+        .with_context(|| format!("read session {}:{}", run.task, run.id))?;
+        Ok(live.then_some(session))
     }
 
     fn supersede_runs(
@@ -734,87 +780,4 @@ impl Engine {
         }
         Ok(())
     }
-
-    pub(crate) fn profile_choices(
-        &self,
-        error: anyhow::Error,
-        op: impl Fn(String) -> Op,
-        force: bool,
-    ) -> anyhow::Error {
-        if let Some(error) = as_refusal(&error) {
-            return refuse(
-                &error.reason,
-                self.config
-                    .profiles
-                    .keys()
-                    .map(|name| {
-                        let op = op(name.clone());
-                        if force {
-                            Next::force(op)
-                        } else {
-                            Next::run(op)
-                        }
-                    })
-                    .collect(),
-            );
-        }
-        error
-    }
-}
-
-fn dispatch_next(task: &Task) -> Next {
-    let id = task.id.clone();
-    if matches!(task.status, Status::Backlog | Status::Ready) {
-        Next::run(Op::Dispatch {
-            id,
-            profile: None,
-            base: None,
-        })
-    } else {
-        let op = Op::Move {
-            id,
-            status: Status::Backlog,
-        };
-        if task.status == Status::Idea {
-            Next::run(op)
-        } else {
-            Next::force(op)
-        }
-    }
-}
-
-fn resolve_base(
-    repo: &std::path::Path,
-    task_branch: &str,
-    configured: Option<&str>,
-    retry: impl Fn(String) -> Op,
-    force: bool,
-) -> Result<String> {
-    let selected = match configured {
-        Some(branch) => Some(branch.to_owned()),
-        None => corral_git::default_branch(repo).context("discover repository default branch")?,
-    };
-    let reason = match selected {
-        Some(branch) if branch == task_branch => {
-            format!("task branch {branch:?} cannot be its own base; choose a branch with --base")
-        }
-        Some(branch) => {
-            if corral_git::local_branch_exists(repo, &branch)
-                .context("check dispatch base branch")?
-            {
-                return Ok(branch);
-            }
-            format!("base branch {branch:?} does not exist; choose a local branch with --base")
-        }
-        None => "project checkout has a detached HEAD; choose a branch with --base".into(),
-    };
-    let next = corral_git::local_branches(repo)?
-        .into_iter()
-        .filter(|branch| branch != task_branch)
-        .map(|branch| Next {
-            op: retry(branch),
-            force,
-        })
-        .collect();
-    Err(refuse(reason, next))
 }

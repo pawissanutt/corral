@@ -145,6 +145,10 @@ impl AppState {
                 corral_protocol::config::PI_HOSTED_TOOLS,
                 value(request),
             ),
+            ClientRequest::AcpProbe {
+                request_id,
+                request,
+            } => self.operation(feed, request_id, HARNESS_ACP_PROBE, value(request)),
             ClientRequest::PiHostedToolModels {
                 request_id,
                 request,
@@ -284,20 +288,46 @@ impl AppState {
         method: &'static str,
         params: Value,
     ) -> Vec<Outgoing> {
+        // Old daemons ignore unknown launch fields and could otherwise start Pi.
+        let required = match method {
+            HARNESS_ACP_PROBE | SESSION_ACP_OPTION => Some(ACP_SETTINGS_V1),
+            BUILD_START | wire::build::CODE_START
+                if !params["harness_profile"].is_null() || !params["acp_mode"].is_null() =>
+            {
+                Some(SESSION_ACP_V1)
+            }
+            OP_SUBMIT
+                if feed.with_untracked(|feed| {
+                    crate::model::work::dispatch_needs_acp(feed, &params["op"])
+                }) =>
+            {
+                Some(ACP_WORKER_V1)
+            }
+            _ => None,
+        };
+        let incompatible = self.ready
+            && required.is_some_and(|cap| !feed.with_untracked(|feed| feed.capable(cap)));
         feed.update(|feed| {
             trim_operations(feed);
             feed.operations.insert(
                 Id::from(&id),
                 Operation {
                     method: method.into(),
-                    loading: self.ready,
+                    loading: self.ready && !incompatible,
                     value: None,
-                    error: (!self.ready).then(|| offline()),
+                    error: if incompatible {
+                        Some(ClientError {
+                            code: "unsupported".into(),
+                            message: "This daemon does not support the requested ACP operation. Check the daemon version and configuration.".into(),
+                        })
+                    } else {
+                        (!self.ready).then(offline)
+                    },
                     refusal: None,
                 },
             );
         });
-        if self.ready {
+        if self.ready && !incompatible {
             vec![out(method, params, Some(id))]
         } else {
             vec![]

@@ -171,6 +171,7 @@ impl Parts {
             context_tokens: self.context_tokens,
             context_window: WINDOW,
             context_percent: Some(self.percent()),
+            reported: None,
         };
         state.effort_levels = self.levels(state.model.as_deref());
         state.plan_mode = self.plan_mode.clone();

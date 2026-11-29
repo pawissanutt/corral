@@ -19,7 +19,7 @@ interface Options {
 export function createCodeCommands(options: Options): (text: string) => boolean {
   const { current, dataRoot } = options;
   let pending = false;
-  const eligible = async (record: BuildSessionRecord) => record.trustedCode === true && record.id !== current.id
+  const eligible = async (record: BuildSessionRecord) => record.harness !== "acp" && record.trustedCode === true && record.id !== current.id
     && !record.cleaned && !!record.sessionFile && statSync(record.sessionFile, { throwIfNoEntry: false })?.isFile()
     && !(await buildIsRunning(dataRoot, record));
   return text => {

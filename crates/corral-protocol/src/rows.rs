@@ -231,6 +231,9 @@ pub struct SettingsSnapshot {
     /// Daemon filesystem observations for this configuration revision. Absent if not observed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness_facts: Option<Vec<HarnessFact>>,
+    /// Latest probe per effective ACP profile. An absent entry is not probed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acp_probes: Vec<crate::acp::AcpProbe>,
     /// Only the workspace Pi file location and its configured child profile selections.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi_config: Option<PiConfigFacts>,
@@ -273,12 +276,41 @@ pub struct HarnessFact {
     /// Exact key in the effective engine harness configuration.
     pub name: String,
     pub status: HarnessStatus,
-    /// Literal command program when identifiable; never includes arguments or assignments.
+    /// Literal shell command program or ACP agent argv[0] when identifiable; never includes later arguments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executable: Option<String>,
     /// Executable file observed on the daemon host, not a guarantee of what a runner launches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_path: Option<String>,
+    /// ACP host observation, distinct from the configured agent executable above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp: Option<AcpHarnessFacts>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AcpHarnessFacts {
+    pub host: AcpHostStatus,
+    /// Discovery does not start a process, negotiate ACP, or check authentication.
+    pub protocol: AcpProtocolStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AcpHostStatus {
+    /// No executable corral-pi host matched the daemon's filesystem lookup.
+    MissingHost,
+    /// An executable corral-pi file was found; its ACP support was not checked.
+    ExecutablePresent,
+    /// No conclusive host lookup was available.
+    #[serde(other)]
+    NotProbed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AcpProtocolStatus {
+    #[serde(other)]
+    NotProbed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -331,6 +363,25 @@ pub struct ListenerInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn harness_facts_accept_old_rows_and_round_trip_acp_observations() {
+        let mut json = serde_json::json!({"name": "external", "status": "installed"});
+        let old: HarnessFact = serde_json::from_value(json.clone()).unwrap();
+        assert!(old.acp.is_none());
+        assert_eq!(serde_json::to_value(old).unwrap(), json);
+
+        json["acp"] = serde_json::json!({"host": "missing_host", "protocol": "not_probed"});
+        let current: HarnessFact = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(
+            current.acp,
+            Some(AcpHarnessFacts {
+                host: AcpHostStatus::MissingHost,
+                protocol: AcpProtocolStatus::NotProbed,
+            })
+        );
+        assert_eq!(serde_json::to_value(current).unwrap(), json);
+    }
 
     #[test]
     fn settings_accepts_old_snapshots_and_round_trips_automation_health() {

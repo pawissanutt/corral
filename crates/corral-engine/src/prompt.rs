@@ -52,9 +52,47 @@ pub(crate) fn write_prompt(
     config: &Config,
     references: &PromptReferences,
 ) -> Result<()> {
+    let prompt = generate_prompt(file, bin, task, run, note, config, (references, false))?;
+    fs::write(file, prompt).with_context(|| format!("write run prompt {}", file.display()))
+}
+
+pub(crate) fn worker_acp_prompt(
+    file: &Path,
+    bin: &Path,
+    task: &Task,
+    run: &Run,
+    note: Option<&str>,
+    config: &Config,
+    references: &PromptReferences,
+) -> Result<String> {
+    generate_prompt(file, bin, task, run, note, config, (references, true))
+}
+
+fn generate_prompt(
+    file: &Path,
+    bin: &Path,
+    task: &Task,
+    run: &Run,
+    note: Option<&str>,
+    config: &Config,
+    (references, worker_acp): (&PromptReferences, bool),
+) -> Result<String> {
     let bin = shell_quote(bin.to_str().context("corral binary path is not UTF-8")?)?;
     let id = &task.id;
     let mut prompt = format!("# {id} {}\n\n{}\n", task.title, task.body);
+    if worker_acp {
+        writeln!(
+            prompt,
+            "\n## Task binding\n\nTask: {id}\nRun: {}\nBranch: {}\nBase: {} ({})",
+            run.id, run.branch, run.base, run.base_sha
+        )?;
+        if let Some(project) = &task.project {
+            writeln!(prompt, "Project: {project}")?;
+        }
+        if !task.depends_on.is_empty() {
+            writeln!(prompt, "Dependencies: {}", task.depends_on.join(", "))?;
+        }
+    }
     if let Some((id, title)) = &references.parent {
         writeln!(
             prompt,
@@ -73,12 +111,19 @@ pub(crate) fn write_prompt(
     if let Some(note) = note {
         writeln!(prompt, "\n## Notes for this run\n\n{note}")?;
     }
-    write_references(&mut prompt, &bin, task, run.role, references)?;
+    write_references(&mut prompt, &bin, task, run.role, references, worker_acp)?;
     write_tools(&mut prompt, &bin, task.project.as_deref(), config)?;
     match run.role {
-        Role::Worker => writeln!(
-            prompt,
-            r#"
+        Role::Worker => {
+            if worker_acp {
+                writeln!(
+                    prompt,
+                    "\nBefore submission, explicitly commit your intended work and leave the checkout clean. Submission and gates use the committed snapshot, not live edits."
+                )?;
+            }
+            writeln!(
+                prompt,
+                r#"
 ## Finish
 
 To attach a file, choose one kind (`--kind report|evidence`). For proof, use `--kind evidence` instead of `--kind report`.
@@ -88,7 +133,8 @@ To attach a file, choose one kind (`--kind report|evidence`). For proof, use `--
 When the work is complete, run:
 
     {bin} done {id} --summary 'What changed and how you verified it'"#
-        )?,
+            )?;
+        }
         Role::Reviewer => {
             let sha = references
                 .review_request
@@ -103,7 +149,7 @@ When the work is complete, run:
             )?;
         }
     }
-    fs::write(file, prompt).with_context(|| format!("write run prompt {}", file.display()))
+    Ok(prompt)
 }
 
 fn write_references(
@@ -112,6 +158,7 @@ fn write_references(
     task: &Task,
     role: Role,
     references: &PromptReferences,
+    complete: bool,
 ) -> Result<()> {
     writeln!(
         prompt,
@@ -128,10 +175,12 @@ fn write_references(
         .filter(|artifact| {
             artifact.task == task.id
                 && artifact.replaced_by.is_none()
-                && (matches!(
-                    artifact.kind.group(),
-                    ArtifactGroup::Reference | ArtifactGroup::Deliverable
-                ) || (role == Role::Reviewer && artifact.kind.group() == ArtifactGroup::Proof))
+                && (complete
+                    || matches!(
+                        artifact.kind.group(),
+                        ArtifactGroup::Reference | ArtifactGroup::Deliverable
+                    )
+                    || (role == Role::Reviewer && artifact.kind.group() == ArtifactGroup::Proof))
                 && !cited.contains(artifact.reference().as_str())
         })
         .collect();
@@ -150,10 +199,11 @@ fn write_references(
             writeln!(prompt, "- {} — not found", row.reference)?;
         }
     }
-    for artifact in selected.iter().take(20) {
+    let limit = if complete { selected.len() } else { 20 };
+    for artifact in selected.iter().take(limit) {
         write_reference(prompt, bin, &artifact.reference(), artifact)?;
     }
-    if selected.len() > 20 {
+    if selected.len() > limit {
         writeln!(prompt, "\nList all with `{bin} artifact list {}`.", task.id)?;
     }
     Ok(())
@@ -258,7 +308,7 @@ pub(crate) fn rereview_request(
             run.base_sha
         )?;
     }
-    write_references(&mut request, &bin, task, Role::Reviewer, references)?;
+    write_references(&mut request, &bin, task, Role::Reviewer, references, false)?;
     write!(
         request,
         "Do not edit files in the worktree.\n{}",
@@ -412,6 +462,26 @@ mod tests {
             assert!(line.starts_with(&format!("- T-1:{id} (reference)")));
         }
         assert!(text.contains("'corral' artifact list T-1"));
+
+        // The legacy prompt retains its list hint; ACP carries all selected
+        // metadata in initial input, subject to the transport's whole-input bound.
+        let mut task = task;
+        task.body = "## Acceptance\n- Fresh criterion from the board".into();
+        let acp = worker_acp_prompt(
+            &file,
+            Path::new("corral"),
+            &task,
+            &run(Role::Worker, dir.path()),
+            None,
+            &Config::default(),
+            &references,
+        )
+        .unwrap();
+        assert!(acp.contains("## Acceptance\n- Fresh criterion from the board"));
+        assert!(acp.contains("Task: T-1\nRun: run-1"));
+        assert!(acp.contains("T-1:30 (reference)"));
+        assert!(acp.contains("T-1:4 (evidence)"));
+        assert!(!acp.contains("'corral' artifact list T-1"));
     }
 
     #[test]

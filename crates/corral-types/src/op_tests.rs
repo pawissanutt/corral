@@ -24,9 +24,10 @@ fn commands_render_documented_flags_and_escape_shell_arguments() {
             Next::force(Op::Dispatch {
                 id: "T-042".into(),
                 profile: Some("fast profile".into()),
+                acp_mode: Some("native mode".into()),
                 base: Some("-topic".into()),
             }),
-            "corral dispatch T-042 --profile 'fast profile' --base=-topic --force",
+            "corral dispatch T-042 --profile 'fast profile' --acp-mode 'native mode' --base=-topic --force",
         ),
         (
             Next::run(Op::New {

@@ -351,6 +351,9 @@ pub enum SessionLiveTurnState {
         aborted: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// The host's reason for ending the turn, when it reports one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop_reason: Option<String>,
     },
     #[serde(other)]
     Other,
@@ -366,6 +369,9 @@ pub enum SessionLiveToolState {
         args_truncated: Option<bool>,
     },
     Updated {
+        /// Agent-reported nonterminal status, distinct from tool output.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         partial: Option<String>,
     },

@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use super::*;
 
 const EXAMPLE: &str = r#"
@@ -30,6 +32,61 @@ fn defaults_and_example_round_trip() {
     let path = dir.path().join("corral.toml");
     std::fs::write(&path, encoded).unwrap();
     assert_eq!(Config::load(&path).unwrap().automation, config.automation);
+}
+
+const ACP_PROFILE: &str = r#"
+[harnesses.external]
+acp_argv = ["not-an-installed-provider"]
+
+[profiles.external]
+harness = "external"
+"#;
+
+#[test]
+fn legacy_pi_rule_stays_eligible_alongside_a_separate_acp_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("corral.toml");
+    let text = format!("{EXAMPLE}{ACP_PROFILE}");
+    let checked = Config::check(dir.path(), &text).unwrap();
+    std::fs::write(&path, text).unwrap();
+    assert_eq!(Config::load(&path).unwrap().automation, checked.automation);
+    assert!(checked.automation.rules["on-blocked"].enabled);
+}
+
+#[test]
+fn acp_automation_is_rejected_by_check_and_load_even_under_the_pi_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("corral.toml");
+    for text in [
+        format!("{}{ACP_PROFILE}", EXAMPLE.replace("\"pi\"", "\"external\"")),
+        format!("{EXAMPLE}\n[harnesses.pi]\nacp_argv = ['not-an-installed-provider']\n"),
+    ] {
+        // A disabled unsupported rule isn't a valid policy to stage either.
+        for text in [
+            text.clone(),
+            text.replace("enabled = true", "enabled = false"),
+        ] {
+            let problems = Config::check(dir.path(), &text).unwrap_err();
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            let key = "automation.agents.triage.profile";
+            assert_eq!(problems[0].key.as_deref(), Some(key));
+            let reason = &problems[0].message;
+            assert!(reason.starts_with("ACP automation disabled: "), "{reason}");
+            for gate in [
+                "isolated role policy",
+                "budget",
+                "submit_automation_v2",
+                "retirement",
+                "receipts",
+                "deduplication",
+            ] {
+                assert!(reason.contains(gate), "{reason}");
+            }
+            std::fs::write(&path, text).unwrap();
+            let error = Config::load(&path).unwrap_err().to_string();
+            assert!(error.contains(key) && error.contains(reason), "{error}");
+        }
+    }
 }
 
 #[test]

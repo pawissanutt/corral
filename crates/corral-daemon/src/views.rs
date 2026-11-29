@@ -185,6 +185,10 @@ pub(crate) fn terminal(engine: &Engine, id: &str) -> Result<TerminalSnapshot> {
 fn placed_terminal(engine: &Engine, session: &SessionRef, live: bool) -> Result<TerminalSnapshot> {
     match session {
         SessionRef::Pi { inner, .. } => placed_terminal(engine, inner, live),
+        SessionRef::Acp { .. } => Err(corral_engine::refuse(
+            "ACP sessions have no terminal pane",
+            vec![],
+        )),
         SessionRef::Herdr { pane, .. } => {
             let text = crate::health::herdr(&engine.config.runner)
                 .pane_terminal(pane, TERMINAL_ROWS_MAX)?

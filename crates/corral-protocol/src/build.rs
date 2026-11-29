@@ -12,6 +12,11 @@ pub const CODE_RESUME: &str = "code.resume";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CodeStart {
+    /// Workspace ACP profile; absent preserves the Pi launcher.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_mode: Option<String>,
     /// A configured project whose checkout the trusted Code session runs in.
     pub project: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -24,6 +29,12 @@ pub struct CodeStart {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BuildStart {
+    /// Workspace ACP profile, distinct from the Pi build profile below.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_profile: Option<String>,
+    /// Agent-native mode ID; absent inherits the profile or agent default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_mode: Option<String>,
     /// A configured project; absent means the workspace root's repository.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
@@ -77,6 +88,9 @@ pub enum BuildMode {
 pub struct BuildFacts {
     #[serde(default)]
     pub mode: BuildMode,
+    /// The persisted harness selection, when recorded (`acp` for a hosted ACP Build).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,

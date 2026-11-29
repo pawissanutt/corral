@@ -96,6 +96,43 @@ fn open(feed: &Feed) -> (super::UsageView, super::StatusBar) {
     (usage_view(&cx), status(&cx))
 }
 
+#[test]
+fn explicitly_unreported_usage_masks_placeholder_and_held_figures() {
+    let mut pane = row("pane", "Pane", "session", Some(0.0));
+    pane.tokens = 0;
+    let mut feed = feed_with(
+        usage(
+            vec![pane],
+            UsageTotalRow {
+                tokens: 0,
+                cost_usd: Some(0.0),
+                partial: false,
+            },
+        ),
+        serde_json::from_value(serde_json::json!({
+            "reported": false, "tokens": 0, "cost_usd": 0.0, "cost_partial": false,
+            "context_tokens": 0, "context_window": 200000, "context_percent": 0.0
+        }))
+        .unwrap(),
+        Vec::new(),
+    );
+    let row = serde_json::from_value(serde_json::json!({
+        "id": SESSION, "kind": "build", "title": "Build", "state": "ready",
+        "live_in": "none", "pending": 0, "cost_usd": 0.0, "rev": 1
+    }))
+    .unwrap();
+    feed.assistants.insert(Id::from(SESSION), row);
+    let (view, bar) = open(&feed);
+
+    assert_eq!(bar.cost.text, "$–");
+    assert_eq!(bar.meter.short, "ctx –");
+    assert_eq!(bar.meter.filled, None);
+    assert_eq!(view.part.summary, "usage not reported yet");
+    assert!(view.rows.is_empty());
+    assert!(view.total.is_none());
+    assert!(view.part.reread.is_none());
+}
+
 /// A child the host could not price must not drop out of the total as if it cost nothing: the
 /// row says `unpriced`, the total is marked partial and names the child, and the status bar's
 /// cost is the total, mark included. A session where nothing has a price shows no cost at all.

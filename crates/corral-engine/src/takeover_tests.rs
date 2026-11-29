@@ -30,6 +30,92 @@ fn takeover_checks_live_placements_even_for_ended_workers() {
 }
 
 #[test]
+fn acp_ended_worker_keeps_checkout_fenced_when_both_socket_and_process_are_gone() {
+    use crate::{SessionRef, runner::acp::UNCONFIRMED_WRITER};
+
+    let fixture = Fixture::new(&[]);
+    let task = fixture.backlog("Keep uncertain ACP writers fenced");
+    let engine = &fixture.engine;
+    let mut run = fixture.dispatch(&task);
+    engine.stop(&task).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().to_owned();
+    let inner = SessionRef::Process {
+        pid: i32::MAX as u32,
+        dir: dir.clone(),
+    };
+    fixture.runner.set_status(&inner, SessionStatus::Gone);
+    run.session = Some(SessionRef::Acp {
+        socket: dir.join("missing.sock"),
+        inner: Box::new(inner),
+        dir,
+    });
+    run.ended = Some(run.started);
+    run.outcome = Some(Outcome::Stopped);
+    engine.store.update_run(&run).unwrap();
+
+    for error in [
+        engine.takeover_probe(&task).unwrap_err(),
+        engine
+            .takeover_writer_lock(&task, &run.worktree)
+            .unwrap_err(),
+        engine
+            .retry(&task, Some(&run.profile), true, None)
+            .unwrap_err(),
+        engine.drop_task(&task).unwrap_err(),
+    ] {
+        let refusal = as_refusal(&error).unwrap();
+        assert_eq!(refusal.reason, UNCONFIRMED_WRITER);
+        assert!(refusal.next.is_empty());
+    }
+    assert!(engine.relaunch_run(&run).is_err());
+    assert_eq!(fixture.runner.starts().len(), 1);
+}
+
+#[test]
+fn acp_explicit_owner_stop_refuses_an_unverified_worker() {
+    use crate::{Actor, SessionRef};
+
+    let mut fixture = Fixture::new(&[]);
+    let task = fixture.backlog("Stop an identified ACP host");
+    let mut run = fixture.dispatch(&task);
+    let observer = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = observer.path().to_owned();
+    let socket = dir.join("acp.sock");
+    run.session = Some(SessionRef::Acp {
+        socket,
+        inner: Box::new(SessionRef::Process {
+            pid: 1234,
+            dir: dir.clone(),
+        }),
+        dir,
+    });
+    fixture.engine.store.update_run(&run).unwrap();
+    fixture.engine.actor = Actor::Auto;
+    let unauthorized = fixture.engine.stop_run(&task, &run.id).unwrap_err();
+    assert!(unauthorized.to_string().contains("only the owner"));
+    fixture.engine.actor = Actor::Owner;
+    // No reachable socket is not proof of shutdown; owner can retry the stop.
+    assert!(fixture.engine.stop_run(&task, &run.id).is_err());
+    assert!(
+        fixture
+            .engine
+            .store
+            .get_run(&task, &run.id)
+            .unwrap()
+            .unwrap()
+            .ended
+            .is_none()
+    );
+
+    // Neither the missing host nor the failed stop is a release receipt.
+    assert_eq!(fixture.task(&task).status, Status::Running);
+    assert!(fixture.engine.takeover_probe(&task).is_err());
+    assert!(fixture.engine.retry(&task, None, false, None).is_err());
+    assert!(fixture.runner.stops().is_empty());
+}
+
+#[test]
 fn exclusive_takeover_blocks_retry_until_descriptor_drop() {
     let mut fixture = Fixture::new(&[]);
     fixture.engine.pipeline = PipelineMode::Off;

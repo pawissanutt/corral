@@ -483,6 +483,7 @@ fn following_a_turn_beyond_one_history_page_keeps_the_start() {
             kind: SessionLiveKind::LiveTurn {
                 turn: 1,
                 state: SessionLiveTurnState::Ended {
+                    stop_reason: None,
                     aborted: false,
                     error: None,
                 },

@@ -33,6 +33,7 @@ pub use control::{
 pub use lines::{SessionLine, removable, session_line, session_lines};
 pub(crate) use live::{briefed_question, clock, placement, unix};
 pub use menu::{SESSION_MENU_LABEL, session_verbs};
+pub(crate) use menu::{acp_unavailable, is_acp, session_action_capability};
 pub use start::{
     Choice, EffortField, ModelField, ModelPick, NameField, NewBuildForm, NewItem, NewMenu,
     NewPress, Place, PlaceField, ProjectField, Start, StartAction, StartButton, form, new_menu,

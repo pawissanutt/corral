@@ -9,10 +9,10 @@ use anyhow::{Context, Result};
 use serde_json::json;
 
 use crate::{
-    Actor, Blocked, CheckKind, CheckResult, Engine, Next, Op, PipelineMode, Status, Store, Task,
-    as_refusal, checkout::Checkout, events::EventKind, review::gate_notes,
-    review_verdict::changed_approved_candidate, takeover::is_checkout_reserved,
-    tasks::next_force_approve,
+    Actor, Blocked, CheckKind, CheckResult, Engine, Next, Op, PipelineMode, Role, Run, Status,
+    Store, Task, as_refusal, checkout::Checkout, dispatch::worker::candidate::is_acp_worker,
+    events::EventKind, review::gate_notes, review_verdict::changed_approved_candidate,
+    takeover::is_checkout_reserved, tasks::next_force_approve,
 };
 
 pub(crate) const GATE_FAILED: &str = "gate failed";
@@ -27,7 +27,7 @@ pub(crate) struct OperationFailure<'a> {
 
 impl Engine {
     pub fn advance(&self, id: &str) -> Result<()> {
-        let Some(_writer) = self.try_checkout_writer(id)? else {
+        let Some(_writer) = self.try_candidate_locks(id)? else {
             return Ok(());
         };
         let task = self.store.require_task(id)?;
@@ -37,6 +37,13 @@ impl Engine {
         let Some(_lock) = self.pipeline_lock(id, false, true)? else {
             return Ok(());
         };
+        if let Some(worker) = self
+            .store
+            .latest_run(id, Role::Worker)?
+            .filter(is_acp_worker)
+        {
+            return self.advance_acp_candidate(&task, &worker);
+        }
         if self.advance_queued_repair(id)? {
             return self.unlink_terminal_pipeline_lock(id);
         }
@@ -102,6 +109,87 @@ impl Engine {
             },
             actor,
         )
+    }
+
+    fn advance_acp_candidate(&self, task: &Task, run: &Run) -> Result<()> {
+        let Some(sha) = run.head_sha.as_deref() else {
+            return Ok(());
+        };
+        let id = &task.id;
+        let project = self.project_for(task)?;
+        let outcome = if let Some(project) = project.as_ref().filter(|p| !p.gate.is_empty()) {
+            // A legacy gate for this SHA may have read a mutable worktree.
+            // Reuse only an isolated check from this same ACP run.
+            match self
+                .store
+                .latest_check(id, CheckKind::Gate, sha)?
+                .filter(|check| check.run.as_deref() == Some(run.id.as_str()))
+            {
+                Some(check) => Ok(check),
+                None => self.run_gate(run, task.round, Some(project), Actor::Auto, &mut false),
+            }
+            .map(|check| (check.result == CheckResult::Pass, check.notes))
+        } else {
+            Ok((true, None))
+        };
+        self.store.transaction(|store| {
+            let mut current = store.require_task(id)?;
+            if current.status != Status::Review
+                || store
+                    .latest_run(id, Role::Worker)?
+                    .is_none_or(|latest| latest.id != run.id || latest.head_sha != run.head_sha)
+            {
+                return Ok(());
+            }
+            let next_gate = || vec![Next::run(Op::Gate { id: id.clone() })];
+            match &outcome {
+                Err(error) => self.record_operation_failure(
+                    store,
+                    &mut current,
+                    Some(&run.id),
+                    OperationFailure {
+                        operation: "ACP candidate gate",
+                        reason: PIPELINE_FAILED,
+                        error,
+                        next: next_gate(),
+                    },
+                    Actor::Auto,
+                ),
+                Ok((false, notes)) => self.block_in(
+                    store,
+                    &mut current,
+                    Some(&run.id),
+                    Blocked {
+                        reason: GATE_FAILED.into(),
+                        detail: notes.clone(),
+                        next: next_gate(),
+                    },
+                    Actor::Auto,
+                ),
+                Ok((true, _)) => {
+                    // Do not start reviewers, auto-land or release the checkout.
+                    if let Some(profile) = self.project_for(&current)?.and_then(|p| p.reviewer) {
+                        return self.block_fenced_candidate_review(
+                            store,
+                            &mut current,
+                            run,
+                            &profile,
+                        );
+                    }
+                    if !store.has_ready_since_done(id)? {
+                        self.event(
+                            store,
+                            Some(id),
+                            Some(&run.id),
+                            EventKind::Ready,
+                            Actor::Auto,
+                            json!({"sha": sha}),
+                        )?;
+                    }
+                    Ok(())
+                }
+            }
+        })
     }
 
     fn advance_locked(&self, id: &str, effects_started: &mut bool) -> Result<()> {

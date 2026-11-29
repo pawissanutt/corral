@@ -14,13 +14,16 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use corral_protocol::detail::CardKind;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use crate::model::Form;
 use crate::model::commands::{MENU_WALK, menu_step};
 use crate::model::hue::Hue;
-use crate::model::session::{Action, CardsRead, ChoiceCard, ChoiceOption, Focus, SessionPage};
+use crate::model::session::{
+    Action, CardsRead, ChoiceCard, ChoiceOption, DETAILS_INCOMPLETE, Focus, SessionPage,
+};
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
 use crate::ui::kit::marks::hue_ink;
@@ -541,6 +544,8 @@ fn choice_card(
 ) -> AnyElement {
     let form = app.form;
     let test_id = untracked(|| card.with(|c| c.as_ref().map(|c| c.id.clone()).unwrap_or_default()));
+    let permission =
+        untracked(|| card.with(|c| c.as_ref().is_some_and(|c| c.kind == CardKind::Permission)));
     let policy = computed(move || card.with(|c| c.as_ref().and_then(|c| c.policy.clone())));
     let policy = dynamic(move || {
         policy
@@ -559,9 +564,45 @@ fn choice_card(
             let mut rows = summary
                 .map(|summary| exit::summary(app, &summary))
                 .unwrap_or_default();
-            rows.extend(body.map(|body| words(form, body, color(Token::Ink2)).into_element()));
+            rows.extend(body.map(|body| {
+                if permission {
+                    view()
+                        .test_id("acp-permission-details")
+                        .min_w(px(0.0))
+                        .children(
+                            body.lines()
+                                .map(|line| {
+                                    scroll()
+                                        .horizontal()
+                                        .min_w(px(0.0))
+                                        .child(
+                                            words(form, line.to_owned(), color(Token::Ink2))
+                                                .flex_shrink_0()
+                                                .when(form != Form::Terminal, |t| {
+                                                    t.font_family(FONT_MONO)
+                                                }),
+                                        )
+                                        .into_element()
+                                })
+                                .collect::<Vec<_>>(),
+                        )
+                        .into_element()
+                } else {
+                    words(form, body, color(Token::Ink2)).into_element()
+                }
+            }));
             if more {
-                rows.push(quiet(form, "… more in the transcript").into_element());
+                rows.push(
+                    quiet(
+                        form,
+                        if permission {
+                            DETAILS_INCOMPLETE
+                        } else {
+                            "… more in the transcript"
+                        },
+                    )
+                    .into_element(),
+                );
             }
             (!rows.is_empty()).then(|| view().gap(px(4.0)).children(rows).into_element())
         })
@@ -569,14 +610,57 @@ fn choice_card(
     let options =
         computed(move || card.with(|c| c.as_ref().map(|c| c.options.clone()).unwrap_or_default()));
     let keyed = computed(move || page.with(|p| p.focus == Focus::Dock));
-    let rows = options_list(
-        app,
-        options,
-        Rc::new(Cell::new(true)),
-        Some(keyed),
-        false,
-        None,
-    );
+    let rows = if permission {
+        // No default focus, numeric shortcuts, or generic confirmation can grant permission.
+        dynamic(move || {
+            let options = options.get();
+            untracked(|| {
+                view()
+                    .children(
+                        options
+                            .into_iter()
+                            .map(|option| {
+                                let action = option.action;
+                                let disabled = action.is_none();
+                                view()
+                                    .child(button_with(
+                                        app,
+                                        option.label,
+                                        ButtonKind::Quiet,
+                                        ButtonOptions {
+                                            disabled,
+                                            wide: form == Form::Phone,
+                                            ..Default::default()
+                                        },
+                                        option.id,
+                                        move || {
+                                            if let Some(action) = &action {
+                                                run(app, action.clone());
+                                            }
+                                        },
+                                    ))
+                                    .children(
+                                        option
+                                            .unavailable
+                                            .map(|why| quiet(form, format!("Unavailable: {why}"))),
+                                    )
+                                    .into_element()
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                    .into_element()
+            })
+        })
+    } else {
+        options_list(
+            app,
+            options,
+            Rc::new(Cell::new(true)),
+            Some(keyed),
+            false,
+            None,
+        )
+    };
     let state = computed(move || {
         card.with(|c| {
             c.as_ref()
@@ -585,7 +669,18 @@ fn choice_card(
     });
     let state = dynamic(move || {
         let (read, sending, inert) = state.get()?;
-        untracked(|| standing(app, read, sending, inert.as_deref()))
+        untracked(|| {
+            if permission && read.is_some() {
+                Some(
+                    view()
+                        .children(standing(app, None, sending, inert.as_deref()))
+                        .children(standing(app, read, false, None))
+                        .into_element(),
+                )
+            } else {
+                standing(app, read, sending, inert.as_deref())
+            }
+        })
     });
     let foot = computed(move || {
         card.with(|c| {

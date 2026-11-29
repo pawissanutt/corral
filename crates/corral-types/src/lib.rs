@@ -1,6 +1,10 @@
 //! Data shared unchanged by the simple engine, CLI and wire protocol.
 
-use std::{collections::BTreeSet, fmt, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -377,6 +381,21 @@ pub enum SessionRef {
         inner: Box<SessionRef>,
         dir: PathBuf,
     },
+    Acp {
+        socket: PathBuf,
+        inner: Box<SessionRef>,
+        dir: PathBuf,
+    },
+}
+
+impl SessionRef {
+    /// The shared v2 bridge endpoint, not a runtime or writer-ownership assertion.
+    pub fn host_endpoint(&self) -> Option<(&Path, &Path)> {
+        match self {
+            Self::Pi { socket, dir, .. } | Self::Acp { socket, dir, .. } => Some((socket, dir)),
+            Self::Herdr { .. } | Self::Process { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -713,6 +732,35 @@ pub struct UsageDay {
     /// Local calendar date in `YYYY-MM-DD` format.
     pub day: String,
     pub summary: UsageSummary,
+}
+
+#[cfg(test)]
+mod session_ref_tests {
+    use super::{Path, SessionRef};
+
+    #[test]
+    fn acp_session_ref_preserves_legacy_encodings_and_adds_distinct_host_variant() {
+        for (wire, endpoint) in [
+            (r#"{"herdr":{"workspace":"w","pane":"p"}}"#, None),
+            (r#"{"process":{"pid":42,"dir":"/run"}}"#, None),
+            (
+                r#"{"pi":{"socket":"/pi.sock","inner":{"herdr":{"workspace":"w","pane":"p"}},"dir":"/pi"}}"#,
+                Some((Path::new("/pi.sock"), Path::new("/pi"))),
+            ),
+            (
+                r#"{"acp":{"socket":"/acp.sock","inner":{"process":{"pid":42,"dir":"/acp"}},"dir":"/acp"}}"#,
+                Some((Path::new("/acp.sock"), Path::new("/acp"))),
+            ),
+        ] {
+            let session = serde_json::from_str::<SessionRef>(wire).unwrap();
+            assert_eq!(session.host_endpoint(), endpoint);
+            assert_eq!(serde_json::to_string(&session).unwrap(), wire);
+            assert_eq!(
+                matches!(session, SessionRef::Acp { .. }),
+                wire.contains("\"acp\":")
+            );
+        }
+    }
 }
 
 #[cfg(test)]

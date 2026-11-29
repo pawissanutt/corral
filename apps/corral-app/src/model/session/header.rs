@@ -34,6 +34,8 @@ pub struct Header {
     /// The meta line: project, branch, task, model and effort, what it does; only the facts
     /// reported.
     pub meta: Vec<Meta>,
+    /// Chosen startup mode and the mode actually reported by the ACP agent.
+    pub acp_mode: Option<String>,
     pub state: StateWord,
     pub needs_you: Option<NeedsChip>,
     pub decisions: Option<DecisionsChip>,
@@ -407,6 +409,7 @@ pub fn header(cx: &Cx<'_>) -> Header {
         name: cx.title(),
         role: role_word(cx.role),
         meta: meta(cx),
+        acp_mode: super::acp_options::mode(cx),
         notice: notices::current(&cx.ui.notices, cx.state, cx.feed.now),
         decisions: decisions(cx),
         needs_you,

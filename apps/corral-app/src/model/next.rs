@@ -295,6 +295,7 @@ mod tests {
                     id: "T-7".into(),
                     profile: None,
                     base: None,
+                    acp_mode: None,
                 }),
                 Next::run(Op::Drop { id: "T-7".into() }),
             ],

@@ -7,13 +7,15 @@ use serde_json::json;
 use crate::{
     Actor, Blocked, Engine, Op, Outcome, Role, Run, SessionRef, SessionStatus, Status, Store, Task,
     as_refusal,
+    dispatch::DispatchAcp,
     events::EventKind,
     review::worker_blocked,
-    runner::pi::Activity,
+    runner::{acp, pi::Activity},
     store::TaskFilter,
     tasks::{next_force_approve, next_retry, set_lifecycle},
 };
 
+mod acp_worker;
 mod attention;
 pub(crate) mod episodes;
 #[cfg(test)]
@@ -28,6 +30,11 @@ struct Observation {
 impl Engine {
     pub fn sync(&self) -> Result<()> {
         for run in self.store.live_runs(None)? {
+            if matches!(run.session, Some(SessionRef::Acp { .. })) {
+                if let Err(error) = self.recover_acp_initial(&run) {
+                    self.sync_error(&run.task, Some(&run.id), "ACP initial delivery", &error)?;
+                }
+            }
             if let Err(error) = self.reconcile_observation(&run) {
                 self.sync_error(&run.task, Some(&run.id), "session reconciliation", &error)?;
             }
@@ -50,7 +57,17 @@ impl Engine {
             if !project.auto_dispatch {
                 continue;
             }
-            match self.dispatch_as(&task.id, None, None, false, Actor::Auto) {
+            match self.dispatch_as(
+                &task.id,
+                None,
+                None,
+                false,
+                Actor::Auto,
+                DispatchAcp {
+                    enabled: true,
+                    mode: None,
+                },
+            ) {
                 Ok(_) => occupied += 1,
                 Err(error) if as_refusal(&error).is_none() => {
                     self.sync_error(&task.id, None, "automatic dispatch", &error)?;
@@ -102,6 +119,9 @@ impl Engine {
                 .session_runner()
                 .observe_activity(session)
                 .map(|(status, paused, activity)| (Some(status), paused, activity)),
+            Some(SessionRef::Acp { .. }) => {
+                acp::observe_run(observed).map(|status| (Some(status), None, None))
+            }
             Some(session) => self
                 .runner
                 .reconciliation_status(session)
@@ -123,7 +143,13 @@ impl Engine {
                     paused: None,
                     activity: None,
                 },
-                Some(episodes::Failure::from_error(&error)),
+                Some(
+                    if matches!(observed.session, Some(SessionRef::Acp { .. })) {
+                        episodes::Failure::from_acp_error(&error)
+                    } else {
+                        episodes::Failure::from_error(&error)
+                    },
+                ),
             ),
         };
         self.reconcile_sample(observed, seq, sample, failure.as_ref(), Timestamp::now())?;
@@ -166,6 +192,14 @@ impl Engine {
                 .is_none_or(|latest| latest.id != run.id)
             {
                 return Ok(());
+            }
+            // ACP activity is never a verdict or release of the checkout.
+            if matches!(run.session, Some(SessionRef::Acp { .. })) {
+                return self.reconcile_acp_worker(
+                    store,
+                    &run,
+                    failure.is_some() || sample.status == Some(SessionStatus::Gone),
+                );
             }
             let mut task = store.require_task(&run.task)?;
             let review_requested = run.role == Role::Reviewer

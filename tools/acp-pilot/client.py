@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 import select
 import signal
 import subprocess
@@ -30,7 +31,7 @@ class Usage(argparse.ArgumentParser):
 def arguments(argv):
     parser = Usage(
         prog="client.py",
-        usage=("%(prog)s --cwd PATH [--prompt TEXT] [--timeout SECONDS] [--no-text] "
+        usage=("%(prog)s --cwd PATH [--prompt TEXT] [--mode ID] [--timeout SECONDS] [--no-text] "
                "[--cancel-on-update] -- AGENT acp"),
         description="Start an ACP v1 session and optionally run one prompt.",
         epilog=("Agent stderr and RPC error details are suppressed. Use --no-text to omit "
@@ -41,6 +42,8 @@ def arguments(argv):
     )
     parser.add_argument("--cwd", required=True, metavar="PATH", help="agent and session working directory")
     parser.add_argument("--prompt", metavar="TEXT", help="one text prompt; omit for a session-only probe")
+    parser.add_argument("--mode", metavar="ID",
+                        help="set and verify an advertised native mode before prompting; omit to leave it unchanged")
     parser.add_argument("--timeout", type=float, default=60, metavar="SECONDS",
                         help="whole protocol deadline (default: 60, maximum: 300)")
     parser.add_argument("--no-text", action="store_true", help="omit response text from the JSON summary")
@@ -49,9 +52,65 @@ def arguments(argv):
     end = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:end])
     command = argv[end + 1:]
-    if not command or not 0 < args.timeout <= 300 or (args.cancel_on_update and args.prompt is None):
-        parser.error("missing command, invalid timeout, or cancellation without a prompt")
+    if (not command or not 0 < args.timeout <= 300 or
+            (args.cancel_on_update and args.prompt is None) or
+            (args.mode is not None and not wire_id(args.mode))):
+        parser.error("missing command, invalid timeout or mode, or cancellation without a prompt")
     return args, command
+
+
+def wire_id(value):
+    return isinstance(value, str) and 0 < len(value) <= 4096 and value.isprintable()
+
+
+def obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def unique_ids(values, field):
+    if not isinstance(values, list):
+        return None
+    ids = [obj(entry).get(field) for entry in values]
+    if not all(wire_id(value) for value in ids) or len(set(ids)) != len(ids):
+        return None
+    return set(ids)
+
+
+def mode_choice(opened):
+    """Return (setter, config ID, current, offered) for an unambiguous advertised mode."""
+    config = opened.get("configOptions")
+    if config is not None:
+        ids = unique_ids(config, "id")
+        if ids is None:
+            return None
+        native = [entry for entry in config if entry.get("category") == "mode"]
+        if native:
+            if len(native) != 1 or native[0].get("type") != "select":
+                return None
+            option = native[0]
+            entries = option.get("options")
+            if not isinstance(entries, list):
+                return None
+            values = []
+            for entry in entries:
+                group = obj(entry).get("options")
+                if wire_id(obj(entry).get("group")) and isinstance(group, list) and "value" not in entry:
+                    values.extend(group)
+                else:
+                    values.append(entry)
+            available = unique_ids(values, "value")
+            current = option.get("currentValue")
+            if available and wire_id(current) and current in available:
+                return "set_config_option", option["id"], current, available
+            return None
+        if "legacy:mode" in ids:
+            return None
+    modes = obj(opened.get("modes"))
+    available = unique_ids(modes.get("availableModes"), "id")
+    current = modes.get("currentModeId")
+    if available and wire_id(current) and current in available:
+        return "set_mode", None, current, available
+    return None
 
 
 def deny_permission(params):
@@ -84,6 +143,8 @@ class Pilot:
         self.request_id = 0
         self.denials = 0
         self.session_id = None
+        self.mode_update = None
+        self.config_update = None
         self.observe = False
         self.cancel_on_update = False
         self.cancel_sent = False
@@ -153,7 +214,7 @@ class Pilot:
         return message
 
     def notification(self, message):
-        if not (self.observe or self.cancel_on_update) or message["method"] != "session/update":
+        if message["method"] != "session/update" or self.session_id is None:
             return
         params = message.get("params")
         if not isinstance(params, dict) or params.get("sessionId") != self.session_id:
@@ -162,6 +223,10 @@ class Pilot:
         kind = update.get("sessionUpdate") if isinstance(update, dict) else None
         if not isinstance(kind, str) or not kind:
             return
+        if kind == "current_mode_update":
+            self.mode_update = update.get("currentModeId")
+        elif kind == "config_option_update":
+            self.config_update = update  # distinguish absent update from malformed configOptions
         if self.cancel_on_update and not self.cancel_sent:
             self.send({"method": "session/cancel", "params": {"sessionId": self.session_id}})
             self.cancel_sent = True
@@ -179,29 +244,36 @@ class Pilot:
                 self.text.append(piece)
                 self.text_left -= len(piece)
 
+    def service(self, message):
+        if "method" not in message:
+            return False
+        method = message["method"]
+        message_id = message.get("id")
+        if not isinstance(method, str):
+            raise PilotError("agent emitted an invalid ACP method")
+        if "id" not in message:
+            self.notification(message)
+        elif type(message_id) not in (int, str):
+            raise PilotError("agent emitted an invalid ACP request ID")
+        elif method == "session/request_permission":
+            result = ({"outcome": {"outcome": "cancelled"}} if self.cancel_sent
+                      else deny_permission(message.get("params")))
+            self.send({"id": message_id, "result": result})
+            self.denials += 1
+        else:
+            # Includes all fs/* and terminal/* requests, even if sent
+            # despite our disabled capabilities.
+            self.send({"id": message_id, "error": {"code": -32601, "message": "Method not found"}})
+        return True
+
     def request(self, method, params):
         self.request_id += 1
         self.send({"id": self.request_id, "method": method, "params": params})
         while True:
             message = self.receive()
-            message_id = message.get("id")
-            if "method" in message:
-                if not isinstance(message["method"], str):
-                    raise PilotError("agent emitted an invalid ACP method")
-                if "id" not in message:
-                    self.notification(message)
-                elif type(message_id) not in (int, str):
-                    raise PilotError("agent emitted an invalid ACP request ID")
-                elif message["method"] == "session/request_permission":
-                    result = ({"outcome": {"outcome": "cancelled"}} if self.cancel_sent
-                              else deny_permission(message.get("params")))
-                    self.send({"id": message_id, "result": result})
-                    self.denials += 1
-                else:
-                    # Includes all fs/* and terminal/* requests, even if sent
-                    # despite our disabled capabilities.
-                    self.send({"id": message_id, "error": {"code": -32601, "message": "Method not found"}})
+            if self.service(message):
                 continue
+            message_id = message.get("id")
             if type(message_id) is not int or message_id != self.request_id:
                 raise PilotError("agent replied with an unexpected ACP response ID")
             if "error" in message:
@@ -210,6 +282,35 @@ class Pilot:
             if not isinstance(result, dict):
                 raise PilotError("agent returned an invalid ACP result")
             return result
+
+    def set_mode(self, opened, choice, target):
+        if choice is None or target not in choice[3]:
+            raise PilotError("requested mode was not unambiguously advertised")
+        setter, config_id, _, _ = choice
+        params = {"sessionId": self.session_id}
+        if setter == "set_mode":
+            self.mode_update = None
+            self.request("session/set_mode", {**params, "modeId": target})
+            # An empty v1 RPC success is not evidence of the effective mode.
+            # A same-session notification can precede or follow that reply.
+            while self.mode_update != target:
+                if not self.service(self.receive()):
+                    raise PilotError("unexpected ACP response while verifying mode")
+            return self.mode_update
+
+        def verified(result):
+            before = unique_ids(opened["configOptions"], "id")
+            after = unique_ids(result.get("configOptions"), "id")
+            if after is None or not before <= after:
+                return False
+            selected = mode_choice(result)
+            return selected is not None and selected[:3] == (setter, config_id, target)
+
+        self.config_update = None
+        result = self.request("session/set_config_option", {**params, "configId": config_id, "value": target})
+        if not verified(result) or (self.config_update is not None and not verified(self.config_update)):
+            raise PilotError("agent did not acknowledge the requested mode")
+        return target
 
 
 def terminate(process):
@@ -266,6 +367,15 @@ def main(argv):
             if not isinstance(pilot.session_id, str) or not pilot.session_id:
                 raise PilotError("agent did not return a session ID")
             summary = {"protocolVersion": 1, "newSession": True}
+            choice = mode_choice(result)
+            actual_mode = choice[2] if choice else None
+            summary["modeSelection"] = "unchanged"
+            if args.mode is not None:
+                phase = "mode verification"
+                actual_mode = pilot.set_mode(result, choice, args.mode)
+                summary["modeSelection"] = choice[0]
+            # Do not print catalogs, arbitrary labels, or unrestricted wire IDs.
+            summary["mode"] = actual_mode if actual_mode and re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", actual_mode) else None
             if args.prompt is not None:
                 phase = "session/prompt"
                 pilot.observe = not args.no_text

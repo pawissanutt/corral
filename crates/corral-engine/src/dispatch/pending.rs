@@ -1,7 +1,7 @@
 use std::{fs, path::PathBuf};
 
 use crate::{
-    Engine, Runner, SessionRef, checkout::Checkout, runner::UncertainWriterLaunch,
+    Engine, Run, Runner, SessionRef, checkout::Checkout, runner::UncertainWriterLaunch,
     takeover::CheckoutGuard,
 };
 
@@ -12,6 +12,9 @@ pub(crate) struct PendingLaunch {
     pub(super) checkout: Option<(Checkout, bool)>,
     pub(super) dir: Option<PathBuf>,
     pub(super) session: Option<SessionRef>,
+    #[cfg(unix)]
+    pub(super) worker: Option<crate::runner::acp::PendingWorker>,
+    pub(super) initial: Option<Run>,
 }
 
 impl PendingLaunch {
@@ -19,11 +22,18 @@ impl PendingLaunch {
         self._checkout_writer = Some(writer);
     }
 
+    pub(super) fn committed(mut self) -> Option<Run> {
+        self.initial.take()
+    }
+
     pub(super) fn rollback(&mut self, engine: &Engine, mut error: anyhow::Error) -> anyhow::Error {
         let stop = self
             .session
             .take()
             .map(|session| engine.session_runner().stop(&session));
+        #[cfg(unix)]
+        let stop = self.worker.take().map(|worker| worker.rollback()).or(stop);
+        self.initial.take();
         // Keep the unregistered run directory as a durable warning if a
         // writer may have survived both this transaction and its caller.
         if error.is::<UncertainWriterLaunch>() || stop.as_ref().is_some_and(Result::is_err) {

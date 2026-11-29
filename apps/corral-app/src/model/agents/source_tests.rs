@@ -130,6 +130,7 @@ fn a_cold_build_is_listed_and_can_be_relaunched() {
     build.state = AssistantState::Cold;
     build.live_in = AssistantLocation::None;
     build.build = Some(BuildFacts {
+        harness: None,
         mode: corral_protocol::build::BuildMode::Build,
         name: "walk".into(),
         project: Some("one".into()),

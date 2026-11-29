@@ -43,7 +43,8 @@ const FRAME: f32 = 300.0;
 const DOCK_MIN: f32 = 96.0;
 
 /// The dock: its items stay mounted and follow their own parts; the whole is hidden while none
-/// shows. The phone has no queue: what waits there is said by the composer's last-send line.
+/// shows. The model gives the phone a queue only for an ACP session, whose composer offers Queue
+/// there instead of Steer; elsewhere what waits is said by the composer's last-send line.
 /// `measured`: its cards keep to the transcript's measure (the page), its rule edge to edge.
 pub(super) fn dock(app: AppState, page: Memo<SessionPage>, measured: bool) -> AnyElement {
     let form = app.form;
@@ -51,8 +52,8 @@ pub(super) fn dock(app: AppState, page: Memo<SessionPage>, measured: bool) -> An
     let any = computed(move || {
         page.with(|p| p.exit.is_some())
             || dock.with(|d| {
-                let queue = d.queue.is_some() && form != Form::Phone;
-                queue
+                d.queue.is_some()
+                    || d.permission_receipt.is_some()
                     || d.choice.is_some()
                     || d.plan.is_some()
                     || d.decision.is_some()
@@ -62,7 +63,7 @@ pub(super) fn dock(app: AppState, page: Memo<SessionPage>, measured: bool) -> An
                     || d.inert.is_some()
             })
     });
-    let queue = (form != Form::Phone).then(|| queue(app, page));
+    let queue = queue(app, page);
     let expanded = signal(false);
     effect(move || {
         let opened =
@@ -75,10 +76,18 @@ pub(super) fn dock(app: AppState, page: Memo<SessionPage>, measured: bool) -> An
         .test_id("session-dock")
         .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
         .child(cards::choice(app, page))
+        .child(dynamic(move || {
+            let receipt = dock.with(|d| d.permission_receipt.clone())?;
+            Some(untracked(|| {
+                cards::quiet(form, receipt)
+                    .test_id("acp-permission-receipt")
+                    .into_element()
+            }))
+        }))
         .child(plan_review::choices(app, page))
         .child(attention_tray(app, dock, expanded))
         .child(exit::progress(app, page))
-        .children(queue)
+        .child(queue)
         .child(reading(app, dock))
         .child(inert(app, dock));
     let column = match form {

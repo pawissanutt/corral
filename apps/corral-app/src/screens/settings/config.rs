@@ -14,6 +14,7 @@ use super::config_fields::{edit, entry, field};
 use super::parts::{cell, frame, space};
 use super::{config_profiles, config_routing};
 
+pub(super) mod acp;
 mod automations;
 mod extensions;
 mod harnesses;

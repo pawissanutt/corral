@@ -114,6 +114,7 @@ pub(super) fn build(feed: &mut Feed, id: &str, name: &str, project: Option<&str>
         .clone()
         .unwrap_or_else(|| "/preview/corral".into());
     session.build = Some(BuildFacts {
+        harness: None,
         mode: corral_protocol::build::BuildMode::Build,
         name: name.into(),
         project: project.map(str::to_owned),

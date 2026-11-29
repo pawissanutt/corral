@@ -7,7 +7,8 @@ use std::{
 use anyhow::Result;
 use corral_engine::{Runner, refuse};
 use corral_protocol::{
-    self as wire, app, assistant as chat, attachment, build, config as settings, device, op, pane,
+    self as wire, acp, app, assistant as chat, attachment, build, config as settings, device, op,
+    pane,
     rpc::{self, ErrorCode},
     session as control, session_host as host,
 };
@@ -37,6 +38,8 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
         )
     }) && assistant::configured(shared).unwrap_or(false);
     let system = hello.caps.iter().any(|cap| cap == app::SYSTEM_V1);
+    let acp_session = hello.caps.iter().any(|cap| cap == wire::SESSION_ACP_V1)
+        && builds::acp_host_available(shared);
     wire::Welcome {
         proto: wire::Proto {
             major: wire::PROTO_MAJOR,
@@ -56,6 +59,8 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                         | app::SESSION_V1
                         | app::SESSION_FLEET_V1
                         | app::SESSION_STATE_V1
+                        | app::ACP_SETTINGS_V1
+                        | app::ACP_WORKER_V1
                         | app::SESSION_TRANSCRIPT_V1
                         | app::BUILD_V1
                         | app::SYSTEM_V1
@@ -93,6 +98,7 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                                 | app::SESSION_HTML_V1
                                 | app::SESSION_FILE_SEARCH_V1
                         )
+                    || acp_session && cap == wire::SESSION_ACP_V1
                     || chat
                         && matches!(
                             cap.as_str(),
@@ -167,9 +173,10 @@ pub(crate) fn serve(
                 if method == op::OP_SUBMIT {
                     let submission = decode(params)?;
                     let shared = Arc::clone(shared);
-                    topics
-                        .operations
-                        .submit(id.clone(), move || ops::submit(&shared, submission, &waker))?;
+                    let acp_worker = device.is_some() && topics.has_acp_worker();
+                    topics.operations.submit(id.clone(), move || {
+                        ops::submit(&shared, submission, &waker, acp_worker)
+                    })?;
                 } else {
                     let request = decode(params)?;
                     topics
@@ -185,12 +192,18 @@ pub(crate) fn serve(
         }
         chat::ASSISTANT_WARM => answer!(Ok(assistant::warm(shared, decode(params)?)?)),
         chat::ASSISTANT_SESSION => answer!(Ok(assistant::session(shared, decode(params)?)?)),
-        build::CODE_START => answer!(Ok(builds::start_code(shared, decode(params)?)?)),
+        build::CODE_START => answer!({
+            let request = decode_start(shared, topics, params, || device_id().map(|_| ()))?;
+            Ok(builds::start_code(shared, request)?)
+        }),
         build::CODE_RESUME => answer!({
             let target: control::SessionTarget = decode(params)?;
             Ok(builds::resume_code(shared, &target.id)?)
         }),
-        build::BUILD_START => answer!(Ok(builds::start(shared, decode(params)?)?)),
+        build::BUILD_START => answer!({
+            let request = decode_start(shared, topics, params, || device_id().map(|_| ()))?;
+            Ok(builds::start(shared, request)?)
+        }),
         build::BUILD_REMOVE => answer!(Ok(builds::remove(shared, decode(params)?)?)),
         host::SESSION_SEND => answer!(Ok(sessions::send(
             shared,
@@ -235,11 +248,37 @@ pub(crate) fn serve(
         }
         host::SESSION_QUEUE_MOVE => answer!(Ok(forward::queue_move(shared, decode(params)?)?)),
         host::SESSION_MODEL => answer!(Ok(forward::model(shared, decode(params)?)?)),
-        host::SESSION_CARD_ANSWER => answer!(Ok(forward::card_answer(
-            shared,
-            device.as_ref().map_or("local", |device| device.id.as_str()),
-            decode(params)?,
-        )?)),
+        acp::SESSION_ACP_OPTION => answer!({
+            let actor = device_id()?;
+            require_acp_settings(topics)?;
+            let request = decode_acp(params)?;
+            Ok(forward::acp_option(shared, actor, request)?)
+        }),
+        acp::HARNESS_ACP_PROBE => {
+            let started = (|| -> Result<(), Failure> {
+                device_id()?;
+                require_acp_settings(topics)?;
+                let request = decode_acp(params)?;
+                Ok(topics.acp_probe.start(conn, shared, id.clone(), request)?)
+            })();
+            match started {
+                Ok(()) => Ok(()),
+                Err(error) => respond::<()>(conn, id, Err(error)),
+            }
+        }
+        host::SESSION_CARD_ANSWER => answer!({
+            let request: host::SessionCardAnswer = decode(params)?;
+            let actor = if request.card.starts_with(sessions::acp::PERMISSION_PREFIX) {
+                let actor = device_id()?;
+                require_acp_settings(topics)?;
+                Some(actor)
+            } else {
+                // Do not authenticate legacy answers as ACP decisions. Pi may still
+                // accept the same trusted local fallback as before.
+                device.as_ref().map(|device| device.id.as_str())
+            };
+            Ok(forward::card_answer(shared, actor, request)?)
+        }),
         host::SESSION_CHILD => answer!(Ok(forward::child(shared, decode(params)?)?)),
         host::SESSION_JOB => answer!(Ok(forward::job(shared, decode(params)?)?)),
         host::SESSION_ACTION => answer!(Ok(forward::action(shared, decode(params)?)?)),
@@ -493,6 +532,53 @@ fn decode<T: DeserializeOwned>(value: Value) -> Result<T, Failure> {
         .map_err(|error| Failure::new(ErrorCode::InvalidParams, error.to_string()))
 }
 
+fn decode_start<T: DeserializeOwned>(
+    shared: &Shared,
+    topics: &Subscriptions<'_>,
+    params: Value,
+    require_device: impl FnOnce() -> Result<(), Failure>,
+) -> Result<T, Failure> {
+    if !["harness_profile", "acp_mode"]
+        .iter()
+        .any(|field| params.get(field).is_some_and(|value| !value.is_null()))
+    {
+        return decode(params);
+    }
+    require_device()?;
+    if !topics.has_session_acp() {
+        let reason = if builds::acp_host_available(shared) {
+            "Explicit ACP start requires negotiated session.acp.v1; reconnect with an ACP-capable client"
+        } else {
+            "Explicit ACP start requires session.acp.v1; install or upgrade the Corral ACP host and reconnect"
+        };
+        return Err(Failure::new(ErrorCode::InvalidParams, reason));
+    }
+    if params.get("profile").is_some_and(|value| !value.is_null())
+        || params.get("fallback").is_some()
+    {
+        return Err(Failure::new(
+            ErrorCode::InvalidParams,
+            "An ACP start cannot select a Pi build profile or fallback",
+        ));
+    }
+    decode_acp(params)
+}
+
+fn decode_acp<T: DeserializeOwned>(value: Value) -> Result<T, Failure> {
+    serde_json::from_value(value)
+        .map_err(|_| Failure::new(ErrorCode::InvalidParams, "Invalid ACP request"))
+}
+
+fn require_acp_settings(topics: &Subscriptions<'_>) -> Result<(), Failure> {
+    if !topics.has_acp_settings() {
+        return Err(Failure::new(
+            ErrorCode::InvalidParams,
+            "acp.settings.v1 required",
+        ));
+    }
+    Ok(())
+}
+
 fn invalid(error: anyhow::Error) -> Failure {
     Failure::new(ErrorCode::InvalidParams, format!("{error:#}"))
 }
@@ -518,6 +604,14 @@ impl From<DeviceError> for Failure {
 
 impl From<anyhow::Error> for Failure {
     fn from(error: anyhow::Error) -> Self {
+        if let Some(outcome) = error.downcast_ref::<forward::AcpControlError>() {
+            let code = match outcome {
+                forward::AcpControlError::Stale => ErrorCode::Conflict,
+                forward::AcpControlError::Busy => ErrorCode::Busy,
+                forward::AcpControlError::Unconfirmed => ErrorCode::Unavailable,
+            };
+            return Self::new(code, outcome.to_string());
+        }
         if let Some(refused) = error.downcast_ref::<corral_engine::runner::pi::PiRefusal>() {
             return match refused.code.as_str() {
                 "stale_page" => Self::new(ErrorCode::Conflict, refused.reason.as_str()),
@@ -543,7 +637,8 @@ impl From<anyhow::Error> for Failure {
             ErrorCode::Busy
         } else if error.is::<views::NotFound>() {
             ErrorCode::NotFound
-        } else if error.is::<views::StaleTranscriptCursor>()
+        } else if error.is::<config::StaleRevision>()
+            || error.is::<views::StaleTranscriptCursor>()
             || error.is::<views::StaleWorktreeFile>()
         {
             ErrorCode::Conflict

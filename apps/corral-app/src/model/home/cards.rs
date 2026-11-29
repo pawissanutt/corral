@@ -19,7 +19,7 @@ use crate::model::work::{self, Button, ButtonKind, Press, ReplyBox, age};
 use crate::model::{Id, Live};
 
 /// The run session Home watches while it shows task `id`: the task's current run, when the task
-/// is Blocked and a Pi host runs that run and waits, so the host's state says what it asks.
+/// is Blocked and a session host runs that run and waits, so the host's state says what it asks.
 pub fn watched_run(feed: &Feed, id: &Id) -> Option<Id> {
     let task = feed
         .board
@@ -27,7 +27,11 @@ pub fn watched_run(feed: &Feed, id: &Id) -> Option<Id> {
         .filter(|task| task.status() == Status::Blocked)?;
     let session = Id::from(format!("{}_{}", task.id, task.row.run.as_ref()?.id));
     let row = feed.agents.get(&session)?;
-    (matches!(row.run.session, Some(SessionRef::Pi { .. }))
+    (row.run
+        .session
+        .as_ref()
+        .and_then(SessionRef::host_endpoint)
+        .is_some()
         && matches!(row.status, SessionStatus::Blocked { .. }))
     .then_some(session)
 }

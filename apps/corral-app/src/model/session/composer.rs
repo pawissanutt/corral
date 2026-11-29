@@ -12,10 +12,11 @@
 use corral_protocol::session_host::SessionAction;
 use corral_protocol::session_state::SendPolicy;
 
-use crate::model::agents::Control;
+use crate::model::agents::{Control, acp_unavailable, is_acp};
 use crate::model::daemon::{Feed, Link};
 use crate::model::hue::Hue;
 
+use super::actions::acp_send_unavailable;
 use super::activity::{self, ActivityLine};
 use super::dock::Compose;
 use super::echo::{self, EchoState};
@@ -101,18 +102,28 @@ fn shell(cx: &Cx<'_>, refused: Option<&String>) -> Option<ShellMode> {
     if !shell_typed(draft) || cx.ui.dock.compose.is_some() {
         return None;
     }
-    let unavailable = refused.cloned().or_else(|| match cx.can("shell") {
-        Can::Absent => Some("this session's host does not run owner shell commands".into()),
-        Can::Unknown => {
-            Some("this session's host has not said it runs owner shell commands".into())
-        }
-        Can::Unavailable(why) => Some(why),
-        Can::Yes => match cx.host {
-            Host::NotRunning | Host::Ended => Some("the host is not running".into()),
-            Host::Unreachable => Some("corrald cannot reach the host".into()),
-            Host::Running | Host::Unknown => None,
-        },
-    });
+    let unavailable = refused
+        .cloned()
+        .or_else(|| {
+            acp_unavailable(
+                cx.feed,
+                cx.id,
+                "shell",
+                "run shell commands in your own terminal; this ACP host accepts text only",
+            )
+        })
+        .or_else(|| match cx.can("shell") {
+            Can::Absent => Some("this session's host does not run owner shell commands".into()),
+            Can::Unknown => {
+                Some("this session's host has not said it runs owner shell commands".into())
+            }
+            Can::Unavailable(why) => Some(why),
+            Can::Yes => match cx.host {
+                Host::NotRunning | Host::Ended => Some("the host is not running".into()),
+                Host::Unreachable => Some("corrald cannot reach the host".into()),
+                Host::Running | Host::Unknown => None,
+            },
+        });
     let run = shell_action(draft).map(|_| Action::Shell {
         session: cx.id.clone(),
         text: draft.to_owned(),
@@ -246,7 +257,8 @@ pub fn working(cx: &Cx<'_>) -> bool {
 
 /// Whether the session's own agent works now, regardless of the receiver.
 pub(super) fn parent_working(cx: &Cx<'_>) -> bool {
-    cx.state.is_some_and(|state| state.open) || cx.live.is_some_and(|live| live.open)
+    cx.state.is_some_and(|state| state.open)
+        || (!is_acp(cx.feed, cx.id) && cx.live.is_some_and(|live| live.open))
 }
 
 /// The bar in the composer's place, when the session takes no message: a child transcript, an
@@ -257,6 +269,12 @@ pub fn host_bar(cx: &Cx<'_>) -> Option<HostBar> {
             text:
                 "A child agent's conversation is read-only here; steer it from its parent's page."
                     .into(),
+            action: None,
+        });
+    }
+    if is_acp(cx.feed, cx.id) && matches!(cx.host, Host::NotRunning | Host::Ended) {
+        return Some(HostBar {
+            text: "The ACP host is not running. Read the recorded transcript; this session cannot be resumed here.".into(),
             action: None,
         });
     }
@@ -330,6 +348,10 @@ fn refusal(cx: &Cx<'_>) -> Option<String> {
     }
     if super::actions::model_changing(cx) {
         return Some("Waiting for the model change to finish".into());
+    }
+    if is_acp(cx.feed, cx.id) {
+        // `send` can be unavailable during an open ACP turn that allows follow-ups.
+        return (cx.host == Host::Unreachable).then(|| "corrald cannot reach the ACP host".into());
     }
     match cx.can("send") {
         Can::Unavailable(why) => return Some(why),
@@ -437,6 +459,9 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
     }
     let working = working(cx);
     let refused = refusal(cx);
+    let acp = is_acp(cx.feed, cx.id);
+    let acp_policy =
+        |policy| acp_send_unavailable(cx.feed, cx.id, policy, cx.ui.to.as_deref(), false);
     let child = cx.ui.to.is_some();
     let opened = super::fleet::opened_agent(cx);
     let activity = match &opened {
@@ -465,7 +490,14 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
                     Compose::Answer { .. } => "Send answer",
                 },
                 policy: SendPolicy::Steer,
-                unavailable: refused,
+                unavailable: refused.or_else(|| {
+                    acp_unavailable(
+                        cx.feed,
+                        cx.id,
+                        "cards",
+                        "this ACP host has no owner question cards",
+                    )
+                }),
             };
             (send, None)
         }
@@ -475,8 +507,18 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
                 label: "Steer",
                 policy: SendPolicy::Steer,
                 unavailable: refused
+                    .or_else(|| acp_policy(SendPolicy::Steer))
                     .or_else(|| unavailable(cx.can("steer")))
                     .or_else(|| (!working).then(|| "This agent is not accepting messages".into())),
+            },
+            None,
+        ),
+        (None, None) if working && acp && cx.env.form == crate::model::nav::Form::Phone => (
+            SendButton {
+                id: "btn-queue",
+                label: "Queue",
+                policy: SendPolicy::FollowUp,
+                unavailable: refused.or_else(|| acp_policy(SendPolicy::FollowUp)),
             },
             None,
         ),
@@ -485,17 +527,23 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
                 id: "btn-steer",
                 label: "Steer",
                 policy: SendPolicy::Steer,
-                unavailable: refused.clone().or_else(|| unavailable(cx.can("steer"))),
+                unavailable: refused
+                    .clone()
+                    .or_else(|| acp_policy(SendPolicy::Steer))
+                    .or_else(|| unavailable(cx.can("steer"))),
             };
-            // The phone shows no queue, so it offers nothing to queue; Steer still reaches the
-            // working agent.
-            let queues = !matches!(cx.can("follow_up"), Can::Absent)
+            // A non-ACP phone shows no queue, so it offers nothing to queue and Steer still
+            // reaches the working agent; an ACP session's queue does show there, which is why the
+            // phone offers it Queue instead of Steer.
+            let queues = (acp || !matches!(cx.can("follow_up"), Can::Absent))
                 && cx.env.form != crate::model::nav::Form::Phone;
             let queue = queues.then(|| SendButton {
                 id: "btn-queue",
                 label: "Queue",
                 policy: SendPolicy::FollowUp,
-                unavailable: refused.or_else(|| unavailable(cx.can("follow_up"))),
+                unavailable: refused
+                    .or_else(|| acp_policy(SendPolicy::FollowUp))
+                    .or_else(|| unavailable(cx.can("follow_up"))),
             });
             (steer, queue)
         }
@@ -504,7 +552,7 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
                 id: "btn-send",
                 label: "Send",
                 policy: SendPolicy::Steer,
-                unavailable: refused,
+                unavailable: refused.or_else(|| acp_policy(SendPolicy::Steer)),
             };
             (send, None)
         }
@@ -533,7 +581,13 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
             cx.model().map(|label| ModelPill {
                 label,
                 pending: cx.state.and_then(|state| state.pending_model.clone()),
-                unavailable: unavailable(cx.can("model")),
+                unavailable: acp_unavailable(
+                    cx.feed,
+                    cx.id,
+                    "model",
+                    "choose the model in the ACP agent's startup configuration",
+                )
+                .or_else(|| unavailable(cx.can("model"))),
                 opens: None,
             }),
             cx.state
@@ -548,9 +602,15 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
     let attachments = match cx.can("attachments") {
         Can::Yes => Some(None),
         Can::Unavailable(why) => Some(Some(why)),
-        Can::Absent | Can::Unknown => None,
+        Can::Absent | Can::Unknown => acp_unavailable(
+            cx.feed,
+            cx.id,
+            "attachments",
+            "send text only to this ACP host",
+        )
+        .map(Some),
     };
-    let (to, hue, mode, keys) = match compose {
+    let (to, hue, mode, mut keys) = match compose {
         Some(Compose::Reason { label, .. }) => (
             format!("→ {} · your reason", label.to_lowercase()),
             Hue::Held,
@@ -585,6 +645,16 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
             },
         ),
     };
+    if acp && compose.is_none() {
+        keys.retain(|&(key, _)| match key {
+            "⏎" => send.unavailable.is_none(),
+            "esc" => stop.is_some(),
+            "Alt+⏎" => queue
+                .as_ref()
+                .is_some_and(|queue| queue.unavailable.is_none()),
+            _ => true,
+        });
+    }
     let mention = mention::menu(cx);
     let menus = cx.ui.picker.open.is_some() || slash_typed(cx) || mention.is_some();
     Some(SessionComposer {

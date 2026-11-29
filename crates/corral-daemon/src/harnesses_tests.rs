@@ -1,8 +1,12 @@
 use std::{fs, os::unix::fs::PermissionsExt};
 
-use corral_protocol::{rows::SettingsSnapshot, subscription::Topic};
+use corral_engine::Config;
+use corral_protocol::{self as wire, rows::SettingsSnapshot, subscription::Topic};
 
-use super::{HarnessStatus, PiConfigStatus, literal_program, locate};
+use super::{
+    AcpHostStatus, AcpProtocolStatus, HarnessStatus, PiConfigStatus, harness_facts,
+    literal_program, locate,
+};
 use crate::views::{Rows, tests::Fixture};
 
 fn settings(fixture: &Fixture) -> SettingsSnapshot {
@@ -105,6 +109,89 @@ api_key = "another-credential-not-served"
     let legacy = settings(&fixture).pi_config.unwrap();
     assert_eq!(legacy.status, PiConfigStatus::Unavailable);
     assert!(legacy.child_profiles.is_empty());
+}
+
+#[test]
+fn acp_discovery_checks_literal_argv_zero_and_host_independently_without_starting_either() {
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().as_os_str();
+    let agent = dir.path().join("agent $literal");
+    let host = dir.path().join("corral-pi");
+    let marker = dir.path().join("must-not-run");
+    let script = format!("#!/bin/sh\ntouch '{}'\n", marker.display());
+    fs::write(&agent, &script).unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o700)).unwrap();
+    let config = Config::parse(
+        "[harnesses.external]\nacp_argv = ['agent $literal', 'argument-not-for-health']\n",
+    )
+    .unwrap();
+    let inspect = |search| {
+        let fact = harness_facts(&config, search)
+            .unwrap()
+            .into_iter()
+            .find(|fact| fact.name == "external")
+            .unwrap();
+        assert_eq!(fact.executable.as_deref(), Some("agent $literal"));
+        assert_eq!(fact.acp.unwrap().protocol, AcpProtocolStatus::NotProbed);
+        assert!(
+            !serde_json::to_string(&fact)
+                .unwrap()
+                .contains("argument-not-for-health")
+        );
+        fact
+    };
+
+    let found = inspect(Some(search));
+    assert_eq!(found.status, HarnessStatus::Installed);
+    assert_eq!(found.resolved_path.as_deref(), agent.to_str());
+    assert_eq!(found.acp.unwrap().host, AcpHostStatus::MissingHost);
+
+    fs::write(&host, &script).unwrap();
+    fs::set_permissions(&host, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o600)).unwrap();
+    let missing = inspect(Some(search));
+    assert_eq!(missing.status, HarnessStatus::NotFound);
+    assert!(missing.resolved_path.is_none());
+    assert_eq!(missing.acp.unwrap().host, AcpHostStatus::ExecutablePresent);
+
+    let unknown = inspect(None);
+    assert_eq!(unknown.status, HarnessStatus::Unknown);
+    assert_eq!(unknown.acp.unwrap().host, AcpHostStatus::NotProbed);
+    assert!(!marker.exists());
+}
+
+#[test]
+fn acp_discovery_does_not_negotiate_sessions_without_a_host() {
+    let fixture = Fixture::new();
+    let shared = &fixture.shared;
+    fs::write(
+        shared.root().join(crate::STATE_DIR).join("corral.toml"),
+        "[harnesses.pi]\nacp_argv = ['external-agent']\n",
+    )
+    .unwrap();
+    shared
+        .acp_host_override
+        .set(shared.root().join("missing-corral-pi"))
+        .unwrap();
+    let welcome = crate::app::dispatch::welcome(
+        shared,
+        wire::Hello {
+            proto: wire::Proto {
+                major: wire::PROTO_MAJOR,
+                minor: wire::PROTO_MINOR,
+            },
+            client: wire::ClientInfo {
+                kind: "app".into(),
+                version: "test".into(),
+            },
+            caps: vec![
+                wire::SETTINGS_V1.into(),
+                wire::SESSION_ACP_V1.into(),
+                wire::ASSISTANT_V1.into(),
+            ],
+        },
+    );
+    assert_eq!(welcome.caps, [wire::SETTINGS_V1]);
 }
 
 #[test]

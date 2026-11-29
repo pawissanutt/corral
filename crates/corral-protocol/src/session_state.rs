@@ -1,5 +1,8 @@
-//! Bounded replacement state for a live Pi session.
-use crate::detail::session_parts::CardKind;
+//! Bounded replacement state for a live session.
+use crate::{
+    acp::{AcpPermissionReceipt, AcpSessionSettings},
+    detail::session_parts::CardKind,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +26,12 @@ pub struct SessionState {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effort_levels: Vec<String>,
+    /// ACP-only: requested startup settings and the agent's effective option catalog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp: Option<AcpSessionSettings>,
+    /// Latest ACP permission outcomes, at most eight in host order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acp_permission_receipts: Vec<AcpPermissionReceipt>,
     pub usage: UsageBrief,
     /// First 12 in host order. `queue_total` includes omitted items.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -84,6 +93,17 @@ pub struct UsageBrief {
     pub context_window: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_percent: Option<f32>,
+    /// Explicit `false` means usage is unavailable and the required counts are placeholders.
+    /// Omitted by legacy hosts, whose figures retain their usual meaning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported: Option<bool>,
+}
+
+impl UsageBrief {
+    /// Whether these figures can be used, including those from legacy hosts.
+    pub fn is_reported(&self) -> bool {
+        self.reported != Some(false)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -409,6 +429,49 @@ mod tests {
         cursor: BoardCursor,
         more: bool,
         gap: Option<SessionLiveGap>,
+    }
+
+    #[test]
+    fn state_usage_keeps_legacy_wire_fields_and_carries_explicit_unavailability() {
+        // A pre-reporting reader only knows the required numeric fields and partial flag;
+        // unknown JSON fields are ignored, just as in the previous wire type.
+        #[derive(Deserialize)]
+        struct LegacyUsage {
+            tokens: u64,
+            cost_partial: bool,
+            context_tokens: u64,
+            context_window: u64,
+        }
+
+        let mut legacy = json!({
+            "mode": "headless", "turn": 7, "open": false, "paused": false,
+            "usage": {"tokens": 12000, "cost_usd": 0.09, "cost_partial": true,
+                "context_tokens": 28000, "context_window": 200000, "context_percent": 14},
+            "queue_total": 0, "children": {"live": 0, "waiting": 0, "total": 0},
+            "jobs": {"live": 0, "waiting": 0, "total": 0}
+        });
+        let mut state: SessionState = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(state.usage.reported, None);
+        assert!(state.usage.is_reported());
+        // The fixture represents the percentage as an integer; the codec emits a float.
+        legacy["usage"]["context_percent"] = json!(14.0);
+        assert_eq!(serde_json::to_value(&state).unwrap(), legacy);
+
+        state.usage = UsageBrief {
+            reported: Some(false),
+            ..UsageBrief::default()
+        };
+        let wire = serde_json::to_value(&state).unwrap();
+        assert_eq!(wire["usage"]["reported"], false);
+        let read: SessionState = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(read.usage.reported, Some(false));
+        assert!(!read.usage.is_reported());
+        let old: LegacyUsage = serde_json::from_value(wire["usage"].clone()).unwrap();
+        assert_eq!(
+            (old.tokens, old.context_tokens, old.context_window),
+            (0, 0, 0)
+        );
+        assert!(!old.cost_partial);
     }
 
     #[test]

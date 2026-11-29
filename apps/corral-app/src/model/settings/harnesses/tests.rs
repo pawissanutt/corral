@@ -20,6 +20,43 @@ fn loaded(text: &str) -> State {
 }
 
 #[test]
+fn acp_agent_detection_is_not_host_or_protocol_readiness() {
+    use corral_protocol::rows::{AcpHarnessFacts, AcpProtocolStatus};
+    let feed = Feed {
+        link: Link::Up,
+        settings: Some(SettingsSnapshot {
+            config: json!({"harnesses":{"agy":{"acp_argv":["agy", "acp"]}}})
+                .as_object()
+                .unwrap()
+                .clone(),
+            harness_facts: Some(vec![HarnessFact {
+                name: "agy".into(),
+                status: HarnessStatus::Installed,
+                executable: Some("agy".into()),
+                resolved_path: None,
+                acp: Some(AcpHarnessFacts {
+                    host: AcpHostStatus::MissingHost,
+                    protocol: AcpProtocolStatus::NotProbed,
+                }),
+            }]),
+            ..SettingsSnapshot::default()
+        }),
+        ..Feed::default()
+    };
+    let draft = |arg| {
+        format!("[harnesses.agy]\nacp_argv = ['agy','{arg}']")
+            .parse::<DocumentMut>()
+            .unwrap()
+    };
+    let observed = discovery(&draft("acp"), &feed, "agy");
+    assert_eq!(observed.status, Detection::Detected);
+    assert!(observed.acp_note.is_some());
+    let edited = discovery(&draft("changed"), &feed, "agy");
+    assert_eq!(edited.status, Detection::Draft);
+    assert!(edited.acp_note.is_none());
+}
+
+#[test]
 fn browsing_all_builtins_never_creates_an_override_in_the_draft_or_save() {
     let text = "# owner’s comment\n[limits]\nrunning = 2\n";
     let mut state = loaded(text);
@@ -167,6 +204,7 @@ fn detection_never_labels_an_unsaved_command_or_retained_snapshot_as_detected() 
         status: HarnessStatus::Installed,
         executable: Some("cat".into()),
         resolved_path: Some("/bin/cat".into()),
+        acp: None,
     }]);
     assert_eq!(status(&state, &feed), Detection::Detected);
     state.edit_config(Edit::OverrideHarness("generic".into(), template));

@@ -78,6 +78,7 @@ pub(super) fn api_question(at: &str) -> SessionCard {
         note_on_picks: false,
     };
     SessionCard {
+        permission: None,
         id: "q-b1".into(),
         kind: CardKind::Question,
         title: "Preview · sample question: two choices for the guide".into(),
@@ -130,6 +131,7 @@ pub(super) fn answer(feed: &mut Feed, answer: &SessionCardAnswer) -> Result<Valu
         return answered("missing");
     };
     match kind {
+        CardKind::Permission => Err("The preview cannot authorize ACP actions.".into()),
         CardKind::Question => question(feed, &id, index, answer),
         CardKind::Exit => exit(feed, &id, index, answer),
         CardKind::ChildQuestion => parts_ops::answer_child(feed, &id, index, answer),
@@ -443,6 +445,7 @@ fn exit_card(feed: &Feed, id: &str, at: &str) -> Result<SessionCard, String> {
     land.destructive = true;
     let title = format!("How should {} leave this session?", build.name);
     Ok(SessionCard {
+        permission: None,
         id: format!("exit-{id}"),
         kind: CardKind::Exit,
         title: title.clone(),

@@ -1,4 +1,5 @@
 //! App-safe, host-owned session parts. Paging cursors live on `DetailReply`, not these bodies.
+use crate::acp::{AcpPermission, AcpPermissionChoice};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +40,8 @@ pub struct SessionCards {
     pub cards: Vec<SessionCard>,
 }
 
-/// A card is at most 12 KiB serialized; `body_more` signals a clipped body.
+/// A card is at most 12 KiB serialized; `body_more` signals a clipped body or
+/// (for permission cards) incomplete or clipped action details.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionCard {
     pub id: String,
@@ -54,6 +56,9 @@ pub struct SessionCard {
     /// One to four questions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<CardQuestion>,
+    /// ACP permission cards only; render as untrusted plain text, never markup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<AcpPermission>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,6 +66,57 @@ pub struct SessionCard {
     pub opened_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
+}
+
+impl SessionCard {
+    /// Recognizes only an explicit deny choice and, when the action is complete,
+    /// an optional allow-once choice. Never fall back to generic card handling.
+    pub fn permission_choices(&self) -> Option<Vec<AcpPermissionChoice>> {
+        use AcpPermissionChoice::{AllowOnce, Deny};
+
+        if self.kind != CardKind::Permission || self.id.trim().is_empty() {
+            return None;
+        }
+        let permission = self.permission.as_ref()?;
+        let [question] = self.questions.as_slice() else {
+            return None;
+        };
+        if question.free_text
+            || question.note_on_picks
+            || question.multi
+            || question.initial.is_some()
+        {
+            return None;
+        }
+        let complete = !self.body_more
+            && !permission.harness.trim().is_empty()
+            && permission
+                .action
+                .as_deref()
+                .is_some_and(|action| !action.trim().is_empty());
+        let mut choices = Vec::with_capacity(2);
+        let mut seen_allow = false;
+        for option in &question.options {
+            let choice = AcpPermissionChoice::from_id(&option.id)?;
+            if option.label != choice.label()
+                || option.unavailable.is_some()
+                || option.needs_text.is_some()
+            {
+                return None;
+            }
+            match choice {
+                AllowOnce if !seen_allow => {
+                    seen_allow = true;
+                    if complete {
+                        choices.push(choice);
+                    }
+                }
+                Deny if !choices.contains(&Deny) => choices.push(choice),
+                _ => return None,
+            }
+        }
+        choices.contains(&Deny).then_some(choices)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -74,6 +130,7 @@ pub enum CardKind {
     ChildQuestion,
     BoardPlan,
     PlanReview,
+    Permission,
     #[serde(other)]
     Other,
 }

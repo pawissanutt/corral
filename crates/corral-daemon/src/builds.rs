@@ -1,4 +1,4 @@
-//! A build's Pi directory is the durable record; the socket is proof of liveness.
+//! Managed session checkout facts and provider-specific host records.
 use std::{
     fs,
     io::{self, ErrorKind},
@@ -21,7 +21,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    sessions::{Session, forward, is_build, read_json},
+    sessions::{Session, acp, forward, is_build, read_json},
     state::Shared,
     views::NotFound,
 };
@@ -30,7 +30,9 @@ mod operations;
 use operations::oversized_status;
 #[cfg(test)]
 pub(crate) use operations::remove_with;
-pub(crate) use operations::{relaunch, remove, resume_code, start, start_code, terminate};
+pub(crate) use operations::{
+    acp_host_available, relaunch, remove, resume_code, start, start_code, terminate,
+};
 
 pub(crate) fn reject_code(code: bool) -> Result<()> {
     if code {
@@ -65,7 +67,11 @@ struct Record {
     created: String,
     updated: String,
     session_file: Option<PathBuf>,
+    pid: Option<u32>,
+    instance_id: Option<String>,
     socket: Option<PathBuf>,
+    harness: Option<String>,
+    harness_profile: Option<String>,
     route: Option<Route>,
     exit: Option<SavedExit>,
 }
@@ -149,6 +155,19 @@ struct LegacyQuestion {
 
 impl Build {
     fn read(root: &Path, build_root: &Path, id: &str) -> Result<Option<Self>> {
+        Ok(Self::read_any(build_root, id)?.filter(|build| {
+            build
+                .record
+                .workspace_root
+                .as_ref()
+                .is_some_and(|workspace| {
+                    workspace.is_absolute()
+                        && workspace.canonicalize().is_ok_and(|path| path == root)
+                })
+        }))
+    }
+
+    fn read_any(build_root: &Path, id: &str) -> Result<Option<Self>> {
         ensure!(is_build(id), "invalid: expected build id B-<base36>");
         let dir = build_root.join(id);
         match fs::symlink_metadata(&dir) {
@@ -163,15 +182,54 @@ impl Build {
         if record.bare || record.id != id {
             return Ok(None);
         }
-        if !record.workspace_root.as_ref().is_some_and(|workspace| {
-            workspace.is_absolute() && workspace.canonicalize().is_ok_and(|path| path == root)
-        }) {
-            return Ok(None);
-        }
         Ok(Some(Self { dir, record }))
     }
 
+    fn is_acp(&self) -> bool {
+        self.record.harness.as_deref() == Some("acp")
+            || !fs::symlink_metadata(self.dir.join(acp::RECORD))
+                .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+    }
+
+    fn acp_session(&self) -> Option<Session> {
+        if !self.is_acp() {
+            return None;
+        }
+        let role = if self.record.trusted_code {
+            "code"
+        } else {
+            "build"
+        };
+        let retained = acp::Retained::read(
+            &self.dir,
+            acp::Expected {
+                id: &self.record.id,
+                role,
+                profile: self.record.harness_profile.as_deref(),
+                cwd: Path::new(&self.record.worktree),
+                socket: self.record.socket.as_deref(),
+                pid: self.record.pid,
+                instance_id: self.record.instance_id.as_deref(),
+                binding: None,
+            },
+        );
+        Some(Session {
+            id: self.record.id.clone(),
+            role,
+            task: None,
+            run: None,
+            dir: Some(self.dir.clone()),
+            session: retained.placement(&self.dir),
+            transcript: acp::Retained::transcript(&self.dir),
+            ended: retained.stopped(),
+            acp: Some(retained),
+            unreachable: false,
+        })
+    }
+
     fn live(&self, shared: &Shared) -> Result<Option<(SessionRef, Hello)>> {
+        // ACP is resolved through its own durable identity; do not probe via Pi.
+        ensure!(!self.is_acp(), "ACP session cannot use Pi build lifecycle");
         let socket = build_socket(
             &self.dir,
             self.record.socket.as_deref(),
@@ -200,14 +258,30 @@ impl Build {
     }
 
     fn row(self, shared: &Shared, live: Option<&SessionRef>) -> AssistantRow {
+        let acp_session = self.acp_session();
+        let acp = acp_session
+            .as_ref()
+            .and_then(|session| session.acp.as_ref());
+        let acp_page = acp_session.as_ref().and_then(|session| {
+            let deadline = Instant::now() + PROBE;
+            let stream = session.connect_host(deadline).ok()?;
+            let state = Client::request_on(stream, "get_state", json!({}), deadline).ok()?;
+            Some(acp?.live_state(state, true))
+        });
+        let live = match &acp_session {
+            Some(session) => acp_page.as_ref().and(session.session.as_ref()),
+            None => live,
+        };
         let socket = match live {
             Some(SessionRef::Pi { socket, .. }) => Some(socket.as_path()),
             _ => None,
         };
-        let mut page = socket.and_then(|socket| {
-            probe::<StatePage>(socket, "live_since", json!({"seq": 0}))
-                .ok()?
-                .state
+        let mut page = acp_page.or_else(|| {
+            socket.and_then(|socket| {
+                probe::<StatePage>(socket, "live_since", json!({"seq": 0}))
+                    .ok()?
+                    .state
+            })
         });
         let mut status_unavailable = false;
         let legacy = if let Some(socket) = socket.filter(|_| page.is_none()) {
@@ -229,10 +303,14 @@ impl Build {
             model,
             owner_questions,
         } = legacy;
-        let journal = read_json::<Journal>(&self.dir.join("journal.json"))
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+        let journal = if acp.is_some() {
+            Journal::default()
+        } else {
+            read_json(&self.dir.join("journal.json"))
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+        };
         let first_card = page
             .as_ref()
             .and_then(|state| state.cards.first())
@@ -242,12 +320,16 @@ impl Build {
                     .first()
                     .map(|q| (q.id.as_deref(), q.question.as_str()))
             });
+        let offline = acp
+            .filter(|_| live.is_none())
+            .map(acp::Retained::offline_state);
         let host_error = page
             .as_ref()
             .and_then(|state| state.last_error.as_deref())
-            .or(last_error.as_deref());
+            .or(last_error.as_deref())
+            .or_else(|| offline.as_ref()?.last_error.as_deref());
         let state = if live.is_none() {
-            if self.landed() {
+            if acp.map_or_else(|| self.landed(), acp::Retained::stopped) {
                 AssistantState::Ended
             } else {
                 AssistantState::Cold
@@ -303,7 +385,7 @@ impl Build {
         }
         let record = self.record;
         let title = bounded(build_title(&record, &journal), 160);
-        let mut route = record.route;
+        let mut route = if acp.is_some() { None } else { record.route };
         let saved_model = || {
             let route = route.as_ref()?;
             let provider = route.provider.as_deref()?;
@@ -353,7 +435,7 @@ impl Build {
             title,
             state,
             live_in,
-            profile: None,
+            profile: acp.and(record.harness_profile),
             connection: None,
             focus: None,
             pending: page.as_ref().map_or(0, |s| s.queue_total),
@@ -372,6 +454,7 @@ impl Build {
             created: Some(record.created),
             updated: Some(record.updated),
             build: Some(BuildFacts {
+                harness: acp.map(|_| "acp".into()),
                 mode: if record.trusted_code {
                     BuildMode::Code
                 } else {
@@ -433,6 +516,12 @@ fn require_at(shared: &Shared, data_root: &Path, id: &str) -> Result<Build> {
 
 pub(crate) fn resolve(shared: &Shared, id: &str, managed_exit: bool) -> Result<Session> {
     let build = require(shared, id)?;
+    if let Some(session) = build.acp_session() {
+        if managed_exit {
+            return Err(refuse(acp::unsupported("managed Build exit"), vec![]));
+        }
+        return Ok(session);
+    }
     if managed_exit {
         reject_code(build.record.trusted_code)?;
     }
@@ -463,6 +552,7 @@ pub(crate) fn resolve(shared: &Shared, id: &str, managed_exit: bool) -> Result<S
         dir: Some(build.dir),
         session,
         transcript,
+        acp: None,
         ended,
         unreachable,
     })
@@ -491,7 +581,11 @@ pub(crate) fn rows(shared: &Shared) -> Result<Vec<AssistantRow>> {
     Ok(records
         .into_iter()
         .map(|build| {
-            let live = build.live(shared).ok().flatten();
+            let live = if build.is_acp() {
+                None
+            } else {
+                build.live(shared).ok().flatten()
+            };
             build.row(shared, live.as_ref().map(|(session, _)| session))
         })
         .collect())

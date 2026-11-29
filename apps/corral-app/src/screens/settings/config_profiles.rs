@@ -484,14 +484,15 @@ fn detail(app: AppState, cx: &Cx, name: String, wide: bool) -> AnyElement {
     });
     parts.push(warning.into_element());
     parts.push(space(app, 10.0));
-    // The shape's fields in its order: harness (with its offers), model, effort, arguments.
+    // Only legacy model and effort fields offer suggestions from other profiles.
     let fields: Vec<AnyElement> = cx
         .fields
         .iter()
         .map(|shape| match key_of(shape) {
-            Some("model") => chosen_field(app, cx, shape, &name, "model"),
-            Some("effort") => chosen_field(app, cx, shape, &name, "effort"),
+            Some("model") if shape.note.is_none() => chosen_field(app, cx, shape, &name, "model"),
+            Some("effort") if shape.note.is_none() => chosen_field(app, cx, shape, &name, "effort"),
             Some("args") => advanced(app, shape.clone(), cx.live),
+            Some("fallback") => super::config::acp::clear_fallback(app, shape, cx.live),
             _ => field(app, shape, cx.live),
         })
         .collect();
@@ -501,6 +502,7 @@ fn detail(app: AppState, cx: &Cx, name: String, wide: bool) -> AnyElement {
     };
     let column = view().min_w(px(0.0)).gap(gap);
     parts.push(column.children(fields).into_element());
+    parts.push(super::config::acp::probe(app, &name));
     view()
         .test_id("config-profile")
         .min_w(px(0.0))

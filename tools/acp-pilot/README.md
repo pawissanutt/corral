@@ -13,7 +13,9 @@ python3 tools/acp-pilot/client.py --cwd "$scratch" \
 # Alternatively, change the command after -- to: opencode acp
 ```
 
-Expected: `protocolVersion: 1`, `newSession: true`, `stopReason: end_turn`, and the marker in `text`. Exit zero means a valid exchange, **not** that the model complied or that a board task is complete. Omit `--prompt` to probe session creation without requesting inference. Run `--help` for time limits and output controls. Each run starts a fresh session. Remove the scratch directory after use; the agent may separately retain session history in its own store.
+Expected: `protocolVersion: 1`, `newSession: true`, `stopReason: end_turn`, and the marker in `text`. Exit zero means a valid exchange, **not** that the model complied or that a board task is complete. Omit `--prompt` to probe session creation without requesting inference. Use `--no-text` when collecting diagnostic evidence so model output is not logged. Each run starts a fresh session. Remove the scratch directory after use; the agent may separately retain session history in its own store.
+
+Omit `--mode` to leave native mode unchanged: no setter is sent. To test a specific advertised ID, pass `--mode ID` (for example `--mode auto` for agy if offered). The probe uses the advertised mode config selector or the advertised legacy mode setter. It requires a matching config response or, for the legacy setter, RPC success and a matching `current_mode_update` for this session before sending the prompt. An unsupported or unverified selection fails without prompting. `modeSelection` reports whether the probe left mode unchanged or which setter it verified; `mode` reports the startup mode ID (`null` if not reported, ambiguous, or not a short printable ID). An explicit mode changes only that session; do not change global preferences or enable skip-permissions.
 
 No Corral MCP servers, client filesystem tools or client terminals are provided. The probe denies permission requests rather than granting or forwarding them. That does **not** sandbox a harness's own tools: use harmless prompts and trust the installed binary and its configuration. Keep the harness's native permission controls on. The probe doesn't implement an approval UI, journal, reconnect, resume, task submission, or metering.
 
@@ -21,7 +23,28 @@ No Corral MCP servers, client filesystem tools or client terminals are provided.
 
 For a workspace using the `herdr` runner, merge the desired tables from [pane-profiles.toml](pane-profiles.toml) into `.corral-next/corral.toml`, then run `corral-next config check`. Do not replace an existing workspace config. Choose `agy-pane` or `opencode-pane` when dispatching a real worker. `{prompt_ref}` gives the TUI an instruction to read the task's generated prompt. These are ordinary terminal sessions, not Pi hosts or structured ACP sessions. No profiles are installed automatically.
 
-## Live evidence — 2026-11-28
+## Reproduce the live fixture checks
+
+Run these opt-in commands only with installed, already-authenticated harnesses and `corral-next` on `PATH`. They may consume inference quota. They do not install anything or use the owner's board, and they suppress provider diagnostics and model text.
+
+```sh
+# Diagnostic: leave native mode unchanged. It may ask for permission and fail.
+bash tools/acp-pilot/live-task.sh agy
+# Require acknowledged native Auto mode before prompting, then verify the fix.
+bash tools/acp-pilot/live-task.sh agy --mode auto
+# Portability check in native defaults (not a release veto on provider login).
+bash tools/acp-pilot/live-task.sh opencode
+# Separate native skill run, not ACP or a bound Corral session.
+bash tools/acp-pilot/native-smoke.sh --live
+```
+
+The coding driver puts the requested behavior and a fresh marker in the disposable task body, not in the prompt. It requires a completed turn, checks the on-disk source against three independent assertions, and checks the marker comment separately. The unset-mode run is diagnostic, not guaranteed green. The probe always denies ACP permission requests, including when a selected mode is verified. Passing the fixture does not prove which tool the model used or that its tools were sandboxed.
+
+The native smoke copies the skill into a temporary project and creates a separate disposable board. It invokes `agy --sandbox -p '/corral …'` to read a fresh task title not present in the prompt. A second invocation is authorized to attach only the specified synthetic report. It checks for exactly one report on the board, then compares the independently retrieved bytes to the original in memory. It does not dispatch or claim a Corral session. Both drivers clean up their board and project; harness-managed session history is separate.
+
+## Historical live evidence — 2026-11-28
+
+These observations predate the explicit-mode and native smoke drivers above; they are not claims that those new invocations have passed.
 
 | Installed harness | ACP v1 prompt in disposable directory | Skill + CLI on disposable board |
 |---|---|---|
@@ -33,7 +56,7 @@ In a second ACP run with each harness, `--cancel-on-update --no-text` sent `sess
 
 ### Board-backed coding task
 
-Reproduce with `bash tools/acp-pilot/live-task.sh agy` or `bash tools/acp-pilot/live-task.sh opencode`. This opt-in test requires `corral-next` on PATH and may consume inference quota. It creates a disposable board and Python project, puts the requested behavior in the task body rather than the model prompt, installs the skill in the project, and checks the on-disk implementation before and after the ACP turn. It does not dispatch a Pi worker or touch the live board. This is an outcome test, not a trace of which tools the agent used.
+The previous coding driver ran without specifying a mode. It checked the on-disk behavior but did not yet require the fresh task marker.
 
 - **Antigravity: failed the coding task.** The client denied one live permission request; `agy` returned `end_turn`, but the first assertion still failed. The probe does not inspect the permission payload, so this does not identify which action needed approval. Supporting this workflow requires an owner-facing approval path rather than treating `end_turn` as task success.
 - **OpenCode: passed the coding task.** Its turn returned `end_turn`, requested no ACP permissions, and the previously failing function passed all three assertions. An agent not requesting permission is not evidence that its tools are sandboxed.

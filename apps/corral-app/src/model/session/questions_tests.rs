@@ -38,6 +38,7 @@ pub(super) fn question(options: Vec<CardOption>, free_text: bool) -> CardQuestio
 
 pub(super) fn card(id: &str, kind: CardKind, questions: Vec<CardQuestion>) -> SessionCard {
     SessionCard {
+        permission: None,
         id: id.into(),
         kind,
         title: "Waiting on you".into(),

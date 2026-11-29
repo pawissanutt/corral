@@ -12,7 +12,8 @@ use std::{
 
 use corral_engine::{Config, config::ModelSelector};
 use corral_protocol::rows::{
-    HarnessFact, HarnessStatus, PiChildProfile, PiConfigFacts, PiConfigStatus,
+    AcpHarnessFacts, AcpHostStatus, AcpProtocolStatus, HarnessFact, HarnessStatus, PiChildProfile,
+    PiConfigFacts, PiConfigStatus,
 };
 use rustix::fs::{self, Access, AtFlags, Mode, OFlags};
 use serde::Deserialize;
@@ -101,27 +102,51 @@ fn harness_facts(config: &Config, search: Option<&OsStr>) -> Option<Vec<HarnessF
     if config.harnesses.len() > ENTRIES_MAX {
         return None;
     }
+    let mut acp_host = None;
     let facts: Vec<_> = config
         .harnesses
         .iter()
         .filter_map(|(name, harness)| {
             let name = display_value(name, 256)?.to_owned();
-            let program = literal_program(&harness.command);
+            let (program, acp) = match &harness.acp_argv {
+                Some(argv) => (
+                    // This is already argv, so preserve spaces, quoting characters and other
+                    // shell metacharacters literally. Only the first element is ever inspected.
+                    argv.first()
+                        .map(String::as_str)
+                        .filter(|value| !value.is_empty() && !value.contains('\0')),
+                    Some(*acp_host.get_or_insert_with(|| acp_host_facts(search))),
+                ),
+                None => (literal_program(&harness.command), None),
+            };
             let (status, resolved_path) = program
                 .map(|value| locate(value, search))
                 .unwrap_or((HarnessStatus::Unknown, None));
             Some(HarnessFact {
                 name,
                 status,
-                executable: program.map(str::to_owned),
+                executable: program.and_then(|value| display_value(value, 512).map(str::to_owned)),
                 resolved_path,
+                acp,
             })
         })
         .collect();
     fits(&facts).then_some(facts)
 }
 
-// A harness is a shell template, not an argv array. Only inspect an unambiguous
+fn acp_host_facts(search: Option<&OsStr>) -> AcpHarnessFacts {
+    let host = match locate("corral-pi", search).0 {
+        HarnessStatus::Installed => AcpHostStatus::ExecutablePresent,
+        HarnessStatus::NotFound => AcpHostStatus::MissingHost,
+        HarnessStatus::Unknown => AcpHostStatus::NotProbed,
+    };
+    AcpHarnessFacts {
+        host,
+        protocol: AcpProtocolStatus::NotProbed,
+    }
+}
+
+// A legacy harness is a shell template, not an argv array. Only inspect an unambiguous
 // first word; do not guess the target of assignments, substitutions or wrappers.
 fn literal_program(command: &str) -> Option<&str> {
     let word = command

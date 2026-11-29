@@ -1,7 +1,7 @@
 //! Where sessions start from Sessions: the New menu (a new assistant session, which opens on its
 //! page once corrald made it; the New build sheet) and the New build sheet itself
 //! (`agents::NewBuildForm`): the project, a name the host may choose, a new worktree or the
-//! checkout, the model and the effort, then Start build, which reads `Starting…` while it waits.
+//! checkout, and the chosen profile with Pi or ACP startup options, then Start.
 //! A started build opens its session page; a refusal opens the refusal sheet with the host's
 //! lines and the sheet keeps every field. A dialog on desktop, a sheet on the phone, the framed
 //! region over the page in a terminal; mounted once by each shell. test ids: `btn-new`,
@@ -146,6 +146,11 @@ fn content(app: AppState) -> Modal {
             .children(note)
             .into_element()
     };
+    let profile = field(
+        "Profile",
+        choices(app, sheet, |s| s.profile.choices.clone()),
+        Some(quiet(app, sheet, |s| s.profile.note.clone(), Hue::Held)),
+    );
     let projects = field(
         "Project",
         choices(app, sheet, |s| s.project.choices.clone()),
@@ -177,43 +182,109 @@ fn content(app: AppState) -> Modal {
             Hue::Neutral,
         )),
     );
-    let model = field(
-        "Model",
-        view()
-            .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
-            .child(choices(app, sheet, |s| s.model.choices.clone()))
-            .child(text_field(
-                app,
-                sheet,
-                "field-build-model",
-                |s| s.model.typed.clone(),
-                |text| StartAction::Model(ModelPick::Model(text)),
-            ))
-            .into_element(),
-        Some(quiet(
-            app,
-            sheet,
-            |_| Some("Or type <provider>/<model>.".to_owned()),
-            Hue::Neutral,
-        )),
-    );
-    let effort = dynamic(move || {
-        sheet
-            .with(|s| s.as_ref().is_some_and(|s| s.effort.is_some()))
-            .then(|| {
-                untracked(|| {
-                    field(
-                        "Effort",
-                        choices(app, sheet, |s| {
-                            s.effort
+    let use_acp = computed(move || sheet.with(|s| s.as_ref().is_some_and(|s| s.acp.is_some())));
+    let options = dynamic(move || {
+        let is_acp = use_acp.get();
+        untracked(|| {
+            if is_acp {
+                let labels = sheet.with(|s| {
+                    let acp = s.as_ref()?.acp.as_ref()?;
+                    Some(acp.fields.each_ref().map(|opt| opt.label))
+                });
+                let mut body = view()
+                    .gap(px(if form == Form::Terminal { 0.0 } else { 8.0 }))
+                    .child(quiet(
+                        app,
+                        sheet,
+                        |s| s.acp.as_ref()?.argv.clone(),
+                        Hue::Neutral,
+                    ))
+                    .child(quiet(
+                        app,
+                        sheet,
+                        |s| Some(s.acp.as_ref()?.trust.to_owned()),
+                        Hue::Held,
+                    ))
+                    .child(quiet(
+                        app,
+                        sheet,
+                        |s| Some(s.acp.as_ref()?.probe.clone()),
+                        Hue::Neutral,
+                    ));
+                for (index, label) in labels.into_iter().flatten().enumerate() {
+                    body = body.child(field(
+                        label,
+                        choices(app, sheet, move |s| {
+                            s.acp
                                 .as_ref()
-                                .map(|e| e.choices.clone())
+                                .map(|acp| acp.fields[index].choices.clone())
                                 .unwrap_or_default()
                         }),
-                        None,
-                    )
-                })
-            })
+                        Some(quiet(
+                            app,
+                            sheet,
+                            move |s| Some(s.acp.as_ref()?.fields[index].note.clone()),
+                            Hue::Neutral,
+                        )),
+                    ));
+                }
+                body.into_element()
+            } else {
+                let model = field(
+                    "Model",
+                    view()
+                        .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
+                        .child(choices(app, sheet, |s| {
+                            s.model
+                                .as_ref()
+                                .map(|model| model.choices.clone())
+                                .unwrap_or_default()
+                        }))
+                        .child(text_field(
+                            app,
+                            sheet,
+                            "field-build-model",
+                            |s| {
+                                s.model
+                                    .as_ref()
+                                    .map(|model| model.typed.clone())
+                                    .unwrap_or_default()
+                            },
+                            |text| StartAction::Model(ModelPick::Model(text)),
+                        ))
+                        .into_element(),
+                    Some(quiet(
+                        app,
+                        sheet,
+                        |_| Some("Or type <provider>/<model>.".to_owned()),
+                        Hue::Neutral,
+                    )),
+                );
+                let effort = dynamic(move || {
+                    sheet
+                        .with(|s| s.as_ref().is_some_and(|s| s.effort.is_some()))
+                        .then(|| {
+                            untracked(|| {
+                                field(
+                                    "Effort",
+                                    choices(app, sheet, |s| {
+                                        s.effort
+                                            .as_ref()
+                                            .map(|e| e.choices.clone())
+                                            .unwrap_or_default()
+                                    }),
+                                    None,
+                                )
+                            })
+                        })
+                });
+                view()
+                    .gap(px(if form == Form::Terminal { 0.0 } else { 8.0 }))
+                    .child(model)
+                    .child(effort)
+                    .into_element()
+            }
+        })
     });
     let body = view()
         .gap(px(match form {
@@ -222,12 +293,12 @@ fn content(app: AppState) -> Modal {
             Form::Phone => 16.0,
         }))
         .when(form != Form::Terminal, |body| body.pt(px(4.0)))
+        .child(profile)
         .child(projects)
         .child(name)
         .child(place)
         .child(quiet(app, sheet, |s| s.warning.clone(), Hue::Held))
-        .child(model)
-        .child(effort)
+        .child(options)
         .into_element();
     Modal {
         test_id: "start-build".into(),
@@ -244,12 +315,12 @@ fn content(app: AppState) -> Modal {
 fn quiet(
     app: AppState,
     sheet: Memo<Option<NewBuildForm>>,
-    pick: fn(&NewBuildForm) -> Option<String>,
+    pick: impl Fn(&NewBuildForm) -> Option<String> + 'static,
     hue: Hue,
 ) -> AnyElement {
     let form = app.form;
     dynamic(move || {
-        sheet.with(|s| s.as_ref().and_then(pick)).map(|words| {
+        sheet.with(|s| s.as_ref().and_then(&pick)).map(|words| {
             let words = text(words).text_color(if hue == Hue::Neutral {
                 color(Token::Ink3)
             } else {
@@ -275,10 +346,10 @@ fn quiet(
 fn choices(
     app: AppState,
     sheet: Memo<Option<NewBuildForm>>,
-    pick: fn(&NewBuildForm) -> Vec<Choice>,
+    pick: impl Fn(&NewBuildForm) -> Vec<Choice> + 'static,
 ) -> AnyElement {
     let form = app.form;
-    let shown = computed(move || sheet.with(|s| s.as_ref().map(pick).unwrap_or_default()));
+    let shown = computed(move || sheet.with(|s| s.as_ref().map(&pick).unwrap_or_default()));
     dynamic(move || {
         let shown = shown.get();
         untracked(|| {
@@ -292,7 +363,8 @@ fn choices(
                         .into_iter()
                         .map(|choice| {
                             let action = choice.action.clone();
-                            let label = match &choice.detail {
+                            let label = match choice.unavailable.as_ref().or(choice.detail.as_ref())
+                            {
                                 Some(detail) => format!("{} · {detail}", choice.label),
                                 None => choice.label.clone(),
                             };
@@ -304,7 +376,10 @@ fn choices(
                                 } else {
                                     ButtonKind::Ghost
                                 },
-                                ButtonOptions::default(),
+                                ButtonOptions {
+                                    disabled: choice.unavailable.is_some(),
+                                    ..ButtonOptions::default()
+                                },
                                 choice.id.clone(),
                                 move || run_agents(app, action.clone()),
                             )

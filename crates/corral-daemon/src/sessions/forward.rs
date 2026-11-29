@@ -11,11 +11,15 @@ use corral_engine::{
     refuse,
     runner::pi::{Client, PiRefusal},
 };
-use corral_protocol::{app::SESSION_PART_MAX, session_host::*};
+use corral_protocol::{
+    acp::{AcpSessionSettings, SessionAcpOption},
+    app::SESSION_PART_MAX,
+    session_host::*,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Map;
 
-use super::{Session, no_pi_host, resolve, resolve_for};
+use super::{Session, acp, no_pi_host, resolve, resolve_for};
 use crate::{state::Shared, views::json_len};
 
 const OLDER_HOST_HINT: &str =
@@ -42,18 +46,51 @@ pub(crate) fn host_call_on<R: DeserializeOwned + Serialize>(
     args: impl Serialize,
     kind: HostCall,
 ) -> Result<R> {
-    let (socket, _) = session.pi_endpoint()?;
+    let acp_control = matches!(command, "cards" | "card_answer" | "acp_option");
+    if session.acp.is_some()
+        && !acp_control
+        && !matches!(command, "cancel" | "queue_withdraw" | "shutdown")
+    {
+        return Err(refuse(acp::unsupported(command), vec![]));
+    }
+    let (socket, _) = session.host_endpoint()?;
     let deadline = Instant::now()
         + match kind {
             HostCall::Read => Duration::from_secs(2),
+            HostCall::Act if command == "acp_option" => Duration::from_secs(33),
             HostCall::Act => Duration::from_secs(10),
         };
-    let stream = match connect(socket, deadline) {
-        Err(error) if missing_host(&error) => return Err(no_pi_host()),
+    let connection = match &session.acp {
+        Some(retained) if acp_control => retained.connect_for(socket, deadline, Some(command)),
+        _ => session.connect_host(deadline),
+    };
+    let stream = match connection {
+        Err(error) if missing_host(&error) && session.acp.is_none() => return Err(no_pi_host()),
+        Err(error) if session.acp.is_some() && crate::builds::disconnected(&error) => {
+            return Err(refuse(acp::HOST_UNAVAILABLE, vec![]));
+        }
+        Err(error)
+            if session.acp.is_some() && acp_control && !error.is::<corral_types::Refusal>() =>
+        {
+            return Err(AcpControlError::Unconfirmed.into());
+        }
         result => {
-            result.with_context(|| format!("connect to Pi session socket {}", socket.display()))?
+            result.with_context(|| format!("connect to session socket {}", socket.display()))?
         }
     };
+    if session.acp.is_some() {
+        let reply = Client::request_on(stream, command, args, deadline).map_err(|error| {
+            if acp_control {
+                acp_control_error(error)
+            } else if let Some(refusal) = error.downcast_ref::<PiRefusal>() {
+                refuse(&refusal.reason, vec![])
+            } else {
+                error
+            }
+        })?;
+        ensure!(json_len(&reply)? <= SESSION_PART_MAX, PartTooLarge);
+        return Ok(reply);
+    }
     exchange(stream, command, args, deadline)
 }
 
@@ -170,7 +207,7 @@ pub(crate) fn model(shared: &Shared, request: SessionModel) -> Result<SessionMod
 
 pub(crate) fn card_answer(
     shared: &Shared,
-    device: &str,
+    device: Option<&str>,
     request: SessionCardAnswer,
 ) -> Result<SessionCardAnswered> {
     let SessionCardAnswer {
@@ -180,17 +217,47 @@ pub(crate) fn card_answer(
         answers,
         dismiss,
     } = request;
-    let exit = card.strip_prefix("exit-").is_some_and(|suffix| {
-        suffix.len() == 36
-            && suffix.bytes().enumerate().all(|(i, byte)| {
-                if matches!(i, 8 | 13 | 18 | 23) {
-                    byte == b'-'
-                } else {
-                    byte.is_ascii_hexdigit()
-                }
-            })
-    });
+    let exit = card.strip_prefix("exit-").is_some_and(acp::uuid);
     let session = resolve_for(shared, &id, exit)?;
+    if let Some(retained) = &session.acp {
+        let device = device.ok_or_else(|| {
+            refuse(
+                "An enrolled owner is required for ACP permission decisions",
+                vec![],
+            )
+        })?;
+        ensure!(
+            expected_model.is_none()
+                && !dismiss
+                && matches!(answers.as_slice(), [answer]
+            if answer.text.is_none() && matches!(answer.options.as_slice(), [choice]
+                if matches!(choice.as_str(), "allow_once" | "deny"))),
+            "invalid: give exactly one offered ACP permission choice"
+        );
+        if !retained.permission_card(&card) {
+            return Err(AcpControlError::Stale.into());
+        }
+        // The host matches the exact held request and offered choice atomically. A
+        // prior read (even of the full card) could not authorize this operation.
+        let reply: SessionCardAnswered = host_call_on(
+            &session,
+            "card_answer",
+            serde_json::json!({ "card": card, "answers": answers, "device": device }),
+            HostCall::Act,
+        )?;
+        ensure!(
+            matches!(reply.status.as_str(), "answered" | "missing" | "expired")
+                && reply.approval_epoch.is_none()
+                && reply.approval_host.is_none(),
+            AcpControlError::Unconfirmed
+        );
+        return Ok(reply);
+    }
+    // Never let a stale ACP card fall through to an unrelated Pi session with a
+    // colliding session identifier.
+    if card.starts_with(acp::PERMISSION_PREFIX) {
+        return Err(AcpControlError::Stale.into());
+    }
     host_call_on(
         &session,
         "card_answer",
@@ -199,10 +266,102 @@ pub(crate) fn card_answer(
             expected_model,
             answers,
             dismiss,
-            device,
+            device: device.unwrap_or("local"),
         },
         HostCall::Act,
     )
+}
+
+pub(crate) fn acp_option(
+    shared: &Shared,
+    device: &str,
+    request: SessionAcpOption,
+) -> Result<AcpSessionSettings> {
+    let SessionAcpOption {
+        id,
+        config_id,
+        value,
+        expected_value,
+    } = request;
+    ensure!(
+        [&config_id, &value, &expected_value]
+            .into_iter()
+            .all(|id| acp::option_id(id)),
+        "invalid: invalid ACP option identifiers"
+    );
+    let session = resolve(shared, &id)?;
+    if session.acp.is_none() {
+        return Err(refuse("The session is not hosted by ACP", vec![]));
+    }
+    let settings: AcpSessionSettings = host_call_on(
+        &session,
+        "acp_option",
+        serde_json::json!({ "config_id": config_id, "value": value, "expected_value": expected_value, "device": device }),
+        HostCall::Act,
+    )?;
+    ensure!(
+        acp::valid_settings(&settings)
+            && settings
+                .options
+                .iter()
+                .any(|option| option.id == config_id && option.current_value == value),
+        AcpControlError::Unconfirmed
+    );
+    Ok(settings)
+}
+
+#[derive(Debug)]
+pub(crate) enum AcpControlError {
+    Stale,
+    Busy,
+    Unconfirmed,
+}
+
+impl fmt::Display for AcpControlError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Stale => "ACP session controls changed; refresh before trying again",
+            Self::Busy => "Wait until the ACP session is idle before changing an option",
+            Self::Unconfirmed => {
+                "The ACP host could not confirm this action; refresh session state"
+            }
+        })
+    }
+}
+impl std::error::Error for AcpControlError {}
+
+fn acp_control_error(error: anyhow::Error) -> anyhow::Error {
+    let Some(refusal) = error.downcast_ref::<PiRefusal>() else {
+        return AcpControlError::Unconfirmed.into();
+    };
+    // Do not expose arbitrary upstream transport/server text, do not infer success.
+    let code = if refusal.code == "refused" {
+        refusal.reason.as_str()
+    } else {
+        refusal.code.as_str()
+    };
+    match code {
+        "option_busy" => AcpControlError::Busy.into(),
+        "option_stale" => AcpControlError::Stale.into(),
+        "option_not_advertised" => refuse(
+            "That option value is not advertised by the ACP session",
+            vec![],
+        ),
+        "option_invalid" | "invalid_params" => refuse("Invalid or unavailable ACP action", vec![]),
+        "unknown_command" | "unavailable" => {
+            refuse("This ACP host does not support that control", vec![])
+        }
+        "agent_rejected" => refuse("The ACP agent rejected the option change", vec![]),
+        "option_timeout" => refuse(
+            "The ACP agent did not confirm the option change in time; refresh session state",
+            vec![],
+        ),
+        "option_audit_failed" => refuse(
+            "Could not record the option change; inspect session state",
+            vec![],
+        ),
+        _ => AcpControlError::Unconfirmed.into(),
+    }
 }
 
 pub(crate) fn child(shared: &Shared, request: SessionChildAct) -> Result<SessionActed> {

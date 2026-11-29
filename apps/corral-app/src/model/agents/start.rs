@@ -1,9 +1,8 @@
 //! Starting a session from Sessions: the New menu (a new assistant session, or the New build
 //! sheet) and the sheet itself: the project, a name the host may choose, a new worktree or the
-//! project's checkout, the model and the effort. The choices offered are what `corral.toml`
-//! names (the configured build route, `[build.profiles]` and the models profiles name), plus a
-//! typed `<provider>/<model>`; the host decides whether a start can run, and its refusal comes
-//! back with its two lines on the refusal sheet, the sheet keeping every field.
+//! project's checkout, and a profile before any agent-specific options. Pi uses the existing
+//! build route, `[build.profiles]` or a `<provider>/<model>`; ACP is an explicit workspace profile.
+//! The host decides whether a start can run; its refusal keeps the sheet and every field.
 
 use std::collections::BTreeSet;
 
@@ -20,6 +19,8 @@ use crate::model::projects::ProjectFilter;
 use crate::model::{Id, Live};
 
 use super::Action;
+
+mod acp;
 
 /// Where the build works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -62,6 +63,8 @@ pub struct Start {
     pub name: String,
     pub place: Place,
     pub model: ModelPick,
+    /// Explicit workspace ACP profile, never a Pi build profile.
+    pub acp: Option<acp::Pick>,
     pub effort: Option<String>,
     /// The `build.start` in flight.
     pub sending: Option<Id>,
@@ -83,6 +86,8 @@ pub enum StartAction {
     Name(String),
     Place(Place),
     Model(ModelPick),
+    Harness(Option<String>),
+    AcpOption(acp::Field, Option<String>),
     Effort(Option<String>),
     Submit,
 }
@@ -148,6 +153,7 @@ pub struct Choice {
     pub id: String,
     pub label: String,
     pub detail: Option<String>,
+    pub unavailable: Option<String>,
     pub selected: bool,
     pub action: Action,
 }
@@ -210,8 +216,11 @@ pub struct NewBuildForm {
     pub project: ProjectField,
     pub name: NameField,
     pub place: PlaceField,
-    pub model: ModelField,
-    /// Absent when `corral.toml` names no effort level.
+    pub profile: acp::ProfileField,
+    pub acp: Option<acp::Options>,
+    /// Pi-only fields. ACP options come only from their profile and agent catalog.
+    pub model: Option<ModelField>,
+    /// Absent when `corral.toml` names no Pi effort level.
     pub effort: Option<EffortField>,
     pub start: StartButton,
     pub cancel: Action,
@@ -233,8 +242,14 @@ fn start(action: StartAction) -> Action {
 /// the only project.
 fn project(start: &Start, feed: &Feed, filter: &ProjectFilter) -> Option<String> {
     let known = |id: &str| feed.projects.contains_key(id);
-    if let Some(id) = start.project.as_deref().filter(|id| known(id)) {
-        return Some(id.to_owned());
+    if let Some(id) = start.project.as_deref() {
+        if known(id) {
+            return Some(id.to_owned());
+        }
+        // Do not retarget an explicitly selected ACP checkout after its project disappears.
+        if start.acp.is_some() {
+            return None;
+        }
     }
     if let ProjectFilter::Project(id) = filter.resolved(feed) {
         return Some(id.to_string());
@@ -278,10 +293,7 @@ fn profiles(feed: &Feed) -> Vec<(String, Option<String>, Option<String>)> {
 /// Every `<provider>/<model>` `corral.toml` names in its profiles.
 fn models(feed: &Feed) -> BTreeSet<String> {
     let mut models = BTreeSet::new();
-    let tables = config(feed)
-        .and_then(|config| config.get("profiles"))
-        .and_then(Value::as_object);
-    for profile in tables.into_iter().flat_map(|tables| tables.values()) {
+    for (_, profile) in acp::workspace_profiles(feed).filter(|(_, row)| !acp::is_acp(row, feed)) {
         if let Some(model) = text(profile, "model").filter(|model| model.contains('/')) {
             models.insert(model.to_owned());
         }
@@ -295,10 +307,7 @@ fn models(feed: &Feed) -> BTreeSet<String> {
 /// The effort levels `corral.toml` names, in the usual order, then any others.
 fn efforts(feed: &Feed) -> Vec<String> {
     let mut named: BTreeSet<String> = BTreeSet::new();
-    let tables = config(feed)
-        .and_then(|config| config.get("profiles"))
-        .and_then(Value::as_object);
-    for profile in tables.into_iter().flat_map(|tables| tables.values()) {
+    for (_, profile) in acp::workspace_profiles(feed).filter(|(_, row)| !acp::is_acp(row, feed)) {
         named.extend(text(profile, "effort").map(str::to_owned));
     }
     for (_, _, effort) in profiles(feed) {
@@ -323,6 +332,7 @@ fn choice(id: String, label: impl Into<String>, selected: bool, action: StartAct
         id,
         label: label.into(),
         detail: None,
+        unavailable: None,
         selected,
         action: start(action),
     }
@@ -348,7 +358,13 @@ pub fn form(state: &Start, feed: &Feed, filter: &ProjectFilter) -> Option<NewBui
                 )
             })
             .collect(),
-        missing: feed.projects.is_empty().then(|| NO_PROJECT.to_owned()),
+        missing: if feed.projects.is_empty() {
+            Some(NO_PROJECT.to_owned())
+        } else if state.acp.is_some() && state.project.is_some() && chosen.is_none() {
+            Some("The selected project is no longer available. Choose another project.".into())
+        } else {
+            None
+        },
     };
     let path = chosen
         .as_deref()
@@ -384,10 +400,13 @@ pub fn form(state: &Start, feed: &Feed, filter: &ProjectFilter) -> Option<NewBui
     };
     if code {
         place.choices.clear();
-        place.explain =
-            "Works directly in the owner's checkout with the same trust as terminal Code.".into();
+        place.explain = match &path {
+            Some(path) => format!("Uses the existing checkout at {path} on its current branch."),
+            None => "Uses the selected project's existing checkout on its current branch.".into(),
+        };
     }
-    let warning = (code
+    let in_checkout = code || state.place == Place::Checkout;
+    let overlapping = in_checkout
         && chosen.is_some()
         && feed.assistants.values().any(|row| {
             row.live_in != AssistantLocation::None
@@ -396,8 +415,81 @@ pub fn form(state: &Start, feed: &Feed, filter: &ProjectFilter) -> Option<NewBui
                         && (build.project.as_deref() == chosen.as_deref()
                             || path.as_ref().is_some_and(|path| path == &build.repo_root))
                 })
-        }))
-    .then(|| "Another live session uses this checkout. Its edits may overlap yours.".into());
+        });
+    let warning = in_checkout.then(|| {
+        let mut line =
+            "The agent can edit this checkout directly with your permissions.".to_owned();
+        if state.acp.is_some() {
+            line.push_str(
+                " Corral may refuse future reuse if it cannot confirm the writer has stopped.",
+            );
+        }
+        if overlapping {
+            line.push_str(" Another live session uses this checkout; its edits may overlap yours.");
+        }
+        line
+    });
+    let unavailable = start_unavailable(state, feed, chosen.as_deref());
+    let (model, effort) = if state.acp.is_none() {
+        let (model, effort) = pi_fields(state, feed);
+        (Some(model), effort)
+    } else {
+        (None, None)
+    };
+    Some(NewBuildForm {
+        title: if code {
+            "New code session"
+        } else {
+            "New build session"
+        },
+        project: projects,
+        name: NameField {
+            id: "field-build-name",
+            label: "Name",
+            value: state.name.clone(),
+            hint: "Leave it empty and the host names the session.",
+        },
+        place,
+        profile: acp::profile_field(state.acp.as_ref(), feed),
+        acp: state.acp.as_ref().map(|pick| acp::options(pick, feed)),
+        model,
+        effort,
+        start: StartButton {
+            id: "btn-start-build",
+            label: if state.sending.is_some() {
+                "Starting…"
+            } else if code {
+                "Start Code"
+            } else {
+                "Start build"
+            },
+            unavailable,
+            action: start(StartAction::Submit),
+        },
+        cancel: start(StartAction::Close),
+        error: state.failed.clone(),
+        warning,
+    })
+}
+
+fn start_unavailable(state: &Start, feed: &Feed, project: Option<&str>) -> Option<String> {
+    if let Some(reason) = state
+        .acp
+        .as_ref()
+        .and_then(|pick| acp::unavailable(pick, feed))
+    {
+        Some(reason)
+    } else if feed.projects.is_empty() {
+        Some(NO_PROJECT.to_owned())
+    } else if project.is_none() {
+        Some("Choose the project for this session.".to_owned())
+    } else {
+        None
+    }
+}
+
+fn pi_fields(state: &Start, feed: &Feed) -> (ModelField, Option<EffortField>) {
+    let code = state.code;
     let mut model_choices = vec![choice(
         "seg-build-model-default".into(),
         if code {
@@ -456,28 +548,8 @@ pub fn form(state: &Start, feed: &Feed, filter: &ProjectFilter) -> Option<NewBui
         }))
         .collect(),
     });
-    let unavailable = if feed.projects.is_empty() {
-        Some(NO_PROJECT.to_owned())
-    } else if chosen.is_none() {
-        Some("Choose the project to build in.".to_owned())
-    } else {
-        None
-    };
-    Some(NewBuildForm {
-        title: if code {
-            "New code session"
-        } else {
-            "New build session"
-        },
-        project: projects,
-        name: NameField {
-            id: "field-build-name",
-            label: "Name",
-            value: state.name.clone(),
-            hint: "Leave it empty and the host names the session.",
-        },
-        place,
-        model: ModelField {
+    (
+        ModelField {
             label: "Model",
             id: "field-build-model",
             typed: match &state.model {
@@ -487,22 +559,7 @@ pub fn form(state: &Start, feed: &Feed, filter: &ProjectFilter) -> Option<NewBui
             choices: model_choices,
         },
         effort,
-        start: StartButton {
-            id: "btn-start-build",
-            label: if state.sending.is_some() {
-                "Starting…"
-            } else if code {
-                "Start Code"
-            } else {
-                "Start build"
-            },
-            unavailable,
-            action: start(StartAction::Submit),
-        },
-        cancel: start(StartAction::Close),
-        error: state.failed.clone(),
-        warning,
-    })
+    )
 }
 
 impl Start {
@@ -534,21 +591,45 @@ impl Start {
             StartAction::Place(place) => self.place = place,
             StartAction::Model(model) => self.model = model,
             StartAction::Effort(effort) => self.effort = effort,
+            StartAction::Harness(profile) => acp::select(self, feed, profile),
+            StartAction::AcpOption(field, value) => {
+                if let Some(pick) = &mut self.acp {
+                    field.set(&mut pick.options, value);
+                }
+            }
             StartAction::Submit => {
-                let Some(project) = project(self, feed, filter) else {
-                    return Vec::new();
-                };
-                if self.sending.is_some() {
+                let project = project(self, feed, filter);
+                if self.sending.is_some()
+                    || start_unavailable(self, feed, project.as_deref()).is_some()
+                {
                     return Vec::new();
                 }
+                let Some(project) = project else {
+                    return Vec::new();
+                };
                 let key = ids.next_id();
                 self.sending = Some(key.clone());
                 self.failed = None;
-                let (profile, model) = match &self.model {
-                    ModelPick::Route => (None, None),
-                    ModelPick::Profile(name) => (Some(name.clone()), None),
-                    ModelPick::Model(model) => (None, Some(model.trim().to_owned())),
-                };
+                let (profile, harness_profile, acp_mode, model, effort) =
+                    if let Some(pick) = &self.acp {
+                        (
+                            None,
+                            Some(pick.name.clone()),
+                            pick.options.mode.clone(),
+                            pick.options.model.clone(),
+                            pick.options.effort.clone(),
+                        )
+                    } else {
+                        let (profile, model) = match &self.model {
+                            ModelPick::Route => (None, None),
+                            ModelPick::Profile(name) => (Some(name.clone()), None),
+                            ModelPick::Model(model) => (
+                                None,
+                                Some(model.trim().to_owned()).filter(|model| !model.is_empty()),
+                            ),
+                        };
+                        (profile, None, None, model, self.effort.clone())
+                    };
                 let name = self.name.trim();
                 if self.code {
                     return vec![Effect::CodeStart {
@@ -556,8 +637,10 @@ impl Start {
                         start: CodeStart {
                             project,
                             name: (!name.is_empty()).then(|| name.to_owned()),
-                            model: model.filter(|model| !model.is_empty()),
-                            effort: self.effort.clone(),
+                            model,
+                            effort,
+                            harness_profile,
+                            acp_mode,
                         },
                     }];
                 }
@@ -567,10 +650,12 @@ impl Start {
                         project: Some(project),
                         name: (!name.is_empty()).then(|| name.to_owned()),
                         here: self.place == Place::Checkout,
-                        model: model.filter(|model| !model.is_empty()),
-                        effort: self.effort.clone(),
+                        model,
+                        effort,
                         fallback: Vec::new(),
                         profile,
+                        harness_profile,
+                        acp_mode,
                     },
                 }];
             }

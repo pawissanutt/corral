@@ -457,3 +457,249 @@ fn oversized_chat_status_preserves_location_without_inventing_lifecycle() {
     assert_eq!(rows[0].turn, None);
     assert_eq!(rows[0].question_id, None);
 }
+
+/// A strict fake v2 ACP host. More than one frame can use a single connection,
+/// allowing tests to ensure that the endpoint checked by hello receives the control.
+pub(crate) struct FakeAcp {
+    pub(crate) dir: PathBuf,
+    pub(crate) requests: Arc<Mutex<Vec<Value>>>,
+    pub(crate) live_page: Arc<Mutex<Value>>,
+    hello: Arc<Mutex<Value>>,
+    socket: PathBuf,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl FakeAcp {
+    pub(crate) const ID: &str = "B-acptest";
+    pub(crate) const INSTANCE: &str = "acp-fixture-generation";
+    pub(crate) const NONCE: &str = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+
+    pub(crate) fn start(shared: &crate::state::Shared, code: bool, hello_instance: &str) -> Self {
+        Self::start_with_controls(shared, code, hello_instance, false)
+    }
+
+    pub(crate) fn start_with_controls(
+        shared: &crate::state::Shared,
+        code: bool,
+        hello_instance: &str,
+        controls: bool,
+    ) -> Self {
+        let dir = shared
+            .build_data_root()
+            .unwrap()
+            .join("build")
+            .join(Self::ID);
+        fs::create_dir_all(&dir).unwrap();
+        let cwd = shared.root();
+        let socket = cwd.join("fake-acp.sock");
+        let role = if code { "code" } else { "build" };
+        let record = json!({
+            "id":Self::ID, "name":"fixture", "harness":"acp", "harnessProfile":"fake-acp",
+            "socket":socket, "workspaceRoot":cwd, "repoRoot":cwd, "worktree":cwd,
+            "here":true, "trustedCode":code, "created":AT, "updated":AT,
+            "route":{"provider":"pi-provider", "model":"not-acp"}
+        });
+        fs::write(dir.join("session.json"), record.to_string()).unwrap();
+        let host = json!({
+            "version":1, "harness":"acp", "session_id":Self::ID, "role":role,
+            "profile":"fake-acp", "cwd":cwd, "socket":socket, "pid":PID,
+            "instance_id":Self::INSTANCE, "generation":Self::INSTANCE, "status":"ready",
+            "load_session":true, "active_input":"cmd:1", "last_input":{
+                "cmd_id":"cmd:1", "status":"dispatching", "turn":1
+            }
+        });
+        let mut hello = host.clone();
+        hello["protocol"] = json!(2);
+        hello["instance_id"] = json!(hello_instance);
+        Self::listen(dir, socket, host, hello, controls)
+    }
+
+    fn listen(
+        dir: PathBuf,
+        socket: PathBuf,
+        host: Value,
+        mut hello: Value,
+        controls: bool,
+    ) -> Self {
+        private_write(&dir.join(crate::sessions::acp::RECORD), &host.to_string());
+        let initial = host["active_input"].as_str().unwrap_or("cmd:1");
+        let worker = host["role"] == "worker";
+        let entries = [
+            json!({"type":"message", "id":"prompt", "parentId":null, "timestamp":AT,
+                "message":{"role":"user", "content":"hello", "corralRequestId":initial,
+                    "corralInput":{"origin":"owner"}}}),
+            json!({"type":"message", "id":"answer", "parentId":"prompt", "timestamp":AT,
+                "message":{"role":"assistant", "content":[{"type":"text","text":"ACP retained reply"}]} }),
+        ];
+        // A crash may leave an incomplete final record; readback must not expose it.
+        let transcript = format!("{}\n{}\n{{\"type\":", entries[0], entries[1]);
+        private_write(&dir.join(crate::sessions::acp::TRANSCRIPT), &transcript);
+        if controls {
+            hello["capabilities"] = json!({"acp_option":true,"cards":true});
+        }
+        let settings = |current: &str| {
+            json!({"requested":{},"options":[{
+                "id":"mode","name":"Mode","category":"mode","current_value":current,
+                "values":[{"id":"one","name":"One"},{"id":"two","name":"Two"}]
+            }]})
+        };
+        let mut state = json!({
+            "mode":"headless", "turn":1, "open":true, "paused":false,
+            "queue_total":0, "children":{"live":0,"waiting":0,"total":0},
+            "jobs":{"live":0,"waiting":0,"total":0},
+            "usage":{"tokens":0,"context_tokens":0,"context_window":0,"cost_partial":true,"reported":false},
+            "can":[{"id":"send"}, {"id":"cancel"}, {"id":"rewind", "unavailable":"ACP does not rewind"}]
+        });
+        if controls {
+            state["acp"] = settings("one");
+            state["can"] = json!([
+                {"id":"send"}, {"id":"follow_up"}, {"id":"cancel"},
+                {"id":"stop"}, {"id":"cards"}, {"id":"acp_option"}
+            ]);
+        }
+        if worker {
+            state["usage"] = json!({"tokens":99,"context_tokens":99,"context_window":100,"cost_usd":9.0,"cost_partial":false,"reported":true});
+            state["can"].as_array_mut().unwrap().extend([
+                json!({"id":"submit_review"}),
+                json!({"id":"submit_automation_v2"}),
+            ]);
+            state["cards"] = json!([
+                {"id":format!("acp-permission:{}:{}",Self::INSTANCE,Self::NONCE),"kind":"permission","title":"Tool request"},
+                {"id":"not-an-acp-permission","kind":"permission","title":"Other card"}
+            ]);
+        }
+        let live_page = Arc::new(Mutex::new(json!({
+            "last":3, "next":3, "more":false, "state":state,
+            "gap":{"after":0,"resumed":3,"missing":2,"reconcile":true},
+            "events":[{"seq":3,"at":AT,"kind":"live_text","turn":1,"message":1,"offset":0,"text":"streamed"}],
+            "open":{"turn":1,"message":1,"ended":false,"text_offset":0,"text":"streamed", "thinking_offset":0, "thinking":""}
+        })));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let hello = Arc::new(Mutex::new(hello));
+        let thread_hello = Arc::clone(&hello);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let listener = UnixListener::bind(&socket).unwrap();
+        fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+        let thread_live = Arc::clone(&live_page);
+        let thread_stop = Arc::clone(&stop);
+        let thread_requests = Arc::clone(&requests);
+        let handle = thread::spawn(move || {
+            let mut mode = "one".to_string();
+            let mut answered = false;
+            for stream in listener.incoming() {
+                if thread_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let mut stream = BufReader::new(stream.unwrap());
+                let mut line = String::new();
+                let mut verified = false;
+                while stream.read_line(&mut line).unwrap() != 0 {
+                    let request: Value = serde_json::from_str(&line).unwrap();
+                    assert_eq!(request["version"], 2);
+                    let args = &request["args"];
+                    let command = request["command"].as_str().unwrap();
+                    assert!(
+                        verified || command == "hello",
+                        "unchecked {command} on ACP socket"
+                    );
+                    let result = match command {
+                        "hello" => {
+                            verified = true;
+                            thread_hello.lock().unwrap().clone()
+                        }
+                        "get_state" => state.clone(),
+                        "events_since" => json!({"last":0,"next":0,"events":[]}),
+                        "live_since" => thread_live.lock().unwrap().clone(),
+                        "submit_input" => {
+                            assert_eq!(args["busy_policy"], "follow_up");
+                            assert!(args.get("typed_at").is_none());
+                            json!({"request_id":request["id"],"input":args["input_id"],"disposition":"queued"})
+                        }
+                        "cancel" => {
+                            json!({"cancelled":false,"reason":"waiting for confirmation","turn":args["turn"]})
+                        }
+                        "queue_withdraw" => json!({"outcome":"withdrawn","text":"queued input"}),
+                        "shutdown" if worker => json!({"shutting_down":true}),
+                        "acp_option" | "card_answer" if controls => {
+                            assert!(
+                                args["device"]
+                                    .as_str()
+                                    .is_some_and(|actor| actor != "local")
+                            );
+                            thread_requests.lock().unwrap().push(request.clone());
+                            let mut reply = json!({"version":2,"id":request["id"],"ok":true});
+                            if command == "acp_option" {
+                                assert_eq!(args["config_id"], "mode");
+                                if args["expected_value"] != mode {
+                                    reply["ok"] = json!(false);
+                                    reply["error"] = json!({"code":"option_stale","reason":"fake host details are private"});
+                                } else {
+                                    mode = args["value"].as_str().unwrap().to_owned();
+                                    reply["result"] = settings(&mode);
+                                }
+                            } else {
+                                assert_eq!(
+                                    args["card"],
+                                    format!("acp-permission:{}:{}", Self::INSTANCE, Self::NONCE)
+                                );
+                                assert!(args.get("expected_model").is_none());
+                                assert!(args.get("dismiss").is_none());
+                                reply["result"] =
+                                    json!({"status":if answered { "missing" } else { "answered" }});
+                                answered = true;
+                            }
+                            let _ = writeln!(stream.get_mut(), "{reply}");
+                            line.clear();
+                            continue;
+                        }
+                        _ => panic!("unexpected {command} on ACP socket"),
+                    };
+                    thread_requests.lock().unwrap().push(request.clone());
+                    let _ = writeln!(
+                        stream.get_mut(),
+                        "{}",
+                        json!({"version":2,"id":request["id"],"ok":true,"result":result})
+                    );
+                    line.clear();
+                }
+            }
+        });
+        Self {
+            dir,
+            requests,
+            live_page,
+            hello,
+            socket,
+            stop,
+            handle: Some(handle),
+        }
+    }
+}
+
+#[path = "fake_host_acp_tests.rs"]
+mod acp_tests;
+
+fn private_write(path: &Path, text: &str) {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .unwrap();
+    file.write_all(text.as_bytes()).unwrap();
+}
+
+impl Drop for FakeAcp {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = UnixStream::connect(&self.socket);
+        let joined = self.handle.take().unwrap().join();
+        fs::remove_file(&self.socket).unwrap();
+        if !thread::panicking() {
+            joined.unwrap();
+        }
+    }
+}

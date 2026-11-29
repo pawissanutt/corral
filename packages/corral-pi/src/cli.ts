@@ -6,6 +6,7 @@ import { checkRuntime } from "./host/runtime.ts";
 import { restrictEnvironment } from "./host/restrict.ts";
 
 const usage = `Usage:
+  corral-pi acp-host --spec <absolute-private-file>
   corral-pi run --dir <run-dir> [--socket <path>] [--prompt-file <path>] [--corral <path>] [model flags]
   corral-pi chat [--new | --dir <chat-dir>] [--plan] [--socket <path>] [--corral <path>] [model flags]
   corral-pi build [--data-dir <path>] [--id <id>] [--name <name>] [--profile <name>] [--here] [--plan] [--socket <path>] [--corral <path>] [--headless] [model flags]
@@ -45,6 +46,18 @@ export async function main(argv = process.argv.slice(2), compiled = fileURLToPat
   if (command === "code" && !codeBootstrap && process.stdin.isTTY && !args.some(arg => /^--headless(?:=|$)/.test(arg))) {
     const executable = compiled ? [process.execPath] : [process.execPath, fileURLToPath(import.meta.url)];
     process.exitCode = await superviseCode(executable, { cwd: process.cwd(), args });
+    return;
+  }
+  // External harnesses use their own runtime and credentials, not Pi's provider loop.
+  // Private daemon command, intentionally not advertised as a user launcher.
+  if (command === "acp-probe") {
+    if (args.length !== 2 || args[0] !== "--spec" || !args[1]) throw new Error("acp-probe requires --spec <absolute-private-file>");
+    await (await import("./acp/probe.ts")).runAcpProbe(args[1]);
+    return;
+  }
+  if (command === "acp-host") {
+    if (args.length !== 2 || args[0] !== "--spec" || !args[1]) throw new Error("acp-host requires --spec <absolute-private-file>");
+    await (await import("./acp/host.ts")).runAcpHost(args[1]);
     return;
   }
   restrictEnvironment(process.env);

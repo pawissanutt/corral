@@ -16,7 +16,12 @@ mod late;
 use late::Outcome;
 pub(crate) use late::{Late, result};
 
-pub(crate) fn submit(shared: &Arc<Shared>, submit: OpSubmit, waker: &Arc<Waker>) -> Result<Wait> {
+pub(crate) fn submit(
+    shared: &Arc<Shared>,
+    submit: OpSubmit,
+    waker: &Arc<Waker>,
+    acp_worker: bool,
+) -> Result<Wait> {
     {
         let mut state = shared.lock();
         if state.stop || state.op_workers >= crate::server::MAX_CONNECTIONS {
@@ -36,7 +41,7 @@ pub(crate) fn submit(shared: &Arc<Shared>, submit: OpSubmit, waker: &Arc<Waker>)
                 _ => None,
             };
             let (result, engine) = match shared.engine() {
-                Ok(engine) => (apply(shared, &engine, submit), Some(engine)),
+                Ok(engine) => (apply(shared, &engine, submit, acp_worker), Some(engine)),
                 Err(error) => (Err(error), None),
             };
             let succeeded = result.is_ok();
@@ -116,8 +121,8 @@ impl Drop for Complete {
     }
 }
 
-fn apply(shared: &Shared, engine: &Engine, submit: OpSubmit) -> Result<OpReply> {
-    let applied = engine.apply(submit.op, submit.force)?;
+fn apply(shared: &Shared, engine: &Engine, submit: OpSubmit, acp_worker: bool) -> Result<OpReply> {
+    let applied = engine.apply_for_owner_transport(submit.op, submit.force, acp_worker)?;
     shared.latest_seq.fetch_max(applied.seq, Ordering::AcqRel);
     Ok(OpReply::Done {
         seq: applied.seq,

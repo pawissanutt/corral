@@ -2,8 +2,12 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
-/** Git is always invoked with argv; its stderr survives every refusal. */
-export function prepareWorktree(repoRoot: string, name: string, here: boolean, writerFd?: number): { worktree: string; branch: string | null; base: string } {
+type BuildCheckout = { worktree: string; branch: string | null; base: string };
+
+/** Git is always invoked with argv; its stderr survives every refusal. `beforeAdd` records
+ * the intended ACP checkout before Git can make a partial change. */
+export function prepareWorktree(repoRoot: string, name: string, here: boolean, writerFd?: number,
+  beforeAdd?: (checkout: BuildCheckout) => void): BuildCheckout {
   const git = (args: string[], allowFailure = false) => {
     const result = spawnSync("git", ["-C", repoRoot, ...args], { encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe", ...(writerFd === undefined ? [] : [writerFd])] });
@@ -29,7 +33,8 @@ export function prepareWorktree(repoRoot: string, name: string, here: boolean, w
   const existing = git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], true);
   if (existing.status === 0) throw new Error(`Build branch already exists: ${branch}`);
   if (existing.status !== 1) throw new Error(existing.stderr.trim());
-  git(["worktree", "add", "-b", branch, worktree, "HEAD"]);
+  beforeAdd?.({ worktree, branch, base });
+  git(["worktree", "add", "-b", branch, worktree, beforeAdd ? base : "HEAD"]);
   return { worktree, branch, base };
 }
 

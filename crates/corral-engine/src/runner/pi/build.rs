@@ -178,7 +178,7 @@ pub fn build_socket<'a>(
     Ok(Cow::Owned(derived_socket(socket_root, &dir)?))
 }
 
-fn derived_socket(root: Option<&Path>, dir: &Path) -> Result<PathBuf> {
+pub(in crate::runner) fn derived_socket(root: Option<&Path>, dir: &Path) -> Result<PathBuf> {
     match root {
         Some(root) => session_socket(root, dir),
         None => session_socket(&runtime_dir(), dir),

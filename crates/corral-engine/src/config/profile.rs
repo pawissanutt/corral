@@ -2,6 +2,7 @@ use corral_types::ConfigProblem;
 use serde::{Deserialize, Serialize};
 
 use super::{Harness, problem};
+use crate::error::refuse;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -12,6 +13,9 @@ pub struct Profile {
     pub args: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback: Option<Vec<ModelSelector>>,
+    /// Optional adapter-owned ACP session mode ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acp_mode: Option<String>,
 }
 
 /// An exact Pi model selector. Pi owns provider and catalog validation.
@@ -57,13 +61,41 @@ impl Profile {
             .then_some("fallback is only supported by the Pi harness")
     }
 
+    pub(crate) fn uses_acp(&self, harness: Option<&Harness>) -> bool {
+        self.acp_mode.is_some() || harness.is_some_and(|harness| harness.acp_argv.is_some())
+    }
+
+    pub(crate) fn reject_acp_launch(&self, harness: Option<&Harness>) -> anyhow::Result<()> {
+        if self.uses_acp(harness) {
+            return Err(refuse(
+                "ACP profiles cannot start through the legacy launcher; use a legacy profile",
+                vec![],
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn validate(
         &self,
         name: &str,
         harness: Option<&Harness>,
         problems: &mut Vec<ConfigProblem>,
     ) {
-        if let Some(harness) = harness {
+        let acp = harness.is_some_and(|harness| harness.acp_argv.is_some());
+        if acp {
+            if !self.args.is_empty() {
+                problems.push(problem(
+                    format!("profiles.{name}.args"),
+                    "not supported by ACP profiles; use acp_argv for host arguments",
+                ));
+            }
+            if self.fallback.is_some() {
+                problems.push(problem(
+                    format!("profiles.{name}.fallback"),
+                    "not supported by ACP profiles",
+                ));
+            }
+        } else if let Some(harness) = harness {
             if self.model.is_some() && harness.model_flag.is_none() {
                 problems.push(problem(
                     format!("profiles.{name}.model"),
@@ -82,11 +114,22 @@ impl Profile {
                 format!("unknown harness {:?}", self.harness),
             ));
         }
-        if let Some(error) = self.fallback_harness_error() {
-            problems.push(problem(format!("profiles.{name}.fallback"), error));
+        if !acp {
+            if let Some(error) = self.fallback_harness_error() {
+                problems.push(problem(format!("profiles.{name}.fallback"), error));
+            }
+            if self.acp_mode.is_some() {
+                problems.push(problem(
+                    format!("profiles.{name}.acp_mode"),
+                    "requires an ACP harness",
+                ));
+            }
         }
         for (key, invalid) in [
-            ("args", self.args.iter().any(|arg| arg.contains('\0'))),
+            (
+                "args",
+                !acp && self.args.iter().any(|arg| arg.contains('\0')),
+            ),
             (
                 "model",
                 self.model.as_ref().is_some_and(|arg| arg.contains('\0')),
@@ -94,6 +137,13 @@ impl Profile {
             (
                 "effort",
                 self.effort.as_ref().is_some_and(|arg| arg.contains('\0')),
+            ),
+            (
+                "acp_mode",
+                acp && self
+                    .acp_mode
+                    .as_ref()
+                    .is_some_and(|mode| mode.contains('\0')),
             ),
         ] {
             if invalid {

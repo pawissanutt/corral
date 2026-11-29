@@ -348,6 +348,11 @@ pub(super) fn fields(verb: Verb, task: Option<&Task>, ctx: &FormContext) -> Vec<
                 "Repository default branch",
                 ctx.base.clone().unwrap_or_default(),
             ),
+            text(
+                "ACP mode",
+                "Mode ID; blank inherits profile or agent default",
+                "",
+            ),
         ],
         Verb::Reply => vec![required_prose("Reply", "What the worker should hear", "")],
         Verb::Done => vec![required_prose("Summary", "What changed", "")],
@@ -402,7 +407,15 @@ fn next_values(op: &Op) -> Option<(Verb, Vec<String>)> {
         Op::Reply { text: words, .. } => (Verb::Reply, vec![words.clone()]),
         Op::Done { summary, .. } => (Verb::Done, vec![summary.clone()]),
         Op::Changes { text: words, .. } => (Verb::Changes, vec![words.clone()]),
-        Op::Dispatch { profile, base, .. } => (Verb::Dispatch, vec![text(profile), text(base)]),
+        Op::Dispatch {
+            profile,
+            base,
+            acp_mode,
+            ..
+        } => (
+            Verb::Dispatch,
+            vec![text(profile), text(base), text(acp_mode)],
+        ),
         Op::Review { profile, .. } => (Verb::Review, vec![text(profile)]),
         Op::Verdict { approve, notes, .. } => (
             Verb::Verdict,

@@ -37,6 +37,18 @@ pub(super) fn notices(turn: &LiveSession, recorded: &[SessionMessage]) -> Vec<Me
                 Hue::Neutral,
                 "stopped".into(),
             )));
+        } else if let Some(reason) = end.stop_reason.as_deref().filter(|reason| {
+            !recorded
+                .iter()
+                .rev()
+                .find(|msg| msg.author == "assistant")
+                .is_some_and(|msg| msg.stop_reason.as_deref() == Some(*reason))
+        }) {
+            after.push(MessageItem::Marker(Marker::quiet(
+                "○",
+                Hue::Neutral,
+                format!("Turn ended: {reason}"),
+            )));
         }
     }
     after

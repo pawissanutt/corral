@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 
 use crate::model::hue::Hue;
 use crate::model::session::{
-    Cx, DetailSection, Details, Facts, ReadState, SectionContent, SessionPage,
+    AcpOptions, Cx, DetailSection, Details, Facts, ReadState, SectionContent, SessionPage,
 };
 use crate::model::text::span;
 use crate::model::{Form, Id};
@@ -298,6 +298,7 @@ fn content(app: AppState, page: Memo<SessionPage>) -> AnyElement {
 /// Every section. A section is built again only when it folds or unfolds; its words and rows
 /// follow their own facts, so its controls stay put while its read ages.
 fn sections(app: AppState, details: Memo<Option<Details>>) -> AnyElement {
+    let acp = computed(move || details.with(|d| d.as_ref().and_then(|d| d.acp.clone())));
     let keys = computed(move || {
         details.with(|d| {
             d.as_ref()
@@ -309,6 +310,10 @@ fn sections(app: AppState, details: Memo<Option<Details>>) -> AnyElement {
         let keys = keys.get();
         untracked(|| {
             view()
+                .child(dynamic(move || {
+                    acp.get()
+                        .map(|settings| untracked(|| acp_settings(app, settings)))
+                }))
                 .children(
                     keys.into_iter()
                         .map(|key| {
@@ -332,6 +337,82 @@ fn sections(app: AppState, details: Memo<Option<Details>>) -> AnyElement {
                 .into_element()
         })
     })
+}
+
+fn acp_settings(app: AppState, settings: AcpOptions) -> AnyElement {
+    let form = app.form;
+    let rows = settings
+        .options
+        .into_iter()
+        .enumerate()
+        .map(|(i, option)| {
+            let values = option
+                .values
+                .into_iter()
+                .enumerate()
+                .map(|(j, value)| {
+                    let action = value.action;
+                    let disabled = action.is_none();
+                    view()
+                        .min_w(px(0.0))
+                        .child(button_with(
+                            app,
+                            value.label,
+                            ButtonKind::Quiet,
+                            ButtonOptions {
+                                disabled,
+                                ..Default::default()
+                            },
+                            format!("acp-option-{i}-{j}"),
+                            move || {
+                                if let Some(action) = &action {
+                                    run(app, action.clone());
+                                }
+                            },
+                        ))
+                        .children(
+                            value
+                                .description
+                                .map(|description| super::cards::quiet(form, description)),
+                        )
+                        .children(value.unavailable.map(|why| super::cards::quiet(form, why)))
+                        .into_element()
+                })
+                .collect::<Vec<_>>();
+            view()
+                .child(super::cards::quiet(
+                    form,
+                    format!("{} · current: {}", option.label, option.current),
+                ))
+                .children(values)
+                .into_element()
+        })
+        .collect::<Vec<_>>();
+    inset(
+        app,
+        view()
+            .test_id("details-acp-options")
+            .child(
+                text("ACP settings")
+                    .role(AccessibilityRole::Header)
+                    .font_weight(FontWeight::BOLD),
+            )
+            .child(super::cards::quiet(form, settings.mode))
+            .child(super::cards::quiet(form, settings.status))
+            .children(
+                settings
+                    .requested
+                    .into_iter()
+                    .map(|line| super::cards::quiet(form, line)),
+            )
+            .children(rows)
+            .children(
+                settings
+                    .receipts
+                    .into_iter()
+                    .map(|receipt| super::cards::quiet(form, receipt)),
+            ),
+    )
 }
 
 /// One section: its header, and unfolded its frame and rows.

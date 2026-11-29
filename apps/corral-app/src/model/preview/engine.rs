@@ -120,7 +120,12 @@ fn apply(feed: &mut Feed, op: &Op, force: bool) -> Applied {
             commit(feed, rec, EventKind::Commented, None, json!({"text": text}));
         }
         Op::Move { status, .. } => r#move(feed, rec, *status, force)?,
-        Op::Dispatch { profile, base, .. } => dispatch(feed, rec, op, profile, base, force)?,
+        Op::Dispatch {
+            profile,
+            base,
+            acp_mode,
+            ..
+        } => dispatch(feed, rec, op, profile, base, acp_mode, force)?,
         Op::Reply { text, .. } => reply(feed, rec, text)?,
         Op::Stop { .. } => stop(feed, rec)?,
         Op::Retry {
@@ -361,6 +366,7 @@ fn dispatch(
     op: &Op,
     profile: &Option<String>,
     base: &Option<String>,
+    acp_mode: &Option<String>,
     force: bool,
 ) -> Result<(), Fail> {
     let id = rec.task.id.clone();
@@ -443,10 +449,23 @@ fn dispatch(
                 id: id.clone(),
                 profile: Some(profile),
                 base: base.clone(),
+                acp_mode: acp_mode.clone(),
             },
             force,
         },
     )?;
+    if crate::model::work::is_acp_profile(feed, &profile) {
+        return Err(refuse(
+            "ACP workers require a live daemon; Preview cannot launch them",
+            vec![],
+        ));
+    }
+    if acp_mode.is_some() {
+        return Err(refuse(
+            "A native mode override requires an ACP worker profile",
+            vec![],
+        ));
+    }
     let run_id = start(feed, &mut rec, Role::Worker, &profile);
     let target = base
         .clone()
@@ -737,6 +756,7 @@ fn dispatch_next(task: &Task) -> Next {
         id: task.id.clone(),
         profile: None,
         base: None,
+        acp_mode: None,
     };
     match task.status {
         Status::Backlog | Status::Ready => Next::run(dispatch),

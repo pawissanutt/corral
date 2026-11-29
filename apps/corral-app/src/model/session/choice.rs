@@ -111,18 +111,34 @@ pub(super) fn card(
     card: Option<&SessionCard>,
     inert: Option<String>,
 ) -> ChoiceCard {
-    let sending = dock::sending(cx.ui, cx.feed, &brief.id);
+    let permission = brief.kind == CardKind::Permission;
+    let sending = if permission {
+        super::acp_permission::pending(cx.ui, &brief.id)
+    } else {
+        dock::sending(cx.ui, cx.feed, &brief.id)
+    };
+    let inert = if permission {
+        super::acp_permission::unavailable(cx, &brief.id)
+    } else {
+        inert
+    };
     let enabled = !sending && inert.is_none();
     let question = card.and_then(|card| card.questions.first());
-    let options = question.map_or_else(Vec::new, |question| {
-        options(&brief.id, question, &[], enabled, |option| {
-            Action::Dock(DockAction::Choose {
-                session: cx.id.clone(),
-                card: brief.id.clone(),
-                option: option.to_owned(),
+    let options = if permission {
+        card.map_or_else(Vec::new, |card| {
+            super::acp_permission::options(cx, card, enabled)
+        })
+    } else {
+        question.map_or_else(Vec::new, |question| {
+            options(&brief.id, question, &[], enabled, |option| {
+                Action::Dock(DockAction::Choose {
+                    session: cx.id.clone(),
+                    card: brief.id.clone(),
+                    option: option.to_owned(),
+                })
             })
         })
-    });
+    };
     let title = title(brief);
     let own = (brief.kind == CardKind::ChildQuestion
         && question.is_some_and(|question| question.free_text)
@@ -136,7 +152,7 @@ pub(super) fn card(
                 }),
             )
         });
-    let hint = if cx.env.form == Form::Phone {
+    let hint = if permission || cx.env.form == Form::Phone {
         Vec::new()
     } else {
         let mut hint = vec![("↑↓", "select")];
@@ -158,9 +174,12 @@ pub(super) fn card(
         summary: (brief.kind == CardKind::Exit)
             .then(|| exit::summary(cx, card))
             .flatten(),
-        body: card
-            .filter(|_| brief.kind != CardKind::Exit)
-            .and_then(|card| card.body.clone()),
+        body: if permission {
+            card.map(super::acp_permission::details)
+        } else {
+            card.filter(|_| brief.kind != CardKind::Exit)
+                .and_then(|card| card.body.clone())
+        },
         more: card.is_some_and(|card| card.body_more),
         options,
         own,
@@ -171,7 +190,10 @@ pub(super) fn card(
         hint,
         sending,
         inert,
-        read: card.is_none().then(|| dock::card_read(cx)),
+        read: permission
+            .then(|| super::acp_permission::stale_details(cx))
+            .flatten()
+            .or_else(|| card.is_none().then(|| dock::card_read(cx))),
     }
 }
 
@@ -179,6 +201,7 @@ pub(super) fn card(
 fn title(brief: &CardBrief) -> String {
     match (brief.kind, &brief.child) {
         (CardKind::ChildQuestion, Some(child)) => format!("{child} asks: {}", brief.title),
+        (CardKind::Permission, _) => super::acp_permission::TITLE.into(),
         (CardKind::PlanReview, _) => format!("Plan to review: {}", brief.title),
         _ => brief.title.clone(),
     }

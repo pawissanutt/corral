@@ -1,0 +1,379 @@
+//! ACP settings come from the watched host, never from the Pi picker or from inferred IDs.
+
+use corral_protocol::acp::{AcpConfigOption, AcpSessionSettings, SessionAcpOption};
+use corral_protocol::app::ACP_SETTINGS_V1;
+
+use crate::model::Id;
+use crate::model::daemon::{Feed, Link, Operation};
+use crate::model::effect::{Conn, Effect, Env};
+use crate::model::hue::Hue;
+use crate::model::nav::Form;
+
+use super::acp_permission::literal;
+use super::dock::{Pending, refusal};
+use super::{Action, Cx, Facts, Host, State, Ui};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcpOptions {
+    pub mode: String,
+    pub status: String,
+    pub requested: Vec<String>,
+    pub receipts: Vec<String>,
+    pub options: Vec<AcpOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcpOption {
+    pub label: String,
+    pub current: String,
+    pub values: Vec<AcpValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcpValue {
+    pub label: String,
+    pub description: Option<String>,
+    pub unavailable: Option<String>,
+    pub action: Option<Action>,
+}
+
+fn catalog<'a>(cx: &Cx<'a>) -> Option<&'a AcpSessionSettings> {
+    cx.state.and_then(|s| s.acp.as_ref())
+}
+
+fn unique<'a, T>(items: impl Iterator<Item = &'a T>) -> Option<&'a T> {
+    let mut items = items;
+    let first = items.next()?;
+    items.next().is_none().then_some(first)
+}
+
+fn config<'a>(settings: &'a AcpSessionSettings, id: &str) -> Option<&'a AcpConfigOption> {
+    unique(settings.options.iter().filter(|option| option.id == id))
+}
+
+fn label(name: &str, id: &str) -> String {
+    if name == id || name.trim().is_empty() {
+        literal(id)
+    } else {
+        format!("{} ({})", literal(name), literal(id))
+    }
+}
+
+fn value_label(option: &AcpConfigOption, id: &str) -> String {
+    unique(option.values.iter().filter(|value| value.id == id)).map_or_else(
+        || format!("{} (not uniquely advertised)", literal(id)),
+        |value| label(&value.name, id),
+    )
+}
+
+pub(super) fn mode(cx: &Cx<'_>) -> Option<String> {
+    let Some(settings) = catalog(cx) else {
+        return crate::model::agents::is_acp(cx.feed, cx.id.as_str())
+            .then(|| "ACP mode: chosen and effective values not reported".into());
+    };
+    let mode = unique(
+        settings
+            .options
+            .iter()
+            .filter(|option| option.category.as_deref() == Some("mode")),
+    );
+    let chosen = match (&settings.requested.mode, mode) {
+        (None, _) => "agent default (no startup override)".into(),
+        (Some(id), Some(option)) => value_label(option, id),
+        (Some(id), None) => format!(
+            "{} (mode setting not advertised unambiguously)",
+            literal(id)
+        ),
+    };
+    let effective = mode.map_or_else(
+        || "not reported (no unique mode setting)".into(),
+        |option| value_label(option, &option.current_value),
+    );
+    let effective_label = if cx.feed.link == Link::Up
+        && cx.host == Host::Running
+        && cx.live.is_some_and(|live| live.acp_fresh)
+    {
+        "effective"
+    } else {
+        "last reported effective"
+    };
+    Some(format!(
+        "ACP mode · chosen: {chosen} · {effective_label}: {effective}"
+    ))
+}
+
+fn unavailable(cx: &Cx<'_>) -> Option<String> {
+    if cx.feed.link != Link::Up || cx.host != Host::Running {
+        return Some("the ACP host is not reachable".into());
+    }
+    if !cx.feed.capable(ACP_SETTINGS_V1) {
+        return Some("this connection does not support changing ACP options".into());
+    }
+    if !cx.live.is_some_and(|live| live.acp_fresh) {
+        return Some("waiting for fresh ACP setting state".into());
+    }
+    if cx
+        .ui
+        .dock
+        .pending
+        .values()
+        .any(|pending| matches!(pending, Pending::AcpOption { .. }))
+    {
+        return Some("a setting change is awaiting its reply".into());
+    }
+    if cx
+        .ui
+        .dock
+        .acp_option_wait
+        .as_ref()
+        .is_some_and(|(id, old, generation)| {
+            cx.live.and_then(|live| live.generation) == *generation
+                && catalog(cx)
+                    .and_then(|settings| config(settings, id))
+                    .is_some_and(|opt| opt.current_value == *old)
+        })
+    {
+        return Some("waiting for the live option catalog to catch up".into());
+    }
+    let Some(state) = cx.state else {
+        return Some("live ACP settings not reported".into());
+    };
+    if state.open || state.paused || state.queue_total > 0 || !state.cards.is_empty() {
+        return Some("the ACP session must be idle with no pending work".into());
+    }
+    match state.can.iter().find(|cap| cap.id == "acp_option") {
+        Some(capability) => capability.unavailable.as_deref().map(literal),
+        None => Some("the host has not reported an idle ACP option setter".into()),
+    }
+}
+
+pub(super) fn options(cx: &Cx<'_>) -> Option<AcpOptions> {
+    let mode = mode(cx)?;
+    let why = unavailable(cx);
+    let options = catalog(cx).map_or_else(Vec::new, |settings| {
+        settings
+            .options
+            .iter()
+            .map(|option| {
+                let values = option
+                    .values
+                    .iter()
+                    .map(|value| {
+                        let current = value.id == option.current_value;
+                        let unavailable = if config(settings, &option.id).is_none()
+                            || unique(option.values.iter().filter(|other| other.id == value.id))
+                                .is_none()
+                        {
+                            Some("ambiguous agent option or value ID".into())
+                        } else if current {
+                            None
+                        } else {
+                            why.clone()
+                        };
+                        let action =
+                            (unavailable.is_none() && !current).then(|| Action::AcpOption {
+                                request: SessionAcpOption {
+                                    id: cx.id.to_string(),
+                                    config_id: option.id.clone(),
+                                    value: value.id.clone(),
+                                    expected_value: option.current_value.clone(),
+                                },
+                                generation: cx.live.and_then(|live| live.generation),
+                                seen_seq: cx.live.and_then(|live| live.last_seq),
+                            });
+                        let name = label(&value.name, &value.id);
+                        AcpValue {
+                            label: if current {
+                                format!("{name} (current)")
+                            } else {
+                                name
+                            },
+                            description: value.description.as_deref().map(literal),
+                            unavailable,
+                            action,
+                        }
+                    })
+                    .collect();
+                AcpOption {
+                    label: label(&option.name, &option.id),
+                    current: value_label(option, &option.current_value),
+                    values,
+                }
+            })
+            .collect::<Vec<_>>()
+    });
+    let status = if options.is_empty() {
+        "No supported ACP options reported".into()
+    } else {
+        why.map_or_else(
+            || "Idle · ACP options can be changed".into(),
+            |reason| format!("ACP options unavailable: {reason}"),
+        )
+    };
+    let requested = catalog(cx).map_or_else(Vec::new, |settings| {
+        [
+            ("model", "model", &settings.requested.model),
+            ("effort", "thought_level", &settings.requested.effort),
+        ]
+        .into_iter()
+        .filter_map(|(label, category, choice)| {
+            let choice = choice.as_deref()?;
+            let option = unique(
+                settings
+                    .options
+                    .iter()
+                    .filter(|option| option.category.as_deref() == Some(category)),
+            );
+            let value = option.map_or_else(
+                || format!("{} (not advertised)", literal(choice)),
+                |option| value_label(option, choice),
+            );
+            Some(format!("Startup {label}: {value}"))
+        })
+        .collect()
+    });
+    let receipts = cx
+        .state
+        .into_iter()
+        .flat_map(|state| state.acp_permission_receipts.iter().rev())
+        .map(|receipt| {
+            format!(
+                "{} · request {}",
+                super::acp_permission::receipt(receipt),
+                literal(&receipt.card_id)
+            )
+        })
+        .collect();
+    Some(AcpOptions {
+        mode,
+        status,
+        requested,
+        receipts,
+        options,
+    })
+}
+
+pub(super) fn set(
+    state: &mut State,
+    request: SessionAcpOption,
+    generation: Option<u32>,
+    seen_seq: Option<u64>,
+    feed: &Feed,
+) -> Vec<Effect> {
+    let session = Id::from(request.id.as_str());
+    let facts = Facts::of(feed, &session);
+    let cx = Cx::new(
+        feed,
+        state.ui(&session),
+        &session,
+        Env {
+            conn: Conn::Healthy,
+            form: Form::Desktop,
+        },
+        &facts,
+    );
+    let why = unavailable(&cx).or_else(|| {
+        if cx.live.and_then(|live| live.generation) != generation
+            || cx.live.and_then(|live| live.last_seq) != seen_seq
+        {
+            return Some("the live session changed; choose again from the current catalog".into());
+        }
+        let option = catalog(&cx).and_then(|settings| config(settings, &request.config_id));
+        match option {
+            None => Some("the setting is no longer uniquely advertised".into()),
+            Some(option) if option.current_value != request.expected_value => {
+                Some("the current value changed; choose again from the live catalog".into())
+            }
+            Some(option) if option.current_value == request.value => {
+                Some("this is already the current value".into())
+            }
+            Some(option)
+                if unique(
+                    option
+                        .values
+                        .iter()
+                        .filter(|value| value.id == request.value),
+                )
+                .is_none() =>
+            {
+                Some("the value is not uniquely advertised".into())
+            }
+            _ => None,
+        }
+    });
+    if let Some(why) = why {
+        state.ui_mut(&session).notices.push(
+            Hue::Held,
+            format!("ACP setting not changed: {why}"),
+            feed.now,
+        );
+        return Vec::new();
+    }
+    let key = state.ids.next_id();
+    state.ui_mut(&session).dock.pending.insert(
+        key.clone(),
+        Pending::AcpOption {
+            request: request.clone(),
+            generation,
+        },
+    );
+    vec![Effect::SessionAcpOption { key, request }]
+}
+
+pub(super) fn settled(
+    ui: &mut Ui,
+    request: SessionAcpOption,
+    generation: Option<u32>,
+    operation: &Operation,
+    now: u64,
+) {
+    if let Some(why) = refusal(operation) {
+        ui.notices.push(
+            Hue::Held,
+            format!("ACP option change not confirmed: {}", literal(&why)),
+            now,
+        );
+        return;
+    }
+    if operation
+        .decode::<AcpSessionSettings>()
+        .is_some_and(|settings| {
+            config(&settings, &request.config_id)
+                .is_some_and(|option| option.current_value == request.value)
+        })
+    {
+        ui.dock.acp_option_wait = Some((request.config_id, request.expected_value, generation));
+        ui.notices.push(
+            Hue::Neutral,
+            format!("ACP setting acknowledged: {}", literal(&request.value)),
+            now,
+        );
+    } else {
+        ui.notices.push(
+            Hue::Held,
+            "The host did not confirm this ACP option change",
+            now,
+        );
+    }
+}
+
+pub(super) fn observe(ui: &mut Ui, scope: &str, feed: &Feed) {
+    if ui
+        .dock
+        .acp_option_wait
+        .as_ref()
+        .is_some_and(|(id, old, generation)| {
+            feed.live.get(scope).is_some_and(|live| {
+                live.generation != *generation
+                    || live
+                        .state
+                        .as_ref()
+                        .and_then(|s| s.acp.as_ref())
+                        .and_then(|settings| config(settings, id))
+                        .is_some_and(|option| option.current_value != *old)
+            })
+        })
+    {
+        ui.dock.acp_option_wait = None;
+    }
+}

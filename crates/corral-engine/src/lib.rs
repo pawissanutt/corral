@@ -80,6 +80,16 @@ pub struct Engine {
 
 impl Engine {
     pub fn apply(&self, op: Op, force: bool) -> Result<Applied> {
+        self.apply_for_owner_transport(op, force, true)
+    }
+
+    /// Transport callers must opt into ACP using their peer's negotiated capability.
+    pub fn apply_for_owner_transport(
+        &self,
+        op: Op,
+        force: bool,
+        acp_worker: bool,
+    ) -> Result<Applied> {
         if force
             && !matches!(
                 op,
@@ -105,8 +115,23 @@ impl Engine {
             Op::Edit { id, edit } => applied_task(self.edit_task(&id, edit)?),
             Op::Comment { id, text } => applied_task(self.comment(&id, &text)?),
             Op::Move { id, status } => applied_task(self.move_task(&id, status, force)?),
-            Op::Dispatch { id, profile, base } => {
-                let run = self.dispatch(&id, profile.as_deref(), base.as_deref(), force)?;
+            Op::Dispatch {
+                id,
+                profile,
+                base,
+                acp_mode,
+            } => {
+                let run = self.dispatch_as(
+                    &id,
+                    profile.as_deref(),
+                    base.as_deref(),
+                    force,
+                    self.actor,
+                    dispatch::DispatchAcp {
+                        enabled: acp_worker,
+                        mode: acp_mode.as_deref(),
+                    },
+                )?;
                 self.applied_for(&id, Some(run))?
             }
             Op::Reply { id, text } => self.applied_for(&id, Some(self.reply(&id, &text)?))?,
@@ -233,8 +258,8 @@ impl Engine {
         Self::open_with(root.as_ref(), None, true)
     }
 
-    /// Route socket-backed sessions through Pi, and ordinary sessions through
-    /// the configured placement runner. Use `runner` directly for non-Pi starts.
+    /// Route existing hosted sessions through the v2 bridge and ordinary sessions
+    /// through the placement runner. `start` on this adapter is Pi-only.
     pub fn session_runner(&self) -> runner::pi::PiRunner<'_> {
         runner::pi::PiRunner::new(self.runner.as_ref())
     }

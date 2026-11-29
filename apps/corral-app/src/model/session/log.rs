@@ -44,9 +44,13 @@ pub fn ended_run<'a>(feed: &'a daemon::Feed, id: &str) -> Option<&'a Run> {
     })
 }
 
-/// Whether a live run's harness speaks no Pi socket, so its page is its log.
-pub fn without_pi(row: &AgentRow) -> bool {
-    !matches!(row.run.session, Some(SessionRef::Pi { .. }))
+/// A pane/process without a session host serves a log, not a structured transcript.
+pub fn without_host(row: &AgentRow) -> bool {
+    row.run
+        .session
+        .as_ref()
+        .and_then(SessionRef::host_endpoint)
+        .is_none()
 }
 
 /// The daemon's reason without its machine prefix: `session has ended` from
@@ -88,14 +92,14 @@ fn place(session: Option<&SessionRef>) -> Option<String> {
     session.map(|session| match placement(session) {
         SessionRef::Herdr { pane, .. } => pane.clone(),
         SessionRef::Process { pid, .. } => format!("pid {pid}"),
-        SessionRef::Pi { .. } => String::new(),
+        SessionRef::Pi { .. } | SessionRef::Acp { .. } => String::new(),
     })
 }
 
 /// The log of session `id`, for a live run without a Pi host or an ended headless run; none for
 /// any other session.
 pub fn log(id: &Id, feed: &daemon::Feed) -> Option<SessionLog> {
-    let live = feed.agents.get(id.as_str()).filter(|row| without_pi(row));
+    let live = feed.agents.get(id.as_str()).filter(|row| without_host(row));
     let ended = live
         .is_none()
         .then(|| ended_run(feed, id.as_str()))
@@ -232,6 +236,25 @@ mod tests {
             );
         }
         feed
+    }
+
+    #[test]
+    fn acp_worker_uses_session_transcript_instead_of_process_log() {
+        let mut row = agent("T-6", "R1", Role::Worker);
+        let process = SessionRef::Process {
+            pid: 7,
+            dir: "/run".into(),
+        };
+        row.run.session = Some(SessionRef::Acp {
+            socket: "/run/host.sock".into(),
+            dir: "/run".into(),
+            inner: Box::new(process.clone()),
+        });
+        assert!(!super::without_host(&row));
+        assert_eq!(
+            super::placement(row.run.session.as_ref().unwrap()),
+            &process
+        );
     }
 
     /// An ended headless run has no roster row and no Pi transcript; its page shows the log's

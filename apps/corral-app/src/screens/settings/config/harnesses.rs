@@ -8,7 +8,7 @@ use super::super::parts::{button_row, cell, mono_cell, space};
 use crate::model::Form;
 use crate::model::settings::document::Path;
 use crate::model::settings::editor::{Edit, Part};
-use crate::model::settings::form::{Live, harness_fields};
+use crate::model::settings::form::{Live, harness_fields, legacy_shown};
 use crate::model::settings::harnesses::{
     self, Details, Detection, Entry, Facts, Profile, Template,
 };
@@ -99,6 +99,7 @@ pub(super) fn catalog(app: AppState, configured: &[String], live: Memo<Live>) ->
         })
         .child(cell(app, harnesses::NOTE, Token::Ink3, false))
         .child(space(app, 10.0))
+        .child(super::acp::presets(app))
         .child(layout)
         .into_element()
 }
@@ -333,7 +334,7 @@ fn hero(app: AppState, item: &Entry, selected: Memo<Facts>) -> AnyElement {
                 .executable
                 .as_deref()
                 .unwrap_or("Not reported");
-            view()
+            let fields = view()
                 .min_w(px(0.0))
                 .flex_row()
                 .flex_wrap()
@@ -350,8 +351,12 @@ fn hero(app: AppState, item: &Entry, selected: Memo<Facts>) -> AnyElement {
                     false,
                 ))
                 .child(fact(app, "Executable", executable.into(), Token::Ink, true))
-                .child(fact(app, "Used by", facts.usage(), Token::Ink, false))
-                .into_element()
+                .child(fact(app, "Used by", facts.usage(), Token::Ink, false));
+            match facts.discovery.acp_note {
+                Some(note) => fields.child(fact(app, "ACP", note.into(), Token::Ink2, false)),
+                None => fields,
+            }
+            .into_element()
         })
     })
     .into_element();
@@ -554,17 +559,49 @@ fn command(app: AppState, item: &Entry, live: Memo<Live>) -> AnyElement {
         })
     });
     let mut parts = vec![
-        h3_flush(app, "Command template", Some("corral.toml draft".into())),
+        h3_flush(
+            app,
+            "Launch configuration",
+            Some("corral.toml draft".into()),
+        ),
         reasons.into_element(),
     ];
     if item.builtin.is_some() {
         parts.push(cell(app, harnesses::OVERRIDE_NOTE, Token::Ink3, false).into_element());
     }
-    parts.extend(
-        harness_fields(&item.key)
-            .iter()
-            .map(|shape| field(app, shape, live)),
+    let shown = computed({
+        let key = item.key.clone();
+        move || {
+            live.with(|live| {
+                let has = |name: &str| {
+                    live.draft
+                        .get(&Path::entry("harnesses", &key, name))
+                        .is_some()
+                };
+                legacy_shown(has("acp_argv"), has)
+            })
+        }
+    });
+    parts.push(
+        dynamic({
+            let key = item.key.clone();
+            move || {
+                let shown = shown.get();
+                untracked(|| {
+                    view()
+                        .min_w(px(0.0))
+                        .children(
+                            harness_fields(&key, &shown)
+                                .iter()
+                                .map(|shape| field(app, shape, live)),
+                        )
+                        .into_element()
+                })
+            }
+        })
+        .into_element(),
     );
+    parts.push(super::acp::argv(app, &item.key, live));
     parts.push(button_row(
         app,
         vec![button_with(

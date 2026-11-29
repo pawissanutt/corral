@@ -385,6 +385,10 @@ pub(super) fn settled(ui: &mut Ui, pending: Pending, operation: &Operation, now:
                 ui.notices.push(Hue::Held, "That input could not move", now);
             }
         }
-        Pending::Card { .. } | Pending::Probe { .. } | Pending::Action { .. } => {}
+        Pending::Card { .. }
+        | Pending::Permission { .. }
+        | Pending::AcpOption { .. }
+        | Pending::Probe { .. }
+        | Pending::Action { .. } => {}
     }
 }

@@ -1,5 +1,8 @@
-//! App operations forwarded to the owner controls of a Pi session.
-use crate::{assistant::SendAttachment, session_state::PlanApprovalFailure};
+//! App operations forwarded to session hosts.
+use crate::{
+    acp::AcpPermissionChoice, assistant::SendAttachment, detail::SessionCard,
+    session_state::PlanApprovalFailure,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -119,6 +122,31 @@ pub struct SessionCardAnswer {
     pub answers: Vec<CardAnswer>,
     #[serde(default)]
     pub dismiss: bool,
+}
+
+impl SessionCardAnswer {
+    /// Checks the exact card and fixed choice against the server's current card,
+    /// not a client-provided snapshot. The caller still checks owner identity,
+    /// session routing, expiry and host generation; the host atomically consumes
+    /// the held request to prevent races and replay.
+    pub fn permission_choice(&self, card: &SessionCard) -> Option<AcpPermissionChoice> {
+        if self.card != card.id || self.dismiss || self.expected_model.is_some() {
+            return None;
+        }
+        let [answer] = self.answers.as_slice() else {
+            return None;
+        };
+        let [option] = answer.options.as_slice() else {
+            return None;
+        };
+        if answer.text.is_some() {
+            return None;
+        }
+        let choice = AcpPermissionChoice::from_id(option)?;
+        card.permission_choices()?
+            .contains(&choice)
+            .then_some(choice)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

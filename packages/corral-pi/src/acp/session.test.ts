@@ -1,0 +1,487 @@
+import assert from "node:assert/strict";
+import { setImmediate as nextTick } from "node:timers/promises";
+import { test } from "node:test";
+import { AcpSession, type AcpPermissionRequest, type AcpSessionHooks, type AcpSessionUpdate } from "./session.ts";
+import type { AcpTransportCallbacks } from "./transport.ts";
+
+const sessionId = "agent-session";
+const launch = { command: "fake-agent", args: ["acp"], cwd: "/fake/cwd" };
+type Request = { method: string; params: unknown; deadlineMs?: number };
+
+class Agent {
+  callbacks?: AcpTransportCallbacks;
+  requests: Request[] = [];
+  notifications: Omit<Request, "deadlineMs">[] = [];
+  closes = 0;
+  script: Record<string, (request: Request) => unknown> = {};
+  opened: Record<string, unknown> = { sessionId };
+  promptReply = Promise.withResolvers<unknown>();
+
+  session(hooks?: AcpSessionHooks) {
+    return new AcpSession(hooks, (options, callbacks) => {
+      assert.deepEqual(options, launch);
+      this.callbacks = callbacks;
+      return this;
+    });
+  }
+
+  async request(method: string, params?: unknown, deadlineMs?: number) {
+    const request = { method, params, deadlineMs };
+    this.requests.push(request);
+    if (this.script[method]) return this.script[method](request);
+    if (method === "initialize") return { protocolVersion: 1 };
+    if (method === "session/new") return this.opened;
+    if (method === "session/prompt") return this.promptReply.promise;
+    throw new Error("unexpected RPC; sensitive detail");
+  }
+
+  async notify(method: string, params?: unknown) { this.notifications.push({ method, params }); }
+  async close() { this.closes++; this.callbacks?.onClose?.(); }
+  loss() { this.callbacks?.onClose?.(); }
+  update(update: unknown, id: unknown = sessionId) {
+    return this.callbacks?.notification?.("session/update", { sessionId: id, update });
+  }
+  permission(options: unknown, id: unknown = sessionId) {
+    return this.callbacks?.request?.("session/request_permission", {
+      sessionId: id, options,
+      toolCall: { toolCallId: "call-1", title: "sensitive title", rawInput: { key: "secret" } },
+    }, 123);
+  }
+}
+
+const select = (id: string, category: string, currentValue: string, ...values: string[]) => ({
+  id, category, type: "select", currentValue, options: [{ group: "native", options: values.map(value => ({ value })) }],
+});
+const modes = { currentModeId: "ask", availableModes: [{ id: "ask" }, { id: "build" }] };
+const models = { currentModelId: "m1", availableModels: [{ modelId: "m1" }, { modelId: "m2" }] };
+const rejectOnce = { optionId: "deny", kind: "reject_once", name: "private rejection title" };
+const allowAlways = { optionId: "allow", kind: "allow_always", name: "private grant title" };
+const cancelled = { outcome: { outcome: "cancelled" } };
+const rejected = { outcome: { outcome: "selected", optionId: "deny" } };
+
+test("ACP v1 opens one session, with no client services and no implicit setters", async () => {
+  const agent = new Agent();
+  agent.opened = { sessionId, modes, models, configOptions: [select("eff", "thought_level", "low", "low", "high")] };
+  agent.script.initialize = () => ({ protocolVersion: 1, agentCapabilities: { loadSession: true, private: "not recorded" } });
+  const session = agent.session();
+  assert.equal(Boolean(session.negotiated), false);
+  await session.start(launch);
+  assert.equal(session.state, "idle");
+  assert.equal(session.loadSessionAvailable, true);
+  assert.equal(session.negotiated?.agent_session_id, sessionId);
+  assert.deepEqual(session.negotiated?.options, { mode: "ask", model: "m1", effort: "low" });
+  assert.deepEqual(session.negotiated?.settings.requested, {});
+  assert.deepEqual(session.negotiated?.settings.options.map(option => [option.id, option.current_value]),
+    [["eff", "low"], ["legacy:mode", "ask"], ["legacy:model", "m1"]]);
+  assert.deepEqual(agent.requests.map(({ method, params }) => ({ method, params })), [
+    { method: "initialize", params: { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } } },
+    { method: "session/new", params: { cwd: launch.cwd, mcpServers: [] } },
+  ]);
+  assert.equal(await session.cancel(), false);
+  await assert.rejects(session.start(launch), /already started/);
+  await session.stop();
+  await session.stop();
+  assert.equal(agent.closes, 1);
+});
+
+test("explicit advertised native values use exact selectors under one decreasing deadline", async () => {
+  const agent = new Agent();
+  const catalog = [select("primary-model", "model", "m1", "m1", "m2"), select("eff", "thought_level", "low", "low", "high")];
+  agent.opened = { sessionId, modes, models, configOptions: catalog };
+  agent.script.initialize = async () => {
+    await new Promise(resolve => setTimeout(resolve, 15));
+    return { protocolVersion: 1 };
+  };
+  agent.script["session/set_config_option"] = ({ params }) => {
+    const { configId, value } = params as { configId: string; value: string };
+    const option = catalog.find(entry => entry.id === configId);
+    assert.ok(option);
+    option.currentValue = value;
+    return { configOptions: structuredClone(catalog) };
+  };
+  const session = agent.session();
+  await session.start({ ...launch, mode: "ask", model: "m2", effort: "high" });
+  assert.equal(session.state, "idle");
+  assert.equal(session.loadSessionAvailable, false);
+  assert.deepEqual(session.negotiated?.options, { mode: "ask", model: "m2", effort: "high" });
+  assert.deepEqual(agent.requests.slice(2).map(({ method, params }) => ({ method, params })), [
+    { method: "session/set_config_option", params: { sessionId, configId: "primary-model", value: "m2" } },
+    { method: "session/set_config_option", params: { sessionId, configId: "eff", value: "high" } },
+  ]);
+  const deadlines = agent.requests.map(request => request.deadlineMs ?? Infinity);
+  assert.ok((deadlines[0] ?? Infinity) <= 30_000);
+  assert.ok((deadlines[1] ?? Infinity) < (deadlines[0] ?? 0));
+  assert.ok(deadlines.every((deadline, index) => deadline > 0 && deadline <= (deadlines[index - 1] ?? 30_000)));
+  await session.stop();
+});
+
+test("unadvertised, ambiguous, or unverified options fail closed", async () => {
+  for (const cases of ["unsupported", "ambiguous", "wrong-current", "contradictory-update", "later-regression"] as const) {
+    const agent = new Agent();
+    const initial = select("native", "model", "m1", "m1", "m2");
+    const configured = select("native", "model", "m2", "m1", "m2");
+    const effort = select("eff", "thought_level", "low", "low", "high");
+    agent.opened = { sessionId, modes, models, configOptions: [initial, effort] };
+    if (cases === "ambiguous") agent.opened.configOptions = [initial, select("alternative", "model", "m1", "m1", "m2")];
+    agent.script["session/set_config_option"] = ({ params }) => {
+      if (cases === "contradictory-update") agent.update({ sessionUpdate: "config_option_update", configOptions: [initial, effort] });
+      const settingEffort = (params as { configId: string }).configId === "eff";
+      return { configOptions: [
+        cases === "wrong-current" || settingEffort ? initial : configured,
+        settingEffort ? select("eff", "thought_level", "high", "low", "high") : effort,
+      ] };
+    };
+    const session = agent.session();
+    await assert.rejects(session.start({ ...launch, model: "m2", effort: cases === "unsupported" ? "secret-invalid" : "high" }),
+      { message: /^ACP requested option not (advertised|verified)$/ });
+    assert.equal(session.state, "lost");
+    assert.equal(agent.requests.filter(request => request.method === "session/set_config_option").length,
+      cases === "unsupported" || cases === "ambiguous" ? 0 : cases === "wrong-current" || cases === "contradictory-update" ? 1 : 2);
+    await session.stop();
+    assert.equal(agent.closes, 1);
+  }
+});
+
+test("legacy setters require matching identity and verification, not RPC ack alone", async () => {
+  const agent = new Agent();
+  agent.opened = { sessionId, modes, models };
+  agent.script["session/set_mode"] = () => {
+    agent.update({ sessionUpdate: "current_mode_update", currentModeId: "build" }, "wrong-session");
+    return {};
+  };
+  agent.script["session/set_model"] = () => {
+    agent.update({ sessionUpdate: "current_model_update", currentModelId: "m2" });
+    return {};
+  };
+  const session = agent.session();
+  const started = session.start({ ...launch, mode: "build", model: "m2" });
+  await nextTick();
+  assert.equal(session.state, "starting");
+  assert.deepEqual(agent.requests.slice(2).map(request => request.method), ["session/set_mode"]);
+  agent.update({ sessionUpdate: "current_mode_update", currentModeId: "build" });
+  await started;
+  assert.deepEqual(agent.requests.slice(2).map(({ method, params }) => ({ method, params })), [
+    { method: "session/set_mode", params: { sessionId, modeId: "build" } },
+    { method: "session/set_model", params: { sessionId, modelId: "m2" } },
+  ]);
+  await session.stop();
+});
+
+test("a legacy verification also expires at the original 30-second startup deadline", async ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const agent = new Agent();
+    agent.opened = { sessionId, modes };
+    agent.script.initialize = () => new Promise(resolve => setTimeout(() => resolve({ protocolVersion: 1 }), 28_000));
+    agent.script["session/set_mode"] = () => ({});
+    const session = agent.session();
+    const result = assert.rejects(session.start({ ...launch, mode: "build" }), { message: "ACP startup deadline exceeded" });
+    mock.timers.tick(28_000);
+    await nextTick();
+    assert.equal(agent.requests.at(-1)?.method, "session/set_mode");
+    mock.timers.tick(1_999);
+    assert.equal(session.state, "starting");
+    mock.timers.tick(1);
+    await result;
+    assert.equal(session.state, "lost");
+    await session.stop();
+    assert.equal(agent.closes, 1);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("startup rejects wrong protocol or missing session ID without leaking payload", async () => {
+  const versionAgent = new Agent();
+  versionAgent.script.initialize = () => ({ protocolVersion: "1", private: "secret" });
+  const version = versionAgent.session();
+  await assert.rejects(version.start(launch), { message: "ACP protocol v1 required" });
+  assert.equal(versionAgent.requests.length, 1);
+  await version.stop();
+
+  const identityAgent = new Agent();
+  identityAgent.opened = { sessionId: 7, private: "secret" };
+  const identity = identityAgent.session();
+  await assert.rejects(identity.start(launch), { message: "ACP invalid session identity" });
+  await identity.stop();
+});
+
+test("prompt projects only matched-session text and allowlisted tool summaries; default requests are denied", async () => {
+  const agent = new Agent();
+  const updates: AcpSessionUpdate[] = [];
+  let limited = 0;
+  const session = agent.session({ onUpdate: event => updates.push(event), onTextLimit: () => { limited++; } });
+  await session.start(launch);
+  assert.deepEqual(await agent.permission([allowAlways, rejectOnce]), cancelled);
+  agent.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "not in a turn" } });
+  const turn = session.prompt("user text");
+  assert.deepEqual(agent.requests.at(-1), { method: "session/prompt", deadlineMs: Infinity, params: {
+    sessionId, prompt: [{ type: "text", text: "user text" }],
+  } });
+  await assert.rejects(session.prompt("must not be sent"), /not idle/);
+  const text = (value: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: value } });
+  agent.update(text("foreign text"), "other-session");
+  agent.update(text("\x1b[31mHello\x1b[0m\x07\u202e\nworld"));
+  agent.update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "private reasoning" } });
+  agent.update({ sessionUpdate: "agent_message_chunk", content: { type: "resource", uri: "secret" } });
+  agent.update({ sessionUpdate: "tool_call", toolCallId: "one", kind: "execute", status: "pending", rawInput: "secret", title: "secret" });
+  agent.update({ sessionUpdate: "tool_call_update", toolCallId: "one", kind: "wrong", status: "completed", rawOutput: "secret" });
+  agent.update({ sessionUpdate: "tool_call_update", toolCallId: "bad\x1b[31m" });
+  assert.deepEqual(updates, [
+    { kind: "text", text: "Hello\nworld" },
+    { kind: "tool", toolCallId: "one", toolKind: "execute", status: "pending" },
+    { kind: "tool", toolCallId: "one", status: "completed" },
+  ]);
+  agent.update(text("X".repeat(20_000)));
+  agent.update(text("over budget"));
+  assert.equal(updates.length, 4);
+  assert.equal(limited, 1);
+  assert.equal(updates.at(-1)?.kind === "text" && (updates.at(-1) as { text: string }).text.length, 16_384 - "Hello\nworld".length);
+  for (const method of ["fs/read_text_file", "fs/write_text_file", "terminal/create", "_unknown"]) {
+    await assert.rejects(async () => agent.callbacks?.request?.(method, { sessionId }, 42), { code: -32601 });
+  }
+  assert.deepEqual(await agent.permission([allowAlways, rejectOnce], "other-session"), cancelled);
+  assert.deepEqual(await agent.permission([allowAlways, { ...allowAlways, optionId: "deny" }, rejectOnce]), cancelled);
+  assert.deepEqual(await agent.permission([allowAlways]), cancelled);
+  assert.deepEqual(await agent.permission([allowAlways, rejectOnce]), rejected);
+  agent.promptReply.resolve({ stopReason: "end_turn", taskOutcome: "must not be forwarded", private: "secret" });
+  assert.deepEqual(await turn, { kind: "completed", stopReason: "end_turn" });
+  assert.equal(session.state, "idle");
+  await session.stop();
+});
+
+test("role hold receives exact projected request; cancelling releases it and awaits protocol confirmation", async () => {
+  const agent = new Agent();
+  const seen: AcpPermissionRequest[] = [];
+  const updates: AcpSessionUpdate[] = [];
+  const session = agent.session({ onUpdate: event => updates.push(event), holdPermission: (request, signal) => {
+    seen.push(request);
+    assert.equal(signal.aborted, false);
+    return new Promise(() => {});
+  } });
+  await session.start(launch);
+  const turn = session.prompt("go");
+  const wrong = agent.permission([allowAlways, rejectOnce], "other-session");
+  const permission = agent.permission([allowAlways, rejectOnce]);
+  assert.deepEqual(await wrong, cancelled);
+  assert.deepEqual(seen, [{ requestId: 123, sessionId, toolCallId: "call-1", grantSafe: false,
+    toolCall: { toolCallId: "call-1", title: "sensitive title", rawInput: { key: "secret" } },
+    options: [{ optionId: "allow", kind: "allow_always" }, { optionId: "deny", kind: "reject_once" }] }]);
+  assert.equal(await session.cancel(), true);
+  assert.deepEqual(await permission, cancelled);
+  assert.equal(session.state, "cancelling");
+  agent.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "finishing output" } });
+  assert.deepEqual(updates, [{ kind: "text", text: "finishing output" }]);
+  assert.deepEqual(agent.notifications, [{ method: "session/cancel", params: { sessionId } }]);
+  assert.equal(await session.cancel(), false);
+  await assert.rejects(session.prompt("must wait for confirmation"), /not idle/);
+  agent.promptReply.resolve({ stopReason: "cancelled" });
+  assert.deepEqual(await turn, { kind: "interrupted", reason: "cancelled" });
+  assert.equal(session.state, "idle");
+  await session.stop();
+});
+
+test("unconfirmed cancellation, invalid identity and transport loss never become idle", async () => {
+  for (const mode of ["noncancelled", "foreign", "loss", "rpc-error"] as const) {
+    const agent = new Agent();
+    let losses = 0;
+    const session = agent.session({ onLoss: () => { losses++; } });
+    await session.start(launch);
+    const turn = session.prompt("go");
+    if (mode === "noncancelled") {
+      assert.equal(await session.cancel(), true);
+      agent.promptReply.resolve({ stopReason: "end_turn" });
+      assert.deepEqual(await turn, { kind: "interrupted", reason: "cancel_unconfirmed" });
+    } else if (mode === "foreign") {
+      agent.promptReply.resolve({ sessionId: "foreign", stopReason: "end_turn" });
+      assert.deepEqual(await turn, { kind: "lost", reason: "invalid_response" });
+    } else if (mode === "loss") {
+      assert.equal(await session.cancel(), true);
+      agent.loss();
+      assert.deepEqual(await turn, { kind: "lost", reason: "transport_lost" });
+    } else {
+      agent.promptReply.reject(new Error("raw failure detail"));
+      assert.deepEqual(await turn, { kind: "lost", reason: "prompt_failed" });
+    }
+    assert.equal(session.state, "lost");
+    await assert.rejects(session.prompt("must not be sent"), /not idle/);
+    await session.stop();
+    assert.equal(agent.closes, 1);
+    assert.equal(losses, 1);
+  }
+});
+
+test("an agent that never confirms cancellation is lost, with no second prompt", async ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const agent = new Agent();
+    const session = agent.session();
+    await session.start(launch);
+    const turn = session.prompt("go");
+    assert.equal(await session.cancel(), true);
+    mock.timers.tick(4_999);
+    assert.equal(session.state, "cancelling");
+    mock.timers.tick(1);
+    assert.deepEqual(await turn, { kind: "interrupted", reason: "cancel_unconfirmed" });
+    assert.equal(session.state, "lost");
+    agent.promptReply.resolve({ stopReason: "cancelled" });
+    await nextTick();
+    assert.equal(session.state, "lost");
+    await assert.rejects(session.prompt("never resend"), /not idle/);
+    assert.equal(agent.requests.filter(request => request.method === "session/prompt").length, 1);
+    await session.stop();
+  } finally { mock.timers.reset(); }
+});
+
+test("explicit stop interrupts startup and a prompt without reporting transport loss", async () => {
+  const untouched = new Agent();
+  const neverStarted = untouched.session();
+  await neverStarted.stop();
+  await assert.rejects(neverStarted.start(launch), /already started/);
+  assert.equal(untouched.closes, 0);
+
+  const agent = new Agent();
+  agent.script.initialize = () => new Promise(() => {});
+  let losses = 0;
+  const session = agent.session({ onLoss: () => { losses++; } });
+  const starting = session.start(launch);
+  const rejectedStart = assert.rejects(starting, { message: "ACP session stopped" });
+  await session.stop();
+  await rejectedStart;
+  assert.deepEqual(agent.requests.map(request => request.method), ["initialize"]);
+  assert.equal(agent.closes, 1);
+  assert.equal(losses, 0);
+
+  const activeAgent = new Agent();
+  const active = activeAgent.session();
+  await active.start(launch);
+  const turn = active.prompt("go");
+  await active.stop();
+  assert.deepEqual(await turn, { kind: "interrupted", reason: "session_stopped" });
+  assert.equal(active.state, "stopped");
+  assert.equal(activeAgent.closes, 1);
+});
+
+test("an idle owner edit locks out prompts and concurrent edits until verified and audited", async () => {
+  const agent = new Agent();
+  agent.opened.configOptions = [select("native-mode", "mode", "ask", "ask", "build")];
+  const pending = Promise.withResolvers<unknown>();
+  agent.script["session/set_config_option"] = () => pending.promise;
+  let audited = 0;
+  const session = agent.session({ onOptionChanged(receipt, snapshot) {
+    assert.equal(session.state, "configuring");
+    assert.deepEqual(receipt, { actor: "owner:device", old_value: "ask", new_value: "build", config_id: "native-mode" });
+    assert.deepEqual(snapshot.settings.requested, { mode: "ask" });
+    assert.equal(snapshot.options.mode, "build");
+    audited++;
+  } });
+  await session.start({ ...launch, mode: "ask" });
+  await assert.rejects(session.setOption("native-mode", "build", "older", "owner:device"), { reason: "option_stale" });
+  await assert.rejects(session.setOption("native-mode", "invented", "ask", "owner:device"), { reason: "option_not_advertised" });
+  assert.equal(agent.requests.length, 2);
+  const changed = session.setOption("native-mode", "build", "ask", "owner:device");
+  assert.equal(session.state, "configuring");
+  await assert.rejects(session.prompt("not sent"), { reason: "option_busy" });
+  await assert.rejects(session.setOption("native-mode", "build", "ask", "owner:device"), { reason: "option_busy" });
+  pending.resolve({ configOptions: [select("native-mode", "mode", "build", "ask", "build")] });
+  await changed;
+  assert.equal(session.state, "idle");
+  assert.equal(audited, 1);
+  assert.equal(session.negotiated?.settings.options[0]?.current_value, "build");
+  const turn = session.prompt("after audit");
+  await assert.rejects(session.setOption("native-mode", "ask", "build", "owner:device"), { reason: "option_busy" });
+  agent.promptReply.resolve({ stopReason: "end_turn" });
+  await turn;
+  await session.stop();
+});
+
+test("uncertain native settings or an unavailable audit close the session without a receipt", async () => {
+  for (const failure of ["partial", "different", "loss", "audit"] as const) {
+    const agent = new Agent();
+    const initial = select("mode", "mode", "ask", "ask", "build");
+    const model = select("model", "model", "a", "a", "b");
+    agent.opened.configOptions = [initial, model];
+    let attempts = 0;
+    const session = agent.session({ onOptionChanged() {
+      attempts++;
+      throw new Error("private filesystem detail");
+    } });
+    agent.script["session/set_config_option"] = () => {
+      if (failure === "loss") { agent.loss(); return new Promise(() => {}); }
+      const ack = failure === "different" ? initial : { ...initial, currentValue: "build" };
+      return { configOptions: failure === "partial" ? [ack] : [ack, model] };
+    };
+    await session.start(launch);
+    await assert.rejects(session.setOption("mode", "build", "ask", "actor"), {
+      reason: failure === "audit" ? "option_audit_failed" : failure === "loss" ? "transport_lost" : "option_unverified",
+    });
+    assert.equal(attempts, failure === "audit" ? 1 : 0);
+    assert.equal(session.state, "lost");
+    await assert.rejects(session.prompt("must not be sent"), { reason: "option_busy" });
+    await session.stop();
+    assert.equal(agent.closes, 1);
+  }
+});
+
+test("legacy owner edit needs same-session current update; missing verification times out", async ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    for (const acknowledged of [true, false]) {
+      const agent = new Agent();
+      agent.opened.modes = modes;
+      agent.script["session/set_mode"] = () => ({});
+      let receipts = 0;
+      const session = agent.session({ onOptionChanged: () => { receipts++; } });
+      await session.start(launch);
+      const change = session.setOption("legacy:mode", "build", "ask", "actor");
+      const result = acknowledged ? change : assert.rejects(change, { reason: "option_timeout" });
+      agent.update({ sessionUpdate: "current_mode_update", currentModeId: "build" }, "wrong-session");
+      await nextTick();
+      assert.equal(session.state, "configuring");
+      if (acknowledged) agent.update({ sessionUpdate: "current_mode_update", currentModeId: "build" });
+      else mock.timers.tick(30_000);
+      await result;
+      assert.equal(receipts, acknowledged ? 1 : 0);
+      assert.equal(session.state, acknowledged ? "idle" : "lost");
+      await session.stop();
+    }
+  } finally { mock.timers.reset(); }
+});
+
+test("latest spontaneous option state invalidates a stale owner comparison", async () => {
+  const agent = new Agent();
+  const mode = select("native-mode", "mode", "ask", "ask", "build");
+  agent.opened.configOptions = [mode];
+  let refreshed = 0;
+  const session = agent.session({ onSettingsChanged: snapshot => {
+    assert.equal(snapshot.options.mode, "build");
+    refreshed++;
+  } });
+  await session.start(launch);
+  agent.update({ sessionUpdate: "config_option_update", configOptions: [{ ...mode, currentValue: "build" }] });
+  assert.equal(refreshed, 1);
+  await assert.rejects(session.setOption("native-mode", "build", "ask", "actor"), { reason: "option_stale" });
+  assert.equal(agent.requests.length, 2);
+  await session.stop();
+});
+
+test("permission return is rechecked against a single safe offer and the exact active turn", async () => {
+  const agent = new Agent();
+  let signal: AbortSignal | undefined;
+  const wait = Promise.withResolvers<{ outcome: "selected"; optionId: string }>();
+  const session = agent.session({ holdPermission(request, abort) {
+    signal = abort;
+    return request.grantSafe ? wait.promise : { outcome: "selected", optionId: "once" };
+  } });
+  await session.start(launch);
+  const turn = session.prompt("go");
+  const allow = { optionId: "once", kind: "allow_once" };
+  assert.deepEqual(await agent.permission([allow, allow, rejectOnce]), rejected);
+  const pending = agent.permission([allow, rejectOnce]);
+  await session.cancel();
+  assert.equal(signal?.reason, "cancelled");
+  wait.resolve({ outcome: "selected", optionId: "once" });
+  assert.deepEqual(await pending, cancelled);
+  await session.stop();
+  await turn;
+});

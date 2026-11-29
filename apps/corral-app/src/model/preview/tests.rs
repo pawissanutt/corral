@@ -55,6 +55,7 @@ fn review_keeps_the_slot_and_force_cannot_bypass_the_preview_cap() {
         id: "T-17".into(),
         profile: None,
         base: None,
+        acp_mode: None,
     };
     submit(&mut feed, "refused", dispatch.clone(), true);
     let Some(ActStatus::Refused(refusal)) = acts::status(&feed, "refused") else {
@@ -89,6 +90,7 @@ fn unfinished_dependency_refuses_dispatch_until_forced() {
         id: "T-12".into(),
         profile: None,
         base: None,
+        acp_mode: None,
     };
     act(
         &mut feed,

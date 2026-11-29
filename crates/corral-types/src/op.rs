@@ -38,6 +38,9 @@ pub enum Op {
     Dispatch {
         id: String,
         profile: Option<String>,
+        /// Exact native mode ID for this dispatch, never a shell argument.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        acp_mode: Option<String>,
         base: Option<String>,
     },
     Reply {
@@ -210,8 +213,14 @@ impl Next {
             Op::Move { id, status } => invocation(f, "move", &[id, status.as_str()], |f| {
                 flag(f, " --force", self.force)
             }),
-            Op::Dispatch { id, profile, base } => invocation(f, "dispatch", &[id], |f| {
+            Op::Dispatch {
+                id,
+                profile,
+                acp_mode,
+                base,
+            } => invocation(f, "dispatch", &[id], |f| {
                 optional(f, "--profile", profile.as_deref())?;
+                optional(f, "--acp-mode", acp_mode.as_deref())?;
                 optional(f, "--base", base.as_deref())?;
                 flag(f, " --force", self.force)
             }),

@@ -186,7 +186,7 @@ pub(crate) fn linked(app: AppState, linked: &Linked) -> AnyElement {
 /// A run, which opens its session's page (`btn-open-reviewer`, `btn-open-run-<run>`), and on
 /// the desktop opens it in the side pane too.
 pub(crate) fn run(app: AppState, run: &RunLine) -> AnyElement {
-    let session = crate::model::Live::Session(run.session.clone());
+    let session = run.open();
     let beside = crate::ui::ask::open_beside(app, &session);
     let row = link_row(
         app,

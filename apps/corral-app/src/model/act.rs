@@ -504,6 +504,7 @@ mod tests {
             id: "T-42".into(),
             profile: None,
             base: None,
+            acp_mode: None,
         }
     }
 

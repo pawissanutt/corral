@@ -13,6 +13,7 @@ import { headlessEnabled } from "./headless.ts";
 import { readSessionRecord } from "./session-record.ts";
 import { resolveStartupModel, StartupModelRequired } from "./startup-model.ts";
 import { taskWriterLock } from "./worktree-writer.ts";
+import { buildWriterLease } from "./build-writer.ts";
 
 /** A refused launch or resume: the error's message keeps the code and detail; `what` and `fix` are what the owner reads. */
 class LaunchRefused extends Error {
@@ -36,6 +37,8 @@ const resumeCommand = (id: string, command: BuildCommand = "build", dataRoot?: s
 /** Verify the recorded checkout before opening its transcript or binding any tools. */
 export function validateBuildResume(record: BuildSessionRecord): void {
   const command = record.trustedCode ? "code" : "build";
+  if (record.harness === "acp") throw new LaunchRefused("ACP resume unavailable",
+    `Session ${record.id} belongs to ACP and cannot be resumed by Pi.`, "Keep the existing checkout and start a separate session.");
   const resume = resumeCommand(record.id, command);
   if (record.bare && record.repository === false) {
     if (!statSync(record.worktree, { throwIfNoEntry: false })?.isDirectory()) throw new BuildResumeRefused(record, "session directory is missing",
@@ -156,6 +159,8 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
   bootstrap?: CodeBootstrap): Promise<void> {
   let resume: string | undefined;
   let writerLock: Awaited<ReturnType<typeof taskWriterLock>>;
+  let checkoutLock: ReturnType<typeof buildWriterLease> | undefined;
+  const closeWriters = () => { try { checkoutLock?.close(); } finally { writerLock?.close(); } };
   let cleanupOwnsLock = false;
   try {
     const prune = command === "build" ? parsePruneFlags(argv) : undefined;
@@ -184,6 +189,7 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
         throw new LaunchRefused(detail, `Build ${id} cannot resume: its session record is missing or unreadable (${detail}).`,
           `Use a recorded session id with ${resumeCommand("<id>", command)}, or start a new one with \`corral-pi ${command}\`.`);
       }
+      if (record.harness === "acp") validateBuildResume(record);
       if ((launch.trustedCode === true) !== (record.trustedCode === true)) {
         const savedCommand = record.trustedCode ? "code" : "build";
         const message = `Session ${id} is a ${record.trustedCode ? "trusted Code" : "Build"} session.`;
@@ -241,23 +247,27 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
     const dir = sessionDir(launch.dataRoot, record.id);
     const config = buildHostConfig(launch, record, assets, local);
     writerLock ??= await taskWriterLock(record.worktree, launch.corral, record.workspaceRoot);
+    if (record.repository !== false) checkoutLock = buildWriterLease(record.worktree);
     record = { ...record, socket: config.local.socket, pid: process.pid };
     // Keep historical billing metadata until the host has migrated the transcript's provider
     // alias. A failed resume must not erase the information needed by the next attempt.
     const previousRoute = resume ? readSessionRecord(dir).route as (BuildRoute & { connection?: unknown }) | undefined : undefined;
     const legacyRoute = previousRoute?.provider === "anthropic" && previousRoute.connection === "anthropic-api" ? previousRoute : undefined;
-    saveSession(launch.dataRoot, legacyRoute ? { ...record, route: legacyRoute } : record);
+    saveSession(launch.dataRoot, legacyRoute ? { ...record, route: legacyRoute } : record, !resume);
     const build: BuildContext = { session: record, settings: launch.settings, dir, corral: launch.corral ?? "", writerFd: writerLock?.fd };
     const prepareHandoff = bootstrap && record.trustedCode && !local.headless && !headlessEnabled(config.capabilities)
       ? async (request: CodeHandoffRequest, activeModel: string, effort: string): Promise<CodeLaunch> => {
         const args = ["--data-dir", launch.dataRoot];
         if (request.kind === "resume") {
           const target = loadSession(launch.dataRoot, request.id);
-          if (!target.trustedCode || target.cleaned || !target.sessionFile || !existsSync(target.sessionFile)) {
+          if (target.harness === "acp" || !target.trustedCode || target.cleaned || !target.sessionFile || !existsSync(target.sessionFile)) {
             throw new Error("Choose a trusted Code session with a recorded conversation.");
           }
           if (target.id === record.id || await buildIsRunning(launch.dataRoot, target)) throw new Error("That Code session is already running.");
           validateBuildResume(target);
+          // Check the ACP fence before giving up the current Code session. New host
+          // admission still takes its own lifetime lease after the supervisor handoff.
+          if (target.repository !== false) buildWriterLease(target.worktree).close();
           args.push("--resume", target.id);
           return { cwd: target.worktree, args };
         }
@@ -281,7 +291,7 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
         if (code !== 0 || handingOff) return;
         const lines = quitLines(launch.dataRoot, session);
         if (lines.length) writeSync(process.stdout.fd, `${lines.join("\n")}\n`);
-      } finally { writerLock?.close(); }
+      } finally { closeWriters(); }
     });
     cleanupOwnsLock = true;
     await runHost(config, { build, codeBootstrap: bootstrap, prepareHandoff, commitHandoff: async next => {
@@ -293,7 +303,7 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
     process.stderr.write(`${refusalLines(error, resume, command).join("\n")}\n`);
     process.exit(2);
   } finally {
-    if (!cleanupOwnsLock) writerLock?.close();
+    if (!cleanupOwnsLock) closeWriters();
   }
 }
 

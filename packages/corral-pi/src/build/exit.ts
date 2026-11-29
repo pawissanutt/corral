@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { taskDestinationLock } from "../host/worktree-writer.ts";
+import { buildWriterLease } from "../host/build-writer.ts";
 import { checked, type Run } from "./corral-cli.ts";
 import { fastForward, PartialFastForward } from "./fast-forward.ts";
 import { LandTracker, TAIL_FAILED } from "./land-progress.ts";
@@ -408,6 +409,9 @@ export function createExit(options: {
         update("landing", `Fast-forwarding ${target.name} to ${short(candidate.head)}.`, record, true);
         // The Build host's lifetime writer lock covers its source, not this checkout.
         const writer = destination ? await taskDestinationLock(destination.path, context.corral, workspace) : undefined;
+        let checkoutWriter: ReturnType<typeof buildWriterLease> | undefined;
+        try { checkoutWriter = destination ? buildWriterLease(destination.path) : undefined; }
+        catch (error) { writer?.close(); throw error; }
         const destinationChanged = () => new PreparationError(`The checkout of ${target.name} changed during landing. ${PREPARATION_NEEDED}`);
         const checkDestinationWriter = () => {
           if (destination && checkout) {
@@ -417,9 +421,12 @@ export function createExit(options: {
             }
           }
           writer?.check();
+          checkoutWriter?.check();
         };
-        const landingGit: Run = writer ? (argv, options) => git(argv, { ...options, leaseFds: [...(options.leaseFds ?? []), writer.fd] }) : git;
-        const leaseFds = [context.writerFd, writer?.fd].filter(fd => fd !== undefined);
+        const destinationFds = [writer?.fd, checkoutWriter?.fd].filter(fd => fd !== undefined);
+        const landingGit: Run = destinationFds.length ? (argv, options) => git(argv,
+          { ...options, leaseFds: [...(options.leaseFds ?? []), ...destinationFds] }) : git;
+        const leaseFds = [...destinationFds, ...(context.writerFd === undefined ? [] : [context.writerFd])];
         let receipt: ReturnType<typeof authorize>;
         try {
           // Do not silently switch to another checkout (or a ref-only update) after admission.
@@ -449,7 +456,7 @@ export function createExit(options: {
             throw error;
           });
         } finally {
-          writer?.close();
+          try { checkoutWriter?.close(); } finally { writer?.close(); }
         }
         progress.done("land");
         prepared = undefined;

@@ -114,6 +114,7 @@ fn live_tool_result_decorates_the_held_call_without_adding_a_row() {
                 args: Some("{\"command\": \"ls\"}".into()),
                 args_truncated: false,
                 partial: Some("a\nb".into()),
+                status: None,
                 state: LiveToolState::Done,
                 elapsed_ms: Some(400),
                 settled_at: None,

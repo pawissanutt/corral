@@ -23,6 +23,60 @@ fn pi_settings_methods_route_replies_to_the_waiting_form() {
     assert!(unavailable(&Feed::default()).is_some());
 }
 
+#[test]
+fn acp_settings_requests_never_leave_for_an_unupgraded_daemon() {
+    let runtime = nsh_core::element::Runtime::default();
+    let _entered = runtime.enter();
+    let feed = signal(Feed::default());
+    let mut app = AppState::new();
+    app.ready = true;
+    for method in [HARNESS_ACP_PROBE, SESSION_ACP_OPTION] {
+        assert!(
+            app.operation(feed, method.into(), method, json!({}))
+                .is_empty()
+        );
+        assert!(feed.with_untracked(|f| {
+            f.operations[method]
+                .error
+                .as_ref()
+                .is_some_and(|e| e.code == "unsupported")
+        }));
+    }
+    feed.update(|f| {
+        f.capabilities.insert(ACP_SETTINGS_V1.into());
+    });
+    let sent = app.operation(
+        feed,
+        "probe".into(),
+        HARNESS_ACP_PROBE,
+        json!({ "profile": "agy" }),
+    );
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, HARNESS_ACP_PROBE);
+    // Negotiating settings doesn't authorize a launch. A legacy daemon would ignore
+    // the new selector, potentially starting Pi in the selected checkout instead.
+    for method in [BUILD_START, wire::build::CODE_START] {
+        assert!(
+            app.operation(
+                feed,
+                method.into(),
+                method,
+                json!({"harness_profile":"agy"})
+            )
+            .is_empty()
+        );
+        assert!(
+            app.operation(feed, method.into(), method, json!({"acp_mode":"auto"}))
+                .is_empty()
+        );
+        assert_eq!(
+            app.operation(feed, method.into(), method, json!({"project":"fixture"}))
+                .len(),
+            1
+        );
+    }
+}
+
 /// corrald refuses Pause for a session without a pi host; the session shows the refusal with
 /// corrald's reason, and it is not taken for a connection problem.
 #[test]
@@ -601,4 +655,52 @@ fn pi_skills_routes_all_replies_and_requires_a_compatible_connection() {
     feed.capabilities.remove(wire::config::PI_SKILLS_V1);
     assert!(unavailable(&feed).is_some());
     assert!(unavailable(&Feed::default()).is_some());
+}
+
+#[test]
+fn acp_worker_commands_require_the_worker_capability_in_the_shared_client() {
+    let runtime = nsh_core::element::Runtime::default();
+    let _entered = runtime.enter();
+    let config = json!({"profiles":{"native":{},"external":{"harness":"fixture"}},
+        "harnesses":{"fixture":{"acp_argv":["scripted-fixture"]}}});
+    let feed = signal(Feed {
+        settings: Some(wire::rows::SettingsSnapshot {
+            config: config.as_object().unwrap().clone(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    feed.update(|feed| {
+        let task = bare_task(
+            "T-1",
+            "Worker",
+            corral_types::Status::Ready,
+            jiff::Timestamp::UNIX_EPOCH,
+        );
+        let mut row = task_row(task);
+        row.resolved_profile = Some("external".into());
+        feed.board_received(1, vec![crate::model::daemon::Task::new(row)], &[], true);
+        feed.capabilities.insert(SESSION_ACP_V1.into());
+        feed.capabilities.insert(ACP_SETTINGS_V1.into());
+    });
+    let mut app = AppState::new();
+    app.ready = true;
+    let send = |dispatch: Value| {
+        app.operation(
+            feed,
+            "dispatch".into(),
+            OP_SUBMIT,
+            json!({"op":{"dispatch":dispatch},"force":false}),
+        )
+    };
+    assert!(send(json!({"id":"T-1","acp_mode":"native mode"})).is_empty());
+    assert!(send(json!({"id":"T-1","profile":"external"})).is_empty());
+    assert!(send(json!({"id":"T-1"})).is_empty());
+    assert_eq!(send(json!({"id":"T-1","profile":"native"})).len(), 1);
+    feed.update(|feed| {
+        feed.capabilities = [ACP_WORKER_V1.into()].into_iter().collect();
+    });
+    assert_eq!(send(json!({"id":"T-1"})).len(), 1);
+    let sent = send(json!({"id":"T-1","acp_mode":"native mode"}));
+    assert_eq!(sent[0].1["op"]["dispatch"]["acp_mode"], "native mode");
 }

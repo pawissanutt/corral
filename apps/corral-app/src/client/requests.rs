@@ -112,6 +112,10 @@ pub enum ClientRequest {
         request_id: String,
         request: corral_protocol::config::PiHostedToolsRequest,
     },
+    AcpProbe {
+        request_id: String,
+        request: corral_protocol::acp::HarnessAcpProbe,
+    },
     PiHostedToolModels {
         request_id: String,
         request: corral_protocol::config::PiHostedToolModelsRequest,

@@ -79,6 +79,7 @@ impl World {
             destructive: false,
         };
         self.cards = vec![SessionCard {
+            permission: None,
             id: id.clone(),
             kind: CardKind::PlanReview,
             title: title.clone(),

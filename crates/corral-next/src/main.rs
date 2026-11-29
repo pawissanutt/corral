@@ -280,9 +280,20 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
         Command::Dispatch {
             id,
             profile,
+            acp_mode,
             base,
             force,
-        } => apply(&engine, out, Op::Dispatch { id, profile, base }, force)?,
+        } => apply(
+            &engine,
+            out,
+            Op::Dispatch {
+                id,
+                profile,
+                acp_mode,
+                base,
+            },
+            force,
+        )?,
         Command::Reply(message) => write_message(&engine, out, message, true)?,
         Command::Stop(Id { id }) => apply(&engine, out, Op::Stop { id }, false)?,
         Command::Retry {

@@ -102,6 +102,8 @@ pub(super) fn start_code(feed: &mut Feed, request: &CodeStart) -> Result<Value, 
     start(
         feed,
         &BuildStart {
+            harness_profile: request.harness_profile.clone(),
+            acp_mode: request.acp_mode.clone(),
             project: Some(request.project.clone()),
             name: request.name.clone(),
             here: true,
@@ -115,6 +117,9 @@ pub(super) fn start_code(feed: &mut Feed, request: &CodeStart) -> Result<Value, 
 }
 
 pub(super) fn start(feed: &mut Feed, start: &BuildStart, code: bool) -> Result<Value, String> {
+    if start.harness_profile.is_some() || start.acp_mode.is_some() {
+        return Err("The preview cannot start external agents.".into());
+    }
     let project = start
         .project
         .clone()

@@ -137,9 +137,9 @@ pub fn tokens(n: u64) -> String {
     }
 }
 
-/// The meter of a usage brief: a window of zero is unknown.
+/// The meter of a usage brief: unreported usage or a window of zero is unknown.
 pub fn meter(id: &Id, usage: Option<&UsageBrief>) -> ContextMeter {
-    let usage = usage.filter(|usage| usage.context_window > 0);
+    let usage = usage.filter(|usage| usage.is_reported() && usage.context_window > 0);
     let percent = usage.and_then(|usage| {
         usage
             .context_percent
@@ -261,8 +261,11 @@ pub fn status(cx: &Cx<'_>) -> StatusBar {
 }
 
 /// What the session spent, and whether a member's cost is unknown so the sum is a lower bound:
-/// the host's usage, else the row's recorded cost.
+/// the host's usage, else the row's recorded cost unless the host explicitly marked it unknown.
 pub fn spent(cx: &Cx<'_>) -> (Option<f64>, bool) {
+    if super::usage::unreported(cx) {
+        return (None, false);
+    }
     match super::usage::total(cx) {
         Some(total) => (total.cost_usd, total.partial),
         None => (cx.row.and_then(|row| row.cost_usd), false),

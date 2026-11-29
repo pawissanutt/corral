@@ -43,6 +43,8 @@ pub struct LiveSession {
     /// The host's current state, as the latest page that carried one replaced it; only a
     /// connection that asked for `session.state.v1` ever holds one.
     pub state: Option<SessionState>,
+    /// ACP mutations need a state carried after the last gap or host generation change.
+    pub(crate) acp_fresh: bool,
     /// When the open (or last) turn started and ended, as the host stamped its events.
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
@@ -56,6 +58,7 @@ pub struct LiveSession {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnEnd {
+    pub stop_reason: Option<String>,
     pub aborted: bool,
     pub error: Option<String>,
 }
@@ -67,6 +70,7 @@ pub struct LiveTool {
     /// Bounded JSON text of the arguments, when the host sent them.
     pub args: Option<String>,
     pub args_truncated: bool,
+    pub status: Option<String>,
     /// The bounded tail of the tool's output so far.
     pub partial: Option<String>,
     pub state: LiveToolState,
@@ -95,6 +99,7 @@ impl LiveSession {
         self.steer = 0;
         self.follow_up = 0;
         self.last_seq = None;
+        self.acp_fresh = false;
         self.reread = self.reread.saturating_add(1);
     }
 
@@ -118,6 +123,7 @@ impl LiveSession {
     /// held state stays (shown as stale while the link is down).
     pub fn replace_state(&mut self, state: Option<Box<SessionState>>) {
         if let Some(state) = state {
+            self.acp_fresh = true;
             self.state = Some(*state);
         }
     }
@@ -193,10 +199,19 @@ impl LiveSession {
             }
             SessionLiveKind::LiveTurn {
                 turn,
-                state: SessionLiveTurnState::Ended { aborted, error },
+                state:
+                    SessionLiveTurnState::Ended {
+                        aborted,
+                        error,
+                        stop_reason,
+                    },
             } if self.open && self.turn == Some(turn) => {
                 self.open = false;
-                self.ended = Some(TurnEnd { aborted, error });
+                self.ended = Some(TurnEnd {
+                    aborted,
+                    error,
+                    stop_reason,
+                });
                 self.ended_at = Some(at);
                 self.reread = self.reread.saturating_add(1);
                 for tool in &mut self.tools {
@@ -228,6 +243,7 @@ impl LiveSession {
                             args: None,
                             args_truncated: false,
                             partial: None,
+                            status: None,
                             state: LiveToolState::Running,
                             elapsed_ms: None,
                             settled_at: None,
@@ -244,13 +260,18 @@ impl LiveSession {
                         item.args = args;
                         item.args_truncated = args_truncated.unwrap_or(false);
                         item.partial = None;
+                        item.status = None;
                         item.state = LiveToolState::Running;
                         item.elapsed_ms = None;
                         item.settled_at = None;
                     }
-                    SessionLiveToolState::Updated { partial } => item.partial = partial,
+                    SessionLiveToolState::Updated { partial, status } => {
+                        item.partial = partial;
+                        item.status = status;
+                    }
                     SessionLiveToolState::Ended { failed, elapsed_ms } => {
                         self.reread = self.reread.saturating_add(1);
+                        item.status = None;
                         item.state = if failed {
                             LiveToolState::Failed
                         } else {

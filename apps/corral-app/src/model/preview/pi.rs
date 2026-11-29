@@ -470,6 +470,7 @@ fn step(feed: &mut Feed, id: &str) {
                     args_truncated: None,
                 },
                 Some(shown) if shown < lines.len() => SessionLiveToolState::Updated {
+                    status: None,
                     partial: Some(lines[..=shown].join("\n")),
                 },
                 Some(_) => SessionLiveToolState::Ended {
@@ -520,6 +521,7 @@ fn step(feed: &mut Feed, id: &str) {
         kinds.push(SessionLiveKind::LiveTurn {
             turn: turn.turn,
             state: SessionLiveTurnState::Ended {
+                stop_reason: None,
                 aborted: false,
                 error: None,
             },

@@ -165,6 +165,7 @@ impl Chat {
             .map(|host| pi::chat_session(&self.dir, host.pid, socket_root(shared).as_deref()))
             .transpose()?;
         Ok(sessions::Session {
+            acp: None,
             id: self.id(),
             role: "assistant",
             task: self.meta.task.clone(),
@@ -230,6 +231,7 @@ pub(crate) fn resolve(shared: &Shared, scope: &str) -> Result<sessions::Session>
     match lookup(shared, scope)? {
         Some(chat) if scope != QUICK_THREAD || !chat.meta.ended => chat.resolve(shared),
         _ if scope == QUICK_THREAD => Ok(sessions::Session {
+            acp: None,
             id: QUICK_THREAD.into(),
             role: "assistant",
             task: None,
@@ -244,7 +246,7 @@ pub(crate) fn resolve(shared: &Shared, scope: &str) -> Result<sessions::Session>
     }
 }
 
-/// Built-ins alone are not an opt-in. A Pi harness override or any named Pi
+/// Built-ins alone are not an opt-in. A native Pi harness override or named native Pi
 /// profile in corral.toml enables owner chat, independent of automation.
 pub(crate) fn configured(shared: &Shared) -> Result<bool> {
     configured_toml(&crate::config::get(shared)?.toml)
@@ -252,28 +254,36 @@ pub(crate) fn configured(shared: &Shared) -> Result<bool> {
 
 pub(crate) fn configured_toml(text: &str) -> Result<bool> {
     let doc: toml::Table = toml::from_str(text).context("parse chat configuration")?;
-    Ok(doc
+    let harness = doc
         .get("harnesses")
         .and_then(toml::Value::as_table)
-        .is_some_and(|harnesses| harnesses.contains_key("pi"))
-        || doc
-            .get("profiles")
-            .and_then(toml::Value::as_table)
-            .is_some_and(|profiles| {
-                profiles.values().any(|profile| {
-                    profile
-                        .as_table()
-                        .and_then(|profile| profile.get("harness"))
-                        .and_then(toml::Value::as_str)
-                        == Some("pi")
+        .and_then(|harnesses| harnesses.get("pi"));
+    if harness
+        .and_then(toml::Value::as_table)
+        .is_some_and(|harness| harness.contains_key("acp_argv"))
+    {
+        return Ok(false);
+    }
+    let profiles = doc.get("profiles").and_then(toml::Value::as_table);
+    Ok(harness.is_some()
+        || profiles.is_some_and(|profiles| {
+            profiles.values().any(|profile| {
+                profile.as_table().is_some_and(|profile| {
+                    !profile.contains_key("acp_mode")
+                        && profile.get("harness").and_then(toml::Value::as_str) == Some("pi")
                 })
             })
-        || doc
+        })
+        || (doc
             .get("defaults")
             .and_then(toml::Value::as_table)
             .and_then(|defaults| defaults.get("profile"))
             .and_then(toml::Value::as_str)
-            == Some("pi"))
+            == Some("pi")
+            && profiles
+                .and_then(|profiles| profiles.get("pi"))
+                .and_then(toml::Value::as_table)
+                .is_none_or(|profile| !profile.contains_key("acp_mode"))))
 }
 
 fn load_config(shared: &Shared) -> Result<Config> {
@@ -318,16 +328,19 @@ pub(crate) fn profile<'a>(
         .harnesses
         .get("pi")
         .context("Pi harness is not configured")?;
+    if harness.acp_argv.is_some() || profile.acp_mode.is_some() {
+        return Err(refuse("ACP chat profiles are not supported", vec![]));
+    }
     Ok((harness, profile))
 }
 
 fn legacy_default_profile(config: &Config) -> &str {
-    let is_pi = |name: &str| config.profiles.get(name).is_some_and(|p| p.harness == "pi");
+    let is_pi = |p: &corral_engine::config::Profile| p.harness == "pi" && p.acp_mode.is_none();
     if let Some(name) = config
         .defaults
         .profile
         .as_deref()
-        .filter(|name| is_pi(name))
+        .filter(|name| config.profiles.get(*name).is_some_and(is_pi))
     {
         name
     } else {
@@ -335,7 +348,7 @@ fn legacy_default_profile(config: &Config) -> &str {
             .profiles
             .iter()
             .find(|(name, p)| {
-                p.harness == "pi"
+                is_pi(p)
                     && (*name != "pi"
                         || p.model.is_some()
                         || p.effort.is_some()

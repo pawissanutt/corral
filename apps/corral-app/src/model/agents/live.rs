@@ -27,15 +27,21 @@ pub(crate) fn briefed_question<'f>(
         state
             .cards
             .iter()
-            .find(|brief| brief.kind == corral_protocol::detail::CardKind::Question)
+            .find(|brief| {
+                matches!(
+                    brief.kind,
+                    corral_protocol::detail::CardKind::Question
+                        | corral_protocol::detail::CardKind::Permission
+                )
+            })
             .map(|brief| brief.id.as_str()),
     )
 }
 
-/// Where a session runs: a pi session's placement is the pane or process its host runs in.
+/// Where a session runs: hosted sessions inherit their host's pane or process.
 pub(crate) fn placement(session: &SessionRef) -> &SessionRef {
     match session {
-        SessionRef::Pi { inner, .. } => placement(inner),
+        SessionRef::Pi { inner, .. } | SessionRef::Acp { inner, .. } => placement(inner),
         other => other,
     }
 }

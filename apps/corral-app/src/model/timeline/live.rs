@@ -168,7 +168,12 @@ pub(super) fn opens_task(task: &str) -> Opens {
 fn opens_run(run: &Run, feed: &Feed) -> Opens {
     let session = format!("{}_{}", run.task, run.id);
     let logged = run.ended.is_some() && matches!(run.session, Some(SessionRef::Process { .. }));
-    if feed.agents.contains_key(session.as_str()) {
+    if matches!(run.session, Some(SessionRef::Acp { .. })) {
+        Opens {
+            label: format!("Open the session transcript of {} {}", run.task, run.id),
+            live: Live::Session(Id::from(session.as_str())),
+        }
+    } else if feed.agents.contains_key(session.as_str()) {
         Opens {
             label: format!("Open the terminal of {} {}", run.task, run.id),
             live: Live::Session(Id::from(session.as_str())),

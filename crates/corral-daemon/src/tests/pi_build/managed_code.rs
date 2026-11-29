@@ -83,7 +83,7 @@ fn managed_exit_refuses_code_without_contacting_its_host() {
     );
     let managed = crate::sessions::forward::card_answer(
         shared,
-        "local",
+        None,
         answer("exit-12345678-1234-abcd-1234-123456789abc"),
     );
     assert!(open.unwrap_err().is::<corral_types::Refusal>());
@@ -98,8 +98,7 @@ fn managed_exit_refuses_code_without_contacting_its_host() {
         json!({"status": "delivered"})
     });
     let _host = Host::start(socket, id.into(), "build", &data, script);
-    let reply =
-        crate::sessions::forward::card_answer(shared, "local", answer("question-1")).unwrap();
+    let reply = crate::sessions::forward::card_answer(shared, None, answer("question-1")).unwrap();
     assert_eq!(reply.status, "delivered");
 }
 

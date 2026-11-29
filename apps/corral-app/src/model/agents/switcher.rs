@@ -515,6 +515,7 @@ mod tests {
         code.updated = Some("2026-11-21T08:00:00Z".into());
         code.state = AssistantState::Ended;
         code.build = Some(corral_protocol::rows::BuildFacts {
+            harness: None,
             mode: corral_protocol::build::BuildMode::Code,
             name: "B-code".into(),
             project: Some("corral".into()),

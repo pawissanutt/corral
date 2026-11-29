@@ -20,6 +20,7 @@ use super::{
     requests::{self, ClientRequest},
 };
 use crate::model::{Id, daemon::*, devices::Registry};
+use corral_protocol::acp::{HARNESS_ACP_PROBE, SESSION_ACP_OPTION};
 use corral_protocol::attachment::*;
 use corral_protocol::build::{BUILD_REMOVE, BUILD_START};
 use corral_protocol::config::{
@@ -79,6 +80,9 @@ pub(super) const CAPS: &[&str] = &[
     corral_protocol::device::PUSH_V1,
     SESSION_STATE_V1,
     SESSION_TRANSCRIPT_V1,
+    SESSION_ACP_V1,
+    ACP_WORKER_V1,
+    ACP_SETTINGS_V1,
     SESSION_FILES_V1,
     SESSION_FILE_SEARCH_V1,
     SESSION_HTML_V1,
@@ -90,7 +94,7 @@ pub(super) fn handles(event: &Event) -> bool {
         event,
         Event::Health(_) | Event::Rows { .. } | Event::Reset { .. } | Event::TopicError { .. }
     ) || matches!(event, Event::Reply { method, .. } if matches!(*method,
-            APP_SESSION | OP_SUBMIT | OP_RESULT | CONFIG_GET | CONFIG_PUT | PI_HOSTED_TOOLS | PI_HOSTED_TOOL_MODELS | PI_APP_STARTUP | PI_SKILLS | PI_SKILL_GET | PI_SKILL_PUT | PI_SKILL_TOGGLE | SESSION_SEND | BUILD_START | wire::build::CODE_START | wire::build::CODE_RESUME |
+            APP_SESSION | OP_SUBMIT | OP_RESULT | CONFIG_GET | CONFIG_PUT | HARNESS_ACP_PROBE | SESSION_ACP_OPTION | PI_HOSTED_TOOLS | PI_HOSTED_TOOL_MODELS | PI_APP_STARTUP | PI_SKILLS | PI_SKILL_GET | PI_SKILL_PUT | PI_SKILL_TOGGLE | SESSION_SEND | BUILD_START | wire::build::CODE_START | wire::build::CODE_RESUME |
             SESSION_CARD_ANSWER | SESSION_QUEUE_WITHDRAW | SESSION_QUEUE_MOVE | SESSION_ACTION |
             SESSION_MODEL | BUILD_REMOVE | DETAIL_GET | CHANGES_PAGE | SEEN_ADVANCE | DEVICE_REVOKE |
             wire::device::PAIR_BEGIN | wire::device::PAIR_STATUS | wire::device::PAIR_CONFIRM | wire::device::PAIR_CANCEL |
@@ -113,6 +117,8 @@ fn refusable(method: &str) -> bool {
             | SESSION_QUEUE_MOVE
             | SESSION_ACTION
             | SESSION_MODEL
+            | SESSION_ACP_OPTION
+            | HARNESS_ACP_PROBE
             | BUILD_REMOVE
             | control::SESSION_CANCEL
             | control::SESSION_PAUSE

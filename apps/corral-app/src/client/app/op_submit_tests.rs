@@ -14,6 +14,7 @@ fn a_refused_submit_keeps_the_typed_next_steps() {
         id: "T-42".into(),
         profile: None,
         base: None,
+        acp_mode: None,
     };
     let sent = app.operation(
         feed,

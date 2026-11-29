@@ -92,6 +92,31 @@ fn pi(settled: bool, busy: bool, waiting: bool, inputs: Value) -> Observation {
 }
 
 #[test]
+fn acp_lost_socket_keeps_the_run_unconfirmed_instead_of_inferring_success() {
+    let (f, mut run) = Fixture::new(Role::Worker, Status::Review, false);
+    let dir = f.root.path().to_owned();
+    run.session = Some(SessionRef::Acp {
+        socket: dir.join("missing.sock"),
+        inner: Box::new(SessionRef::Process {
+            pid: i32::MAX as u32,
+            dir: dir.clone(),
+        }),
+        dir,
+    });
+    run.head_sha = Some("previous-candidate".into());
+    f.engine.store.update_run(&run).unwrap();
+    let error = f.engine.reconcile(&run).unwrap_err().to_string();
+    assert!(error.contains("ACP host state unavailable"), "{error}");
+    let retained = f.engine.store.get_run(&run.task, &run.id).unwrap().unwrap();
+    assert_eq!(retained.ended, None);
+    assert_eq!(retained.outcome, None);
+    let task = f.engine.store.require_task(&run.task).unwrap();
+    assert_eq!(task.status, Status::Review);
+    assert!(f.engine.store.recovery_run(&task).unwrap().is_none());
+    assert!(f.engine.relaunch_run(&retained).is_err());
+}
+
+#[test]
 fn feedback_pickup_is_distinct_from_an_applied_turn_that_owes_submission() {
     let (mut f, run) = Fixture::new(Role::Worker, Status::Running, true);
     f.event(

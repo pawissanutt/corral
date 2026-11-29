@@ -9,6 +9,7 @@ use anyhow::Result;
 use corral_types::Origin;
 use serde::{Deserialize, Serialize};
 
+pub mod acp;
 mod fake;
 mod herdr;
 pub mod pi;

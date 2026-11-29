@@ -17,9 +17,11 @@ use crate::model::Task;
 
 pub mod automation;
 mod extension;
+mod harness;
 mod profile;
 mod project;
 pub use extension::{Extension, ExtensionTool, Slot};
+pub use harness::Harness;
 pub use profile::{ModelSelector, Profile};
 pub use project::{EffectiveProject, Project};
 
@@ -168,14 +170,6 @@ impl Default for ArtifactConfig {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Harness {
-    pub command: String,
-    pub model_flag: Option<String>,
-    pub effort_flag: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
 pub struct RoutingRule {
     pub kind: Vec<String>,
     pub size: Vec<String>,
@@ -190,9 +184,32 @@ impl Config {
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("reading configuration {}", path.display()))?;
-        Self::parse(&text)
-            .with_context(|| format!("parsing configuration {}", path.display()))?
-            .validate_loaded_automation(path)
+        let config = Self::parse(&text)
+            .with_context(|| format!("parsing configuration {}", path.display()))?;
+        // Keep legacy loading permissive; ACP and automation have no legacy
+        // runtime behavior to preserve for invalid configuration.
+        let mut problems = Vec::new();
+        for (name, harness) in &config.harnesses {
+            if harness.acp_argv.is_some() {
+                harness.validate(name, &mut problems);
+            }
+        }
+        for (name, profile) in &config.profiles {
+            let harness = config.harnesses.get(&profile.harness);
+            if profile.uses_acp(harness) {
+                profile.validate(name, harness, &mut problems);
+            }
+        }
+        automation::validate(&config, &mut problems);
+        if !problems.is_empty() {
+            let details = problems.iter().map(ToString::to_string).collect::<Vec<_>>();
+            bail!(
+                "invalid configuration {}:\n{}",
+                path.display(),
+                details.join("\n")
+            );
+        }
+        Ok(config)
     }
 
     pub fn parse(text: &str) -> std::result::Result<Self, ConfigProblem> {
@@ -272,28 +289,7 @@ impl Config {
             if name.trim().is_empty() {
                 problems.push(problem("harnesses", "names must not be empty"));
             }
-            if harness.command.trim().is_empty() {
-                problems.push(problem(
-                    format!("harnesses.{name}.command"),
-                    "must not be empty",
-                ));
-            } else if harness.command.contains('\0') {
-                problems.push(problem(format!("harnesses.{name}.command"), "contains NUL"));
-            }
-            for (key, flag) in [
-                ("model_flag", &harness.model_flag),
-                ("effort_flag", &harness.effort_flag),
-            ] {
-                if flag
-                    .as_ref()
-                    .is_some_and(|f| f.trim().is_empty() || f.contains('\0'))
-                {
-                    problems.push(problem(
-                        format!("harnesses.{name}.{key}"),
-                        "must be a nonempty argument",
-                    ));
-                }
-            }
+            harness.validate(name, &mut problems);
         }
         for (name, profile) in &self.profiles {
             if name.trim().is_empty() {
@@ -516,6 +512,7 @@ impl Config {
                                 id: task.id.clone(),
                                 profile: Some(name.clone()),
                                 base: None,
+                                acp_mode: None,
                             })
                         })
                         .collect(),
@@ -534,6 +531,13 @@ impl Config {
             ));
         }
         Ok(name.to_owned())
+    }
+
+    pub(crate) fn reject_acp_launch(&self, name: &str) -> Result<()> {
+        if let Some(profile) = self.profiles.get(name) {
+            profile.reject_acp_launch(self.harnesses.get(&profile.harness))?;
+        }
+        Ok(())
     }
 }
 
@@ -588,6 +592,7 @@ fn builtin_harnesses() -> BTreeMap<String, Harness> {
                 command: command.into(),
                 model_flag: has_model.then(|| "--model".into()),
                 effort_flag: has_model.then(|| "--effort".into()),
+                acp_argv: None,
             },
         )
     })
@@ -660,6 +665,7 @@ pub fn render_command(
     profile: &Profile,
     context: &CommandContext<'_>,
 ) -> Result<String> {
+    profile.reject_acp_launch(Some(harness))?;
     if harness.command.trim().is_empty() || harness.command.contains('\0') {
         bail!("harness command must be nonempty and contain no NUL");
     }
@@ -840,6 +846,8 @@ pub(crate) fn valid_env_key(key: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+#[cfg(test)]
+mod acp_tests;
 #[cfg(test)]
 #[path = "config_tests.rs"]
 mod tests;

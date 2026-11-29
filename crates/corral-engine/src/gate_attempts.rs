@@ -18,6 +18,7 @@ use crate::{
     artifacts::{ArtifactOwner, ArtifactTarget},
     checkout::Checkout,
     config::EffectiveProject,
+    dispatch::worker::candidate::is_acp_worker,
     events::EventKind,
     refuse,
     store::encode,
@@ -74,12 +75,32 @@ impl Engine {
         actor: Actor,
         effects_started: &mut bool,
     ) -> Result<Check> {
-        self.require_worktree(run)?;
-        // This run is resolved after waiting for the pipeline lock. Its repo can differ
-        // from the one observed at operation admission.
-        let checkout = Checkout::from_run(run)?;
-        let _writer = self.checkout_repo_writer(&checkout.repo, &run.task)?;
-        let sha = corral_git::rev_sha(&run.worktree, "HEAD").context("read gate HEAD")?;
+        let _writer;
+        let snapshot;
+        let snapshot_run;
+        let sha = if is_acp_worker(run) {
+            let head = run.head_sha.clone().ok_or_else(|| {
+                refuse(
+                    "ACP gates require a submitted candidate; run done first",
+                    vec![],
+                )
+            })?;
+            snapshot = self.acp_candidate_snapshot(run, &head)?;
+            snapshot_run = Some(Run {
+                worktree: snapshot.path().to_owned(),
+                ..run.clone()
+            });
+            head
+        } else {
+            self.require_worktree(run)?;
+            // This run is resolved after waiting for the pipeline lock. Its repo can differ
+            // from the one observed at operation admission.
+            let checkout = Checkout::from_run(run)?;
+            _writer = self.checkout_repo_writer(&checkout.repo, &run.task)?;
+            snapshot_run = None;
+            corral_git::rev_sha(&run.worktree, "HEAD").context("read gate HEAD")?
+        };
+        let run = snapshot_run.as_ref().unwrap_or(run);
         let steps = u32::try_from(project.map_or(0, |project| project.gate.len()))
             .context("too many gate commands")?;
         self.require_previous_gate_closed(&run.task)?;
@@ -509,6 +530,17 @@ impl GateRunner {
             .stdin(Stdio::null())
             .stdout(log.try_clone().context("clone gate stdout log")?)
             .stderr(log.try_clone().context("clone gate stderr log")?);
+        if is_acp_worker(run) {
+            for key in std::env::vars_os()
+                .map(|(key, _)| key)
+                .chain(project.env.keys().map(std::ffi::OsString::from))
+            {
+                let bytes = key.as_encoded_bytes();
+                if bytes.starts_with(b"CORRAL_") || bytes.starts_with(b"GIT_") {
+                    command.env_remove(key);
+                }
+            }
+        }
         #[cfg(unix)]
         let _work_lease = inherit_work_lease(&mut command, log)?;
         let _checkout_leases = corral_git::inherit_command_leases(&mut command)?;

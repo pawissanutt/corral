@@ -209,7 +209,11 @@ fn verdict_path(reviewer: &Run, request: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn is_pi_reviewer(run: &Run) -> bool {
-    run.role == Role::Reviewer && run.harness == "pi"
+    // For launch preparation the placement is not yet recorded. Once an ACP
+    // placement is explicit, a reused/edited harness name cannot grant Pi authority.
+    run.role == Role::Reviewer
+        && run.harness == "pi"
+        && !matches!(run.session, Some(SessionRef::Acp { .. }))
 }
 
 pub(crate) fn changed_approved_candidate() -> anyhow::Error {

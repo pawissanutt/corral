@@ -337,6 +337,62 @@ fn oversized_legacy_status_proves_liveness_without_claiming_idle_or_gone() {
 }
 
 #[test]
+fn acp_runner_reads_v2_state_without_pi_or_placement_fallback() {
+    let fixture = Fixture::new();
+    let dir = fixture.temp.path().to_owned();
+    let socket = dir.join("acp.sock");
+    let inner = SessionRef::Process {
+        pid: 1234,
+        dir: dir.clone(),
+    };
+    fixture.placement.set_status(&inner, SessionStatus::Gone);
+    let session = SessionRef::Acp {
+        socket: socket.clone(),
+        dir,
+        inner: Box::new(inner),
+    };
+    let runner = fixture.runner();
+    let mut state = json!({
+        "harness": "acp", "session_id": "T-1_R1", "role": "worker", "profile": "agy",
+        "instance_id": "one", "pid": 1234, "status": "ready", "open": true,
+        "cwd": fixture.temp.path(),
+    });
+    super::acp::write_test_record(&session, state.clone());
+    let working = expect("get_state", json!({}), state.clone());
+    state["instance_id"] = json!("wrong-generation");
+    let wrong_placement = expect("get_state", json!({}), state);
+    let host = serve(&socket, vec![working, wrong_placement]);
+    let client = Client::for_session(&session).unwrap();
+    assert!(client.hello().is_err());
+    assert!(
+        client
+            .submit_input("must not send via Pi policy", Origin::Owner)
+            .is_err()
+    );
+    assert_eq!(
+        runner.observe(&session).unwrap(),
+        (SessionStatus::Working, None)
+    );
+    assert!(
+        runner
+            .status(&session)
+            .unwrap_err()
+            .to_string()
+            .contains("recorded process placement")
+    );
+    host.join().unwrap();
+    assert!(runner.status(&session).is_err());
+    assert!(!runner.checkout_session_gone(&session).unwrap());
+    assert!(
+        runner
+            .send(&session, "no bound input", Origin::Owner)
+            .is_err()
+    );
+    assert!(runner.focus(&session).is_err());
+    assert!(fixture.placement.stops().is_empty());
+}
+
+#[test]
 fn pi_protocol_mismatch_stops_the_placement() {
     let fixture = Fixture::new();
     let runner = fixture.runner();

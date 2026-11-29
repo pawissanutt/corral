@@ -78,7 +78,17 @@ pub(in crate::model::session) fn unfold(
             .iter()
             .any(|brief| brief.id == id && brief.kind == CardKind::PlanReview)
     };
-    let stays = |id: &str| id == card || (kind != CardKind::PlanReview && !review(id));
+    let permission = |id: &str| {
+        cards
+            .iter()
+            .any(|b| b.id == id && b.kind == CardKind::Permission)
+    };
+    let stays = |id: &str| {
+        id == card
+            || (!matches!(kind, CardKind::PlanReview | CardKind::Permission)
+                && !review(id)
+                && !permission(id))
+    };
     let composing = ui
         .dock
         .compose
@@ -96,7 +106,9 @@ pub(in crate::model::session) fn unfold(
 fn named<'c>(cards: &'c [CardBrief], asked: &Asked) -> Option<&'c CardBrief> {
     match asked {
         Asked::Card(id) => cards.iter().find(|brief| brief.id == *id),
-        Asked::Oldest => cards.iter().find(|brief| brief.kind == CardKind::Question),
+        Asked::Oldest => cards
+            .iter()
+            .find(|brief| matches!(brief.kind, CardKind::Question | CardKind::Permission)),
     }
 }
 

@@ -13,6 +13,7 @@ import type { BuildGateResult } from "../src/build/record-types.ts";
 import { verifyBuild } from "../src/build/gate.ts";
 import { saveSession, sessionDir } from "../src/build/session-store.ts";
 import { prepareWorktree } from "../src/build/worktree.ts";
+import { buildWriterLease } from "../src/host/build-writer.ts";
 import { within } from "./support/wait.ts";
 import type { BuildContext, ChildSnapshot, ExitPolicy, ExitRecord, FleetSnapshot } from "../src/build/types.ts";
 
@@ -101,7 +102,12 @@ function child(id = "parser", kind: ChildSnapshot["kind"] = "slice"): ChildSnaps
 }
 
 describe("build exits", () => {
-  for (const lateMove of [false, true]) test(lateMove ? "a source commit during destination lock setup invalidates Land before any checkout update" : "preparation rebases first; only the owner advances the base to the exact gated commit", async () => {
+  for (const [scenario, title] of [
+    ["success", "preparation rebases first; only the owner advances the base to the exact gated commit"],
+    ["moved", "a source commit during destination lock setup invalidates Land before any checkout update"],
+    ["fenced", "Land refuses an ACP-fenced checkout after approval without modifying its files or ref"],
+  ] as const) test(title, async () => {
+    const lateMove = scenario === "moved";
     const dir = mkdtempSync(join(tmpdir(), "build-local-land-"));
     const repo = join(dir, "repo");
     const run = gitRun();
@@ -144,9 +150,15 @@ describe("build exits", () => {
       expect(readFileSync(verified.log!, "utf8")).toContain("worktree verified\n");
       control.open(prepared!);
       const option = control.options().find(option => option.choice === "land")!;
+      if (scenario === "fenced") {
+        const prior = buildWriterLease(repo, true);
+        try { prior.reserveAcpWriter("B-writer", "old-generation"); }
+        finally { prior.close(); }
+      }
       const result = await control.choose("land", { authorization: option.authorization });
-      if (lateMove) {
-        expect(moved).toBeTrue();
+      if (lateMove || scenario === "fenced") {
+        if (lateMove) expect(moved).toBeTrue();
+        else expect(result.detail).toContain("active or unverified writer");
         expect(result.phase).toBe("failed");
         expect((await git(repo, "rev-parse", "release")).trim()).toBe(baseTip);
         expect(existsSync(join(repo, "code.txt"))).toBeFalse();

@@ -19,6 +19,8 @@ use corral_protocol::{
 use serde_json::json;
 use std::sync::Arc;
 
+#[path = "acp_gap_tests.rs"]
+mod acp_gap;
 #[path = "pace_tests.rs"]
 mod pace;
 #[path = "transcript_subscriber_tests.rs"]

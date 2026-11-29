@@ -1,4 +1,4 @@
-//! Pi host placement and its local, newline-delimited session protocol.
+//! Pi placement and the shared local v2 host bridge client.
 
 use std::{
     io::{self, Write},
@@ -32,7 +32,7 @@ use crate::{config::shell_quote, refuse};
 
 mod activity;
 pub(crate) use activity::{Activity, InputState, Pickup};
-mod build;
+pub(super) mod build;
 pub use build::{BuildLaunch, build_session, build_socket, is_build_id, pi_data_root};
 
 mod chat;
@@ -57,6 +57,7 @@ static REQUEST_ID: AtomicU64 = AtomicU64::new(0);
 pub struct Client<'a> {
     socket: &'a Path,
     dir: Option<&'a Path>,
+    acp: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,21 +121,34 @@ struct AttachmentManifest<'a> {
 
 impl<'a> Client<'a> {
     pub fn new(socket: &'a Path) -> Self {
-        Self { socket, dir: None }
+        Self {
+            socket,
+            dir: None,
+            acp: false,
+        }
     }
 
     pub fn with_dir(socket: &'a Path, dir: &'a Path) -> Self {
         Self {
             socket,
             dir: Some(dir),
+            acp: false,
         }
     }
 
     pub fn for_session(session: &'a SessionRef) -> Result<Self> {
-        match session {
-            SessionRef::Pi { socket, dir, .. } => Ok(Self::with_dir(socket, dir)),
-            _ => bail!("session does not have a Pi socket"),
-        }
+        let (socket, dir) = session
+            .host_endpoint()
+            .context("session has no v2 host socket")?;
+        Ok(Self {
+            acp: matches!(session, SessionRef::Acp { .. }),
+            ..Self::with_dir(socket, dir)
+        })
+    }
+
+    fn require_pi(&self) -> Result<()> {
+        ensure!(!self.acp, "this command requires a Pi host, not ACP");
+        Ok(())
     }
 
     /// Send a v2 command and decode its result. The daemon can use this for host
@@ -171,6 +185,7 @@ impl<'a> Client<'a> {
     }
 
     pub fn hello_with_timeout(&self, timeout: Duration) -> Result<Hello> {
+        self.require_pi()?;
         let id = request_id();
         let result: Value =
             self.exchange("hello", &id, &encode("hello", &id, json!({}))?, timeout)?;
@@ -208,6 +223,7 @@ impl<'a> Client<'a> {
     }
 
     fn submit(&self, text: &str, origin: Origin, tag: Option<InputTag<'_>>) -> Result<SubmitReply> {
+        self.require_pi()?;
         const COMMAND: &str = "submit_input";
         let id = request_id();
         let input = submit(text, origin, tag);
@@ -285,10 +301,12 @@ impl<'a> Client<'a> {
     }
 
     pub fn pause(&self) -> Result<Value> {
+        self.require_pi()?;
         self.request("pause", json!({}))
     }
 
     pub fn resume(&self) -> Result<Value> {
+        self.require_pi()?;
         self.request("resume", json!({}))
     }
 
@@ -318,27 +336,30 @@ impl<'a> Client<'a> {
         deadline: Instant,
     ) -> Result<R> {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        ensure!(!remaining.is_zero(), "timed out writing Pi request");
+        ensure!(
+            !remaining.is_zero(),
+            "timed out writing session host request"
+        );
         stream
             .set_write_timeout(Some(remaining))
-            .context("set Pi socket write timeout")?;
+            .context("set session host socket write timeout")?;
         stream
             .write_all(frame)
-            .with_context(|| format!("write Pi {command} request"))?;
+            .with_context(|| format!("write host {command} request"))?;
         let frame = read_frame(&mut stream, deadline)
-            .with_context(|| format!("read Pi {command} reply"))?;
-        let reply: Reply<R> =
-            serde_json::from_slice(&frame).with_context(|| format!("decode Pi {command} reply"))?;
+            .with_context(|| format!("read host {command} reply"))?;
+        let reply: Reply<R> = serde_json::from_slice(&frame)
+            .with_context(|| format!("decode host {command} reply"))?;
         check_version(reply.version)?;
         ensure!(
             reply.id.as_deref() == Some(id),
-            "unexpected Pi {command} reply ID {:?}",
+            "unexpected host {command} reply ID {:?}",
             reply.id
         );
         if !reply.ok {
             let error: ReplyError =
-                serde_json::from_value(reply.error.context("missing Pi reply error")?)
-                    .context("decode Pi reply error")?;
+                serde_json::from_value(reply.error.context("missing host reply error")?)
+                    .context("decode host reply error")?;
             return Err(PiRefusal {
                 command: command.into(),
                 code: error.code,
@@ -348,13 +369,13 @@ impl<'a> Client<'a> {
         }
         reply
             .result
-            .with_context(|| format!("Pi {command} reply is missing its result"))
+            .with_context(|| format!("host {command} reply is missing its result"))
     }
 
     #[cfg(not(unix))]
     fn exchange<R: DeserializeOwned>(&self, _: &str, _: &str, _: &[u8], _: Duration) -> Result<R> {
         bail!(
-            "Pi sessions require Unix sockets ({})",
+            "v2 session hosts require Unix sockets ({})",
             self.socket.display()
         )
     }
@@ -362,7 +383,7 @@ impl<'a> Client<'a> {
     #[cfg(unix)]
     fn connect(&self) -> Result<UnixStream> {
         UnixStream::connect(self.socket)
-            .with_context(|| format!("connect to Pi session socket {}", self.socket.display()))
+            .with_context(|| format!("connect to session host socket {}", self.socket.display()))
     }
 }
 
@@ -372,24 +393,29 @@ fn read_frame(stream: &mut UnixStream, deadline: Instant) -> Result<Vec<u8>> {
     let mut buf = [0; 4096];
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        ensure!(!remaining.is_zero(), "timed out waiting for Pi reply");
+        ensure!(
+            !remaining.is_zero(),
+            "timed out waiting for session host reply"
+        );
         stream
             .set_read_timeout(Some(remaining))
-            .context("set Pi socket read timeout")?;
+            .context("set session host socket read timeout")?;
         let count = match stream.read(&mut buf) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            read => read.context("read from Pi socket")?,
+            read => read.context("read from session host socket")?,
         };
         if count == 0 && frame.is_empty() {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Pi socket closed").into());
+            return Err(
+                io::Error::new(io::ErrorKind::UnexpectedEof, "session host socket closed").into(),
+            );
         }
-        ensure!(count != 0, "incomplete Pi reply");
+        ensure!(count != 0, "incomplete session host reply");
         let chunk = &buf[..count];
         let end = chunk.iter().position(|&byte| byte == b'\n');
         let part = &chunk[..end.unwrap_or(count)];
         ensure!(
             frame.len() + part.len() <= FRAME_MAX,
-            "Pi reply exceeds 64 KiB"
+            "session host reply exceeds 64 KiB"
         );
         frame.extend_from_slice(part);
         if end.is_some() {
@@ -437,7 +463,7 @@ impl std::fmt::Display for PiRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Pi {} refused ({}): {}",
+            "session host {} refused ({}): {}",
             self.command, self.code, self.reason
         )
     }
@@ -460,7 +486,7 @@ fn request_id() -> String {
 fn check_version(version: u64) -> Result<()> {
     ensure!(
         version == u64::from(VERSION),
-        "Pi protocol {version} is not supported (expected {VERSION}); reinstall corral-pi"
+        "session host protocol {version} is not supported (expected {VERSION}); reinstall corral-pi"
     );
     Ok(())
 }
@@ -656,8 +682,13 @@ impl Runner for PiRunner<'_> {
 
     #[cfg(unix)]
     fn checkout_session_gone(&self, session: &SessionRef) -> Result<bool> {
-        let SessionRef::Pi { socket, inner, dir } = session else {
-            return self.inner.checkout_session_gone(session);
+        let (socket, inner, dir) = match session {
+            SessionRef::Pi { socket, inner, dir } => (socket, inner, dir),
+            // Even a reaped placement cannot prove a provider or detached writer stopped.
+            SessionRef::Acp { .. } => return Ok(false),
+            SessionRef::Herdr { .. } | SessionRef::Process { .. } => {
+                return self.inner.checkout_session_gone(session);
+            }
         };
         match UnixStream::connect(socket) {
             Ok(_) => return Ok(false),
@@ -681,8 +712,12 @@ impl Runner for PiRunner<'_> {
     }
 
     fn send(&self, session: &SessionRef, text: &str, origin: Origin) -> Result<()> {
-        let SessionRef::Pi { socket, dir, .. } = session else {
-            return self.inner.send(session, text, origin);
+        let (socket, dir) = match session {
+            SessionRef::Pi { socket, dir, .. } => (socket, dir),
+            SessionRef::Acp { .. } => return Err(super::acp::bound_input_unavailable()),
+            SessionRef::Herdr { .. } | SessionRef::Process { .. } => {
+                return self.inner.send(session, text, origin);
+            }
         };
         let reply = Client::with_dir(socket, dir).submit_input(text, origin).map_err(|error| {
             if unavailable(&error) {
@@ -706,8 +741,12 @@ impl Runner for PiRunner<'_> {
         origin: Origin,
         tag: InputTag<'_>,
     ) -> Result<SubmitReply> {
-        let SessionRef::Pi { socket, dir, .. } = session else {
-            return self.inner.send_tagged(session, text, origin, tag);
+        let (socket, dir) = match session {
+            SessionRef::Pi { socket, dir, .. } => (socket, dir),
+            SessionRef::Acp { .. } => return Err(super::acp::bound_input_unavailable()),
+            SessionRef::Herdr { .. } | SessionRef::Process { .. } => {
+                return self.inner.send_tagged(session, text, origin, tag);
+            }
         };
         Client::with_dir(socket, dir)
             .submit_input_tagged(text, origin, tag)
@@ -724,8 +763,17 @@ impl Runner for PiRunner<'_> {
     }
 
     fn stop(&self, session: &SessionRef) -> Result<()> {
-        let SessionRef::Pi { socket, inner, .. } = session else {
-            return self.inner.stop(session);
+        let (socket, inner) = match session {
+            SessionRef::Pi { socket, inner, .. } => (socket, inner),
+            SessionRef::Acp { .. } => {
+                return Err(refuse(
+                    "ACP stop requires explicit owner recovery for the addressed run",
+                    vec![],
+                ));
+            }
+            SessionRef::Herdr { .. } | SessionRef::Process { .. } => {
+                return self.inner.stop(session);
+            }
         };
         #[cfg(unix)]
         {
@@ -746,10 +794,10 @@ impl Runner for PiRunner<'_> {
     }
 
     fn focus(&self, session: &SessionRef) -> Result<()> {
-        if let SessionRef::Pi { inner, .. } = session {
-            self.inner.focus(inner)
-        } else {
-            self.inner.focus(session)
+        match session {
+            SessionRef::Pi { inner, .. } => self.inner.focus(inner),
+            SessionRef::Acp { .. } => Err(refuse("ACP host has no pane to focus", vec![])),
+            SessionRef::Herdr { .. } | SessionRef::Process { .. } => self.inner.focus(session),
         }
     }
 }

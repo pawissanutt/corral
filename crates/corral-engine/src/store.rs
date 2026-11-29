@@ -10,6 +10,8 @@ use crate::{
     model::{Check, CheckKind, Role, Run, Status, Task},
 };
 
+pub(crate) mod acp_initial;
+
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// A single SQLite connection. Operations and their events share `transaction`.
@@ -66,6 +68,9 @@ impl Store {
         connection
             .execute_batch(crate::sync::episodes::SCHEMA)
             .context("initialize run observation episodes")?;
+        connection
+            .execute_batch(acp_initial::SCHEMA)
+            .context("initialize ACP worker initial input outbox")?;
         let store = Self { connection };
         crate::artifacts::prepare_catalog(&store)?;
         Ok(store)

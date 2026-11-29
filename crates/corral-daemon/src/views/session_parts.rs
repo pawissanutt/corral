@@ -9,7 +9,7 @@ use super::{details, fingerprint};
 use crate::{
     sessions::{
         self,
-        forward::{HostCall, PartTooLarge, host_call},
+        forward::{HostCall, PartTooLarge, host_call, host_call_on},
     },
     state::Shared,
 };
@@ -91,7 +91,17 @@ pub(super) fn read(
         ..Args::default()
     };
     let (body, next) = match &query.target {
-        DetailRef::SessionCards { id } => paged!(id, "cards", args(), DetailBody::SessionCards),
+        DetailRef::SessionCards { id } => {
+            check_after()?;
+            let session = sessions::resolve(shared, id)?;
+            let Page { mut body, next }: Page<SessionCards> =
+                host_call_on(&session, "cards", args(), HostCall::Read)?;
+            body.cards.retain(|card| match &session.acp {
+                Some(acp) => acp.permission_card(&card.id) && card.permission_choices().is_some(),
+                None => card.kind != CardKind::Permission,
+            });
+            (DetailBody::SessionCards(body), next)
+        }
         DetailRef::SessionModels { id } => paged!(id, "models", args(), DetailBody::SessionModels),
         DetailRef::SessionChild { id, child } => {
             ensure!(

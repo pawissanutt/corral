@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 
 use crate::model::commands::CONFIRM_CANCEL;
 use crate::model::projects;
-use crate::model::work::{self, Press, Record, VerbAction};
+use crate::model::work::{self, Press, Record, Verb, VerbAction};
 use crate::model::{Form, Hue};
 use crate::state::AppState;
 use crate::ui::composer::copyable_input;
@@ -500,14 +500,15 @@ fn command_row(
 
 fn composer(app: AppState) -> Modal {
     let form = app.form;
-    let (title, fields, submit) = app.work.with_untracked(|state| {
+    let (title, fields, submit, verb) = app.work.with_untracked(|state| {
         state.composer.as_ref().map_or_else(
-            || (String::new(), Vec::new(), String::new()),
+            || (String::new(), Vec::new(), String::new(), None),
             |composer| {
                 (
                     composer.title.clone(),
                     composer.fields.clone(),
                     composer.submit_label.clone(),
+                    Some(composer.verb),
                 )
             },
         )
@@ -578,6 +579,35 @@ fn composer(app: AppState) -> Modal {
                 })
                 .on_submit(move |_: &str| send());
             let entry = entry::look(entry, form, multiline);
+            let mode = (verb == Some(Verb::Dispatch) && index == 2).then(|| {
+                let observed = computed(move || {
+                    let profile = values.with(|values| values.first().cloned().unwrap_or_default());
+                    app.feed
+                        .with(|feed| work::dispatch_mode(feed, profile.trim()))
+                });
+                let note = dynamic(move || {
+                    let note = text(observed.with(|(note, _)| note.clone()))
+                        .text_color(color(Token::Ink3));
+                    if form == Form::Terminal {
+                        note.into_element()
+                    } else {
+                        note.font_family(FONT_TEXT)
+                            .text_size(px(12.0))
+                            .into_element()
+                    }
+                });
+                let typed = computed(move || {
+                    observed.with(|(_, ids)| {
+                        values.with(|values| {
+                            projects::suggest(ids, values.get(index).map_or("", String::as_str))
+                        })
+                    })
+                });
+                let choices = suggestions(app, "Last probe", "acp-mode", typed, move |id| {
+                    values.update(|values| values[index] = id);
+                });
+                view().child(note).child(choices).into_element()
+            });
             let offered = (!field.suggestions.is_empty()).then(|| {
                 let all = field.suggestions.clone();
                 let typed = computed(move || {
@@ -599,6 +629,7 @@ fn composer(app: AppState) -> Modal {
                 .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
                 .child(caption)
                 .child(entry)
+                .children(mode)
                 .children(offered)
                 .into_element()
         })
