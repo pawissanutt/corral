@@ -3,7 +3,10 @@ use std::{
     collections::HashSet,
     fs::Metadata,
     io::{Read, Seek, SeekFrom},
-    os::unix::{fs::MetadataExt, net::UnixStream},
+    os::unix::{
+        fs::{MetadataExt, PermissionsExt},
+        net::UnixStream,
+    },
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -15,14 +18,21 @@ use corral_engine::{
 };
 use corral_protocol::{
     acp::{AcpPermissionReceipt, AcpSessionSettings},
+    assistant::SendAttachment,
     detail::CardKind,
+    session_host::SessionSend,
     session_state::{Capability, HostNotice, SessionMode, SessionState, UsageBrief},
 };
 use corral_types::SessionRef;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::{forward, open_session_file, valid_input_id};
+use super::{Session, forward, open_session_file, valid_input_id};
+use crate::{assistant, state::Shared};
+
+#[cfg(test)]
+#[path = "acp_tests.rs"]
+mod tests;
 
 pub(crate) const RECORD: &str = "acp-host.json";
 pub(crate) const TRANSCRIPT: &str = "acp-transcript.jsonl";
@@ -336,9 +346,19 @@ impl Retained {
         for cap in &mut state.can {
             if !matches!(
                 cap.id.as_str(),
-                "send" | "follow_up" | "queue" | "cancel" | "stop" | "cards" | "acp_option"
+                "send"
+                    | "follow_up"
+                    | "queue"
+                    | "cancel"
+                    | "stop"
+                    | "cards"
+                    | "acp_option"
+                    | "attachments"
             ) {
                 cap.unavailable.get_or_insert_with(|| unsupported(&cap.id));
+            }
+            if cap.id == "attachments" && (self.bound || self.worker_run.is_some()) {
+                cap.unavailable = Some("ACP task workers accept text only".into());
             }
             if cap.id == "acp_option"
                 && state
@@ -478,6 +498,41 @@ impl Retained {
         receipts.drain(..receipts.len().saturating_sub(8));
         Ok(receipts)
     }
+}
+
+pub(crate) fn attachments(
+    shared: &Shared,
+    device: &str,
+    session: &Session,
+    request: &SessionSend,
+    worker: bool,
+) -> Result<Vec<Value>> {
+    if request.attachments.is_empty() {
+        return Ok(vec![]);
+    }
+    if worker {
+        return Err(refuse("ACP task workers accept text only", vec![]));
+    }
+    if request
+        .attachments
+        .iter()
+        .any(|entry| matches!(entry, SendAttachment::Link { .. }))
+    {
+        return Err(refuse("ACP sessions accept image attachments only", vec![]));
+    }
+    let dir = session
+        .dir
+        .as_ref()
+        .ok_or_else(|| refuse(HOST_UNAVAILABLE, vec![]))?;
+    let files = assistant::attachments::prepare(shared, device, dir, &request.attachments)?;
+    for path in [dir.join("runtime"), dir.join("runtime/attachments")] {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("secure attachment directory {}", path.display()))?;
+    }
+    if files.iter().any(|entry| entry["kind"] != "image") {
+        return Err(refuse("ACP sessions accept image attachments only", vec![]));
+    }
+    Ok(files)
 }
 
 pub(crate) fn option_id(value: &str) -> bool {
