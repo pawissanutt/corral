@@ -34,6 +34,8 @@ pub(crate) struct Shared {
     pub(crate) session_live: crate::topics::SessionLive,
     pub(crate) chat: crate::assistant::Service,
     pub(crate) build_ops: Mutex<()>,
+    /// The cards the last Inbox pass over chats and builds saw (`inbox_cards`).
+    pub(crate) inbox_cards: Mutex<Option<u64>>,
     /// What the in-flight ACP sends of each retained image copy know (`sessions::acp` images).
     pub(crate) acp_sidecars: Mutex<std::collections::HashMap<PathBuf, AcpSidecar>>,
     #[cfg(test)]
@@ -101,6 +103,7 @@ impl Shared {
             session_live: Default::default(),
             chat: Default::default(),
             build_ops: Mutex::default(),
+            inbox_cards: Mutex::default(),
             acp_sidecars: Mutex::default(),
             #[cfg(test)]
             acp_host_override: Default::default(),

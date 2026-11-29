@@ -714,3 +714,5 @@ fn quick_chat_lifecycle_answers_and_restarts_without_automation() {
     assert!(page.messages.iter().any(|message| message.id == sent.entry));
     owner.ok::<()>(SESSION_TERMINATE, json!({"id": "A-2"}));
 }
+
+mod inbox;

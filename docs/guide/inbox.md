@@ -9,24 +9,43 @@ Artifacts stores what work produced; Documents (T-2176) organizes what is worth 
 | Kind | Created by | Source action (`source`) | Leaves To review when |
 |---|---|---|---|
 | `handoff` | `corral inbox handoff` (agent or owner) | `handoff:<key>` | the owner acknowledges it |
-| `question` | the engine, in the same transaction as a task's `blocked` event | `blocked:<event seq>` | the task leaves Blocked |
+| `question` | the engine, in the same transaction as a task's `blocked` event | `blocked:<event seq>` | the task leaves Blocked, or its card is answered |
+| `question` | corrald, when a chat or build shows a question card (Needs Me's chat and build blockers) | `card:<session>/<card id>` | its card is answered, or the session moves on without it |
 
 Nothing else creates items: completions, artifact attachments, logs and other events do not.
 
-A question is the same required action Needs Me shows (the task's block). It is answered only
-through the task's existing operations (Reply, Retry, Approve, …), which keep their own
-authorization and concurrency checks. Reading an item never changes its outcome, and
-acknowledging a question is refused with the task's next steps: dismissal cannot satisfy it.
-A newer block on the same task supersedes the older item, so one block has at most one
-open item.
+A question is the same required action Needs Me shows. Reading an item never changes its
+outcome, and acknowledging a question is refused with the task's next steps: dismissal cannot
+satisfy it. A newer block on the same task supersedes the older item, so one block has at most
+one open item.
+
+How a question is answered depends on what holds it, and both surfaces use the same path:
+
+- **A host's question card** (a worker's `ask_user` or tool approval, a chat's or build's
+  question): the item names the card (`card: { session, id, approval }`, the session `T-12_R1`
+  for a task's run). It is answered only on that card (`session.card.answer`), whose host
+  refuses a stale or already answered card before anything happens. corrald records the outcome
+  only when the host confirms the answer (`delivered` or `answered`); a dismissal records
+  nothing. An ordinary `Reply` to a task whose block a card holds is refused before anything is
+  sent: text is neither consent to a tool call nor a structured answer.
+- **Any other block** (a lost worker, a failed gate, a manual block): the task's own steps.
+  The `Reply` a block offers carries `block: <event seq>` (`corral reply T-12 TEXT --block N`),
+  and the engine refuses it before sending anything once that block is answered or replaced, so
+  answering twice (two surfaces, a retry after reconnecting) or from a stale screen delivers one
+  answer. A `Reply` without `block` stays an ordinary message to the worker.
 
 Outcomes (`answered`, `resumed`, `retried`, `stopped`, `dropped`, `cleared`, `superseded`,
-`acknowledged`) carry the resolving event's `seq`, the actor and time. An owner reply keeps
-only a bounded excerpt of the owner's own text; attachment content, tool arguments and
-approval payloads are never copied into the Inbox.
+`acknowledged`) carry the resolving event's `seq` when one did, the actor and time. An owner
+reply keeps only a bounded excerpt of the owner's own text; a card answer keeps the chosen
+options and, except for an approval, the typed text.
 
-Chat and build session cards (ask_user in a chat, plan review, exit) live in their Pi host and
-stay Needs Me only for now.
+Tool approvals keep their payload on the live card only. The Pi host reports an approval in its
+state as `approval: true` with its kind only (`Tool approval (bash)`), and the engine and corrald
+replace any approval's words with a fixed summary before they reach a block, an event, an item
+or its search text. Attachment content and tool arguments are never copied into the Inbox.
+
+A build's waiting card (a question, a plan review or its exit) becomes an item titled by the
+build; its card title stays on the card, since corrald cannot tell an approval's from it.
 
 ## Shared conventions (with Documents)
 

@@ -90,6 +90,8 @@ pub enum Press {
         task: Id,
         index: usize,
         text: String,
+        /// The block the shown step was bound to.
+        block: Option<u64>,
     },
     /// Run the task's one next step for its status, with the engine's defaults.
     Step {
@@ -219,13 +221,22 @@ impl State {
                 Some(next) => self.next(&next, false),
                 None => vec![no_longer_blocked(&task)],
             },
-            Press::Answer { task, index, text } => match served_next(feed, &task, index) {
+            Press::Answer {
+                task,
+                index,
+                text,
+                block: shown,
+            } => match served_next(feed, &task, index) {
                 Some(Next {
-                    op: Op::Reply { id, .. },
+                    op: Op::Reply { id, block, .. },
                     force,
                 }) => self.next(
                     &Next {
-                        op: Op::Reply { id, text },
+                        op: Op::Reply {
+                            id,
+                            text,
+                            block: shown.or(block),
+                        },
                         force,
                     },
                     false,
@@ -307,7 +318,7 @@ mod tests {
         let effects = state.press(Press::SubmitVerb(vec!["go on".into()]), &feed, ENV);
         assert!(matches!(
             effects.as_slice(),
-            [Effect::Act(act)] if act.op == Op::Reply { id: "T-9".into(), text: "go on".into() }
+            [Effect::Act(act)] if act.op == Op::Reply { id: "T-9".into(), text: "go on".into(), block: None }
         ));
     }
 
@@ -356,6 +367,7 @@ mod tests {
                 Next::force(Op::Reply {
                     id: "T-8".into(),
                     text: String::new(),
+                    block: None,
                 }),
                 Next::run(Op::Stop { id: "T-8".into() }),
             ],
@@ -373,6 +385,7 @@ mod tests {
                 task: Id::new("T-8"),
                 index: 0,
                 text: "Stay paused".into(),
+                block: None,
             },
             &feed,
             ENV,
@@ -380,7 +393,7 @@ mod tests {
         assert!(matches!(
             effects.as_slice(),
             [Effect::Act(act)]
-                if act.op == Op::Reply { id: "T-8".into(), text: "Stay paused".into() } && act.force
+                if act.op == Op::Reply { id: "T-8".into(), text: "Stay paused".into(), block: None } && act.force
         ));
     }
 
@@ -390,6 +403,7 @@ mod tests {
         let reply = Next::run(Op::Reply {
             id: "T-3".into(),
             text: String::new(),
+            block: None,
         });
         assert!(state.next(&reply, false).is_empty());
         assert_eq!(state.composer.as_ref().map(|c| c.verb), Some(Verb::Reply));

@@ -12,6 +12,7 @@ mod harnesses;
 mod health;
 mod host;
 mod identity;
+mod inbox_cards;
 mod ops;
 mod pairing;
 mod react;

@@ -44,7 +44,11 @@ pub(super) fn op(
             base: chosen(1),
             acp_mode: values.get(2).filter(|id| !id.is_empty()).cloned(),
         },
-        Verb::Reply => Op::Reply { id, text: words(0) },
+        Verb::Reply => Op::Reply {
+            id,
+            text: words(0),
+            block: None,
+        },
         Verb::Done => Op::Done {
             id,
             summary: words(0),

@@ -467,7 +467,7 @@ fn work(feed: &Feed, record: &mut TaskDetail) {
                 reason: "worker needs a reply".into(),
                 detail: Some("Should a paused session stay paused after corrald restarts, or resume its queue? Resuming may deliver queued messages twice.".into()),
                 next: vec![
-                    Next::run(Op::Reply { id: id.clone(), text: String::new() }),
+                    Next::run(Op::Reply { id: id.clone(), text: String::new(), block: None }),
                     Next::run(Op::Retry { id: id.clone(), profile: None, fresh: false, note: None }),
                     Next::run(Op::Stop { id: id.clone() }),
                 ],

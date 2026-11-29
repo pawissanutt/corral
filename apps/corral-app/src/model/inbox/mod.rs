@@ -35,6 +35,9 @@ pub const MARK_UNREAD: &str = "Mark unread";
 pub const ACKNOWLEDGE: &str = "Acknowledge";
 pub const OPEN_TASK: &str = "Open task";
 pub const ANSWER: &str = "Answer on the task page";
+pub const ANSWER_CARD: &str = "Answer on its card";
+/// Under a question a host's card holds.
+pub const CARD_NOTE: &str = "The worker's own card holds this question and its details; answer it there. A reply or acknowledging cannot satisfy it.";
 pub const SUMMARY: &str = "Summary";
 pub const ARTIFACTS: &str = "Artifacts";
 pub const OUTCOME: &str = "Outcome";
@@ -173,6 +176,9 @@ pub enum Answer {
     Acknowledge,
     /// A question in To review: its task's decision band and page; no acknowledge.
     ThroughTask(String),
+    /// A question a session host holds as a live card: answered only on that card, where Needs
+    /// Me answers it too, never by acknowledging or an ordinary reply.
+    OnCard { session: String, card: String },
     /// History, or a question without a task: nothing to do here.
     None,
 }
@@ -293,6 +299,12 @@ fn row(item: &InboxItem, feed: &Feed) -> Row {
 pub fn answer(item: &InboxItem) -> Answer {
     if !item.open() {
         return Answer::None;
+    }
+    if let Some(card) = &item.card {
+        return Answer::OnCard {
+            session: card.session.clone(),
+            card: card.id.clone(),
+        };
     }
     match (item.kind, &item.task) {
         (InboxKind::Question, Some(task)) => Answer::ThroughTask(task.clone()),

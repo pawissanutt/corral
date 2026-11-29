@@ -151,6 +151,11 @@ struct LegacyTurn {
 struct LegacyQuestion {
     id: Option<String>,
     question: String,
+    #[serde(default)]
+    card: Option<String>,
+    /// A tool approval: its command or file preview stays on the card.
+    #[serde(default)]
+    approval: bool,
 }
 
 impl Build {
@@ -316,9 +321,16 @@ impl Build {
             .and_then(|state| state.cards.first())
             .map(|card| (Some(card.id.as_str()), card.title.as_str()))
             .or_else(|| {
-                owner_questions
-                    .first()
-                    .map(|q| (q.id.as_deref(), q.question.as_str()))
+                owner_questions.first().map(|q| {
+                    (
+                        q.id.as_deref().or(q.card.as_deref()),
+                        if q.approval {
+                            "Tool approval"
+                        } else {
+                            q.question.as_str()
+                        },
+                    )
+                })
             });
         let offline = acp
             .filter(|_| live.is_none())

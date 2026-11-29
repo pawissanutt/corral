@@ -19,6 +19,7 @@ fn item(id: &str, kind: InboxKind, read: bool) -> InboxItem {
         from: Actor::Agent,
         created: jiff::Timestamp::UNIX_EPOCH,
         read: read.then_some(jiff::Timestamp::UNIX_EPOCH),
+        card: None,
         outcome: None,
     }
 }
@@ -94,6 +95,20 @@ fn opening_an_unread_item_sends_exactly_one_read() {
 fn a_question_offers_no_acknowledge() {
     let question = item("I-3", InboxKind::Question, false);
     assert_eq!(answer(&question), Answer::ThroughTask("T-8".into()));
+    let mut carded = question.clone();
+    carded.card = Some(corral_types::inbox::InboxCard {
+        session: "T-8_R1".into(),
+        id: "q-1".into(),
+        approval: true,
+    });
+    assert_eq!(
+        answer(&carded),
+        Answer::OnCard {
+            session: "T-8_R1".into(),
+            card: "q-1".into()
+        },
+        "a host's question is answered on its own card"
+    );
     assert_eq!(
         answer(&item("I-4", InboxKind::Handoff, false)),
         Answer::Acknowledge

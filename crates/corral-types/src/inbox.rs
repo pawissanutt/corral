@@ -123,7 +123,26 @@ pub struct InboxItem {
     pub read: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<InboxOutcome>,
+    /// The live card that asks it, when a session host holds the question: it is answered
+    /// only on that card (`session.card.answer`), never by an ordinary reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<InboxCard>,
 }
+
+/// A session host's question card: the session (`T-12_R1` for a task's run, `A-3` for a
+/// chat, `B-…` for a build) and the card's own ID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxCard {
+    pub session: String,
+    pub id: String,
+    /// A tool approval: its payload stays on the live card and is never kept here.
+    #[serde(default)]
+    pub approval: bool,
+}
+
+/// What the Inbox keeps of a tool approval in place of its payload.
+pub const APPROVAL_SUMMARY: &str =
+    "The worker asks to approve a tool call; its details are on the live card.";
 
 impl InboxItem {
     /// Still in To review: no outcome yet.

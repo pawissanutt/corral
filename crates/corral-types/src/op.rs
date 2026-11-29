@@ -49,6 +49,11 @@ pub enum Op {
     Reply {
         id: String,
         text: String,
+        /// Answer exactly this block (its `blocked` event's sequence number): refused before
+        /// anything is sent once that block is answered or replaced. Without it, an ordinary
+        /// message to the worker.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        block: Option<u64>,
     },
     Stop {
         id: String,
@@ -254,7 +259,9 @@ impl Next {
                 optional(f, "--base", base.as_deref())?;
                 flag(f, " --force", self.force)
             }),
-            Op::Reply { id, text } => plain(f, "reply", &[id, text]),
+            Op::Reply { id, text, block } => invocation(f, "reply", &[id, text], |f| {
+                optional(f, "--block", block.map(|seq| seq.to_string()).as_deref())
+            }),
             Op::Stop { id } => plain(f, "stop", &[id]),
             Op::Retry {
                 id,

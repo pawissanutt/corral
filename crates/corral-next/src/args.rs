@@ -123,7 +123,14 @@ pub(crate) enum Command {
         force: bool,
     },
     /// Send text to the worker.
-    Reply(Message),
+    Reply {
+        #[command(flatten)]
+        message: Message,
+        /// Answer exactly this block (the step a block offers names it); refused once that
+        /// block is answered or replaced.
+        #[arg(long, value_name = "SEQ")]
+        block: Option<u64>,
+    },
     /// Stop the worker session.
     Stop(Id),
     /// Restart a worker, optionally starting over from base.

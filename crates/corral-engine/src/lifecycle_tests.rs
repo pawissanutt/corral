@@ -706,6 +706,7 @@ fn sync_reconciles_questions_and_gone_sessions_then_dispatches_priority_and_age(
         Op::Reply {
             id: running.clone(),
             text: "option one".into(),
+            block: None,
         },
         false,
     );

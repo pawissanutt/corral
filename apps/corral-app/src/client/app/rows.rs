@@ -395,8 +395,10 @@ fn affected(target: &DetailRef, topic: Topic, changed: &BTreeSet<String>) -> boo
         // document must be read again before its sources open.
         DetailRef::Documents { .. } | DetailRef::Document { .. } => topic == Topic::Tasks,
         // Any change to a project's items moves its row (`InboxCount.changed`); a block or
-        // its answer moves the task.
-        DetailRef::Inbox { .. } => matches!(topic, Topic::Tasks | Topic::Projects),
+        // its answer moves the task; a chat's or build's question card moves its row.
+        DetailRef::Inbox { .. } => {
+            matches!(topic, Topic::Tasks | Topic::Projects | Topic::Assistant)
+        }
         DetailRef::Task { id } => topic == Topic::Tasks && changed.contains(id),
         DetailRef::Plan { id } => {
             matches!(topic, Topic::Plans | Topic::Tasks) && changed.contains(id)
@@ -433,8 +435,9 @@ pub(super) fn topic_affects(target: &DetailRef, topic: Topic) -> bool {
         // A task moving to another project takes its artifacts out of a library: a held tree or
         // document must be read again before its sources open.
         DetailRef::Documents { .. } | DetailRef::Document { .. } => topic == Topic::Tasks,
-        // Any Inbox change moves the projects' counts; a block or its answer moves the task.
-        DetailRef::Inbox { .. } => matches!(topic, Topic::Tasks | Topic::Projects),
+        DetailRef::Inbox { .. } => {
+            matches!(topic, Topic::Tasks | Topic::Projects | Topic::Assistant)
+        }
         DetailRef::Task { .. } | DetailRef::Review { .. } | DetailRef::ReviewFile { .. } => {
             topic == Topic::Tasks
         }

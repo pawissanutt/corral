@@ -415,7 +415,7 @@ impl Engine {
                 actor: self.actor,
                 detail: serde_json::to_value(&blocked).context("encode blocked event")?,
             })?;
-            store.open_question(task, None, event.seq, &blocked, self.actor)?;
+            store.open_question(task, None, event.seq, &blocked, self.actor, None)?;
             task.blocked = Some(blocked);
         }
         self.touch(task);
@@ -493,7 +493,23 @@ impl Engine {
         blocked: Blocked,
         actor: Actor,
     ) -> Result<()> {
-        if task.blocked.as_ref() == Some(&blocked) {
+        self.block_in_bound(store, task, run, blocked, actor, None)
+    }
+
+    /// `block_in` for a block a host's question card holds (`card`), which only that card
+    /// answers. The same block on the same card is not recorded twice.
+    pub(crate) fn block_in_bound(
+        &self,
+        store: &Store,
+        task: &mut Task,
+        run: Option<&str>,
+        mut blocked: Blocked,
+        actor: Actor,
+        card: Option<corral_types::inbox::InboxCard>,
+    ) -> Result<()> {
+        if task.blocked.as_ref().map(unbound) == Some(unbound(&blocked))
+            && store.open_card(&task.id)? == card
+        {
             return Ok(());
         }
         let mut detail = serde_json::to_value(&blocked).context("encode blocked event")?;
@@ -523,7 +539,16 @@ impl Engine {
             detail,
         })?;
         set_lifecycle(task, Status::Blocked);
-        store.open_question(task, run, event.seq, &blocked, actor)?;
+        // A reply offered by this block answers this block only: once it is answered or
+        // replaced, the engine refuses that reply before sending anything.
+        for next in &mut blocked.next {
+            if let Op::Reply { id, block, .. } = &mut next.op
+                && *id == task.id
+            {
+                *block = Some(event.seq);
+            }
+        }
+        store.open_question(task, run, event.seq, &blocked, actor, card)?;
         task.blocked = Some(blocked);
         store.update_task(task)
     }
@@ -539,6 +564,17 @@ impl Store {
     }
 }
 
+/// A block as its reason, words and steps, apart from the block its replies are bound to.
+fn unbound(blocked: &Blocked) -> Blocked {
+    let mut blocked = blocked.clone();
+    for next in &mut blocked.next {
+        if let Op::Reply { block, .. } = &mut next.op {
+            *block = None;
+        }
+    }
+    blocked
+}
+
 pub(crate) fn set_lifecycle(task: &mut Task, status: Status) {
     task.status = status;
     task.blocked = None;
@@ -550,6 +586,7 @@ pub(crate) fn next_reply(id: &str) -> Next {
     Next::run(Op::Reply {
         id: id.to_owned(),
         text: String::new(),
+        block: None,
     })
 }
 

@@ -289,7 +289,7 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
             );
             apply(&engine, out, Op::Edit { id, edit }, false)?;
         }
-        Command::Comment(message) => write_message(&engine, out, message, false)?,
+        Command::Comment(message) => write_message(&engine, out, message, None)?,
         Command::Move { id, status, force } => apply(&engine, out, Op::Move { id, status }, force)?,
         Command::Dispatch {
             id,
@@ -308,7 +308,7 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
             },
             force,
         )?,
-        Command::Reply(message) => write_message(&engine, out, message, true)?,
+        Command::Reply { message, block } => write_message(&engine, out, message, Some(block))?,
         Command::Stop(Id { id }) => apply(&engine, out, Op::Stop { id }, false)?,
         Command::Retry {
             id,
@@ -503,15 +503,15 @@ fn write_message(
     engine: &Engine,
     out: &mut Output<'_>,
     message: Message,
-    reply: bool,
+    reply: Option<Option<u64>>,
 ) -> Result<()> {
     let Message {
         text: Text { id, text },
         attach,
     } = message;
-    let result = if reply {
+    let result = if let Some(block) = reply {
         engine
-            .reply_with_attachments(&id, &text, &attach)
+            .reply_to(&id, block, &text, &attach)
             .and_then(|run| Ok((engine.store.require_task(&id)?, Some(run))))
     } else {
         engine

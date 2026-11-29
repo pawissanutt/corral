@@ -482,6 +482,7 @@ mod tests {
                     Next::run(Op::Reply {
                         id: id.into(),
                         text: String::new(),
+                        block: None,
                     }),
                     Next::run(Op::Stop { id: id.into() }),
                 ],

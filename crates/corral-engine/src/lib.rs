@@ -142,7 +142,9 @@ impl Engine {
                 )?;
                 self.applied_for(&id, Some(run))?
             }
-            Op::Reply { id, text } => self.applied_for(&id, Some(self.reply(&id, &text)?))?,
+            Op::Reply { id, text, block } => {
+                self.applied_for(&id, Some(self.reply_to(&id, block, &text, &[])?))?
+            }
             Op::Stop { id } => self.applied_for(&id, Some(self.stop(&id)?))?,
             Op::Retry {
                 id,

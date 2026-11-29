@@ -91,6 +91,7 @@ fn commands_render_documented_flags_and_escape_shell_arguments() {
             Next::run(Op::Reply {
                 id: "T-042".into(),
                 text: "--help".into(),
+                block: None,
             }),
             "corral reply -- T-042 --help",
         ),

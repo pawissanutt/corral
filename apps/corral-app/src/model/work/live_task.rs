@@ -101,6 +101,9 @@ pub struct ReplyBox {
     pub placeholder: &'static str,
     /// The send button: the step as the refusal sheet would name it ("Reply", "Reply anyway").
     pub send: String,
+    /// The block the shown step answers; the engine refuses the answer once it is answered or
+    /// replaced, so a stale card cannot answer a newer question.
+    pub block: Option<u64>,
 }
 
 impl ReplyBox {
@@ -110,6 +113,7 @@ impl ReplyBox {
             task: self.task.clone(),
             index: self.index,
             text,
+            block: self.block,
         }
     }
 }
@@ -192,6 +196,10 @@ pub fn blocked_card(task: &daemon::Task) -> Option<BlockedCard> {
         .first()
         .filter(|next| matches!(next.op, corral_types::Op::Reply { .. }))
         .map(|next| ReplyBox {
+            block: match &next.op {
+                corral_types::Op::Reply { block, .. } => *block,
+                _ => None,
+            },
             task: task.id.clone(),
             index: 0,
             label: format!("Reply to {}", task.id),

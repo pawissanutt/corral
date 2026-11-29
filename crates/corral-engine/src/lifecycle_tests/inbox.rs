@@ -53,6 +53,7 @@ fn a_blocking_question_is_answered_once_and_kept_in_history() {
         Op::Reply {
             id: id.clone(),
             text: "option one".into(),
+            block: None,
         },
         false,
     );
@@ -144,4 +145,59 @@ fn a_manual_block_opens_one_question_and_dropping_settles_it() {
         InboxResolution::Dropped,
         "{dropped:?}"
     );
+}
+
+/// The reply a block offers answers that block once: a repeat (another surface, a retry after
+/// reconnecting) and a stale answer to a replaced block are refused before anything is sent.
+#[test]
+fn a_block_bound_reply_is_delivered_once_and_never_to_a_newer_block() {
+    let cx = Fixture::new(&[]);
+    let id = cx.backlog("two questions");
+    let worker = cx.dispatch(&id);
+    let session = worker.session.as_ref().unwrap();
+    let ask = |question: &str| {
+        cx.runner.set_status(
+            session,
+            SessionStatus::Blocked {
+                excerpt: question.into(),
+            },
+        );
+        cx.apply(Op::Sync, false);
+        match &cx.task(&id).blocked.unwrap().next[0].op {
+            Op::Reply { block, .. } => block.expect("a block binds its reply"),
+            other => panic!("{other:?}"),
+        }
+    };
+    let answer = |block: u64, text: &str| {
+        cx.engine.apply(
+            Op::Reply {
+                id: id.clone(),
+                text: text.into(),
+                block: Some(block),
+            },
+            false,
+        )
+    };
+    let first = ask("Which option?");
+    answer(first, "option one").unwrap();
+    let sent = cx.runner.sends().len();
+    assert!(as_refusal(&answer(first, "option one").unwrap_err()).is_some());
+    cx.runner.set_status(session, SessionStatus::Working);
+    cx.apply(Op::Sync, false);
+    let second = ask("And the colour?");
+    assert_ne!(first, second);
+    assert!(as_refusal(&answer(first, "option one").unwrap_err()).is_some());
+    assert_eq!(
+        cx.runner.sends().len(),
+        sent,
+        "refused answers send nothing"
+    );
+    answer(second, "blue").unwrap();
+    let history = list(&cx, InboxView::History, None);
+    let answered: Vec<_> = history
+        .iter()
+        .filter_map(|item| item.outcome.as_ref()?.note.as_deref())
+        .collect();
+    assert_eq!(answered, ["blue", "option one"]);
+    assert!(list(&cx, InboxView::ToReview, None).is_empty());
 }

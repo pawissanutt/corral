@@ -258,18 +258,21 @@ pub(crate) fn card_answer(
     if card.starts_with(acp::PERMISSION_PREFIX) {
         return Err(AcpControlError::Stale.into());
     }
-    host_call_on(
+    let reply: SessionCardAnswered = host_call_on(
         &session,
         "card_answer",
         ActArgs::Card {
-            card,
+            card: card.clone(),
             expected_model,
-            answers,
+            answers: answers.clone(),
             dismiss,
             device: device.unwrap_or("local"),
         },
         HostCall::Act,
-    )
+    )?;
+    // The host's confirmation is the answer; recording it afterwards cannot undo or repeat it.
+    let _ = crate::inbox_cards::answered(shared, &id, &card, &answers, &reply);
+    Ok(reply)
 }
 
 pub(crate) fn acp_option(

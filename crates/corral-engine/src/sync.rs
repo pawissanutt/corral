@@ -310,8 +310,26 @@ impl Engine {
                     if (task.status == Status::Running || waiting_for_reply)
                         && !reason.is_some_and(attention::Reason::is_pickup) =>
                 {
+                    // The host's own card holds the question: Needs Me, the Inbox and its
+                    // answer all name that card.
+                    let card = sample
+                        .activity
+                        .as_ref()
+                        .and_then(|activity| activity.question.clone())
+                        .map(|question| corral_types::inbox::InboxCard {
+                            session: format!("{}_{}", task.id, run.id),
+                            id: question.card,
+                            approval: question.approval,
+                        });
                     let blocked = worker_blocked(&task.id, excerpt);
-                    self.block_in(store, &mut task, Some(&run.id), blocked, Actor::Auto)?;
+                    self.block_in_bound(
+                        store,
+                        &mut task,
+                        Some(&run.id),
+                        blocked,
+                        Actor::Auto,
+                        card,
+                    )?;
                 }
                 SessionStatus::Working if waiting_for_reply => {
                     set_lifecycle(&mut task, Status::Running);

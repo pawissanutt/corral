@@ -2836,12 +2836,23 @@ export class HostSession {
       last_seq: this.options.events.last,
       model: session.model ? clipText(`${session.model.provider}/${session.model.id}`.toWellFormed(), 512) : null,
       owner_questions_total: questions.length,
-      owner_questions: questions.slice(0, PENDING_MAX).map(({ id, questions: prompts, status, tool }) => ({
-        // The original `answer` command takes one choice. Use cards for multi-question records.
-        ...(prompts.length === 1 && /^[A-Za-z0-9._:-]{1,160}$/.test(id) ? { id } : {}),
-        // Rust decodes Unicode scalar values, not isolated UTF-16 code units.
-        question: tool === "owner_bash" ? "Owner shell approval" : clipText(prompts[0]!.question.toWellFormed(), 512), status,
-      })),
+      owner_questions: questions.slice(0, PENDING_MAX).map(record => {
+        const { id, questions: prompts, status, tool } = record;
+        const card = /^[A-Za-z0-9._:-]{1,160}$/.test(id);
+        const approval = isToolApproval(record);
+        return {
+          // The original `answer` command takes one choice. Use cards for multi-question records.
+          ...(prompts.length === 1 && card ? { id } : {}),
+          // The card that answers it; corrald binds Needs Me and the Inbox to it.
+          ...(card ? { card: id } : {}),
+          approval,
+          // Corrald keeps this text in durable records: an approval's command or file preview
+          // stays on its live card. Rust decodes Unicode scalar values, not isolated UTF-16 code units.
+          question: tool === "owner_bash" ? "Owner shell approval"
+            : approval ? `Tool approval (${tool})` : clipText(prompts[0]!.question.toWellFormed(), 512),
+          status,
+        };
+      }),
     };
   }
 

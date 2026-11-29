@@ -37,6 +37,9 @@ pub(crate) struct Activity {
     pub inputs: std::collections::HashMap<String, InputState>,
     pub reminder_epoch: Option<String>,
     pub reminder_revision: Option<u64>,
+    /// Filled from the same observation's owner questions, not sent by the host.
+    #[serde(skip)]
+    pub question: Option<HostQuestion>,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -55,6 +58,12 @@ struct Turn {
 #[derive(Deserialize)]
 struct Question {
     question: String,
+    /// The card that holds it; absent from older hosts.
+    #[serde(default)]
+    card: Option<String>,
+    /// A tool approval, which only its card may answer.
+    #[serde(default)]
+    approval: bool,
 }
 
 #[derive(Debug)]
@@ -109,6 +118,16 @@ impl Client<'_> {
     }
 }
 
+/// The host's first pending owner question, as its card answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HostQuestion {
+    pub card: String,
+    pub approval: bool,
+}
+
+/// What a block keeps of a tool approval: its command or file preview stays on the live card.
+const APPROVAL_EXCERPT: &str = "The worker asks to approve a tool call; answer it on its card.";
+
 impl PiRunner<'_> {
     /// Read status and, for Pi, the pause flag from the same host observation.
     pub fn observe(&self, session: &SessionRef) -> Result<(SessionStatus, Option<bool>)> {
@@ -147,9 +166,29 @@ impl PiRunner<'_> {
             }
             Err(error) => return Err(error),
         };
-        let status = if let Some(question) = state.owner_questions.into_iter().next() {
+        let question = state.owner_questions.into_iter().next();
+        let mut activity = state.activity;
+        if let (
+            Some(activity),
+            Some(Question {
+                card: Some(card),
+                approval,
+                ..
+            }),
+        ) = (activity.as_mut(), question.as_ref())
+        {
+            activity.question = Some(HostQuestion {
+                card: card.clone(),
+                approval: *approval,
+            });
+        }
+        let status = if let Some(question) = question {
             SessionStatus::Blocked {
-                excerpt: question.question,
+                excerpt: if question.approval {
+                    APPROVAL_EXCERPT.to_owned()
+                } else {
+                    question.question
+                },
             }
         } else if state.turn.open {
             SessionStatus::Working
@@ -160,7 +199,7 @@ impl PiRunner<'_> {
         } else {
             SessionStatus::Idle
         };
-        Ok((status, Some(state.paused), state.activity))
+        Ok((status, Some(state.paused), activity))
     }
 
     /// Tag board obligations without mistaking a queue acknowledgement for pickup.

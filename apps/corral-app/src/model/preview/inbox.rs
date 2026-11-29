@@ -66,6 +66,7 @@ fn handoff(feed: &Feed, id: &str, task: &str, title: &str, summary: &str, at: u6
         from: Actor::Agent,
         created: ago(feed, at),
         read: None,
+        card: None,
         outcome: None,
     }
 }
@@ -132,6 +133,7 @@ fn answered_question(feed: &Feed) -> Option<InboxItem> {
         from: Actor::Agent,
         created: ago(feed, DAY + 3 * HOUR),
         read: Some(ago(feed, DAY + 2 * HOUR)),
+        card: None,
         outcome: Some(InboxOutcome {
             resolution: InboxResolution::Answered,
             at: ago(feed, DAY + 2 * HOUR - 20 * MINUTE),
@@ -214,6 +216,7 @@ pub(super) fn settle(feed: &mut Feed) {
             from: event.actor,
             created: event.ts,
             read: None,
+            card: None,
             outcome: None,
         };
         rows.push(item);

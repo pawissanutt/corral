@@ -7,6 +7,8 @@
 use nsh_core::prelude::*;
 
 use crate::model::inbox::{self, Answer, Inspector};
+use crate::model::session::Asked;
+use crate::model::work::Press;
 use crate::model::{Form, Id, Live};
 use crate::screens::task::{decision, keeper};
 use crate::state::AppState;
@@ -108,6 +110,20 @@ fn actions(app: AppState, shown: &Inspector, history: bool) -> Vec<AnyElement> {
             below.push(quiet(app, inbox::QUESTION_NOTE).into_element());
             below.push(keeper(app, Id::from(task.as_str())));
             below.push(decision(app, Id::from(task.as_str()), true));
+        }
+        Answer::OnCard { session, card } => {
+            let press = Press::Question {
+                session: Id::from(session.as_str()),
+                asked: Asked::Card(card.clone()),
+            };
+            row.push(button(
+                app,
+                inbox::ANSWER_CARD,
+                ButtonKind::Primary,
+                "btn-inbox-answer",
+                move || app.press_work(press.clone()),
+            ));
+            below.push(quiet(app, inbox::CARD_NOTE).into_element());
         }
         Answer::None => {}
     }

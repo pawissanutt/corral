@@ -701,3 +701,6 @@ fn observation_failures_form_restart_safe_per_run_episodes() {
         .unwrap();
     assert_eq!(attention(), "Existing advisory.");
 }
+
+#[cfg(unix)]
+mod inbox;

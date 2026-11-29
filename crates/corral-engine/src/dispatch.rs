@@ -258,9 +258,23 @@ impl Engine {
     }
 
     pub fn reply_with_attachments(&self, id: &str, text: &str, paths: &[PathBuf]) -> Result<Run> {
+        self.reply_to(id, None, text, paths)
+    }
+
+    /// Answer block `block` (its `blocked` event's sequence number), or with `None` send an
+    /// ordinary reply. A bound answer is refused before anything is sent once its block was
+    /// answered or replaced, so two surfaces or a retry answer it once.
+    pub fn reply_to(
+        &self,
+        id: &str,
+        block: Option<u64>,
+        text: &str,
+        paths: &[PathBuf],
+    ) -> Result<Run> {
         self.reply_with(
             id,
             None,
+            block,
             text,
             paths,
             |runner, run, session, origin, message| {
@@ -283,6 +297,7 @@ impl Engine {
         self.reply_with(
             id,
             Some(run),
+            None,
             text,
             &[],
             |runner, run, session, origin, message| {
@@ -299,6 +314,7 @@ impl Engine {
         &self,
         id: &str,
         expected_run: Option<&str>,
+        expected_block: Option<u64>,
         text: &str,
         paths: &[PathBuf],
         send: impl FnOnce(PiRunner<'_>, &Run, &SessionRef, Origin, &str) -> Result<T>,
@@ -320,6 +336,23 @@ impl Engine {
             }
             if matches!(task.status, Status::Done | Status::Dropped) {
                 return Err(refuse("reply requires a live worker", vec![next_retry(id)]));
+            }
+            if let Some(block) = expected_block {
+                store.require_current_block(&task, block)?;
+            }
+            // A host's question card is answered only on that card: ordinary text is neither
+            // consent to a tool call nor a structured answer, and must not unblock it.
+            if task.status == Status::Blocked
+                && self.actor != Actor::Auto
+                && let Some(card) = store.open_card(id)?
+            {
+                return Err(refuse(
+                    format!(
+                        "{id} waits on the worker's question {} in session {}: answer it on that card; nothing was sent",
+                        card.id, card.session
+                    ),
+                    vec![],
+                ));
             }
             let session = if acp_route {
                 if self.actor != Actor::Owner || !paths.is_empty() || !task.status.holds_slot() {

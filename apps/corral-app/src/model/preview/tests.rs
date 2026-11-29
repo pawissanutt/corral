@@ -186,6 +186,7 @@ fn owner_message_resumes_a_paused_session() {
     let reply = Op::Reply {
         id: "T-14".into(),
         text: "Carry on".into(),
+        block: None,
     };
     act(&mut feed, &Act::with_key(Id::new("reply"), reply, false)).unwrap();
     assert_eq!(acts::status(&feed, "reply"), Some(ActStatus::Done));

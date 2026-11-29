@@ -71,6 +71,12 @@ struct Turn {
 struct Question {
     id: Option<String>,
     question: String,
+    /// The card that answers it, multi-question records included.
+    #[serde(default)]
+    card: Option<String>,
+    /// A tool approval: its command or file preview stays on the card.
+    #[serde(default)]
+    approval: bool,
 }
 
 fn root(shared: &Shared) -> PathBuf {
@@ -540,12 +546,16 @@ impl Chat {
             if let Some(q) = host.owner_questions.into_iter().next() {
                 let wait = WaitReason {
                     code: "owner_question".into(),
-                    text: q.question,
+                    text: if q.approval {
+                        "Tool approval".into()
+                    } else {
+                        q.question
+                    },
                     retry_at: None,
                 };
                 (
                     Some(wait),
-                    q.id.filter(|_| state == AssistantState::Waiting),
+                    q.id.or(q.card).filter(|_| state == AssistantState::Waiting),
                 )
             } else {
                 let wait = host.last_error.map(|text| WaitReason {
@@ -599,6 +609,9 @@ pub(crate) fn rows(shared: &Shared, include_builds: bool) -> Result<Vec<Assistan
         .collect::<Result<Vec<_>>>()?;
     if include_builds {
         rows.extend(builds::rows(shared)?);
+        // The Inbox is kept from the full list only: a chats-only read must not close the
+        // builds' items. Failing to keep it never hides the rows themselves.
+        let _ = crate::inbox_cards::reconcile(shared, &rows);
     }
     Ok(rows)
 }

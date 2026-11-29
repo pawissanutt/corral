@@ -8,8 +8,9 @@ use anyhow::{Context, Result};
 use corral_types::{
     Actor, Blocked, EventKind, Next,
     inbox::{
-        INBOX_ARTIFACTS_MAX, INBOX_KEY_MAX, INBOX_SUMMARY_MAX, INBOX_TITLE_MAX, InboxItem,
-        InboxKind, InboxOutcome, InboxResolution, InboxView, NewHandoff, bounded,
+        APPROVAL_SUMMARY, INBOX_ARTIFACTS_MAX, INBOX_KEY_MAX, INBOX_SUMMARY_MAX, INBOX_TITLE_MAX,
+        InboxCard, InboxItem, InboxKind, InboxOutcome, InboxResolution, InboxView, NewHandoff,
+        bounded,
     },
 };
 use jiff::Timestamp;
@@ -21,6 +22,10 @@ use crate::{
     error::refuse,
     store::{Store, documents, encode},
 };
+
+#[path = "inbox_cards.rs"]
+mod cards;
+pub use cards::SessionCard;
 
 pub(crate) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS inbox (
@@ -35,7 +40,10 @@ pub(crate) const SCHEMA: &str = "
         hash TEXT,
         search TEXT NOT NULL DEFAULT '',
         changed INTEGER NOT NULL DEFAULT 0,
+        card_session TEXT,
+        card TEXT,
         document TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS inbox_card ON inbox(card_session, card, open);
     CREATE INDEX IF NOT EXISTS inbox_task_open ON inbox(task, open);
     CREATE INDEX IF NOT EXISTS inbox_project ON inbox(project, open, unread);
     CREATE INDEX IF NOT EXISTS inbox_open ON inbox(open, kind);";
@@ -60,8 +68,17 @@ impl Store {
     fn insert_inbox(&self, item: &mut InboxItem, hash: Option<&str>) -> Result<()> {
         self.connection
             .execute(
-                "INSERT INTO inbox(source,kind,project,task,open,unread,hash,document) VALUES(?1,?2,?3,?4,1,1,?5,'{}')",
-                params![item.source, item.kind.as_str(), item.project, item.task, hash],
+                "INSERT INTO inbox(source,kind,project,task,open,unread,hash,card_session,card,document)
+                 VALUES(?1,?2,?3,?4,1,1,?5,?6,?7,'{}')",
+                params![
+                    item.source,
+                    item.kind.as_str(),
+                    item.project,
+                    item.task,
+                    hash,
+                    item.card.as_ref().map(|card| &card.session),
+                    item.card.as_ref().map(|card| &card.id)
+                ],
             )
             .context("insert inbox item")?;
         item.id = format!("I-{}", self.connection.last_insert_rowid());
@@ -211,14 +228,15 @@ impl Store {
         let mut statement = self
             .connection
             .prepare_cached(
-                "SELECT document FROM inbox WHERE task=?1 AND open=1 AND kind='question' ORDER BY seq",
+                "SELECT document FROM inbox WHERE task=?1 AND open=1 AND kind='question'
+                   AND substr(source,1,8)='blocked:' ORDER BY seq",
             )
             .context("prepare open inbox questions")?;
         documents(&mut statement, [task])
     }
 
     /// Open the question for a block just recorded as event `seq`; any earlier open
-    /// question on the task is superseded by it.
+    /// question on the task is superseded by it. `card` binds it to the host's own card.
     pub(crate) fn open_question(
         &self,
         task: &corral_types::Task,
@@ -226,6 +244,7 @@ impl Store {
         seq: u64,
         blocked: &Blocked,
         actor: Actor,
+        card: Option<InboxCard>,
     ) -> Result<()> {
         let now = Timestamp::now();
         self.resolve_questions(
@@ -247,17 +266,22 @@ impl Store {
                 INBOX_TITLE_MAX,
             ),
             // The block's own words (a worker's question, a gate line); its next steps and
-            // any payload they carry stay on the task.
-            summary: blocked
-                .detail
-                .as_deref()
-                .map(|detail| bounded(detail, INBOX_SUMMARY_MAX))
-                .filter(|detail| !detail.is_empty()),
+            // any payload they carry stay on the task. An approval keeps only what it is.
+            summary: if card.as_ref().is_some_and(|card| card.approval) {
+                Some(APPROVAL_SUMMARY.to_owned())
+            } else {
+                blocked
+                    .detail
+                    .as_deref()
+                    .map(|detail| bounded(detail, INBOX_SUMMARY_MAX))
+                    .filter(|detail| !detail.is_empty())
+            },
             artifacts: Vec::new(),
             from: actor,
             created: now,
             read: None,
             outcome: None,
+            card,
         };
         self.insert_inbox(&mut item, None)
     }
@@ -300,6 +324,7 @@ impl Store {
                 "SELECT i.task, MIN(CAST(substr(i.source, 9) AS INTEGER)) FROM inbox i
                    JOIN tasks t ON t.id=i.task
                  WHERE i.open=1 AND i.kind='question' AND t.status!='blocked'
+                   AND substr(i.source,1,8)='blocked:'
                  GROUP BY i.task",
             )
             .context("prepare settled inbox questions")?;
@@ -346,7 +371,8 @@ impl Store {
     pub(crate) fn backfill_questions(&self) -> Result<()> {
         const CANDIDATES: &str = "SELECT t.document, (SELECT MAX(e.seq) FROM events e WHERE e.task=t.id AND e.kind='blocked')
              FROM tasks t WHERE t.status='blocked'
-               AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.task=t.id AND i.open=1 AND i.kind='question')";
+               AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.task=t.id AND i.open=1 AND i.kind='question'
+                               AND substr(i.source,1,8)='blocked:')";
         let any: bool = self
             .connection
             .query_row(&format!("SELECT EXISTS({CANDIDATES})"), [], |row| {
@@ -381,7 +407,7 @@ impl Store {
                     )
                     .context("check backfilled block")?;
                 if !exists {
-                    store.open_question(&task, None, seq as u64, blocked, Actor::Auto)?;
+                    store.open_question(&task, None, seq as u64, blocked, Actor::Auto, None)?;
                 }
             }
             Ok(())
@@ -499,6 +525,7 @@ impl Engine {
                 created: Timestamp::now(),
                 read: None,
                 outcome: None,
+                card: None,
             };
             store.insert_inbox(&mut item, Some(&hash))?;
             Ok(item)
