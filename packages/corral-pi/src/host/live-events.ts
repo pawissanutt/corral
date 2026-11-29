@@ -114,7 +114,11 @@ export class LiveEvents {
   private fleetBytes = 0;
   private childrenJson = "[]";
   childCounts: Counts = { live: 0, waiting: 0, total: 0 };
-  activity: Activity | undefined;
+  private turnActivity: Activity | undefined;
+  private compaction: Activity | undefined;
+
+  get activity(): Activity | undefined { return this.compaction ?? this.turnActivity; }
+  get compacting(): boolean { return this.compaction !== undefined; }
   private retryActive = false;
   private readState: (() => StateProjection) | undefined;
   private state: BoundedSessionState | undefined;
@@ -301,12 +305,12 @@ export class LiveEvents {
         this.error = undefined;
         this.toolCompletions.length = 0;
         this.awaitingMessagePersistence = false;
-        if (this.retryActive && this.activity) {
+        if (this.retryActive && this.turnActivity) {
           // Pi starts the continuation before the retry attempt resolves; the backoff is over,
           // but the retry is still active until auto_retry_end.
-          this.activity = { phase: this.activity.phase, since: this.activity.since };
+          this.turnActivity = { phase: this.turnActivity.phase, since: this.turnActivity.since };
         } else {
-          this.activity = { phase: "working", since: new Date().toISOString() };
+          this.turnActivity = { phase: "working", since: new Date().toISOString() };
         }
         this.stateChanged();
         this.events.emit("live_turn", { turn, state: "started", ...(this.journal ? { journal: this.journal } : {}) });
@@ -314,7 +318,7 @@ export class LiveEvents {
       case "agent_settled":
         this.assistantEnd = undefined;
         this.retryActive = false;
-        this.activity = undefined;
+        this.turnActivity = undefined;
         this.stateChanged();
         // Settlement also runs after a failed message append; that is not a replay barrier.
         if (this.awaitingMessagePersistence) break;
@@ -355,7 +359,7 @@ export class LiveEvents {
         break;
       case "tool_execution_start":
         if (!this.retryActive) {
-          this.activity = { phase: utf8Prefix(event.toolName, 96), since: new Date().toISOString() };
+          this.turnActivity = { phase: utf8Prefix(event.toolName, 96), since: new Date().toISOString() };
         }
         this.stateChanged();
         this.events.emit("live_tool", { turn, call: event.toolCallId, tool: event.toolName,
@@ -369,7 +373,7 @@ export class LiveEvents {
       }
       case "tool_execution_end":
         if (!this.retryActive) {
-          this.activity = { phase: "working", since: new Date().toISOString() };
+          this.turnActivity = { phase: "working", since: new Date().toISOString() };
         }
         this.stateChanged();
         this.toolCompletions.push({ turn, call: event.toolCallId, tool: event.toolName,
@@ -393,23 +397,23 @@ export class LiveEvents {
         const now = Date.now();
         const summary = event.errorMessage.replace(/\s+/g, " ").trim();
         const phase = `Retrying (attempt ${event.attempt}/${event.maxAttempts})${summary ? ` · ${summary}` : ""}`;
-        this.activity = { phase: utf8Prefix(phase, 96), since: new Date(now).toISOString(),
+        this.turnActivity = { phase: utf8Prefix(phase, 96), since: new Date(now).toISOString(),
           ...(Number.isFinite(event.delayMs) && event.delayMs >= 0 && now + event.delayMs <= 8.64e15
             ? { retry_at: new Date(now + event.delayMs).toISOString() } : {}) };
         this.stateChanged();
         break;
       }
       case "auto_retry_end":
-        if (this.retryActive) this.activity = undefined;
+        if (this.retryActive) this.turnActivity = undefined;
         this.retryActive = false;
         this.stateChanged();
         break;
       case "compaction_start":
-        if (!this.retryActive) this.activity = { phase: "compacting", since: new Date().toISOString() };
+        this.compaction = { phase: "compacting", since: new Date().toISOString() };
         this.stateChanged();
         break;
       case "compaction_end":
-        this.activity = this.activity?.phase === "compacting" ? undefined : this.activity;
+        this.compaction = undefined;
         this.stateChanged();
         break;
     }

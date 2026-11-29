@@ -1746,7 +1746,8 @@ export class HostSession {
         if (this.automationRetired) return "retired";
         if (this.switchingCode) return "code_handoff_in_progress";
         return (facts && this.pendingAutomation.has(facts) ? this.automationRefusal() : undefined)
-          ?? this.planAnswerRefused(facts?.planAnswer);
+          ?? this.planAnswerRefused(facts?.planAnswer)
+          ?? (facts?.compaction && this.liveEvents.compacting ? "compaction_in_progress" : undefined);
       },
       queue: change => {
         this.queue.observer.queue(change);
@@ -2285,6 +2286,8 @@ export class HostSession {
   submitLocal(input: SessionInput, images?: ImageContent[], source?: {
     requestId?: string; queueKey?: string; text?: string; pane?: boolean; planKickoff?: string; planAnswer?: PlanAnswer;
     permit?: string;
+    /** Whether this ordinary owner message can defer, or has already been acknowledged as queued. */
+    compaction?: InputFacts["compaction"];
     /** Told once whether this very input reached the transcript. */
     delivered?: (delivered: boolean) => void;
   }): Promise<SubmitResult> {
@@ -2315,11 +2318,16 @@ export class HostSession {
       try { unlinkSync(permit); } catch { throw new Error("automation_permit_missing"); }
       this.automationInputs.add(facts);
     } : undefined).then(result => {
-      if (input.origin === "owner" && (result.disposition === "started" || result.disposition === "queued")) {
+      if (tagged.compaction !== "queued" && input.origin === "owner" && (result.disposition === "started" || result.disposition === "queued")) {
         this.buildControls?.noteOwnerInput(source?.text ?? input.text);
       }
       return result;
     });
+  }
+
+  noteCompactionInput(text: string): void {
+    this.buildControls?.supersedeFinishOffer();
+    this.buildControls?.noteOwnerInput(text);
   }
 
   private promptInput(input: SessionInput, queueTag: unknown, images?: ImageContent[],
@@ -2332,7 +2340,8 @@ export class HostSession {
       this.scheduleFinishOffer();
     };
     const refuse = (message: string) => settle({ disposition: "rejected",
-      reason: /already processing/i.test(message) ? "busy" : message.slice(0, 256) });
+      reason: message === "Error: compaction_in_progress" ? "compaction_in_progress"
+        : /already processing/i.test(message) ? "busy" : message.slice(0, 256) });
     // Pi defers a prompt made while it settles a turn: that call returns at once, and a refusal of the deferred
     // prompt is reported only through the queue's lifecycle. Without this the admission would never be answered.
     this.admissions.set(queueTag, refuse);

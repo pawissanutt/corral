@@ -4,7 +4,8 @@
 //! Input from other sources is one read-only line. A move the host would refuse is drawn inert,
 //! and an item whose change is in flight takes no other until the host answers. The queue is its
 //! one header line until it unfolds: by itself only while no card waits and it holds at most
-//! three items, else when the owner presses it (or Alt+↓ gives it the keys).
+//! three items, else when the owner presses it (or Alt+↓ gives it the keys). The phone shows it
+//! only where it holds what the owner queued from there or may need to recover (`shown`).
 
 use corral_protocol::session_host::{
     QueueMoved, QueueWithdrawn, SessionQueueKey, SessionQueueMove, WithdrawOutcome,
@@ -251,6 +252,17 @@ pub fn queue_dock(cx: &Cx<'_>) -> Option<QueueDock> {
         foreign: foreign(&state.queue),
         control,
     })
+}
+
+/// Whether the page shows `queue`. Every form but the phone does. The phone offers Queue instead
+/// of Steer to a working ACP session and to a compacting one, so there its queue shows; else
+/// only while the owner's follow-ups wait in it (queued while compacting, or from another
+/// device), so they stay visible and can be edited or removed.
+pub(super) fn shown(cx: &Cx<'_>, queue: &QueueDock) -> bool {
+    cx.env.form != crate::model::nav::Form::Phone
+        || crate::model::agents::is_acp(cx.feed, cx.id.as_str())
+        || super::activity::compacting(cx.state)
+        || queue.items.iter().any(|item| !item.steer)
 }
 
 fn listed<'f>(feed: &'f Feed, session: &str, key: &str) -> Option<&'f QueuedInput> {

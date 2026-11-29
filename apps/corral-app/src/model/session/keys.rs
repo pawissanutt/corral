@@ -500,7 +500,8 @@ pub fn legend_of(cx: &Cx<'_>, tab: Tab, slash: bool) -> Vec<(&'static str, &'sta
             legend.extend(part_legend(tab));
             legend
         }
-        Focus::Composer if cx.ui.to.is_some() => {
+        // A child's receiver and compaction change what Enter does; the composer says how.
+        Focus::Composer if cx.ui.to.is_some() || super::activity::compacting(cx.state) => {
             super::composer::composer(cx).map_or_else(Vec::new, |composer| composer.keys)
         }
         _ => legend(focus, tab, super::composer::working(cx)),

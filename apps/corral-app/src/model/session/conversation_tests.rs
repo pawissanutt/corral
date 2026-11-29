@@ -2,7 +2,7 @@ use corral_protocol::detail::{
     ChildSteer, ChildUsage, DetailBody, DetailRef, HostPresence, SessionChildDetail, SessionItem,
     SessionMessage, SessionPage,
 };
-use corral_protocol::session_state::{Activity, SessionState};
+use corral_protocol::session_state::{Activity, SendPolicy, SessionState};
 use corral_protocol::subscription::{SessionAgentMessage, SessionChild, SessionFleet};
 
 use super::conversation;
@@ -352,7 +352,8 @@ fn an_opened_conversation_gives_the_composer_and_status_bar_its_agent() {
         .composer
         .expect("parent composer");
     assert_eq!(chat.title.to, "→ parent");
-    assert_eq!(chat.send.label, "Send");
+    // The parent compacts, so its composer queues rather than sends.
+    assert_eq!(chat.send.policy, SendPolicy::FollowUp);
     assert_eq!(chat.draft, "draft stays");
 
     let picked = chat

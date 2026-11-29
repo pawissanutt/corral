@@ -1,9 +1,11 @@
 //! The one composer of a session page: who receives the message, the working indicator, the
 //! draft, the model and effort the host reports, and the send controls. Enter sends; while the
-//! agent works Enter steers the running turn and Queue holds the text for after it. The send's
-//! command id is the input id the host and the transcript keep (`echo`). A capability the host
-//! declares unavailable shows its control muted with the host's reason; one it does not declare
-//! is not drawn. While the dock asks for the owner's reason or answer, Enter gives it instead.
+//! agent works Enter steers the running turn and Queue holds the text for after it; while the
+//! host compacts, Queue is the one submit (Enter too), since no turn can start or be steered.
+//! The send's command id is the input id the host and the transcript keep (`echo`). A
+//! capability the host declares unavailable shows its control muted with the host's reason; one
+//! it does not declare is not drawn. While the dock asks for the owner's reason or answer, Enter
+//! gives it instead.
 //! A draft starting with `!` is a shell command the host runs for the owner (`!!`: its output
 //! stays out of the agent's context), muted with why where the host does not run them; ↑ ↓ walk
 //! the session's earlier owner messages (`prompt_history`); a last word starting with `@` opens
@@ -165,6 +167,8 @@ pub struct ComposerTitle {
 pub enum SendMode {
     Idle,
     Working,
+    /// Enter queues behind context compaction.
+    Compacting,
     /// Enter chooses the docked option with the text as the owner's reason.
     Reason,
     /// Enter answers a child's question with the text.
@@ -444,6 +448,21 @@ fn last(cx: &Cx<'_>) -> Option<(Hue, String)> {
     }
 }
 
+/// The composer's keys while the host compacts: Enter queues, Esc stops an open turn, and there
+/// is no steer and no second queue key.
+fn compacting_legend(stops: bool) -> Vec<(&'static str, &'static str)> {
+    let mut legend = super::keys::legend(super::Focus::Composer, super::Tab::Chat, false);
+    for key in &mut legend {
+        if key.0 == "⏎" {
+            key.1 = "queue";
+        }
+    }
+    if stops {
+        legend.insert(1, ("esc", "stop"));
+    }
+    legend
+}
+
 fn unavailable(can: Can) -> Option<String> {
     match can {
         Can::Unavailable(why) => Some(why),
@@ -463,6 +482,7 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
     let acp_policy =
         |policy| acp_send_unavailable(cx.feed, cx.id, policy, cx.ui.to.as_deref(), false);
     let child = cx.ui.to.is_some();
+    let compacting = !child && activity::compacting(cx.state);
     let opened = super::fleet::opened_agent(cx);
     let activity = match &opened {
         Some(agent) => agent.activity.clone(),
@@ -510,6 +530,19 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
                     .or_else(|| acp_policy(SendPolicy::Steer))
                     .or_else(|| unavailable(cx.can("steer")))
                     .or_else(|| (!working).then(|| "This agent is not accepting messages".into())),
+            },
+            None,
+        ),
+        // The host takes no prompt while it compacts, turn open or not, so nothing can be steered
+        // or started: Queue is the one submit, and the host delivers it once compaction ends.
+        (None, None) if compacting => (
+            SendButton {
+                id: "btn-queue",
+                label: "Queue",
+                policy: SendPolicy::FollowUp,
+                unavailable: refused
+                    .or_else(|| acp_policy(SendPolicy::FollowUp))
+                    .or_else(|| unavailable(cx.can("follow_up"))),
             },
             None,
         ),
@@ -629,7 +662,9 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
         None => (
             format!("→ {}", receiver_word(cx)),
             Hue::Neutral,
-            if working || child {
+            if compacting && shell.is_none() {
+                SendMode::Compacting
+            } else if working || child {
                 SendMode::Working
             } else {
                 SendMode::Idle
@@ -640,6 +675,8 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
                     .then_some(("⏎", "steer"))
                     .into_iter()
                     .collect()
+            } else if compacting && shell.is_none() {
+                compacting_legend(stop.is_some())
             } else {
                 super::keys::legend(super::Focus::Composer, super::Tab::Chat, working)
             },
@@ -691,6 +728,81 @@ mod tests {
     use crate::model::effect::Effect;
     use crate::model::session::State;
     use crate::model::session::transcript::LiveSession;
+
+    /// While Pi compacted, the composer read `Working · working` and Enter or Send tried to start
+    /// or steer a turn, which the host refused, so the owner had to retry by hand. While the host
+    /// reports compaction, with a turn open or not, every form shows `Compacting` and offers Queue
+    /// as its one submit (follow-up), never Steer; once compaction ends Send, Steer and Queue are
+    /// as before.
+    #[test]
+    fn a_message_typed_while_compacting_queues_for_after_it() {
+        use corral_protocol::session_state::Activity;
+
+        use crate::model::Form;
+        use crate::model::effect::{Conn, Env};
+        use crate::model::session::{Facts, Ui};
+
+        let id = Id::from("B-1");
+        let facts = Facts {
+            role: SessionRole::Build,
+            task: None,
+        };
+        let ui = Ui::default();
+        let composed = |open: bool, phase: Option<&str>, form: Form| {
+            let mut feed = Feed {
+                link: Link::Up,
+                ..Feed::default()
+            };
+            let mut live = LiveSession::default();
+            live.replace_state(Some(Box::new(SessionState {
+                open,
+                activity: phase.map(|phase| Activity {
+                    phase: phase.into(),
+                    since: "2026-01-01T00:00:00Z".into(),
+                    retry_at: None,
+                }),
+                can: ["send", "steer", "follow_up", "queue"]
+                    .into_iter()
+                    .map(|id| Capability {
+                        id: id.into(),
+                        unavailable: None,
+                    })
+                    .collect(),
+                ..SessionState::default()
+            })));
+            feed.live.insert(id.clone(), live);
+            let env = Env {
+                conn: Conn::Healthy,
+                form,
+            };
+            composer(&Cx::new(&feed, &ui, &id, env, &facts)).expect("a running build composes")
+        };
+        for form in [Form::Desktop, Form::Terminal, Form::Phone] {
+            for open in [false, true] {
+                let shown = composed(open, Some("compacting"), form);
+                assert_eq!(
+                    (shown.send.id, shown.send.policy),
+                    ("btn-queue", SendPolicy::FollowUp),
+                    "{form:?}, turn open: {open}"
+                );
+                assert!(shown.send.unavailable.is_none());
+                assert!(shown.queue.is_none(), "no second submit while compacting");
+                let activity = shown.activity.expect("compaction is shown");
+                assert_eq!(activity.phase, "Compacting");
+            }
+        }
+        let idle = composed(false, None, Form::Desktop);
+        assert_eq!(idle.send.policy, SendPolicy::Steer);
+        let working = composed(true, Some("running bash"), Form::Desktop);
+        assert_eq!(
+            (working.send.id, working.send.policy),
+            ("btn-steer", SendPolicy::Steer)
+        );
+        assert_eq!(
+            working.queue.map(|queue| queue.policy),
+            Some(SendPolicy::FollowUp)
+        );
+    }
 
     /// `!!ls` went to the agent as a message, so a command the owner meant to keep out of the
     /// agent's context was put in it; and a `!command` ran on a host that never declared

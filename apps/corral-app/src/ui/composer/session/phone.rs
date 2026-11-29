@@ -97,7 +97,10 @@ pub(super) fn phone(
                     .cloned()
                     .map(Err);
             }
-            Some(Ok(c.send.unavailable.is_some()))
+            Some(Ok((
+                c.send.unavailable.is_some(),
+                c.mode == SendMode::Compacting,
+            )))
         })
     });
     let id_for_button = id.clone();
@@ -119,15 +122,15 @@ pub(super) fn phone(
                         move || act(app, press.clone()),
                     )
                 }
-                Ok(dimmed) => button_with(
+                Ok((dimmed, compacting)) => button_with(
                     app,
-                    "↑",
+                    if compacting { "Queue" } else { "↑" },
                     ButtonKind::Primary,
                     ButtonOptions {
                         disabled: dimmed,
                         ..ButtonOptions::default()
                     },
-                    "btn-send",
+                    if compacting { "btn-queue" } else { "btn-send" },
                     move || {
                         let policy = composer.with_untracked(|c| {
                             let c = c.as_ref()?;

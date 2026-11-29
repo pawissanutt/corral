@@ -894,12 +894,7 @@ fn probe_recovery(cx: &Cx<'_>) -> Option<CardsRead> {
 
 /// The dock of the session `cx` reads.
 pub fn dock(cx: &Cx<'_>) -> Dock {
-    // The phone offers Queue instead of Steer to a working ACP session, so only there does its
-    // queue show.
-    let queue = queue::queue_dock(cx).filter(|_| {
-        cx.env.form != crate::model::nav::Form::Phone
-            || crate::model::agents::is_acp(cx.feed, cx.id.as_str())
-    });
+    let queue = queue::queue_dock(cx).filter(|listed| queue::shown(cx, listed));
     let wanted = fold::wanted_card(cx);
     let probe_read = probe_recovery(cx);
     let Some(state) = cx.state else {

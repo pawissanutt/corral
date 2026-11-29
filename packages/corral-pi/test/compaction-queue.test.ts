@@ -1,0 +1,134 @@
+import { expect, test } from "bun:test";
+import { dirname, join } from "node:path";
+import { startBridge } from "../src/bridge/server.ts";
+import { RemoteOwner } from "../src/host/remote-owner.ts";
+import { installRemote } from "../src/host/remote/index.ts";
+import { SessionRecord } from "../src/host/session-record.ts";
+import { connect, testHandlers } from "./support/bridge-client.ts";
+import { codeHost } from "./support/code-host.ts";
+
+for (const mode of ["manual", "automatic", "interrupted typed"] as const) {
+  test(`owner input waits for ${mode} Pi compaction and drains in order once`, async () => {
+    const compact = Promise.withResolvers<string>();
+    const compacting = Promise.withResolvers<string>();
+    const inputPreflight = Promise.withResolvers<void>();
+    const releaseInput = Promise.withResolvers<void>();
+    const fx = await codeHost("assistant", { catalog: 10, extend(pi) {
+      pi.on("input", async event => {
+        if (mode === "manual" && event.text === "First after compaction") {
+          inputPreflight.resolve();
+          await releaseInput.promise;
+        }
+        return { action: "continue" };
+      });
+      pi.on("session_before_compact", async event => {
+        compacting.resolve(event.reason);
+        const summary = await compact.promise;
+        return { compaction: { summary, firstKeptEntryId: event.preparation.firstKeptEntryId,
+          tokensBefore: event.preparation.tokensBefore } };
+      });
+    } });
+    const { host, events } = fx;
+    const session = host.session;
+    const file = session.sessionFile!;
+    const dir = join(dirname(file), "bridge");
+    const owner = new RemoteOwner(host, events, new SessionRecord(dir, "A-compact", "assistant", fx.cwd), file, dir);
+    installRemote(host, owner, dir);
+    const bridge = await startBridge({ path: join(dir, "compact.sock"), events, sessionId: "A-compact" });
+    bridge.attach(testHandlers({ submit: (input, request) => owner.submit(input, undefined, request),
+      queueState: limit => owner.queueState(limit) }), host.liveEvents, host.remoteRegistry);
+    const call = async (command: string, args: Record<string, unknown> = {}) => {
+      const client = await connect(bridge.path);
+      try { return await client.request({ version: 2, id: command, command, args }); }
+      finally { client.close(); }
+    };
+    try {
+      session.settingsManager.applyOverrides({ compaction: { enabled: false, keepRecentTokens: 1 } });
+      await fx.turn([{ text: "a retained reply" }], "an earlier prompt to condense");
+      const submit = (input_id: string, text: string, busy_policy: "follow_up" | "steer") =>
+        call("submit_input", { input_id, text, busy_policy, origin: "owner" });
+      let first: ReturnType<typeof submit> | undefined;
+      let work: Promise<unknown>;
+      if (mode === "manual") {
+        first = submit("first", "First after compaction", "steer");
+        void first.catch(() => {});
+        await inputPreflight.promise;
+        work = call("compact");
+      } else if (mode === "interrupted typed") {
+        work = submit("compact", "/compact", "steer");
+      } else {
+        session.settingsManager.applyOverrides({ compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 100_000 } });
+        const input = session.model!.contextWindow - 10_000;
+        work = fx.turn([{ text: "trigger the threshold", usage: { input, output: 3 } }], "threshold input");
+      }
+      void work.catch(() => {});
+      expect(await compacting.promise).toBe(mode === "automatic" ? "threshold" : "manual");
+      expect(host.remoteState(owner).state.activity?.phase).toBe("compacting");
+      // Manual: this prompt already entered Pi's preflight; automatic: a stale app
+      // still sends Steer while the summary is running. Neither request can start now.
+      releaseInput.resolve();
+      expect(await (first ?? submit("first", "First after compaction", "steer")))
+        .toMatchObject({ ok: true, result: { disposition: "queued" } });
+      expect(await submit("second", "Second after compaction", "follow_up"))
+        .toMatchObject({ ok: true, result: { disposition: "queued" } });
+      if (mode === "interrupted typed") {
+        expect(await submit("first", "First after compaction", "steer"))
+          .toMatchObject({ ok: true, result: { disposition: "queued" } });
+      }
+      if (mode === "manual") {
+        const refused = await call("submit_input", { input_id: "refused", text: "Missing upload", origin: "owner",
+          busy_policy: "follow_up", attachments: [{ id: "a1", kind: "file", name: "missing.txt", bytes: 1, sha256: "a".repeat(64) }] });
+        expect(refused).toMatchObject({ ok: false, error: { code: "bad_attachment" } });
+      }
+      expect(await call("queue_state")).toMatchObject({ ok: true, result: { items: [
+        { item: "first", text: "First after compaction", mode: "follow_up" },
+        { item: "second", text: "Second after compaction", mode: "follow_up" },
+      ] } });
+      const live = await call("live_since", { seq: 0 });
+      expect(live.ok).toBeTrue();
+      const events = live.result?.events as { kind: string; input?: string; state?: string }[];
+      expect(events.filter(event => event.kind === "live_input" && event.state === "started")).toEqual([]);
+      expect(events.filter(event => event.kind === "live_input" && event.state === "queued").map(event => event.input))
+        .toEqual(["first", "second"]);
+
+      const delivered = Promise.withResolvers<void>();
+      const unsubscribe = session.subscribe(event => {
+        if (event.type !== "agent_settled") return;
+        const keys = session.sessionManager.getEntries().flatMap(entry => entry.type === "message"
+          && entry.message.role === "user" && "corralRequestId" in entry.message ? [entry.message.corralRequestId] : []);
+        if (keys.includes("second")) delivered.resolve();
+      });
+      try {
+        fx.transport.script([{ text: "first answer" }, { text: "second answer" }]);
+        if (mode === "interrupted typed") session.abortCompaction();
+        compact.resolve("condensed fixture history");
+        const outcome = await work;
+        if (mode === "manual") expect(outcome).toMatchObject({ ok: true });
+        if (mode === "interrupted typed") {
+          expect(outcome).toMatchObject({ ok: true, result: { disposition: "rejected" } });
+        }
+        await delivered.promise;
+      } finally { unsubscribe(); }
+      const messages = session.sessionManager.getEntries().flatMap(entry => entry.type === "message"
+        && entry.message.role === "user" && "corralRequestId" in entry.message
+        ? [[entry.message.corralRequestId, entry.message.content]] : []);
+      expect(messages).toEqual([
+        ["first", [{ type: "text", text: "First after compaction" }]],
+        ["second", [{ type: "text", text: "Second after compaction" }]],
+      ]);
+      expect(await call("queue_state")).toMatchObject({ ok: true, result: { items: [] } });
+      expect(host.remoteState(owner).state.activity?.phase).not.toBe("compacting");
+      // Even an explicit replay of this command id on a new connection cannot send it again.
+      const requests = fx.transport.requests;
+      expect(await submit("first", "First after compaction", "steer"))
+        .toMatchObject({ ok: true, result: { disposition: "started" } });
+      await session.waitForIdle();
+      expect(fx.transport.requests).toBe(requests);
+    } finally {
+      releaseInput.resolve();
+      compact.resolve("fixture closed");
+      await bridge.close();
+      await fx.close();
+    }
+  });
+}

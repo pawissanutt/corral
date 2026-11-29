@@ -9,20 +9,32 @@ import type { Withdrawal } from "./queue.ts";
 import { rejectInput } from "./remote/input.ts";
 import type { HostSession } from "./session.ts";
 
+const COMPACTION_QUEUE_LIMIT = 64;
+
 /** One ordering point for pause and input admission; provider turns run outside it. */
 export class RemoteOwner {
   private transitions: Promise<unknown> = Promise.resolve();
   private automationRetired = false;
   private flushing: HeldInput | undefined;
+  // An idle manual compaction has no Pi run to consume its follow-ups. Admit these to
+  // the host's existing queue view, then submit one exact item at a time through Pi.
+  private readonly afterCompaction: HeldInput[] = [];
+  private readonly consumed = new Map<string, SubmitResult>();
+  private drainingCompaction = false;
+  private drainingItem: HeldInput | undefined;
+  private blockedItem: HeldInput | undefined;
 
   constructor(private readonly host: HostSession, private readonly events: EventLog, private readonly record: SessionRecord,
     private readonly sessionFile: string, private readonly runtimeDir: string) {
     for (const input of record.held) if (isBoardInputId(input.inputId)) host.activityInputs.admit(input.inputId);
+    // A shell action or pause can take readiness away between turns. Wake when the
+    // host publishes its next state instead of polling while it owns that boundary.
+    host.liveEvents.events.on(event => { if (event.kind === "live_state") this.wakeCompactionQueue(); });
   }
 
-  private order<T>(operation: () => Promise<T>): Promise<T> {
+  private order<T>(operation: () => Promise<T>, release?: Promise<void>): Promise<T> {
     const result = this.transitions.then(operation);
-    this.transitions = result.catch(() => undefined);
+    this.transitions = (release ? Promise.race([result, release]) : result).catch(() => undefined);
     return result;
   }
 
@@ -47,7 +59,7 @@ export class RemoteOwner {
     return this.order(async () => {
       if (this.automationRetired) return { retired: true };
       if (this.paused) return { retired: false, reason: "paused" };
-      if (this.record.held.length) return { retired: false, reason: "busy" };
+      if (this.record.held.length || this.afterCompaction.length) return { retired: false, reason: "busy" };
       const result = this.host.retireAutomation();
       this.automationRetired = result.retired;
       return result;
@@ -56,14 +68,25 @@ export class RemoteOwner {
 
   submit(input: SessionInput, images?: ImageContent[], requestId?: string, pane = false): Promise<SubmitResult> {
     const inputId = input.inputId ?? requestId;
+    // Typed /compact runs the same long action as the Compact button. Order its start,
+    // not its summary, against later admissions; they must be able to queue meanwhile.
+    const release = input.origin === "owner" && inputId !== undefined && !pane && !images?.length
+      && !input.attachments?.length && (input.to === undefined || input.to === "parent")
+      && /^\/compact(?:[ \t]|$)/.test(input.text) && this.host.remoteRegistry.get("compact")
+      ? Promise.withResolvers<void>() : undefined;
     return this.order(() => this.track(input, async () => {
       if (this.automationRetired) return { disposition: "rejected", reason: "retired" };
+      if (input.inputId !== undefined) {
+        const consumed = this.consumed.get(input.inputId);
+        if (consumed) return consumed;
+        if (this.afterCompaction.some(item => item.queueKey === input.inputId)) return { disposition: "queued" };
+      }
       if (inputId !== undefined && (this.host.queue.has(inputId) || this.record.held.some(item => item.queueKey === inputId))) {
         return { disposition: "rejected", reason: "input_already_queued" };
       }
       if (inputId !== undefined) this.host.liveEvents.input({ input: inputId, state: "accepted" });
       try {
-        const result = await this.admit(input, images, requestId, pane);
+        const result = await this.admit(input, images, requestId, pane, release?.resolve);
         if (inputId !== undefined && result.disposition === "rejected") {
           this.host.liveEvents.input(rejectInput(inputId, result.reason));
         }
@@ -73,7 +96,7 @@ export class RemoteOwner {
           error instanceof BridgeRefusal ? error.reason : error instanceof Error ? error.message : undefined));
         throw error;
       }
-    }));
+    }), release?.promise);
   }
 
   private async track(input: SessionInput, submit: () => Promise<SubmitResult>): Promise<SubmitResult> {
@@ -102,7 +125,8 @@ export class RemoteOwner {
     }
   }
 
-  private async admit(input: SessionInput, images?: ImageContent[], requestId?: string, pane = false): Promise<SubmitResult> {
+  private async admit(input: SessionInput, images?: ImageContent[], requestId?: string, pane = false,
+    releaseOnCompaction?: () => void): Promise<SubmitResult> {
     if (input.to !== undefined && input.to !== "parent") {
       if (input.attachments?.length || images?.length) return { disposition: "rejected", reason: "child_attachments_unsupported" };
       return await this.host.deliverRemoteChildInput(input.to, input.text)
@@ -122,22 +146,124 @@ export class RemoteOwner {
     const resumed = input.origin === "owner" && await this.flush();
     if (input.origin === "owner" && !input.attachments?.length && !images?.length &&
         await this.host.replyToQuestion(input.text)) return { disposition: "handled" };
-    return this.host.submitLocal(
-      { ...input, text: input.text + loaded.text, busyPolicy: resumed && input.inputId === undefined ? "steer" : input.busyPolicy },
+    const key = input.inputId;
+    // Only ordinary, identified owner messages participate. Slash commands and owner
+    // answers retain their own admission paths; the app's images are attachment metadata.
+    const canDefer = key !== undefined && input.origin === "owner" && !pane && !images?.length
+      && !input.text.trimStart().startsWith("/");
+    if (canDefer && (this.host.liveEvents.compacting
+      || (this.afterCompaction.length && (input.busyPolicy !== "steer" || !this.host.session.isStreaming)))) {
+      return this.deferCompaction(input, key, requestId);
+    }
+    const unsubscribe = releaseOnCompaction && this.host.session.subscribe(event => {
+      if (event.type === "compaction_start" && event.reason === "manual") releaseOnCompaction();
+    });
+    const result = await this.host.submitLocal(
+      { ...input, text: input.text + loaded.text, busyPolicy: resumed && key === undefined ? "steer" : input.busyPolicy },
       images ?? (loaded.images.length ? loaded.images : undefined),
-      { requestId, text: input.text, pane },
-    );
+      { requestId, text: input.text, pane, ...(canDefer ? { compaction: "defer" } : {}) },
+    ).finally(unsubscribe);
+    // Pi may have run asynchronous preflight while a compaction began. This is a
+    // pre-start refusal, never a retry of an input that Pi accepted or started.
+    return canDefer && result.disposition === "rejected" && result.reason === "compaction_in_progress"
+      ? this.deferCompaction(input, key, requestId) : result;
+  }
+
+  private deferCompaction(input: SessionInput, key: string, requestId: string | undefined): SubmitResult {
+    if (!this.host.remoteActionsReady) return { disposition: "rejected", reason: "host_not_ready" };
+    if (this.afterCompaction.length >= COMPACTION_QUEUE_LIMIT) {
+      return { disposition: "rejected", reason: "Compaction queue is full; edit or remove a queued message" };
+    }
+    this.afterCompaction.push({ ...input, busyPolicy: "follow_up", queueKey: key, requestId });
+    this.host.noteCompactionInput(input.text);
+    this.host.liveEvents.input({ input: key, state: "queued", policy: "follow_up",
+      position: this.host.queue.count("follow_up") + this.afterCompaction.length });
+    this.wakeCompactionQueue();
+    return { disposition: "queued" };
+  }
+
+  private wakeCompactionQueue(): void {
+    const head = this.afterCompaction[0];
+    if (this.drainingCompaction || !head || head === this.blockedItem || this.paused || !this.host.remoteActionsReady) return;
+    this.drainingCompaction = true;
+    void this.drainCompactionQueue().finally(() => { this.drainingCompaction = false; });
+  }
+
+  private async drainCompactionQueue(): Promise<void> {
+    while (this.afterCompaction.length && !this.paused && this.host.remoteActionsReady) {
+      const session = this.host.session;
+      await session.waitForIdle();
+      // The manual end event and auto settlement both run inside Pi's current action.
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const keepGoing = await this.order(async () => {
+        const item = this.afterCompaction[0];
+        if (!item || this.paused || !this.host.remoteActionsReady) return false;
+        if (!this.host.session.isIdle) return true;
+        this.drainingItem = item;
+        try {
+          const loaded = loadOwnerAttachments(this.runtimeDir, item.attachments, this.host.session.model);
+          const delivered = Promise.withResolvers<boolean>();
+          const result = await this.host.submitLocal({ ...item, text: item.text + loaded.text, busyPolicy: "prompt" },
+            loaded.images.length ? loaded.images : undefined, { requestId: item.requestId, queueKey: item.queueKey,
+              text: item.text, compaction: "queued", delivered: delivered.resolve });
+          if (result.disposition === "rejected" && (result.reason === "compaction_in_progress"
+            || (result.reason === "busy" && !this.host.session.isIdle))) return true;
+          if (result.disposition === "started" && !(await delivered.promise)) {
+            throw new Error("Pi did not record the input in its transcript");
+          }
+          if (result.disposition !== "started" && result.disposition !== "handled") {
+            throw new Error(result.reason ?? "Pi did not accept the queued input");
+          }
+          this.afterCompaction.shift();
+          this.consumed.set(item.queueKey, result);
+          if (this.consumed.size > COMPACTION_QUEUE_LIMIT) {
+            const oldest = this.consumed.keys().next().value;
+            if (oldest !== undefined) this.consumed.delete(oldest);
+          }
+          if (result.disposition === "started" && result.turn !== undefined) {
+            this.host.liveEvents.input({ input: item.queueKey, state: "started", turn: result.turn });
+          } else if (result.disposition === "handled") {
+            if (isBoardInputId(item.inputId)) this.host.activityInputs.finish(item.inputId, "failed");
+            this.host.liveEvents.input({ input: item.queueKey, state: "withdrawn" });
+            this.host.liveEvents.note("text", "Pi handled a queued input without adding it to the transcript", Date.now());
+          }
+          this.host.liveEvents.stateChanged();
+          return true;
+        } catch (error) {
+          // Leave the head visible and recoverable rather than skipping it or retrying an
+          // uncertain send. Withdraw/Edit removes it and releases the rest of the queue.
+          this.blockedItem = item;
+          const reason = error instanceof Error ? error.message : String(error);
+          this.host.liveEvents.note("error", `Queued message held; edit or remove it: ${reason}`, Date.now());
+          return false;
+        } finally {
+          this.drainingItem = undefined;
+        }
+      });
+      if (!keepGoing) return;
+    }
   }
 
   queueState(limit: number): Record<string, unknown> {
-    return this.host.queue.snapshot(limit, this.record.held);
+    return this.host.queue.snapshot(limit, [...this.afterCompaction, ...this.record.held]);
   }
 
   queueBrief() {
-    return this.host.queue.brief(this.record.held);
+    return this.host.queue.brief([...this.afterCompaction, ...this.record.held]);
   }
 
   withdraw(key: string): Withdrawal {
+    const queued = this.afterCompaction.findIndex(item => item.queueKey === key && item !== this.drainingItem);
+    if (queued >= 0) {
+      const [item] = this.afterCompaction.splice(queued, 1);
+      if (item === this.blockedItem) this.blockedItem = undefined;
+      if (isBoardInputId(key)) this.host.activityInputs.finish(key, "failed");
+      this.host.liveEvents.input({ input: key, state: "withdrawn" });
+      this.wakeCompactionQueue();
+      return { outcome: "withdrawn", item: key, text: item!.text };
+    }
+    const started = this.consumed.get(key)?.turn;
+    if (started !== undefined) return { outcome: "already_started", item: key, turn: started };
     const index = this.record.held.findIndex(item => item.queueKey === key && item !== this.flushing);
     if (index < 0) return this.host.queue.withdrawInput(key, true);
     const held = this.record.held.slice();
@@ -179,6 +305,7 @@ export class RemoteOwner {
   resume(): Promise<Record<string, unknown>> {
     return this.order(async () => {
       await this.flush();
+      this.wakeCompactionQueue();
       return { paused: false };
     });
   }

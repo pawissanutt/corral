@@ -1,7 +1,8 @@
 //! The working indicator: what the session's agent is doing now, in the host's words (its
 //! activity phase), with how long it has been at it; its short form for narrow places; and for a
 //! few seconds after a turn ends, how it ended. Nothing is synthesised: without a phase from the
-//! host an open turn says `working`, and a closed one says nothing.
+//! host an open turn says `working`, and a closed one says nothing. Compaction says `Compacting`,
+//! with a turn open or not.
 
 use corral_protocol::session_state::{Activity, SessionState};
 
@@ -87,13 +88,23 @@ pub fn short(phase: &str) -> String {
     words.join(" ")
 }
 
+/// Whether the host reports that it is compacting the session's context: it then takes no prompt
+/// until compaction ends, so input waits in its queue.
+pub fn compacting(state: Option<&SessionState>) -> bool {
+    state
+        .and_then(|state| state.activity.as_ref())
+        .is_some_and(|activity| activity.phase == "compacting")
+}
+
 /// The indicator for a session, from its host state and live turn.
 pub fn line(
     state: Option<&SessionState>,
     live: Option<&LiveSession>,
     feed: &Feed,
 ) -> Option<ActivityLine> {
-    let open = state.is_some_and(|state| state.open) || live.is_some_and(|live| live.open);
+    // Compaction reads as itself, `Compacting`, whether or not a turn is open around it.
+    let open = !compacting(state)
+        && (state.is_some_and(|state| state.open) || live.is_some_and(|live| live.open));
     if open {
         let activity = state.and_then(|state| state.activity.as_ref());
         let base = activity.map_or("working", |activity| activity.phase.as_str());
@@ -120,7 +131,7 @@ pub fn line(
             elapsed: since(started, feed).map(duration),
         });
     }
-    // Work the host reports with no turn open (compaction, idle or after a turn): its phase
+    // Work the host reports with no turn open (idle or after a turn), or compaction: its phase
     // alone, as the host says it.
     if let Some(activity) = state.and_then(|state| state.activity.as_ref()) {
         let (shown_phase, hue, glyph, spinner) = shown(activity, feed);

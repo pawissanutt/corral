@@ -22,6 +22,7 @@ interface Input {
   readonly facts: TranscriptInput;
   readonly transcriptId?: string;
   readonly inputId?: string;
+  readonly compaction?: "defer" | "queued";
   /** Set only by the host, for the one input it admits as an approved plan's kickoff: the review card's id. */
   readonly planKickoff?: string;
   /**
@@ -31,7 +32,7 @@ interface Input {
   readonly planAnswer?: import("./plan-mode.ts").PlanAnswer;
 }
 /** What the transcript records of an input, and who it came from: `owner` and `pane` are the owner's own words. */
-export type InputFacts = Pick<Input, "facts" | "transcriptId" | "inputId" | "origin" | "planKickoff" | "planAnswer">;
+export type InputFacts = Pick<Input, "facts" | "transcriptId" | "inputId" | "origin" | "planKickoff" | "planAnswer" | "compaction">;
 interface Queued extends Input { mode: "steer" | "follow_up"; message: AgentMessage }
 export type Withdrawal = { outcome: "withdrawn" | "already_started" | "unknown_item"; item?: string; turn?: number; text?: string };
 export interface QueuedInput {
@@ -80,8 +81,10 @@ export class HostQueue {
     lifecycle: ({ tag, event, reason }) => {
       const item = this.tag(tag);
       if (!item || event === "queued" || this.queued.has(item.key)) return;
-      if (event === "started") this.start(item, true);
-      else this.emit(item, event, { reason });
+      if (event === "started") {
+        // A previously acknowledged deferred item stays queued until it is recorded.
+        if (item.compaction !== "queued") this.start(item, true);
+      } else this.emit(item, event, { reason });
     },
     queue: change => {
       if (this.reordering) return;
@@ -120,7 +123,7 @@ export class HostQueue {
 
   bridgeInput(input: SessionInput, source: {
     socketId?: string; transcriptId?: string; text?: string; pane?: boolean; queueKey?: string; planKickoff?: string;
-    planAnswer?: Input["planAnswer"];
+    planAnswer?: Input["planAnswer"]; compaction?: Input["compaction"];
   }): unknown {
     const { socketId, transcriptId, pane } = source;
     const origin = pane ? "pane" : input.origin;
@@ -128,6 +131,7 @@ export class HostQueue {
       mode: input.busyPolicy, origin, socketId, transcriptId, inputId: input.inputId,
       ...(source.planKickoff === undefined ? {} : { planKickoff: source.planKickoff }),
       ...(source.planAnswer === undefined ? {} : { planAnswer: source.planAnswer }),
+      ...(source.compaction ? { compaction: source.compaction } : {}),
       facts: transcriptInput(input, !pane && socketId === undefined ? "auto" : origin) } satisfies Input;
   }
 

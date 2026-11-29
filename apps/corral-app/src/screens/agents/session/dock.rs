@@ -43,8 +43,9 @@ const FRAME: f32 = 300.0;
 const DOCK_MIN: f32 = 96.0;
 
 /// The dock: its items stay mounted and follow their own parts; the whole is hidden while none
-/// shows. The model gives the phone a queue only for an ACP session, whose composer offers Queue
-/// there instead of Steer; elsewhere what waits is said by the composer's last-send line.
+/// shows. The model gives the phone a queue for an ACP session and a compacting one, whose
+/// composer offers Queue there instead of Steer, and while the owner's follow-ups wait;
+/// elsewhere what waits is said by the composer's last-send line.
 /// `measured`: its cards keep to the transcript's measure (the page), its rule edge to edge.
 pub(super) fn dock(app: AppState, page: Memo<SessionPage>, measured: bool) -> AnyElement {
     let form = app.form;
