@@ -103,10 +103,13 @@ pub(super) fn thinking(
     };
     let reasoning = thought.open.then(|| {
         let words = match live {
-            Some(live) => text(move || live.words.get()),
-            None => text(thought.text.clone()),
-        }
-        .text_color(color(Token::Ink3));
+            Some(live) => text(move || bare(&live.words.get())),
+            None => text(bare(&thought.text)),
+        };
+        let words = words
+            .flex_shrink(1.0)
+            .min_w(px(0.0))
+            .text_color(color(Token::Ink3));
         let words = if form == Form::Terminal {
             words
         } else {
@@ -119,16 +122,36 @@ pub(super) fn thinking(
             .min_w(px(0.0))
             .when(form == Form::Desktop, |block| block.max_w(px(PARAGRAPH)))
             .child(words)
-            .when(thought.streaming, |block| block.child(caret(app)))
-            .children(live.map(|live| dynamic(move || live.streaming.get().then(|| caret(app)))))
     });
+    let streaming = live.map(|live| live.streaming);
+    let active = thought.streaming && thought.open && live.is_none();
     view()
         .min_w(px(0.0))
         .when(form != Form::Terminal, |block| block.mb(px(6.0)))
-        .child(lead)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .child(view().flex_1().min_w(px(0.0)).child(lead))
+                .children(thought.open.then(|| {
+                    when(
+                        move || streaming.map_or(active, |s| s.get()),
+                        move || caret(app),
+                    )
+                })),
+        )
         .children(reasoning)
         .children(state(app, &thought.more, id, true))
         .into_element()
+}
+
+/// Reasoning without the blank lines around it: a streamed block often starts or ends with
+/// the break before a paragraph still to come, and each blank line held a line's height
+/// between the words and the row under them. The first line keeps its indent.
+fn bare(words: &str) -> String {
+    let start = words.len() - words.trim_start().len();
+    let start = words[..start].rfind('\n').map_or(0, |at| at + 1);
+    words[start..].trim_end().to_owned()
 }
 
 /// The lead of a thinking block, which folds or shows it; `id` names it for tests.

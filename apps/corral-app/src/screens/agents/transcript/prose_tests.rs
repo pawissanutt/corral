@@ -1,5 +1,11 @@
 use super::*;
-use crate::model::session::transcript::More;
+use crate::model::hue::Hue;
+use crate::model::session::Action;
+use crate::model::session::transcript::{
+    Fill, Message, MessageItem, MessageKind, More, Tool, ToolState,
+};
+use crate::model::text::span;
+use crate::model::{Id, daemon::Feed, session::Ui};
 use nsh_core::{
     Size,
     platform::{Idiom, Os},
@@ -204,6 +210,171 @@ fn comparison(nodes: &[LayoutNode], id: &str, finished: bool) {
         find("fn example() {}");
         find("Manual");
     }
+}
+
+const REASONING: &str = "First I read the brief.\nThen the failing test.\nThe gap comes from the \
+    reasoning's height.\nIt must hug its lines.\nSo the next row follows.\nLast line of reasoning.";
+
+/// A `task` or `bash` call, settled.
+fn call(name: &str, summary: &str) -> MessageItem {
+    MessageItem::Tool(Tool {
+        state: ToolState::Ok,
+        name: name.into(),
+        summary: summary.into(),
+        outcome: "exit 0".into(),
+        outcome_hue: Hue::Neutral,
+        detail: None,
+        note: None,
+        hidden: None,
+        time: None,
+        view: None,
+        tail: Vec::new(),
+        open: false,
+        body: Vec::new(),
+        more: More::Whole,
+        action: None,
+        fold: Default::default(),
+    })
+}
+
+fn thought(text: &str, open: bool, streaming: bool) -> MessageItem {
+    MessageItem::Thinking(Thinking {
+        text: text.into(),
+        open,
+        hidden: "hidden · 3 lines".into(),
+        hidden_all: false,
+        more: More::Whole,
+        streaming,
+        action: Action::Thinking(Id::from("fixture")),
+    })
+}
+
+/// One assistant entry, written live then finished, at one transcript width: expanded
+/// thinking, two tool rows, folded thinking, a tool row and the reply.
+#[component]
+fn ThinkingFixture() -> impl IntoElement {
+    let app = AppState::install(Form::Desktop);
+    let live = signal(true);
+    let shown = computed(move || {
+        let live = live.get();
+        let mut page = crate::model::session::transcript::transcript(
+            &Id::from("fixture"),
+            &Ui::default(),
+            None,
+            &Feed::default(),
+        );
+        page.fill = Fill::Ready;
+        let items = vec![
+            // As a host streams it: the break before a paragraph still to come at its end.
+            thought(&format!("\n{REASONING}\n\n"), true, live),
+            call("task", "T-7 · investigate"),
+            call("bash", "cargo test"),
+            thought("folded", false, false),
+            call("bash", "git status"),
+            MessageItem::Prose(Prose {
+                markdown: "Done.".into(),
+                more: More::Whole,
+                streaming: live,
+            }),
+        ];
+        let keys = [
+            "e|thinking",
+            "e|call:1",
+            "e|call:2",
+            "e|thinking:2",
+            "e|call:3",
+            "e|text",
+        ];
+        page.messages = vec![Message {
+            id: "entry".into(),
+            anchor: "entry".into(),
+            kind: MessageKind::Agent,
+            avatar: "A",
+            hue: Hue::Held,
+            head: vec![span("assistant")],
+            author: "assistant".into(),
+            detail: String::new(),
+            tag: None,
+            tag_facts: None,
+            items,
+            keys: keys.map(str::to_owned).to_vec(),
+            footer: None,
+            live,
+        }];
+        Some(page)
+    });
+    view()
+        .w(px(760.0))
+        .child(
+            view()
+                .test_id("finish")
+                .on_press(move || live.set(false))
+                .child(text("Finish")),
+        )
+        .child(crate::screens::agents::transcript::transcript(
+            app,
+            &crate::screens::agents::transcript::Reader::new(app),
+            shown,
+        ))
+}
+
+/// T-2165: an expanded multi-line thinking block left a tall blank band before the tool rows
+/// under it, live and once finished, where a folded one did not. Each row starts right under
+/// the one before it, and the reasoning is no taller than its lines.
+#[test]
+fn expanded_thinking_hugs_its_lines_before_tool_rows() {
+    let mut config = EngineConfig::new(Root::of::<ThinkingFixture>());
+    config.viewport = Size::new(px(1100.0), px(900.0));
+    config.environment.os = Os::Web;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("text:/Last line of reasoning/").unwrap();
+    let mut gaps = Vec::new();
+    for phase in ["live", "finished"] {
+        if phase == "finished" {
+            app.press("id:finish").unwrap();
+        }
+        let nodes = app.screen().layout_nodes();
+        let words = |part: &str| {
+            nodes
+                .iter()
+                .find(|n| n.text.as_ref().is_some_and(|t| t.text.text.contains(part)))
+                .unwrap_or_else(|| panic!("{phase}: missing {part:?}"))
+                .bounds
+        };
+        let reasoning = words("First I read the brief.");
+        let lines = REASONING.lines().count() as f32;
+        if reasoning.size.height > px(lines * 18.0 + 1.0) {
+            gaps.push(format!(
+                "{phase}: {lines} lines of reasoning reserve {:?}",
+                reasoning.size.height
+            ));
+        }
+        // The space from the words above to the next call's verb, after expanded and after
+        // folded thinking: the same, whatever the expanded block holds.
+        let expanded = words("T-7 · investigate").top() - reasoning.bottom();
+        let folded = words("git status").top() - words("hidden · 3 lines").bottom();
+        if expanded > folded + px(2.0) {
+            gaps.push(format!(
+                "{phase}: {expanded:?} under expanded thinking, {folded:?} under folded"
+            ));
+        }
+        // The streaming indicator sits in the lead, not on a separate reasoning line.
+        let caret = nodes.iter().any(|n| {
+            n.bounds.size == Size::new(px(7.0), px(14.0)) && n.bounds.bottom() <= reasoning.top()
+        });
+        assert_eq!(caret, phase == "live", "{phase}: the reasoning's caret");
+        let mut previous = px(f32::MIN);
+        for n in 0..6 {
+            let item = region(&nodes, &format!("item-{n}")).bounds;
+            assert!(
+                item.top() >= previous - px(0.5),
+                "{phase}: item-{n} overlaps the row before"
+            );
+            previous = item.bottom();
+        }
+    }
+    assert!(gaps.is_empty(), "{gaps:#?}");
 }
 
 #[component]
