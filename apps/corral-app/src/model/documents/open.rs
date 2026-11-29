@@ -2,10 +2,17 @@
 //! check it against the project at that moment: a held detail authorizes nothing, since a task
 //! may have moved to another project without the page hearing of it.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use corral_protocol::detail::{DetailBody, DetailRef};
 
 use super::State;
 use crate::model::daemon::Feed;
+
+/// Every check's `attempt`, unique for the life of the app (and so of the feed's cache): the
+/// page's state is reset by a project switch or a deep link, but a reply held from before it
+/// must never answer a later press.
+static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 
 /// Where an allowed open goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +37,6 @@ impl State {
         let (Some(project), Some(super::Item::Document(id))) = (&self.project, &self.at) else {
             return;
         };
-        self.checks = self.checks.wrapping_add(1);
         let reference = match &go {
             Go::Artifact(reference) | Go::Task(reference) => reference.clone(),
         };
@@ -40,7 +46,7 @@ impl State {
                 id: id.clone(),
                 revision,
                 reference,
-                attempt: self.checks,
+                attempt: ATTEMPTS.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
             },
             go,
         });

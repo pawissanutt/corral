@@ -110,8 +110,6 @@ pub struct State {
     pub awaiting: Option<(Made, u64)>,
     /// An open waiting for corrald's check of it.
     pub opening: Option<open::Opening>,
-    /// Counts the checks started, so each is a read of its own.
-    pub checks: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

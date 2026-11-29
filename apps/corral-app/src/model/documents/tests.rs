@@ -306,6 +306,20 @@ fn a_current_looking_detail_reads_and_opens_only_through_corralds_project_check(
     });
     assert_ne!(state.opening.as_ref().map(|o| &o.target), Some(&first));
     assert_eq!(open::checked(&state, &allowed), None);
+    // Nor after the page's state is reset (another project and back, or a deep link): the
+    // allowed reply stays in the feed, and the new press waits for its own.
+    let mut followed = State::default();
+    followed.act(Action::Follow("other".into()));
+    followed.act(Action::Follow("corral".into()));
+    followed.act(Action::Open(Some(Item::Document("D-2".into()))));
+    for mut reset in [followed, State::at_document("corral", "D-2")] {
+        reset.act(Action::Check {
+            revision: 1,
+            go: open::Go::Artifact("T-1:1".into()),
+        });
+        assert_ne!(reset.opening.as_ref().map(|o| &o.target), Some(&first));
+        assert_eq!(open::checked(&reset, &allowed), None);
+    }
 }
 
 /// Breadcrumbs named only the folder in view: a document two folders down lost the way back
