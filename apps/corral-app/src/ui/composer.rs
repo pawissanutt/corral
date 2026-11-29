@@ -256,8 +256,12 @@ fn page_refs(app: AppState, id: &Id, attach: Attach) -> Result<Vec<SendAttachmen
             "Not sent: an attachment is not ready yet; it is named above the field.".into(),
         );
     }
-    app.feed
-        .with_untracked(|feed| assistant::send_refs(&staged, feed))
+    app.feed.with_untracked(|feed| {
+        if crate::model::agents::is_acp(feed, id.as_str()) {
+            assistant::acp_check(&staged, feed)?;
+        }
+        assistant::send_refs(&staged, feed)
+    })
 }
 
 fn dock_message(app: AppState, id: &Id, text: String, giving: bool) -> String {

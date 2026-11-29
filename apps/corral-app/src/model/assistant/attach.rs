@@ -310,6 +310,33 @@ pub fn send_refs(staged: &[Staged], feed: &Feed) -> Result<Vec<SendAttachment>, 
         .collect()
 }
 
+/// What an ACP Build/Code host takes with a prompt: at most four images, 6 MiB in total. A
+/// set it would refuse is held back here, so the tray keeps it for the owner to trim.
+pub fn acp_check(staged: &[Staged], feed: &Feed) -> Result<(), String> {
+    const MAX_IMAGES: usize = 4;
+    const MAX_BYTES: u64 = 6 * 1024 * 1024;
+    let mut bytes = 0;
+    for item in staged {
+        match item {
+            Staged::Upload {
+                kind: AttachmentKind::Image,
+                upload,
+                ..
+            } => bytes += feed.uploads.get(upload).map_or(0, |state| state.bytes),
+            Staged::Upload { name, .. } => {
+                return Err(format!("Not sent: ACP takes images only; remove {name}."));
+            }
+            Staged::Link { .. } => {
+                return Err("Not sent: ACP takes images only; remove the link.".into());
+            }
+        }
+    }
+    if staged.len() > MAX_IMAGES || bytes > MAX_BYTES {
+        return Err("Not sent: ACP takes at most 4 images, 6 MiB in total.".into());
+    }
+    Ok(())
+}
+
 /// A typed link, trimmed and otherwise kept as typed: http(s) only, no user name or password,
 /// no spaces or control characters, within the wire bound. It is never fetched.
 pub fn check_link(text: &str) -> Result<String, String> {
@@ -704,6 +731,50 @@ mod tests {
         assert!(classify(PickKind::File, "x.pdf", "", &[0xff, 0xfe, 0x00]).is_err());
         assert!(classify(PickKind::Image, "notes.txt", "", b"hello").is_err());
         assert!(classify(PickKind::File, "empty.txt", "", b"").is_err());
+    }
+
+    #[test]
+    fn an_acp_send_holds_back_files_links_and_sets_over_its_limits() {
+        let mut feed = Feed::default();
+        let upload = |name: &str, kind| Staged::Upload {
+            upload: Id::from(name),
+            kind,
+            name: name.into(),
+        };
+        for (name, bytes) in [("a.png", 2 * 1024 * 1024), ("b.png", 5 * 1024 * 1024)] {
+            feed.uploads.insert(
+                Id::from(name),
+                crate::model::daemon::UploadState {
+                    kind: AttachmentKind::Image,
+                    name: name.into(),
+                    media_type: "image/png".into(),
+                    bytes,
+                    sent: bytes,
+                    sha256: String::new(),
+                    status: UploadStatus::Ready,
+                },
+            );
+        }
+        let image = upload("a.png", AttachmentKind::Image);
+        assert_eq!(acp_check(std::slice::from_ref(&image), &feed), Ok(()));
+        let note = upload("notes.txt", AttachmentKind::File);
+        assert!(
+            acp_check(&[image.clone(), note], &feed)
+                .unwrap_err()
+                .contains("notes.txt")
+        );
+        let link = Staged::Link {
+            url: "https://example.com".into(),
+        };
+        assert!(acp_check(&[link], &feed).is_err());
+        assert!(
+            acp_check(
+                &[image.clone(), upload("b.png", AttachmentKind::Image)],
+                &feed
+            )
+            .is_err()
+        );
+        assert!(acp_check(&vec![image; 5], &feed).is_err());
     }
 
     #[test]
