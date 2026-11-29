@@ -1,10 +1,20 @@
 //! Activity › Inbox: the owner's actions on the page, each through `model::inbox`'s reducer so
 //! its operations go out as every other engine operation does.
 
+use nsh_core::prelude::Signal;
+
+use crate::model::DataState;
+use crate::model::id::IdSupply;
 use crate::model::inbox::State;
 use crate::model::projects::Scope;
 
-use super::AppState;
+use super::{AppState, source::StateSource};
+
+/// The page's state per data source, each with its own operation ids.
+pub(super) fn source(data: Signal<DataState>, namespace: &str) -> StateSource<State> {
+    let state = |suffix: &str| State::new(IdSupply::new(format!("{namespace}-{suffix}")));
+    StateSource::new(data, state("id"), state("if"))
+}
 
 impl AppState {
     /// Tracked: the project scope the Inbox reads, resolved against the feed.

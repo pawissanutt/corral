@@ -272,15 +272,7 @@ impl AppState {
             system: signal(launch_system),
             history: signal(crate::model::history::State::default()),
             documents: signal(launch_documents),
-            inbox: source::StateSource::new(
-                data,
-                crate::model::inbox::State::new(crate::model::id::IdSupply::new(format!(
-                    "{namespace}-id"
-                ))),
-                crate::model::inbox::State::new(crate::model::id::IdSupply::new(format!(
-                    "{namespace}-if"
-                ))),
-            ),
+            inbox: inbox::source(data, namespace),
             impact: signal(launch_impact),
             agents: source::StateSource::new(
                 data,
