@@ -6,6 +6,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { AcpPromptResult, AcpSessionUpdate } from "./session.ts";
+import { boundResult, toolArguments, toolResultBody, type AcpToolFacts } from "./shape.ts";
 import type { AcpPermissionReceipt } from "./permissions.ts";
 import { actorId, recordableId, type AcpOptionReceipt, type AcpSessionSettings } from "./options.ts";
 import { INITIAL_INPUT_PREFIX, type AcpHostSpec } from "./spec.ts";
@@ -21,6 +22,9 @@ const MAX_PENDING = 32;
 const INPUT_HEADROOM = 4096;
 const MAX_TOOLS = 128;
 const MAX_TEXT_ENTRIES = 256;
+/** Encoded bytes of one journaled agent message (thinking plus text). */
+const DRAFT_BYTES = 48 * 1024;
+const RESULT_BYTES = 60 * 1024;
 // Even after ordinary entries hit their limit, finish and invalidate the queue.
 const SOFT_LIMIT = ACP_TRANSCRIPT_MAX_BYTES - 128 * 1024;
 const INPUT_ID = /^[A-Za-z0-9._:-]{1,80}$/;
@@ -68,10 +72,12 @@ export interface AcpHostRecord extends Partial<AcpNegotiatedSnapshot> {
 type InputMetadata = Readonly<{ typed_at?: string; device?: string }>;
 type Origin = "owner" | "auto" | "dispatch";
 type Text = Readonly<{ type: "text"; text: string }>;
-type Tool = Readonly<{ type: "toolCall"; id: string; name: string; arguments: Record<string, never> }>;
+type Thinking = Readonly<{ type: "thinking"; thinking: string }>;
+type Tool = Readonly<{ type: "toolCall"; id: string; name: string; arguments: Readonly<Record<string, unknown>> }>;
 interface JournalMessage {
   readonly role: "user" | "assistant" | "toolResult";
-  readonly content: readonly (Text | Tool)[];
+  readonly content: readonly (Text | Thinking | Tool)[];
+  readonly details?: Readonly<Record<string, unknown>>;
   readonly corralRequestId?: string;
   readonly corralInput?: InputMetadata & { origin: Origin };
   readonly corralReply?: Readonly<{ turn: number; message: number }>;
@@ -108,8 +114,17 @@ interface Active {
   textEntries: number;
   textDone: boolean;
   truncated: boolean;
-  tools: Map<string, { name: string; done: boolean }>;
+  tools: Map<string, { name: string; kind: string; done: boolean; latest: AcpToolFacts }>;
+  /** The agent message being streamed; journaled as one entry when it ends. */
+  draft?: Draft;
 }
+interface Draft { ordinal: number; text: string; thinking: string; at: string; size: number }
+
+/** What one session update did, in order: a journaled entry, or a streamed draft change. */
+export type AcpJournalStep =
+  | { kind: "entry"; entry: JournalEntry }
+  | { kind: "open"; message: number; at: string }
+  | { kind: "delta"; part: "text" | "thinking"; message: number; offset: number; text: string };
 
 type Refusal = "journal_io" | "journal_invalid" | "journal_full" | "journal_not_ready" |
   "invalid_input" | "input_too_large" | "input_id_conflict" | "queue_full" | "invalid_turn";
@@ -356,39 +371,77 @@ export class AcpJournal {
     return `acp:${hash([this.generation, this.#active.turn, agentToolId])}`;
   }
 
-  update(update: AcpSessionUpdate): JournalEntry[] {
+  /** The streamed agent message not yet journaled, if any. */
+  get openDraft(): Readonly<{ ordinal: number; at: string; text: string; thinking: string }> | undefined {
+    const draft = this.#active?.draft;
+    return draft && { ordinal: draft.ordinal, at: draft.at, text: draft.text, thinking: draft.thinking };
+  }
+
+  update(update: AcpSessionUpdate): AcpJournalStep[] {
     this.#requireReady();
     const turn = this.#active;
     if (!turn) return [];
+    const steps: AcpJournalStep[] = [];
     try {
-      if (update.kind === "text") {
+      if (update.kind === "text" || update.kind === "thinking") {
         if (!update.text || turn.textDone) return [];
-        const parts = textParts(update.text, MAX_TEXT_ENTRIES - turn.textEntries);
-        const entries = this.#appendReplies(turn, parts.text.map(text => ({ role: "assistant", content: [{ type: "text", text }] })));
-        turn.textEntries += entries.length;
-        if (parts.omitted) {
-          turn.textDone = true;
-          entries.push(...this.#truncate(turn));
+        const part = update.kind;
+        // Thinking after text starts the agent's next message.
+        if (part === "thinking" && turn.draft?.text) steps.push(...this.#flush(turn));
+        for (const piece of textParts(update.text, DRAFT_BYTES)) {
+          if (turn.textDone) break;
+          if (turn.draft && turn.draft.size + piece.size > DRAFT_BYTES) steps.push(...this.#flush(turn));
+          if (turn.textDone) break;
+          if (!turn.draft) {
+            const draft = turn.draft = { ordinal: turn.ordinal + 1, text: "", thinking: "", at: new Date().toISOString(), size: 0 };
+            steps.push({ kind: "open", message: draft.ordinal, at: draft.at });
+          }
+          const draft = turn.draft;
+          const prior = part === "text" ? draft.text : draft.thinking;
+          steps.push({ kind: "delta", part, message: draft.ordinal, offset: bytes(prior), text: piece.text });
+          if (part === "text") draft.text += piece.text;
+          else draft.thinking += piece.text;
+          draft.size += piece.size;
         }
-        return entries;
+        return steps;
       }
+      steps.push(...this.#flush(turn));
       const call = this.toolId(update.toolCallId);
       const old = turn.tools.get(call);
-      if (old?.done) return [];
-      if (!old && turn.tools.size >= MAX_TOOLS) return this.#truncate(turn);
-      const name = old?.name ?? update.toolKind ?? "other";
-      const done = update.status === "completed" || update.status === "failed";
+      if (old?.done) return steps;
+      if (!old && turn.tools.size >= MAX_TOOLS) return [...steps, ...this.#truncate(turn)];
+      const { kind: _kind, toolCallId: _id, status, ...facts } = update;
+      const kind = old?.kind ?? update.toolKind ?? "other";
+      const latest: AcpToolFacts = { ...old?.latest, ...facts };
+      const name = old?.name ?? `acp_${kind}`;
+      const done = status === "completed" || status === "failed";
       const messages: JournalMessage[] = [];
-      if (!old) messages.push({ role: "assistant", content: [{ type: "toolCall", id: call, name, arguments: {} }] });
-      if (done) messages.push({ role: "toolResult", content: [], toolCallId: call, toolName: name, isError: update.status === "failed" });
+      if (!old) messages.push({ role: "assistant", content: [{ type: "toolCall", id: call, name, arguments: toolArguments(latest, kind) }] });
+      if (done) {
+        messages.push({ role: "toolResult", toolCallId: call, toolName: name, isError: status === "failed",
+          ...boundResult(toolResultBody(latest, kind), RESULT_BYTES) });
+      }
       const entries = this.#appendReplies(turn, messages);
-      turn.tools.set(call, { name, done });
-      return entries;
+      turn.tools.set(call, { name, kind, done, latest });
+      return [...steps, ...entries.map(entry => ({ kind: "entry" as const, entry }))];
     } catch (error) {
       if (error instanceof AcpJournalRefusal && error.reason === "journal_full") {
-        if (update.kind === "text") turn.textDone = true;
-        return this.#truncate(turn);
+        turn.draft = undefined;
+        if (update.kind !== "tool") turn.textDone = true;
+        return [...steps, ...this.#truncate(turn)];
       }
+      throw error;
+    }
+  }
+
+  /** Journal the streamed agent message, if any, before the turn's final entry. */
+  flush(): AcpJournalStep[] {
+    this.#requireReady();
+    const turn = this.#active;
+    if (!turn) return [];
+    try { return this.#flush(turn); }
+    catch (error) {
+      if (error instanceof AcpJournalRefusal && error.reason === "journal_full") return this.#truncate(turn);
       throw error;
     }
   }
@@ -396,6 +449,24 @@ export class AcpJournal {
   finish(result: AcpPromptResult): JournalEntry {
     this.#requireReady();
     return this.#finish(result);
+  }
+
+  #flush(turn: Active): AcpJournalStep[] {
+    const draft = turn.draft;
+    if (!draft) return [];
+    turn.draft = undefined;
+    const content: (Text | Thinking)[] = [];
+    if (draft.thinking) content.push({ type: "thinking", thinking: draft.thinking });
+    if (draft.text) content.push({ type: "text", text: draft.text });
+    if (!content.length) return [];
+    const steps: AcpJournalStep[] = this.#appendReplies(turn, [{ role: "assistant", content }])
+      .map(entry => ({ kind: "entry", entry }));
+    turn.textEntries++;
+    if (turn.textEntries >= MAX_TEXT_ENTRIES) {
+      turn.textDone = true;
+      steps.push(...this.#truncate(turn));
+    }
+    return steps;
   }
 
   close(status: "stopped" | "lost", writerUnexposed = false): void {
@@ -421,6 +492,11 @@ export class AcpJournal {
     const turn = this.#active;
     const input = turn && this.#inputs.get(turn.id);
     if (!turn || !input) return refuse("invalid_turn");
+    try { this.#flush(turn); }
+    catch (error) {
+      if (!(error instanceof AcpJournalRefusal && error.reason === "journal_full")) throw error;
+      this.#truncate(turn);
+    }
     const kind = result.kind === "completed" ? "completed" :
       result.kind === "interrupted" && result.reason === "cancelled" ? "interrupted" : "delivery_unknown";
     const receipt = frozenReceipt(turn.id, kind, turn.turn);
@@ -438,11 +514,12 @@ export class AcpJournal {
     return entry!;
   }
 
-  #truncate(turn: Active): JournalEntry[] {
+  #truncate(turn: Active): AcpJournalStep[] {
     if (turn.truncated) return [];
+    turn.draft = undefined;
     const entries = this.#appendReplies(turn, [{ role: "assistant", content: [{ type: "text", text: "[ACP output omitted at the journal limit]" }] }], false);
     turn.truncated = true;
-    return entries;
+    return entries.map(entry => ({ kind: "entry", entry }));
   }
 
   #appendReplies(turn: Active, messages: JournalMessage[], soft = true): JournalEntry[] {
@@ -520,23 +597,22 @@ function recordBytes(record: AcpHostRecord): Buffer {
   return data;
 }
 
-function textParts(input: string, limit: number): { text: string[]; omitted: boolean } {
-  const text: string[] = [];
+/** Split text into pieces of at most `max` JSON-encoded bytes, at code point boundaries. */
+function textParts(input: string, max: number): { text: string; size: number }[] {
+  const parts: { text: string; size: number }[] = [];
   let part = "", used = 0;
   for (const point of input) {
-    if (text.length >= limit) return { text, omitted: true };
     const size = bytes(JSON.stringify(point)) - 2;
-    if (used + size > 1536) {
-      text.push(part);
-      if (text.length >= limit) return { text, omitted: true };
+    if (used + size > max) {
+      parts.push({ text: part, size: used });
       part = "";
       used = 0;
     }
     part += point;
     used += size;
   }
-  if (part) text.push(part);
-  return { text, omitted: false };
+  if (part) parts.push({ text: part, size: used });
+  return parts;
 }
 
 // Read-only crash inspection; production daemon consumers page the same records

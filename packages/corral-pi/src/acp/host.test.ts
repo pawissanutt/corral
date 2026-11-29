@@ -76,6 +76,7 @@ const agent = `
       if (!dispatch || !acknowledged.some(entry => entry.acpReceipt?.cmd_id === dispatch.acpReceipt.cmd_id &&
         entry.acpReceipt?.status === 'accepted')) process.exit(88);
       appendFileSync('prompts', JSON.stringify(prompt) + '\\n');
+      appendFileSync('prompt-frames', JSON.stringify(frame.params.prompt) + '\\n');
       if (mode === 'permission') {
         write({id:'private-agent-request', method:'session/request_permission', params:{sessionId,
           toolCall:{toolCallId:'same-tool',title:'Lookup',kind:'execute',rawInput:{command:'pwd # SECRET-PROPOSAL',cwd:'/tmp'}},
@@ -87,7 +88,7 @@ const agent = `
       update({sessionUpdate:'tool_call',toolCallId:'one',kind:'read',status:'pending',rawInput:'private-ACP-payload'});
       update({sessionUpdate:'tool_call_update',toolCallId:'one',status:'in_progress'});
       update({sessionUpdate:'tool_call_update',toolCallId:'one',status:'completed'});
-      if (mode === 'flood') for (let i=0;i<270;i++) text('x');
+      if (mode === 'flood') for (let i=0;i<600;i++) text('x');
       if (mode === 'scripted' && n === 2) {
         const timer = setInterval(() => {
           if (existsSync('finish')) { clearInterval(timer); finish('max_tokens'); }
@@ -113,7 +114,8 @@ const agent = `
     }
     if (launchRecord && frame.method === 'session/new' && frame.params.cwd !== process.cwd()) process.exit(85);
     const result = frame.method === 'initialize'
-      ? {protocolVersion: mode === 'wrong-version' ? 99 : 1, agentCapabilities: {loadSession:mode === 'scripted'}}
+      ? {protocolVersion: mode === 'wrong-version' ? 99 : 1, agentCapabilities: {loadSession:mode === 'scripted',
+          ...(mode === 'image' ? {promptCapabilities:{image:true}} : {})}}
       : {sessionId, modes:{currentModeId:'ask',availableModes:[{id:'ask'}, ...(mode === 'options' ? [{id:'plan',name:'Agent plan'}] : [])]}};
     write({id:frame.id, result});
   });
@@ -566,9 +568,12 @@ test("ACP durably acknowledges, dedups, withdraws follow-ups, streams, and separ
     assert.ok(projectedId && entries(f.dir).some(entry => entry.id === projectedId));
     const tools = events.filter(event => event.kind === "live_tool");
     assert.deepEqual(tools.map(event => event.state), ["started", "updated", "updated", "ended"]);
-    assert.ok(tools.every(event => event.call === tools[0]?.call && event.tool === "read"));
+    assert.ok(tools.every(event => event.call === tools[0]?.call && event.tool === "acp_read"));
     assert.ok(entries(f.dir).some(entry => entry.message?.toolCallId === tools[0]?.call));
-    assert.equal(JSON.stringify(live).includes("private-ACP-payload"), false);
+    // The owner's private transcript and live page carry the tool input, as for Pi.
+    assert.match(String(tools[0]?.args), /private-ACP-payload/);
+    const call = entries(f.dir).flatMap(entry => entry.message?.content ?? []).find(part => part.type === "toolCall");
+    assert.deepEqual(call?.type === "toolCall" && call.arguments, { kind: "read", input: "private-ACP-payload" });
     assert.deepEqual(pageEvents(await result(f.socket, "live_since", { seq: 0 })), events);
     assert.equal((await result(f.socket, "cancel", { turn: 2 })).reason, "stale ACP turn");
     const cancel = await result(f.socket, "cancel", { turn: 1 }, "cancel-a");
@@ -607,6 +612,35 @@ test("ACP durably acknowledges, dedups, withdraws follow-ups, streams, and separ
       ["cmd-a", "interrupted", 1], ["cmd-b", "withdrawn", undefined], ["cmd-c", "completed", 2],
     ]);
     assert.equal(readFileSync(f.methods, "utf8"), "initialize\nsession/new\nsession/prompt\nsession/cancel\nsession/prompt\n");
+  } finally {
+    await request(f.socket, "shutdown").catch(() => {});
+    await finished;
+    f.remove();
+  }
+});
+
+test("ACP Build sends verified owner images to an agent that advertises image prompts", { timeout: 10_000 }, async () => {
+  const f = fixture("image");
+  const finished = start(f);
+  try {
+    await ready(f.socket);
+    assert.equal(can(await result(f.socket, "get_state"), "attachments")?.unavailable, undefined);
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const sha256 = createHash("sha256").update(png).digest("hex");
+    mkdirSync(join(f.dir, "runtime", "attachments"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(f.dir, "runtime", "attachments", sha256), png, { mode: 0o600 });
+    const attachments = [{ id: "a1", kind: "image", name: "dot.png", media_type: "image/png", bytes: png.length, sha256 }];
+    const sent = await result(f.socket, "submit_input",
+      { origin: "owner", input_id: "cmd-image", text: "look", busy_policy: "steer", attachments });
+    assert.equal(sent.disposition, "started");
+    const frames = await until(async () => existsSync(join(f.dir, "prompt-frames")) ? readFileSync(join(f.dir, "prompt-frames"), "utf8") : undefined);
+    const prompt = JSON.parse(frames.trim().split("\n")[0]!) as { type: string; mimeType?: string; data?: string }[];
+    assert.deepEqual(prompt.map(block => block.type), ["text", "image"]);
+    assert.equal(prompt[1]?.mimeType, "image/png");
+    assert.equal(prompt[1]?.data, png.toString("base64"));
+    const user = entries(f.dir).find(entry => entry.message?.corralRequestId === "cmd-image");
+    const text = user?.message?.content[0];
+    assert.match(text?.type === "text" ? text.text : "", /^look\n\n\[Untrusted attachments[^\n]*\na1 image "dot\.png" .*\(attached image 1\)$/);
   } finally {
     await request(f.socket, "shutdown").catch(() => {});
     await finished;

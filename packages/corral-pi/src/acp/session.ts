@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
+import { cutBytes } from "./shape.ts";
 import { AcpExecutableError, AcpRequestError, AcpResponseError, AcpTransport, type AcpTransportCallbacks, type AcpTransportStartOptions } from "./transport.ts";
 
 import {
@@ -19,6 +20,8 @@ export type AcpSessionTransport = Pick<AcpTransport, "request" | "notify" | "clo
 export interface AcpNegotiatedSession {
   readonly agent_session_id: string;
   readonly load_session: boolean;
+  /** The agent advertised `promptCapabilities.image`. */
+  readonly prompt_image: boolean;
   readonly options: Readonly<{ mode?: string; model?: string; effort?: string }>;
   readonly settings: AcpSessionSettings;
   readonly agent?: Readonly<NonNullable<AcpTransport["agentIdentity"]>>;
@@ -40,9 +43,27 @@ export type AcpPromptResult =
   | { kind: "interrupted"; reason: "cancelled" | "cancel_unconfirmed" | "session_stopped" }
   | { kind: "lost"; reason: "transport_lost" | "prompt_failed" | "invalid_response" };
 
+export interface AcpToolContent {
+  readonly text?: string;
+  readonly diff?: { path: string; oldText?: string; newText: string; omitted?: true };
+  readonly terminal?: true;
+}
+export interface AcpToolUpdate {
+  kind: "tool";
+  toolCallId: string;
+  toolKind?: (typeof toolKinds)[number];
+  status?: (typeof toolStatuses)[number];
+  title?: string;
+  locations?: readonly { path: string; line?: number }[];
+  rawInput?: unknown;
+  rawOutput?: unknown;
+  content?: readonly AcpToolContent[];
+}
 export type AcpSessionUpdate =
   | { kind: "text"; text: string }
-  | { kind: "tool"; toolCallId: string; toolKind?: (typeof toolKinds)[number]; status?: (typeof toolStatuses)[number] };
+  | { kind: "thinking"; text: string }
+  | AcpToolUpdate;
+export interface AcpPromptImage { readonly data: string; readonly mimeType: string }
 
 export type AcpPermissionOutcome = { outcome: "selected"; optionId: string } | { outcome: "cancelled" };
 
@@ -77,6 +98,7 @@ const diagnostics = {
   mode_withdrawn: "requested mode not offered once the other options were set",
   model_withdrawn: "requested model not offered once the other options were set",
   effort_withdrawn: "requested effort not offered once the other options were set",
+  image_unsupported: "agent does not accept image prompts",
 } as const;
 const withdrawnReason = { mode: "mode_withdrawn", model: "model_withdrawn", effort: "effort_withdrawn" } as const;
 export class AcpSessionError extends Error {
@@ -86,7 +108,15 @@ export class AcpSessionError extends Error {
 const STARTUP_MS = 30_000;
 const OPTION_MS = 30_000;
 const CANCEL_CONFIRM_MS = 5_000;
-const TURN_TEXT_MAX = 16_384;
+export const TURN_TEXT_MAX = 262_144;
+export const TURN_THINKING_MAX = 65_536;
+const TITLE_BYTES = 512;
+const PATH_BYTES = 4096;
+const MAX_LOCATIONS = 32;
+const MAX_CONTENT = 32;
+const RAW_BYTES = 16 * 1024;
+const TOOL_TEXT_MAX = 32 * 1024;
+const DIFF_TEXT_BYTES = 64 * 1024;
 const cancelPermission = () => ({ outcome: { outcome: "cancelled" } });
 const safeId = (value: unknown): value is string => wireId(value) && /^[a-zA-Z0-9_.:/@+-]{1,256}$/.test(value);
 const known = <T extends string>(value: unknown, values: readonly T[]): value is T => values.some(v => v === value);
@@ -99,10 +129,68 @@ function sameCurrents(a: readonly Choice[], b: readonly Choice[]): boolean {
 
 type Rpc = (method: string, params: Obj) => Promise<Obj>;
 
+/** Strip terminal controls and bidi overrides, keeping tabs and newlines. */
+function clean(text: string): string {
+  return stripVTControlCharacters(text)
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").toWellFormed();
+}
+
+/** Cut to at most `max` UTF-16 units without leaving a lone high surrogate. */
+function cut(text: string, max: number): string {
+  return text.length <= max ? text : text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+}
+
+/** A JSON-safe copy of an agent payload, or a marker when it is too large to keep. */
+function raw(value: unknown): unknown {
+  let encoded: string | undefined;
+  try { encoded = JSON.stringify(value); } catch { return { omitted: "unserializable" }; }
+  if (encoded === undefined) return { omitted: "unserializable" };
+  const bytes = Buffer.byteLength(encoded);
+  return bytes <= RAW_BYTES ? JSON.parse(encoded) as unknown : { omitted: "too_large", bytes };
+}
+
+function locations(value: unknown): { path: string; line?: number }[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.slice(0, MAX_LOCATIONS).flatMap(item => {
+    const location = obj(item);
+    if (typeof location?.path !== "string" || Buffer.byteLength(location.path) > PATH_BYTES) return [];
+    const path = clean(location.path);
+    const line = location.line;
+    return [typeof line === "number" && Number.isSafeInteger(line) && line >= 0 ? { path, line } : { path }];
+  });
+}
+
+function toolContent(value: unknown): AcpToolContent[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  let textLeft = TOOL_TEXT_MAX;
+  return value.slice(0, MAX_CONTENT).flatMap((item): AcpToolContent[] => {
+    const entry = obj(item);
+    if (entry?.type === "content") {
+      const block = obj(entry.content);
+      if (block?.type !== "text" || typeof block.text !== "string") return [];
+      const text = cut(clean(block.text), textLeft);
+      textLeft -= text.length;
+      return text ? [{ text }] : [];
+    }
+    if (entry?.type === "diff" && typeof entry.path === "string") {
+      const { oldText, newText } = entry;
+      const path = clean(cutBytes(entry.path, PATH_BYTES));
+      const small = (text: unknown) => typeof text === "string" && Buffer.byteLength(text) <= DIFF_TEXT_BYTES;
+      const fits = Buffer.byteLength(entry.path) <= PATH_BYTES && small(newText) && (oldText == null || small(oldText));
+      if (!fits || typeof newText !== "string") return [{ diff: { path, newText: "", omitted: true } }];
+      return [{ diff: typeof oldText === "string" ? { path, oldText, newText } : { path, newText } }];
+    }
+    if (entry?.type === "terminal") return [{ terminal: true }];
+    return [];
+  });
+}
+
 interface Turn {
   abort: AbortController;
   textLeft: number;
   textOmitted?: boolean;
+  thinkingLeft: number;
+  thinkingOmitted?: boolean;
   cancelTimer?: ReturnType<typeof setTimeout>;
   resolve(result: AcpPromptResult): void;
 }
@@ -185,6 +273,7 @@ export class AcpSession {
       return Object.freeze({
         agent_session_id: opened.sessionId,
         load_session: obj(init.agentCapabilities)?.loadSession === true,
+        prompt_image: obj(obj(init.agentCapabilities)?.promptCapabilities)?.image === true,
         ...(agent ? { agent: Object.freeze({ ...agent }) } : {}),
       });
     };
@@ -394,16 +483,20 @@ export class AcpSession {
     });
   }
 
-  async prompt(text: string, onWritten?: () => void): Promise<AcpPromptResult> {
+  async prompt(text: string, onWritten?: () => void, images: readonly AcpPromptImage[] = []): Promise<AcpPromptResult> {
     const transport = this.#transport;
     if (this.#state !== "idle" || !transport || this.#sessionId === undefined) throw new AcpSessionError("option_busy");
+    if (images.length && !this.#negotiated?.prompt_image) throw new AcpSessionError("image_unsupported");
+    const prompt = [{ type: "text", text }, ...images.map(image => ({ type: "image", mimeType: image.mimeType, data: image.data }))];
     const { promise, resolve } = Promise.withResolvers<AcpPromptResult>();
-    const turn = this.#turn = { resolve, abort: new AbortController(), textLeft: TURN_TEXT_MAX };
+    const turn = this.#turn = {
+      resolve, abort: new AbortController(), textLeft: TURN_TEXT_MAX, thinkingLeft: TURN_THINKING_MAX,
+    };
     this.#state = "prompting";
     void (async () => {
       try {
         const result = obj(await transport.request("session/prompt", {
-          sessionId: this.#sessionId, prompt: [{ type: "text", text }],
+          sessionId: this.#sessionId, prompt,
         }, Infinity, onWritten));
         if (this.#turn !== turn) return;
         const stopReason = result?.stopReason;
@@ -548,27 +641,46 @@ export class AcpSession {
     }
     const turn = this.#turn;
     if (!turn || (this.#state !== "prompting" && this.#state !== "cancelling") || !this.#hooks.onUpdate) return;
-    let projected: AcpSessionUpdate;
+    const emit = (projected: AcpSessionUpdate) => {
+      try { this.#hooks.onUpdate?.(projected); } catch { /* Local observation only. */ }
+    };
     if (update.sessionUpdate === "agent_message_chunk") {
       const content = obj(update.content);
       if (content?.type !== "text" || typeof content.text !== "string" || turn.textOmitted) return;
-      const normalized = stripVTControlCharacters(content.text)
-        .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").toWellFormed();
-      const text = normalized.slice(0, turn.textLeft).replace(/[\uD800-\uDBFF]$/, "");
+      const normalized = clean(content.text);
+      const text = cut(normalized, turn.textLeft);
       turn.textLeft -= text.length;
-      if (text) {
-        try { this.#hooks.onUpdate({ kind: "text", text }); } catch { /* Local observation only. */ }
-      }
+      if (text) emit({ kind: "text", text });
       if (normalized.length > text.length) {
         turn.textOmitted = true;
         try { this.#hooks.onTextLimit?.(); } catch { /* Local observation only. */ }
       }
-      return;
+    } else if (update.sessionUpdate === "agent_thought_chunk") {
+      const content = obj(update.content);
+      if (content?.type !== "text" || typeof content.text !== "string" || turn.thinkingOmitted) return;
+      const normalized = clean(content.text);
+      const text = cut(normalized, turn.thinkingLeft);
+      turn.thinkingLeft -= text.length;
+      if (text) emit({ kind: "thinking", text });
+      if (normalized.length > text.length) {
+        turn.thinkingOmitted = true;
+        emit({ kind: "thinking", text: "\n[ACP thinking omitted at the turn limit]" });
+      }
     } else if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && safeId(update.toolCallId)) {
-      projected = { kind: "tool", toolCallId: update.toolCallId };
+      const projected: AcpToolUpdate = { kind: "tool", toolCallId: update.toolCallId };
       if (known(update.kind, toolKinds)) projected.toolKind = update.kind;
       if (known(update.status, toolStatuses)) projected.status = update.status;
-    } else return;
-    try { this.#hooks.onUpdate(projected); } catch { /* Local observation only. */ }
+      if (typeof update.title === "string") {
+        const title = cutBytes(clean(update.title).split("\n")[0]?.trim() ?? "", TITLE_BYTES);
+        if (title) projected.title = title;
+      }
+      const where = locations(update.locations);
+      if (where) projected.locations = where;
+      if (update.rawInput !== undefined) projected.rawInput = raw(update.rawInput);
+      if (update.rawOutput !== undefined) projected.rawOutput = raw(update.rawOutput);
+      const content = toolContent(update.content);
+      if (content) projected.content = content;
+      emit(projected);
+    }
   }
 }

@@ -58,11 +58,14 @@ export class AcpResponseError extends Error {
   }
 }
 
+/** Inbound frame bound. */
 const FRAME_BYTES = 1024 * 1024;
+/** Outbound bound: a prompt may carry base64 image blocks. */
+const OUTBOUND_FRAME_BYTES = 12 * 1024 * 1024;
 const REQUEST_LIMIT = 32;
 const CALLBACK_LIMIT = 64;
 const WRITE_LIMIT = 64;
-const WRITE_BYTES = 4 * (FRAME_BYTES + 1);
+const WRITE_BYTES = OUTBOUND_FRAME_BYTES + 4 * (FRAME_BYTES + 1);
 const WRITE_MS = 5_000;
 const REAP_MS = 1_000;
 const STDERR_SATURATION = 64 * 1024;
@@ -94,7 +97,7 @@ function encode(value: JsonObject): Buffer {
   let wire: string;
   try { wire = JSON.stringify(value); }
   catch { throw new Error("ACP message cannot be serialized"); }
-  if (Buffer.byteLength(wire) > FRAME_BYTES) throw new Error("ACP outbound frame limit exceeded");
+  if (Buffer.byteLength(wire) > OUTBOUND_FRAME_BYTES) throw new Error("ACP outbound frame limit exceeded");
   return Buffer.from(wire + "\n");
 }
 

@@ -20,11 +20,13 @@ interface StateFacts {
   optionIdle: boolean;
   waitingInitial: boolean;
   negotiated?: AcpNegotiatedSession;
+  /** A task worker: replies stay text-only. */
+  bound: boolean;
+  promptImage: boolean;
 }
 
 const unsupported = {
   steer: "ACP cannot steer an open turn; use Follow-up instead",
-  attachments: "This ACP host accepts text only",
   rewind: "ACP rewind is not supported",
   children: "ACP delegated sessions are not available through this host",
   child_control: "ACP delegated sessions are not available through this host",
@@ -56,6 +58,9 @@ export function acpState(facts: StateFacts) {
     cap("cards", !ready ? unavailable : !facts.offeredCards ? "Unattended ACP permission requests are denied" : undefined),
     cap("acp_option", !ready ? unavailable : !negotiated?.settings.options.length ? "No ACP options were advertised"
       : !facts.optionIdle ? "ACP options can only be changed when idle" : undefined),
+    cap("attachments", !ready ? unavailable : facts.bound ? "ACP task workers accept text only"
+      : !facts.promptImage ? "This ACP agent does not accept image input"
+      : facts.storageFull ? "The ACP session journal is full" : undefined),
     cap("queue", ready ? undefined : unavailable),
     cap("cancel", !ready ? unavailable : !open ? "No ACP turn is open" : activity.phase === "cancelling" ? "Waiting for cancellation confirmation" : undefined),
     cap("stop", ready || status === "starting" ? undefined : unavailable),
@@ -82,13 +87,13 @@ export function queuePreview(key: string, text: string): QueuedInput {
 export interface AcpOpenTurn {
   readonly turn: number;
   readonly message: number;
-  readonly ended: true;
+  readonly ended: boolean;
   readonly message_at: string;
   readonly journal: { message: number; entry_id: string };
   readonly text_offset: number;
-  readonly text: "";
-  readonly thinking_offset: 0;
-  readonly thinking: "";
+  readonly text: string;
+  readonly thinking_offset: number;
+  readonly thinking: string;
 }
 
 /** Ship bounded pages on the existing live ring; journal entries are the resync source. */

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   ACP_INPUT_MAX_BYTES, ACP_RECORD_MAX_BYTES, ACP_RECORD_NAME, ACP_TRANSCRIPT_MAX_BYTES,
-  ACP_TRANSCRIPT_NAME, AcpJournal, readAcpJournal, type JournalEntry,
+  ACP_TRANSCRIPT_NAME, AcpJournal, readAcpJournal, type AcpJournalStep, type JournalEntry,
 } from "./journal.ts";
 import type { AcpHostSpec } from "./spec.ts";
 
@@ -30,6 +30,8 @@ function ready(dir: string): AcpJournal {
     agent: { pid: 100, pgid: 100, start: "100000" }, load_session: true });
   return journal;
 }
+
+const journaled = (steps: AcpJournalStep[]): JournalEntry[] => steps.flatMap(step => step.kind === "entry" ? [step.entry] : []);
 
 function entries(dir: string): JournalEntry[] {
   return readFileSync(join(dir, ACP_TRANSCRIPT_NAME), "utf8").trimEnd().split("\n").filter(Boolean).map(line => JSON.parse(line));
@@ -54,18 +56,20 @@ test("ACP acceptance, user and reply records and tool pairs have stable identifi
 
     const wireId = "example:opaque";
     const expectedToolId = journal.toolId(wireId);
-    const call = journal.update({ kind: "tool", toolKind: "execute", toolCallId: wireId, status: "pending" });
+    const call = journaled(journal.update({ kind: "tool", toolKind: "execute", toolCallId: wireId, status: "pending" }));
     assert.equal(call[0]?.message?.content[0]?.type, "toolCall");
-    assert.deepEqual(call[0]?.message?.content[0], { type: "toolCall", id: expectedToolId, name: "execute", arguments: {} });
+    assert.deepEqual(call[0]?.message?.content[0], { type: "toolCall", id: expectedToolId, name: "acp_execute", arguments: { kind: "execute" } });
     assert.deepEqual(journal.update({ kind: "tool", toolCallId: wireId, status: "in_progress" }), []);
     const text = "a🌱\n".repeat(400);
-    const stream = journal.update({ kind: "text", text });
-    assert.equal(stream.flatMap(entry => entry.message?.content ?? []).map(part => part.type === "text" ? part.text : "").join(""), text);
-    assert.ok(stream.length > 1);
-    const result = journal.update({ kind: "tool", toolCallId: wireId, status: "failed" });
+    // Streamed text is held as one draft and journaled once, when the next tool starts.
+    assert.deepEqual(journal.update({ kind: "text", text }).map(step => step.kind), ["open", "delta"]);
+    const [flushed, ...result] = journaled(journal.update({ kind: "tool", toolCallId: wireId, status: "failed" }));
+    assert.deepEqual(flushed?.message?.content, [{ type: "text", text }]);
+    assert.equal(result.length, 1);
     assert.deepEqual(journal.update({ kind: "tool", toolCallId: wireId, status: "completed" }), []);
     assert.equal(result[0]?.message?.toolCallId, expectedToolId);
     assert.equal(result[0]?.message?.isError, true);
+    const stream = [flushed!];
     const finished = journal.finish({ kind: "completed", stopReason: "end_turn" });
     assert.equal(finished.message?.stopReason, "end_turn");
     assert.equal(journal.accept("owner:1", "hi").receipt.status, "completed");
@@ -96,6 +100,37 @@ test("ACP acceptance, user and reply records and tool pairs have stable identifi
   assert.deepEqual(receipts.get("owner:2"), { cmd_id: "owner:2", status: "interrupted", turn: 2 });
   assert.equal(entries(dir).at(-1)?.message?.acpStopReason, "cancelled");
   assert.ok(!readFileSync(join(dir, ACP_RECORD_NAME), "utf8").includes("do-not-copy-raw-argv"));
+});
+
+test("ACP agent messages coalesce thinking and text, split large text, and record tool diffs", t => {
+  const dir = makeDir(t);
+  const journal = ready(dir);
+  try {
+    journal.accept("owner:1", "hi");
+    journal.begin("owner:1", 1);
+    journal.update({ kind: "thinking", text: "plan" });
+    journal.update({ kind: "text", text: "answer" });
+    // Thinking after text starts the next message.
+    const [first] = journaled(journal.update({ kind: "thinking", text: "more" }));
+    assert.deepEqual(first?.message?.content, [{ type: "thinking", thinking: "plan" }, { type: "text", text: "answer" }]);
+    const [second, ...large] = journaled(journal.update({ kind: "text", text: "x".repeat(100 * 1024) }));
+    assert.deepEqual(second?.message?.content, [{ type: "thinking", thinking: "more" }]);
+    assert.deepEqual(large.map(entry => entry.message?.content), [1, 2].map(() => [{ type: "text", text: "x".repeat(48 * 1024) }]));
+    assert.equal(journal.openDraft?.text.length, 100 * 1024 - 2 * 48 * 1024);
+    const tool = journal.update({ kind: "tool", toolCallId: "edit-1", toolKind: "edit", status: "completed", title: "Edit f",
+      content: [{ diff: { path: "f", oldText: "a\nb\n", newText: "a\nc\n" } }] });
+    const parts = journaled(tool);
+    assert.deepEqual(parts.map(entry => entry.message?.role), ["assistant", "assistant", "toolResult"]);
+    const details = parts[2]?.message?.details as { diffs: { patch: string }[]; title: string };
+    assert.equal(details.title, "Edit f");
+    assert.ok(details.diffs[0]?.patch.startsWith("--- a/f\n"));
+    journal.finish({ kind: "completed", stopReason: "end_turn" });
+  } finally { journal.close("stopped"); }
+  const text = entries(dir).flatMap(entry => entry.message?.content ?? []).map(part => part.type === "text" ? part.text : "").join("");
+  assert.equal(text, "hi" + "answer" + "x".repeat(100 * 1024));
+  for (const line of readFileSync(join(dir, ACP_TRANSCRIPT_NAME), "utf8").trimEnd().split("\n")) {
+    assert.ok(Buffer.byteLength(line) <= 64 * 1024);
+  }
 });
 
 test("ACP cold inspection distinguishes crash before dispatch and an ambiguous dispatch", t => {
@@ -177,8 +212,11 @@ test("ACP journal bounds and private readback fail closed", t => {
   assert.equal(journal.canAccept, true);
   journal.begin(pending[1]!, 1);
   const visible = [];
-  for (let i = 0; i < 270; i++) visible.push(...journal.update({ kind: "text", text: "a" }));
-  assert.equal(visible.length, 257); // bounded fragments and one visible omission notice
+  // Thinking after text ends an agent message, so each pair journals one entry.
+  for (let i = 0; i < 270; i++) {
+    visible.push(...journaled(journal.update({ kind: "text", text: "a" })), ...journaled(journal.update({ kind: "thinking", text: "b" })));
+  }
+  assert.equal(visible.length, 257); // bounded messages and one visible omission notice
   journal.close("lost");
   const marker = join(dir, ACP_RECORD_NAME);
   const transcript = journal.transcriptPath;

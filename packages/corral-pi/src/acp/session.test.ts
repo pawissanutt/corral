@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate as nextTick } from "node:timers/promises";
 import { test } from "node:test";
-import { AcpSession, type AcpPermissionRequest, type AcpSessionHooks, type AcpSessionUpdate } from "./session.ts";
+import { AcpSession, TURN_TEXT_MAX, type AcpPermissionRequest, type AcpSessionHooks, type AcpSessionUpdate } from "./session.ts";
 import type { AcpTransportCallbacks } from "./transport.ts";
 
 const sessionId = "agent-session";
@@ -254,14 +254,16 @@ test("prompt projects only matched-session text and allowlisted tool summaries; 
   agent.update({ sessionUpdate: "tool_call_update", toolCallId: "bad\x1b[31m" });
   assert.deepEqual(updates, [
     { kind: "text", text: "Hello\nworld" },
-    { kind: "tool", toolCallId: "one", toolKind: "execute", status: "pending" },
-    { kind: "tool", toolCallId: "one", status: "completed" },
+    { kind: "thinking", text: "private reasoning" },
+    { kind: "tool", toolCallId: "one", toolKind: "execute", status: "pending", title: "secret", rawInput: "secret" },
+    { kind: "tool", toolCallId: "one", status: "completed", rawOutput: "secret" },
   ]);
-  agent.update(text("X".repeat(20_000)));
+  agent.update(text("X".repeat(300_000)));
   agent.update(text("over budget"));
-  assert.equal(updates.length, 4);
+  assert.equal(updates.length, 5);
   assert.equal(limited, 1);
-  assert.equal(updates.at(-1)?.kind === "text" && (updates.at(-1) as { text: string }).text.length, 16_384 - "Hello\nworld".length);
+  assert.equal(updates.at(-1)?.kind === "text" && (updates.at(-1) as { text: string }).text.length,
+    TURN_TEXT_MAX - "Hello\nworld".length);
   for (const method of ["fs/read_text_file", "fs/write_text_file", "terminal/create", "_unknown"]) {
     await assert.rejects(async () => agent.callbacks?.request?.(method, { sessionId }, 42), { code: -32601 });
   }
@@ -273,6 +275,30 @@ test("prompt projects only matched-session text and allowlisted tool summaries; 
   assert.deepEqual(await turn, { kind: "completed", stopReason: "end_turn" });
   assert.equal(session.state, "idle");
   await session.stop();
+});
+
+test("prompt sends image blocks only to an agent that advertises image prompts", async () => {
+  const image = { data: "AAAA", mimeType: "image/png" };
+  const able = new Agent();
+  able.script.initialize = () => ({ protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } });
+  const session = able.session();
+  await session.start(launch);
+  assert.equal(session.negotiated?.prompt_image, true);
+  const turn = session.prompt("t", undefined, [image]);
+  assert.deepEqual(able.requests.at(-1)?.params, {
+    sessionId, prompt: [{ type: "text", text: "t" }, { type: "image", mimeType: "image/png", data: "AAAA" }],
+  });
+  able.promptReply.resolve({ stopReason: "end_turn" });
+  await turn;
+  await session.stop();
+
+  const plain = new Agent();
+  const textOnly = plain.session();
+  await textOnly.start(launch);
+  await assert.rejects(textOnly.prompt("t", undefined, [image]), /image prompts/);
+  assert.equal(plain.requests.some(request => request.method === "session/prompt"), false);
+  assert.equal(textOnly.state, "idle");
+  await textOnly.stop();
 });
 
 test("role hold receives exact projected request; cancelling releases it and awaits protocol confirmation", async () => {

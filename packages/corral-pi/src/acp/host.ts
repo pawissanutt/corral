@@ -1,4 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { join } from "node:path";
 
 import { EventLog } from "../bridge/events.ts";
 import { BRIDGE_VERSION, BridgeRefusal, type SubmitResult } from "../bridge/protocol.ts";
@@ -60,7 +61,7 @@ export async function runAcpHost(specPath: string): Promise<void> {
     // startup race and hide an unsupported option or rejected negotiation.
     onLoss: () => { if (readStatus() === "ready" && !negotiating) end("lost"); },
     onUpdate: update => inputs?.update(update),
-    onTextLimit: () => inputs?.update({ kind: "text", text: "[ACP text omitted at the turn limit]" }),
+    onTextLimit: () => inputs?.update({ kind: "text", text: "\n\n[ACP text omitted at the turn limit]" }),
     holdPermission: (request, signal) => permissions.hold(request, signal),
     onOptionChanged: (receipt, snapshot) => {
       if (!journal) throw new Error("ACP journal missing");
@@ -93,7 +94,8 @@ export async function runAcpHost(specPath: string): Promise<void> {
     lastError: inputs?.lastError, negotiated: session.negotiated,
     offeredCards: permissions.supported, cards: permissions.briefs(), permissionReceipts: permissions.receipts(),
     configuring: session.state === "configuring", optionIdle: inputs?.optionIdle ?? false,
-    waitingInitial: Boolean(binding && !inputs?.initialAdmitted) });
+    waitingInitial: Boolean(binding && !inputs?.initialAdmitted),
+    bound: Boolean(binding), promptImage: session.negotiated?.prompt_image === true });
   const live = new AcpLive(state, () => inputs?.open);
   const capabilities = () => ({
     input: status === "ready" && inputs?.acceptsOwner === true && !inputs.storageFull && session.state !== "configuring",
@@ -147,7 +149,7 @@ export async function runAcpHost(specPath: string): Promise<void> {
     catch { throw new Error("could not create a fresh private ACP session journal"); }
     if (readStatus() !== "starting") return;
     const audit = journal;
-    const input = inputs = new AcpInputs(audit, session, live, () => end("lost"), initialId);
+    const input = inputs = new AcpInputs(audit, session, live, () => end("lost"), initialId, join(spec.dir, "runtime"));
     const markReady = () => {
       const negotiated = session.negotiated;
       if (session.state !== "idle" || !negotiated) throw new Error("ACP session negotiation missing");

@@ -1,22 +1,48 @@
 import { createHash } from "node:crypto";
-import type { SessionInput, SubmitResult } from "../bridge/protocol.ts";
+import { BridgeRefusal, type SessionInput, type SubmitResult } from "../bridge/protocol.ts";
+import { attachmentNote, readOwnerImages } from "../host/owner-attachments.ts";
 import type { Activity } from "../host/remote/state.ts";
 import type { LiveInput } from "../host/remote/input.ts";
-import { AcpJournalRefusal, type AcpInputReceipt, type AcpJournal, type JournalEntry } from "./journal.ts";
-import type { AcpPromptResult, AcpSession, AcpSessionUpdate } from "./session.ts";
+import { AcpJournalRefusal, type AcpInputReceipt, type AcpJournal, type AcpJournalStep, type JournalEntry } from "./journal.ts";
+import type { AcpPromptImage, AcpPromptResult, AcpSession, AcpSessionUpdate } from "./session.ts";
 import { type AcpLive, type AcpOpenTurn, queuePreview } from "./state.ts";
 import { INITIAL_INPUT_PREFIX } from "./spec.ts";
 
 const QUEUE_MAX = 8;
 const QUEUE_BYTES = 128 * 1024;
+const QUEUE_IMAGE_BYTES = 12 * 1024 * 1024;
+const IMAGE_MAX_COUNT = 4;
+const IMAGE_TOTAL_BYTES = 6 * 1024 * 1024;
 const LIVE_TEXT_BYTES = 1024;
+const OPEN_TAIL_BYTES = 8 * 1024;
 const LOST = "delivery unknown; this input will not be replayed";
 const refused = (reason: string): SubmitResult => ({ disposition: "rejected", reason });
+
+/** The last at most `max` UTF-8 bytes of `text`, and how many bytes were skipped. */
+function utf8Tail(text: string, max: number): { text: string; skipped: number } {
+  const bytes = Buffer.from(text, "utf8");
+  let start = Math.max(0, bytes.length - max);
+  while (start < bytes.length && ((bytes[start] ?? 0) & 0xc0) === 0x80) start++;
+  return { text: bytes.subarray(start).toString("utf8"), skipped: start };
+}
+
+/** A JSON prefix of tool arguments within the live payload bound. */
+function argumentsText(value: unknown): Record<string, unknown> {
+  const json = JSON.stringify(value);
+  if (json === undefined) return {};
+  const bytes = Buffer.from(json, "utf8");
+  if (bytes.length <= LIVE_TEXT_BYTES) return { args: json };
+  let end = LIVE_TEXT_BYTES;
+  while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end--;
+  return { args: bytes.subarray(0, end).toString("utf8"), args_truncated: true };
+}
 
 interface Queued {
   id: string;
   text: string;
   bytes: number;
+  images: AcpPromptImage[];
+  imageBytes: number;
 }
 interface Active {
   readonly id: string;
@@ -31,6 +57,7 @@ interface Active {
 export class AcpInputs {
   #queue: Queued[] = [];
   #bytes = 0;
+  #imageBytes = 0;
   #turn = 0;
   #active?: Active;
   #running?: Promise<void>;
@@ -40,7 +67,7 @@ export class AcpInputs {
   #initialAck?: (result: SubmitResult) => void;
 
   constructor(readonly journal: AcpJournal, readonly session: AcpSession, readonly live: AcpLive,
-    readonly fault: () => void, readonly initialId?: string) {}
+    readonly fault: () => void, readonly initialId?: string, readonly runtimeDir?: string) {}
 
   get initialAdmitted() { return this.#initialAdmitted; }
   get acceptsOwner() { return this.#enabled && (!this.initialId || this.initialAdmitted); }
@@ -48,7 +75,15 @@ export class AcpInputs {
   enable() { this.#enabled = true; }
   get turn() { return this.#turn; }
   get activity() { return this.#active?.activity; }
-  get open() { return this.#active?.open; }
+  get open(): AcpOpenTurn | undefined {
+    const open = this.#active?.open;
+    const draft = this.journal.openDraft;
+    if (!open || !draft) return open;
+    // A reconnecting reader resumes the streamed message from these tails.
+    const text = utf8Tail(draft.text, OPEN_TAIL_BYTES);
+    const thinking = utf8Tail(draft.thinking, OPEN_TAIL_BYTES);
+    return { ...open, text: text.text, text_offset: text.skipped, thinking: thinking.text, thinking_offset: thinking.skipped };
+  }
   get permissionTurn() {
     // Never bind an agent permission request to a follow-up, a cancelled
     // turn, or a prompt that already completed but has not been journaled yet.
@@ -100,15 +135,24 @@ export class AcpInputs {
     if (this.initialId && !this.initialAdmitted) return reject("waiting for the bound ACP worker's initial input");
     if (input.origin !== "owner") return reject("ACP automation is not supported");
     if (input.to !== undefined) return reject("ACP delegated sessions are not supported");
-    if (input.attachments?.length) return reject("This ACP host accepts text only");
-    if (!input.text.trim() || !input.text.isWellFormed()) return reject("expected nonblank Unicode text");
-    const bytes = Buffer.byteLength(input.text);
+    const attachments = input.attachments ?? [];
+    if (attachments.length && this.initialId) return reject("ACP task workers accept text only");
+    if (attachments.some(item => item.kind !== "image")) return reject("This ACP host accepts image attachments only");
+    if (attachments.length && !this.session.negotiated?.prompt_image) return reject("This ACP agent does not accept image input");
+    const imageBytes = attachments.reduce((sum, item) => sum + (item.bytes ?? 0), 0);
+    if (attachments.length > IMAGE_MAX_COUNT || imageBytes > IMAGE_TOTAL_BYTES) {
+      return reject("ACP accepts at most 4 images, 6 MiB in total");
+    }
+    if (!input.text.isWellFormed() || (!input.text.trim() && !attachments.length)) return reject("expected nonblank Unicode text");
+    // The note names each image by digest, so a retry with the same images matches.
+    const text = input.text + (attachments.length ? attachmentNote(attachments) : "");
+    const bytes = Buffer.byteLength(text);
     try {
       const prior = this.journal.receipt(id);
       if (prior) {
         // Validate the immutable payload even on an idle retry, while the queue is
         // full, or during shutdown. No duplicate is authorized for dispatch.
-        return this.#duplicate(this.journal.accept(id, input.text, input.origin).receipt);
+        return this.#duplicate(this.journal.accept(id, text, input.origin).receipt);
       }
       if (!this.#enabled) return reject("ACP input is not available");
       if (!this.#active && this.session.state !== "idle") return reject("ACP session is not idle");
@@ -116,21 +160,32 @@ export class AcpInputs {
       if (this.#active && input.busyPolicy !== "follow_up") {
         return reject(input.busyPolicy === "steer" ? "ACP cannot steer an open turn; use Follow-up instead" : "an ACP turn is open");
       }
-      if (this.#active && (this.#queue.length >= QUEUE_MAX || this.#bytes + bytes > QUEUE_BYTES)) {
+      if (this.#active && (this.#queue.length >= QUEUE_MAX || this.#bytes + bytes > QUEUE_BYTES ||
+          this.#imageBytes + imageBytes > QUEUE_IMAGE_BYTES)) {
         return reject("the ACP follow-up queue is full");
       }
-      const { fresh, receipt } = this.journal.accept(id, input.text, input.origin, {
+      let images: AcpPromptImage[] = [];
+      if (attachments.length) {
+        if (!this.runtimeDir) return reject("ACP attachments are unavailable");
+        try { images = readOwnerImages(this.runtimeDir, attachments); }
+        catch (error) {
+          if (error instanceof BridgeRefusal) return reject(error.reason);
+          throw error;
+        }
+      }
+      const { fresh, receipt } = this.journal.accept(id, text, input.origin, {
         typed_at: input.typedAt, device: input.device,
       });
       if (!fresh) return this.#duplicate(receipt);
       this.#input({ input: id, state: "accepted" });
-      const item = { id, text: input.text, bytes };
+      const item = { id, text, bytes, images, imageBytes };
       if (!this.#active) {
         try { return this.#start(item); }
         catch { this.#fail(); return { disposition: "pending", reason: LOST }; }
       }
       this.#queue.push(item);
       this.#bytes += bytes;
+      this.#imageBytes += imageBytes;
       this.#input({ input: id, state: "queued", policy: "follow_up", position: this.#queue.length });
       this.#queueChanged();
       return { disposition: "queued" };
@@ -158,6 +213,7 @@ export class AcpInputs {
       if (item && this.journal.withdraw(id)) {
         this.#queue.splice(index, 1);
         this.#bytes -= item.bytes;
+        this.#imageBytes -= item.imageBytes;
         this.#input({ input: id, state: "withdrawn" });
         this.#queueChanged();
         return { outcome: "withdrawn", item: id, text: item.text };
@@ -177,7 +233,7 @@ export class AcpInputs {
     }
     const ack = Promise.withResolvers<SubmitResult>();
     this.#initialAck = ack.resolve;
-    try { this.#start({ id, text, bytes: Buffer.byteLength(text) }); }
+    try { this.#start({ id, text, bytes: Buffer.byteLength(text), images: [], imageBytes: 0 }); }
     catch { this.#fail(); }
     return ack.promise;
   }
@@ -212,7 +268,7 @@ export class AcpInputs {
     this.live.events.emit("live_turn", { turn, state: "started", journal: active.open.journal });
     this.#input({ input: item.id, state: "started", turn });
     this.live.changed();
-    this.#running = this.session.prompt(item.text, item.id === this.initialId ? () => this.#ackInitial(active) : undefined)
+    this.#running = this.session.prompt(item.text, item.id === this.initialId ? () => this.#ackInitial(active) : undefined, item.images)
       .then(result => this.#finish(active, result), () => this.#finish(active, { kind: "lost", reason: "prompt_failed" }))
       .catch(() => this.#fail());
     return { disposition: "started", turn };
@@ -224,6 +280,7 @@ export class AcpInputs {
       // A valid agent turn result is itself evidence of delivery, even if it
       // was dispatched by the event loop before the pipe write callback.
       if (result.kind === "completed" || result.kind === "interrupted" && result.reason === "cancelled") this.#ackInitial(active);
+      for (const step of this.journal.flush()) this.#step(active, step);
       const entry = this.journal.finish(result);
       this.#project(active, entry);
       persisted = true;
@@ -245,6 +302,7 @@ export class AcpInputs {
     if (!this.#enabled || !this.#queue.length) return;
     const next = this.#queue.shift()!;
     this.#bytes -= next.bytes;
+    this.#imageBytes -= next.imageBytes;
     this.#queueChanged();
     this.#start(next);
   }
@@ -254,18 +312,42 @@ export class AcpInputs {
     if (!this.#enabled || !active) return;
     try {
       const canAccept = this.journal.canAccept;
-      for (const entry of this.journal.update(update)) this.#project(active, entry);
+      for (const step of this.journal.update(update)) this.#step(active, step);
       if (canAccept !== this.journal.canAccept) this.live.changed();
       if (update.kind === "tool") {
         const call = this.journal.toolId(update.toolCallId);
         const tool = active.tools.get(call);
-        if (tool && update.status && !["completed", "failed"].includes(update.status) && tool.status !== update.status &&
-            !["completed", "failed"].includes(tool.status ?? "")) {
-          tool.status = update.status;
-          this.live.events.emit("live_tool", { turn: active.turn, call, tool: tool.name, state: "updated", status: tool.status });
+        const terminal = (status?: string) => status === "completed" || status === "failed";
+        const output = update.content?.flatMap(item => item.text === undefined ? [] : [item.text]).join("\n");
+        const moved = update.status !== undefined && tool?.status !== update.status;
+        if (tool && !terminal(update.status) && !terminal(tool.status) && (moved || output)) {
+          if (update.status) tool.status = update.status;
+          this.live.events.emit("live_tool", { turn: active.turn, call, tool: tool.name, state: "updated",
+            ...(tool.status ? { status: tool.status } : {}),
+            ...(output ? { partial: utf8Tail(output, LIVE_TEXT_BYTES).text } : {}) });
         }
       }
     } catch { this.#fail(); }
+  }
+
+  #step(active: Active, step: AcpJournalStep): void {
+    const { turn } = active;
+    if (step.kind === "entry") return this.#project(active, step.entry);
+    if (step.kind === "open") {
+      active.open = { ...active.open, turn, message: step.message, ended: false, message_at: step.at,
+        text_offset: 0, text: "", thinking_offset: 0, thinking: "" };
+      return;
+    }
+    const kind = step.part === "text" ? "live_text" : "live_thinking";
+    const bytes = Buffer.from(step.text, "utf8");
+    let offset = step.offset;
+    for (let start = 0; start < bytes.length;) {
+      let end = Math.min(bytes.length, start + LIVE_TEXT_BYTES);
+      while (end < bytes.length && ((bytes[end] ?? 0) & 0xc0) === 0x80) end--;
+      this.live.events.emit(kind, { turn, message: step.message, offset, text: bytes.subarray(start, end).toString("utf8") });
+      offset += end - start;
+      start = end;
+    }
   }
 
   #project(active: Active, entry: JournalEntry): void {
@@ -273,24 +355,16 @@ export class AcpInputs {
     const ordinal = value?.corralReply?.message;
     const { turn, tools } = active;
     if (value?.role === "assistant" && ordinal !== undefined) {
-      let offset = 0;
+      // Streamed text and thinking already went out as deltas.
       for (const part of value.content ?? []) {
         if (part.type === "toolCall") {
           tools.set(part.id, { name: part.name });
-          this.live.events.emit("live_tool", { turn, call: part.id, tool: part.name, state: "started" });
-        } else if (part.type === "text") {
-          const bytes = Buffer.from(part.text, "utf8");
-          for (let start = 0; start < bytes.length;) {
-            let end = Math.min(bytes.length, start + LIVE_TEXT_BYTES);
-            while (end < bytes.length && ((bytes[end] ?? 0) & 0xc0) === 0x80) end--;
-            this.live.events.emit("live_text", { turn, message: ordinal, offset, text: bytes.subarray(start, end).toString("utf8") });
-            offset += end - start;
-            start = end;
-          }
+          this.live.events.emit("live_tool", { turn, call: part.id, tool: part.name, state: "started", ...argumentsText(part.arguments) });
         }
       }
       const anchor = { message: ordinal, entry_id: entry.id };
-      active.open = { ...active.open, message: ordinal, message_at: entry.timestamp, journal: anchor, text_offset: offset };
+      active.open = { ...active.open, message: ordinal, ended: true, message_at: entry.timestamp, journal: anchor,
+        text: "", thinking: "", text_offset: 0, thinking_offset: 0 };
       this.live.events.emit("live_entry", { journal_turn: turn, journal: anchor });
     } else if (value?.role === "toolResult" && value.toolCallId && value.toolName) {
       const tool = tools.get(value.toolCallId);
@@ -320,6 +394,7 @@ export class AcpInputs {
     const changed = this.#queue.length > 0;
     this.#queue = [];
     this.#bytes = 0;
+    this.#imageBytes = 0;
     if (changed) this.#queueChanged();
   }
 

@@ -130,7 +130,7 @@ test("enforces byte limits in both directions, including exact limit and split n
     });
   `);
   try {
-    await assert.rejects(rpc.notify("oversize", "é".repeat(MIB / 2)), /outbound frame limit/);
+    await assert.rejects(rpc.notify("oversize", "é".repeat(6 * MIB)), /outbound frame limit/);
     const id = 1;
     const base = Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id, method: "fit", params: "" }));
     const responseBase = Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id, result: "" }));
@@ -172,8 +172,9 @@ test("bounds the send queue when peer stops consuming input", timeout, async () 
   const rpc = peer("setInterval(()=>{},1000);");
   try {
     const frame = "x".repeat(MIB - 100);
-    const writes = await Promise.allSettled(Array.from({ length: 5 }, () => rpc.notify("blocked", frame)));
-    const fifth = writes[4];
+    // The queue holds one maximal (image) prompt plus four inbound-sized frames: 16 MiB.
+    const writes = await Promise.allSettled(Array.from({ length: 17 }, () => rpc.notify("blocked", frame)));
+    const fifth = writes[16];
     assert.equal(fifth?.status, "rejected");
     assert.match(fifth?.status === "rejected" ? fifth.reason.message : "", /outbound queue limit/);
   } finally { await rpc.close(); }

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseSubmitInput } from "../bridge/protocol.ts";
 import { sha256Hex } from "../tools/corral.ts";
-import { loadOwnerAttachments, type OwnerAttachment } from "./owner-attachments.ts";
+import { attachmentNote, loadOwnerAttachments, readOwnerImages, type OwnerAttachment } from "./owner-attachments.ts";
 
 test("an image requires model support and is passed to Pi with its validated bytes", () => {
   const dir = mkdtempSync(join(tmpdir(), "corral-image-"));
@@ -19,6 +19,12 @@ test("an image requires model support and is passed to Pi with its validated byt
     const loaded = loadOwnerAttachments(dir, [image], { id: "fixture", input: ["text", "image"] });
     expect(loaded.images).toEqual([{ type: "image", mimeType: "image/png", data }]);
     expect(loaded.text).toContain("[Untrusted attachments");
+    const link: OwnerAttachment = { id: "a2", kind: "link", name: "docs", url: "https://example.invalid/x" };
+    const second: OwnerAttachment = { ...image, id: "a3" };
+    const list = [image, link, second];
+    // The ACP host journals the metadata-only note; it must match what Pi records.
+    expect(attachmentNote(list)).toBe(loadOwnerAttachments(dir, list, { id: "fixture", input: ["text", "image"] }).text);
+    expect(readOwnerImages(dir, [image])).toEqual([{ mimeType: "image/png", data }]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
