@@ -67,7 +67,6 @@ fn acknowledge(feed: &mut Feed, id: &str) -> Applied {
             seq: None,
             note: None,
         });
-        item.read.get_or_insert(now);
         keep(feed, rows);
     }
     Ok(None)

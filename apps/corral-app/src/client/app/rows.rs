@@ -394,7 +394,8 @@ fn affected(target: &DetailRef, topic: Topic, changed: &BTreeSet<String>) -> boo
         // A task moving to another project takes its artifacts out of a library: a held tree or
         // document must be read again before its sources open.
         DetailRef::Documents { .. } | DetailRef::Document { .. } => topic == Topic::Tasks,
-        // Any Inbox change moves the projects' counts; a block or its answer moves the task.
+        // Any change to a project's items moves its row (`InboxCount.changed`); a block or
+        // its answer moves the task.
         DetailRef::Inbox { .. } => matches!(topic, Topic::Tasks | Topic::Projects),
         DetailRef::Task { id } => topic == Topic::Tasks && changed.contains(id),
         DetailRef::Plan { id } => {

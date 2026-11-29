@@ -8,8 +8,6 @@
 //! is: it is answered through its task's own operations, the decision band the Tasks inspector
 //! shows. History is read-only.
 
-use std::collections::BTreeSet;
-
 use corral_protocol::detail::{DetailBody, DetailRef};
 use corral_types::Op;
 use corral_types::inbox::{InboxItem, InboxKind, InboxResolution};
@@ -45,14 +43,12 @@ pub const QUESTION_NOTE: &str =
     "A question is a required action: answer it through its task. Acknowledging cannot satisfy it.";
 pub const HISTORY_NOTE: &str = "Resolved items are kept as a record and cannot be changed here.";
 
-/// The page's own state: the view, the search words, the item selected and the items this
-/// device already marked read, so a selection sends `InboxRead` only once per item.
+/// The page's own state: the view, the search words and the item selected.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct State {
     pub history: bool,
     pub query: String,
     pub selected: Option<String>,
-    marked: BTreeSet<String>,
     pub ids: IdSupply,
 }
 
@@ -89,13 +85,14 @@ impl State {
         }
     }
 
-    /// Selects item `id` of the shown view; an unread item is marked read, once.
-    pub fn select(&mut self, feed: &Feed, scope: &Scope, id: &str) -> Vec<Effect> {
+    /// Selects item `id` of the shown view; an unread item is marked read unless a read of
+    /// it is already on its way (`pending`). A read that failed is sent again next time.
+    pub fn select(&mut self, feed: &Feed, scope: &Scope, id: &str, pending: bool) -> Vec<Effect> {
         self.selected = Some(id.to_owned());
         let unread = items(feed, &self.target(scope))
             .iter()
             .any(|item| item.id == id && item.read.is_none());
-        if !unread || !self.marked.insert(id.to_owned()) {
+        if !unread || pending {
             return Vec::new();
         }
         self.send(Op::InboxRead {
@@ -106,7 +103,6 @@ impl State {
 
     /// Mark unread: the item is marked read again only when it is selected again.
     pub fn unread(&mut self, id: &str) -> Vec<Effect> {
-        self.marked.remove(id);
         self.send(Op::InboxRead {
             id: id.to_owned(),
             read: false,

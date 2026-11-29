@@ -227,12 +227,21 @@ fn close(feed: &Feed, rows: &mut [InboxItem], task: &str) {
         item.open() && item.kind == InboxKind::Question && item.task.as_deref() == Some(task)
     }) {
         let since = block_seq(item);
-        let settled = feed
-            .changes
-            .values()
-            .rev()
-            .filter(|event| event.seq > since && event.task.as_deref() == Some(task))
-            .find_map(|event| resolution(event.kind).map(|resolution| (event, resolution)));
+        let after = || {
+            feed.changes
+                .values()
+                .rev()
+                .filter(move |event| event.seq > since && event.task.as_deref() == Some(task))
+        };
+        // An owner's reply answers the block even though the worker's Resumed follows it, as
+        // corrald resolves it on the reply itself.
+        let settled = after()
+            .find(|event| event.kind == EventKind::Replied)
+            .map(|event| (event, InboxResolution::Answered))
+            .or_else(|| {
+                after()
+                    .find_map(|event| resolution(event.kind).map(|resolution| (event, resolution)))
+            });
         item.outcome = Some(match settled {
             Some((event, resolution)) => InboxOutcome {
                 resolution,
@@ -267,7 +276,12 @@ pub(super) fn count(feed: &Feed, project: &str) -> Option<InboxCount> {
             unread + u64::from(item.read.is_none()),
         )
     });
-    Some(InboxCount { open, unread })
+    // The sample serves every held Inbox list again itself after a change.
+    Some(InboxCount {
+        open,
+        unread,
+        changed: 0,
+    })
 }
 
 fn matches(item: &InboxItem, words: &str) -> bool {
@@ -278,6 +292,12 @@ fn matches(item: &InboxItem, words: &str) -> bool {
         item.project.as_deref(),
         item.task.as_deref(),
         Some(item.source.as_str()),
+        item.outcome
+            .as_ref()
+            .map(|outcome| outcome.resolution.as_str()),
+        item.outcome
+            .as_ref()
+            .and_then(|outcome| outcome.note.as_deref()),
     ]
     .into_iter()
     .flatten()

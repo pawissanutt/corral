@@ -132,6 +132,8 @@ impl Store {
         )
         .context("begin engine transaction")?;
         let result = operation(self)?;
+        // A required action ends with the transaction that took its task out of Blocked.
+        self.settle_questions()?;
         transaction.commit().context("commit engine transaction")?;
         Ok(result)
     }
@@ -257,7 +259,7 @@ impl Store {
             )
             .context("update task")?;
         ensure!(changed == 1, "task {} does not exist", task.id);
-        self.settle_questions(task)
+        Ok(())
     }
 
     pub fn get_task(&self, id: &str) -> Result<Option<Task>> {

@@ -61,8 +61,8 @@ fn reads(effects: &[Effect]) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// Selecting an unread item marks it read, and only once: a second selection while the reply
-/// is on its way (the row still unread) must not send it again, and a read item never does.
+/// Selecting an unread item marks it read, not again while that read is on its way, but
+/// again once it failed (the row still unread, nothing pending); a read item never does.
 #[test]
 fn opening_an_unread_item_sends_exactly_one_read() {
     let mut state = State::default();
@@ -73,10 +73,12 @@ fn opening_an_unread_item_sends_exactly_one_read() {
             item("I-2", InboxKind::Handoff, true),
         ],
     );
-    let first = state.select(&feed, &Scope::All, "I-1");
-    let again = state.select(&feed, &Scope::All, "I-1");
-    let read = state.select(&feed, &Scope::All, "I-2");
+    let first = state.select(&feed, &Scope::All, "I-1", false);
+    let again = state.select(&feed, &Scope::All, "I-1", true);
+    let retried = state.select(&feed, &Scope::All, "I-1", false);
+    let read = state.select(&feed, &Scope::All, "I-2", false);
     assert_eq!(reads(&first), [("I-1".to_owned(), true)]);
+    assert_eq!(reads(&retried), [("I-1".to_owned(), true)]);
     assert!(again.is_empty() && read.is_empty());
     assert!(
         first

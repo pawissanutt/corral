@@ -396,18 +396,28 @@ impl Engine {
             }
         }
         task.status = status;
-        task.blocked = if status == Status::Blocked {
-            Some(Blocked {
+        task.blocked = None;
+        if status == Status::Blocked {
+            let blocked = Blocked {
                 reason: "moved to blocked".to_owned(),
                 detail: None,
                 next: vec![Next::force(Op::Move {
                     id: task.id.clone(),
                     status: Status::Backlog,
                 })],
-            })
-        } else {
-            None
-        };
+            };
+            // A manual block is the same required action as any other: Needs Me and the
+            // Inbox read it from its own `blocked` event.
+            let event = store.append_event(&NewEvent {
+                task: Some(task.id.clone()),
+                run: None,
+                kind: EventKind::Blocked,
+                actor: self.actor,
+                detail: serde_json::to_value(&blocked).context("encode blocked event")?,
+            })?;
+            store.open_question(task, None, event.seq, &blocked, self.actor)?;
+            task.blocked = Some(blocked);
+        }
         self.touch(task);
         store.update_task(task)
     }

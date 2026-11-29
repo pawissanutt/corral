@@ -35,8 +35,13 @@ impl AppState {
     /// Selects an item; an unread one is marked read once.
     pub fn inbox_select(&self, id: &str) {
         let scope = nsh_core::prelude::untracked(|| self.inbox_scope());
+        let pending = self.watching.with_untracked(|watching| {
+            watching.values().any(|sent| {
+                matches!(&sent.op, corral_types::Op::InboxRead { id: sent, read: true } if sent == id)
+            })
+        });
         self.reduce(self.inbox, |state: &mut State, feed, _, _| {
-            state.select(feed, &scope, id)
+            state.select(feed, &scope, id, pending)
         });
     }
 

@@ -98,6 +98,10 @@ pub struct ProjectRow {
 pub struct InboxCount {
     pub open: u64,
     pub unread: u64,
+    /// Moves with every change to the project's items, even one that leaves both counts as
+    /// they were, so a client re-reads its Inbox.
+    #[serde(default)]
+    pub changed: u64,
 }
 
 /// Project settings after applying workspace defaults, before task-specific overrides.

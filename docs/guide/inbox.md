@@ -49,6 +49,9 @@ corral inbox ack I-4
 
 A retried handoff with the same `--key` and content returns the first item; the same key
 with different content is refused.
+Agents may only hand off: reading and acknowledging are the owner's, and acknowledging leaves
+the read state as it was. Search matches every word, case-insensitively, against the item's
+shown text, its outcome and the owner's note.
 
 ## Wire
 

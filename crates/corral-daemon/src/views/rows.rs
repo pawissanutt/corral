@@ -669,9 +669,13 @@ fn projects(engine: &Engine) -> Result<Vec<ProjectRow>> {
                     branch_prefix: effective.branch_prefix,
                 }),
                 local_branches: None,
-                inbox: inbox
-                    .remove(id)
-                    .map(|(open, unread)| corral_protocol::rows::InboxCount { open, unread }),
+                inbox: inbox.remove(id).map(|(open, unread, changed)| {
+                    corral_protocol::rows::InboxCount {
+                        open,
+                        unread,
+                        changed,
+                    }
+                }),
             };
             let row_bytes = serde_json::to_vec(&row)?.len();
             row.local_branches = local_branches

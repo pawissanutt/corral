@@ -113,3 +113,35 @@ fn a_handoff_is_idempotent_by_key_and_acknowledged() {
         InboxResolution::Acknowledged
     );
 }
+
+/// A manual block is a required action like any other: a second block supersedes the first,
+/// and dropping the task settles it as dropped, though the task is written before its event.
+#[test]
+fn a_manual_block_opens_one_question_and_dropping_settles_it() {
+    let cx = Fixture::new(&[]);
+    let id = cx.backlog("held by the owner");
+    let block = || Op::Move {
+        id: id.clone(),
+        status: Status::Blocked,
+    };
+    cx.apply(block(), true);
+    cx.apply(block(), true);
+    let open = list(&cx, InboxView::ToReview, None);
+    assert_eq!(open.len(), 1, "one open question per task: {open:?}");
+    assert_eq!(
+        list(&cx, InboxView::History, None)[0]
+            .outcome
+            .as_ref()
+            .unwrap()
+            .resolution,
+        InboxResolution::Superseded
+    );
+    cx.apply(Op::Drop { id: id.clone() }, false);
+    assert!(list(&cx, InboxView::ToReview, None).is_empty());
+    let dropped = list(&cx, InboxView::History, None);
+    assert_eq!(
+        dropped[0].outcome.as_ref().unwrap().resolution,
+        InboxResolution::Dropped,
+        "{dropped:?}"
+    );
+}
