@@ -123,6 +123,29 @@ fn staging_for_an_acp_session_takes_only_images_within_its_limits() {
             name: format!("{n}.png"),
         })
         .collect();
+    // Local paths the client is still reading: their size is not known yet.
+    let reading: Vec<Staged> = (0..3)
+        .map(|n| {
+            let upload = Id::from(format!("p{n}"));
+            feed.uploads.insert(
+                upload.clone(),
+                crate::model::daemon::UploadState {
+                    kind: AttachmentKind::Image,
+                    name: format!("{n}.png"),
+                    media_type: String::new(),
+                    bytes: 0,
+                    sent: 0,
+                    sha256: String::new(),
+                    status: UploadStatus::Uploading,
+                },
+            );
+            Staged::Upload {
+                upload,
+                kind: AttachmentKind::Image,
+                name: format!("{n}.png"),
+            }
+        })
+        .collect();
     let check = |staged: &[Staged], picked: &BTreeMap<Id, u64>, kind: &AttachmentKind, bytes| {
         stage_check(&feed, "B-acp", staged, picked, kind, bytes)
     };
@@ -133,6 +156,14 @@ fn staging_for_an_acp_session_takes_only_images_within_its_limits() {
     // A picked image the client has not counted yet still counts toward 6 MiB.
     let picked = BTreeMap::from([(Id::from("u0"), 5 * 1024 * 1024)]);
     assert!(check(&staged[..1], &picked, &image, 2 * 1024 * 1024).is_err());
+    // A path still being read reserves the most its read admits (2 MiB), so three of them
+    // leave no room in 6 MiB for a fourth path or any other image.
+    assert_eq!(
+        check(&reading[..2], &none, &image, ATTACHMENT_IMAGE_MAX),
+        Ok(())
+    );
+    assert!(check(&reading, &none, &image, ATTACHMENT_IMAGE_MAX).is_err());
+    assert!(check(&reading, &none, &image, 1).is_err());
     assert_eq!(
         stage_check(&feed, "B-pi", &staged, &none, &AttachmentKind::File, 12),
         Ok(())

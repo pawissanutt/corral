@@ -478,8 +478,13 @@ impl AppState {
             .rsplit_once('.')
             .is_some_and(|(_, ext)| IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()));
         let pick = if image { PickKind::Image } else { pick };
-        // Its size is the client's to read; Send checks the set's total once it has.
-        self.stage_check(session, &BTreeMap::new(), &pick.kind(), 0)?;
+        // Its size is the client's to read; until it has, it reserves the most a read admits.
+        self.stage_check(
+            session,
+            &BTreeMap::new(),
+            &pick.kind(),
+            ATTACHMENT_IMAGE_MAX,
+        )?;
         let upload = requests::new_id();
         let handed = requests::attach_path(requests::AttachPath {
             upload: upload.clone(),
