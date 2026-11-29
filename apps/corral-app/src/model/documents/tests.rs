@@ -1,0 +1,85 @@
+use corral_types::{Document, DocumentFolder, DocumentTree};
+use jiff::Timestamp;
+
+use super::*;
+
+fn folder(id: &str, parent: Option<&str>, name: &str) -> DocumentFolder {
+    DocumentFolder {
+        id: id.into(),
+        project: "corral".into(),
+        parent: parent.map(Into::into),
+        name: name.into(),
+        created: Timestamp::UNIX_EPOCH,
+    }
+}
+
+fn document(id: &str, folder: Option<&str>, title: &str, kind: &str, about: &str) -> Document {
+    Document {
+        id: id.into(),
+        project: "corral".into(),
+        folder: folder.map(Into::into),
+        title: title.into(),
+        doc_type: kind.into(),
+        description: Some(about.into()),
+        created: Timestamp::UNIX_EPOCH,
+        updated: Timestamp::UNIX_EPOCH,
+        revision: 1,
+        artifact: "corral:1".into(),
+    }
+}
+
+fn library() -> DocumentTree {
+    DocumentTree {
+        project: "corral".into(),
+        folders: vec![
+            folder("F-1", None, "Architecture"),
+            folder("F-2", Some("F-1"), "Decisions"),
+        ],
+        documents: vec![
+            document("D-1", Some("F-2"), "Socket only", "decision", "How the app reaches corrald"),
+            document("D-2", None, "Onboarding", "guide", "First steps for owners"),
+        ],
+    }
+}
+
+/// The search looked at titles alone: a document found only by its type, its description or
+/// the folder it is in stayed hidden.
+#[test]
+fn search_finds_documents_by_type_description_and_folder() {
+    let tree = library();
+    let doc = |id: &str| Item::Document(id.into());
+    assert!(tree::search(&tree, "decision").contains(&doc("D-1")));
+    assert!(tree::search(&tree, "reaches CORRALD").contains(&doc("D-1")));
+    assert!(tree::search(&tree, "architecture socket").contains(&doc("D-1")));
+    assert_eq!(tree::search(&tree, "owners"), vec![doc("D-2")]);
+    assert!(tree::search(&tree, "nothing-like-this").is_empty());
+}
+
+/// Breadcrumbs named only the folder in view: a document two folders down lost the way back
+/// to the folders above it.
+#[test]
+fn breadcrumbs_follow_the_parent_chain_down_to_the_document() {
+    let tree = library();
+    let names: Vec<String> = tree::chain(&tree, Some("F-2"))
+        .iter()
+        .map(|held| held.name.clone())
+        .collect();
+    assert_eq!(names, ["Architecture", "Decisions"]);
+    let mut state = State::default();
+    state.act(Action::Open(Some(Item::Document("D-1".into()))));
+    assert_eq!(state.here(&tree).as_deref(), Some("F-2"));
+    // Going up from the document lands on its folder, then that folder's parent, then the root.
+    let up = state.key(&tree, "backspace");
+    assert_eq!(
+        up,
+        Some(Action::Up {
+            to: Some(Item::Folder("F-2".into())),
+            from: Item::Document("D-1".into())
+        })
+    );
+    state.act(Action::Open(Some(Item::Folder("F-2".into()))));
+    let Some(Action::Up { to, .. }) = state.key(&tree, "left") else {
+        panic!("left goes up a folder");
+    };
+    assert_eq!(to, Some(Item::Folder("F-1".into())));
+}

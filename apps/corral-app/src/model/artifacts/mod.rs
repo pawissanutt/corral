@@ -7,7 +7,7 @@
 //! from either, its task opens.
 
 pub mod browser;
-mod content;
+pub mod content;
 pub mod diagram;
 pub mod diagram_compare;
 #[cfg(test)]

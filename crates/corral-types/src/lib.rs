@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 pub mod board_plan;
+pub mod documents;
 pub mod facts;
 mod gate_attempt;
 pub mod lenses;
@@ -21,6 +22,10 @@ mod system;
 mod task_metadata;
 mod worker_route;
 
+pub use documents::{
+    Document, DocumentDetail, DocumentFolder, DocumentLinks, DocumentOp, DocumentRevision,
+    DocumentTree,
+};
 pub use facts::*;
 pub use gate_attempt::{GateAttempt, GateAttemptPage, GateAttemptState};
 pub use op::{ConfigProblem, Next, Op, Refusal};

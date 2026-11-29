@@ -505,6 +505,10 @@ fn refresh_details(feed: &mut Feed) {
                     | DetailRef::SessionItem { .. }
                     | DetailRef::Terminal { .. }
                     | DetailRef::Attachment { .. }
+                    // The documents tree is the sample's own store (`documents.rs`), not
+                    // derived from the task records.
+                    | DetailRef::Documents { .. }
+                    | DetailRef::Document { .. }
             )
         })
         .collect();

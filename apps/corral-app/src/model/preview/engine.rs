@@ -83,6 +83,11 @@ fn apply(feed: &mut Feed, op: &Op, force: bool) -> Applied {
     let id = match op {
         Op::New { task } => return new(feed, task),
         Op::Sync => return Ok(None),
+        Op::Document(op) => {
+            return super::documents::apply(feed, op)
+                .map_err(|why| refuse(why, Vec::new()))
+                .map(|()| None);
+        }
         Op::LensDraft {
             project,
             kind,
@@ -163,6 +168,7 @@ fn apply(feed: &mut Feed, op: &Op, force: bool) -> Applied {
         | Op::LensDraft { .. }
         | Op::LensRepair { .. }
         | Op::Sync
+        | Op::Document(_)
         | Op::ArtifactAdd { .. }
         | Op::UsageAdd { .. } => {}
     }

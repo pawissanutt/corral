@@ -27,6 +27,7 @@ pub mod pi_preferences;
 #[cfg(unix)]
 pub mod pi_startup;
 mod pipeline;
+mod project_documents;
 mod prompt;
 pub mod react;
 mod repair_queue;
@@ -190,6 +191,10 @@ impl Engine {
             }
             Op::UsageAdd { usage } => {
                 self.report_usage(usage)?;
+                Applied::default()
+            }
+            Op::Document(op) => {
+                self.apply_document(op)?;
                 Applied::default()
             }
             Op::Sync => {

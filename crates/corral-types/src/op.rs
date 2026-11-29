@@ -2,7 +2,7 @@ use std::{fmt, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ArtifactKind, NewTask, Priority, Status, TaskEdit, Usage, UsageToken};
+use crate::{ArtifactKind, DocumentOp, NewTask, Priority, Status, TaskEdit, Usage, UsageToken};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -95,6 +95,8 @@ pub enum Op {
     UsageAdd {
         usage: Usage,
     },
+    /// Owner curation of a project's Insight › Documents tree.
+    Document(DocumentOp),
     Sync,
 }
 
@@ -289,8 +291,92 @@ impl Next {
                 }
                 optional(f, "--billing", usage.billing.as_deref())
             }
+            Op::Document(op) => fmt_document(f, op),
             Op::Sync => f.write_str("sync"),
         }
+    }
+}
+
+fn fmt_document(f: &mut fmt::Formatter<'_>, op: &DocumentOp) -> fmt::Result {
+    let links = |f: &mut fmt::Formatter<'_>, links: &crate::DocumentLinks| {
+        for task in &links.tasks {
+            option(f, "--task", task)?;
+        }
+        for evidence in &links.evidence {
+            option(f, "--evidence", evidence)?;
+        }
+        for lens in &links.lenses {
+            option(f, "--lens", lens)?;
+        }
+        Ok(())
+    };
+    match op {
+        DocumentOp::FolderCreate {
+            project,
+            parent,
+            name,
+        } => invocation(f, "doc folder create", &[project, name], |f| {
+            optional(f, "--parent", parent.as_deref())
+        }),
+        DocumentOp::FolderRename {
+            project,
+            folder,
+            name,
+        } => plain(f, "doc folder rename", &[project, folder, name]),
+        DocumentOp::FolderMove {
+            project,
+            folder,
+            parent,
+        } => invocation(f, "doc folder move", &[project, folder], |f| {
+            optional(f, "--parent", parent.as_deref())
+        }),
+        DocumentOp::Publish {
+            project,
+            folder,
+            title,
+            doc_type,
+            artifact,
+            description,
+            links: related,
+        } => invocation(f, "doc publish", &[project, artifact], |f| {
+            option(f, "--title", title)?;
+            option(f, "--type", doc_type)?;
+            optional(f, "--folder", folder.as_deref())?;
+            optional(f, "--description", description.as_deref())?;
+            links(f, related)
+        }),
+        DocumentOp::Revise {
+            project,
+            document,
+            artifact,
+            note,
+            base,
+            links: related,
+        } => invocation(f, "doc revise", &[project, document, artifact], |f| {
+            optional(f, "--note", note.as_deref())?;
+            if let Some(base) = base {
+                write!(f, " --base {base}")?;
+            }
+            links(f, related)
+        }),
+        DocumentOp::Move {
+            project,
+            document,
+            folder,
+        } => invocation(f, "doc move", &[project, document], |f| {
+            optional(f, "--folder", folder.as_deref())
+        }),
+        DocumentOp::Rename {
+            project,
+            document,
+            title,
+            doc_type,
+            description,
+        } => invocation(f, "doc rename", &[project, document], |f| {
+            optional(f, "--title", title.as_deref())?;
+            optional(f, "--type", doc_type.as_deref())?;
+            optional(f, "--description", description.as_deref())
+        }),
     }
 }
 

@@ -114,6 +114,17 @@ pub(super) fn read(engine: &Engine, query: DetailGet) -> Result<DetailReply> {
             }
             DetailRef::ReviewFile { task, path } => review::file(engine, &query, seq, task, path),
             DetailRef::Closed { before } => closed(engine, &query, seq, before.as_deref()),
+            DetailRef::Documents { project } => paged_reply(
+                &query,
+                seq,
+                DetailBody::Documents(engine.document_tree(project)?),
+            ),
+            DetailRef::Document { project, id } => {
+                let detail = engine
+                    .document_detail(project, id)?
+                    .ok_or(NotFound("document not found"))?;
+                paged_reply(&query, seq, DetailBody::Document(detail))
+            }
             _ => paged_reply(&query, seq, body(engine, &query.target)?),
         }
     })
@@ -601,6 +612,8 @@ pub(super) fn paginate(body: &mut DetailBody, offset: usize) -> Result<Option<us
         DetailBody::Timeline(model) => paginate_fields!(model, runs, events, tasks),
         DetailBody::Burnup(model) => paginate_fields!(model, events),
         DetailBody::UsageSeries(model) => paginate_fields!(model, days),
+        DetailBody::Documents(model) => paginate_fields!(model, folders, documents),
+        DetailBody::Document(model) => paginate_fields!(model, revisions),
         _ => ensure!(offset == 0, "invalid: unexpected detail page token"),
     }
     ensure!(

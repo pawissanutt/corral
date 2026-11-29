@@ -79,6 +79,8 @@ pub struct AppState {
     pub system: Signal<system::State>,
     /// Insight › Git history: the project followed, its ref and the selected commit.
     pub history: Signal<crate::model::history::State>,
+    /// Insight › Documents: the project followed, where the owner is, the search and a form.
+    pub documents: Signal<crate::model::documents::State>,
     /// A task page's Changes view (Diff or Impact) and the Impact's pick.
     pub impact: Signal<review::impact::State>,
     pub agents: source::StateSource<agents::State>,
@@ -192,10 +194,16 @@ impl AppState {
         let mut launch_system = system::State::default();
         let mut launch_impact = review::impact::State::default();
         let mut launch_list = None;
+        let mut launch_documents = crate::model::documents::State::default();
         if let Some(place) = address::launched() {
             place.restore_impact(&mut launch_impact);
             if let crate::model::address::Place::Project(id) = &place {
                 launch_scope = Some(crate::model::projects::Scope::Project(id.clone()));
+            }
+            if let crate::model::address::Place::Document(project, id) = &place {
+                launch_scope = Some(crate::model::projects::Scope::Project(project.clone()));
+                launch_documents =
+                    crate::model::documents::State::at_document(project.as_str(), id.as_str());
             }
             match place {
                 // The phone's shell opens the list's tab root itself.
@@ -261,6 +269,7 @@ impl AppState {
             artifacts: signal(artifacts::State::default()),
             system: signal(launch_system),
             history: signal(crate::model::history::State::default()),
+            documents: signal(launch_documents),
             impact: signal(launch_impact),
             agents: source::StateSource::new(
                 data,
@@ -549,6 +558,10 @@ impl AppState {
         }
         if self.gate_open.with_untracked(Option::is_some) {
             self.gate_open.set(None);
+            return;
+        }
+        if self.documents.with_untracked(|state| state.draft.is_some()) {
+            self.documents_act(crate::model::documents::Action::Form(None));
             return;
         }
         if self.work.with_untracked(|state| state.menu.is_some()) {

@@ -214,6 +214,7 @@ pub fn target(op: &Op) -> Option<&str> {
         | Op::LensDraft { .. }
         | Op::LensRepair { .. }
         | Op::UsageAdd { .. }
+        | Op::Document(_)
         | Op::Sync => None,
     }
 }
@@ -269,6 +270,7 @@ pub fn label(op: &Op, force: bool) -> String {
         Op::Reopen { .. } => "Reopen".into(),
         Op::ArtifactAdd { .. } => "Add artifact".into(),
         Op::UsageAdd { .. } => "Add usage".into(),
+        Op::Document(op) => crate::model::documents::op_label(op).into(),
         Op::Sync => "Sync".into(),
     }
 }

@@ -216,6 +216,7 @@ fn op_verb(op: &Op) -> Option<Verb> {
         | Op::LensRepair { .. }
         | Op::ArtifactAdd { .. }
         | Op::UsageAdd { .. }
+        | Op::Document(_)
         | Op::Sync => return None,
     })
 }

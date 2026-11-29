@@ -15,6 +15,21 @@ impl AppState {
         self.history.update(|state| state.act(action));
     }
 
+    /// An action on Insight › Documents.
+    pub fn documents_act(&self, action: crate::model::documents::Action) {
+        self.documents.update(|state| state.act(action));
+    }
+
+    /// Insight › Documents scoped to `project` with document `id` open, as its link names it.
+    pub fn open_document(&self, project: Id, id: Id) {
+        self.set_scope(Scope::Project(project.clone()));
+        self.documents.set(crate::model::documents::State::at_document(
+            project.as_str(),
+            id.as_str(),
+        ));
+        self.go(Destination::Documents);
+    }
+
     pub fn system_act(&self, action: Action) {
         self.system.update(|state| {
             state.act(action);

@@ -55,6 +55,8 @@ pub enum Destination {
     Data,
     /// Insight › Lenses: the project's checked state and sequence diagrams.
     Lenses,
+    /// Insight › Documents: the project's owner-curated library of folders and documents.
+    Documents,
     /// Insight › Git history: one project's commit graph on a ref, read-only.
     History,
     /// Settings.
@@ -63,7 +65,7 @@ pub enum Destination {
 
 impl Destination {
     /// Destinations in navigation order.
-    pub const ALL: [Destination; 14] = [
+    pub const ALL: [Destination; 15] = [
         Self::Home,
         Self::Tasks,
         Self::Sessions,
@@ -76,6 +78,7 @@ impl Destination {
         Self::Runtime,
         Self::Data,
         Self::Lenses,
+        Self::Documents,
         Self::History,
         Self::Settings,
     ];
@@ -88,12 +91,13 @@ impl Destination {
         Self::Host,
     ];
     /// Insight's pages, in the order the sidebar lists them: the System map's four views, then
-    /// Git history.
-    pub const INSIGHT: [Destination; 5] = [
+    /// Documents and Git history.
+    pub const INSIGHT: [Destination; 6] = [
         Self::Structure,
         Self::Runtime,
         Self::Data,
         Self::Lenses,
+        Self::Documents,
         Self::History,
     ];
     /// The display label.
@@ -111,6 +115,7 @@ impl Destination {
             Self::Runtime => "Runtime",
             Self::Data => "Data",
             Self::Lenses => "Lenses",
+            Self::Documents => "Documents",
             Self::History => "Git history",
             Self::Settings => "Settings",
         }
@@ -130,6 +135,7 @@ impl Destination {
             Self::Runtime => "runtime",
             Self::Data => "data",
             Self::Lenses => "lenses",
+            Self::Documents => "documents",
             Self::History => "history",
             Self::Settings => "settings",
         }
@@ -156,9 +162,12 @@ impl Destination {
             Self::Feed | Self::Timeline | Self::Usage | Self::Artifacts | Self::Host => {
                 Area::Activity
             }
-            Self::Structure | Self::Runtime | Self::Data | Self::Lenses | Self::History => {
-                Area::Insight
-            }
+            Self::Structure
+            | Self::Runtime
+            | Self::Data
+            | Self::Lenses
+            | Self::Documents
+            | Self::History => Area::Insight,
             Self::Settings => Area::Settings,
         }
     }
@@ -204,7 +213,7 @@ pub enum Area {
     Sessions,
     /// Feed, Timeline, Usage, Artifacts and Host performance.
     Activity,
-    /// Structure, Runtime, Data, Lenses and Git history: one project's analysis.
+    /// Structure, Runtime, Data, Lenses, Documents and Git history: one project's analysis.
     Insight,
     Settings,
 }

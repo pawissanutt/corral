@@ -5,6 +5,7 @@ use corral_protocol::detail::{ArtifactEncoding, DetailBody, DetailRef};
 
 use super::*;
 
+mod documents;
 mod usage;
 
 pub(crate) struct Fixture {

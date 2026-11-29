@@ -1,0 +1,295 @@
+//! Insight › Documents: a project's owner-curated library of folders and documents, read from
+//! the `documents` detail (`DetailRef::Documents`, the whole tree) and one document's
+//! `document` detail (`DetailRef::Document`, its revisions newest first). A document shows the
+//! exact artifact its chosen revision names, read as the Artifacts page reads it
+//! (`DetailRef::Artifact`); related tasks, evidence and lenses are links, never copies. The owner
+//! curates through `Op::Document` from the forms (`form`), and corrald decides every one.
+//! A document's address (`insight/documents/<project>/<D-n>`) survives moves and renames.
+
+pub mod form;
+pub mod page;
+pub mod tree;
+
+use corral_protocol::detail::DetailRef;
+use corral_types::DocumentTree;
+
+use crate::model::Id;
+pub use form::{Draft, Field, FormKind, op_label};
+pub use page::{Crumb, DocView, FolderView, Page, RevisionRow, Row, Status, page, served_tree};
+
+pub const TITLE: &str = "Documents";
+/// The root's name in the breadcrumbs and among the destinations.
+pub const ROOT: &str = "Documents";
+/// The types a document's type field offers before any is typed; any other word is accepted.
+pub const TYPES: [&str; 5] = ["report", "guide", "decision", "design", "reference"];
+/// The search field's test id, which F3 (and `/` in a terminal) brings the keyboard to.
+pub const SEARCH_FIELD: &str = "field-documents-search";
+pub const SEARCH_LABEL: &str = "Search documents";
+pub const SEARCH_PLACEHOLDER: &str = "Search titles, types, descriptions, folders";
+pub const ASK_HEADING: &str = "Pick a project";
+pub const ASK_WORDS: &str = "Documents is one project's library. Choose a project, or pick one in the scope switcher.";
+pub const EMPTY_HEADING: &str = "No documents yet";
+pub const EMPTY_WORDS: &str = "This project's library is empty. Create a folder to organise it, or publish an artifact as a document by its exact reference (such as T-12:3): the document shows that artifact and links to it.";
+pub const EMPTY_FOLDER: &str = "This folder is empty. Publish a document or create a folder in it.";
+pub const LOADING: &str = "Reading the library from corrald…";
+pub const LOADING_DOCUMENT: &str = "Reading the document from corrald…";
+pub const UNAVAILABLE_HEADING: &str = "Documents are unavailable";
+pub const STALE: &str = "Shown as last read; reading the library again failed:";
+pub const REFRESH: &str = "Refresh";
+pub const NEW_FOLDER: &str = "New folder";
+pub const PUBLISH: &str = "Publish";
+pub const RENAME: &str = "Rename";
+pub const MOVE: &str = "Move";
+pub const REVISE: &str = "Revise";
+pub const SOURCE: &str = "Source";
+pub const OPEN_SOURCE: &str = "Open in Artifacts";
+pub const REVISIONS: &str = "Revisions";
+pub const RELATED: &str = "Related";
+pub const TASKS: &str = "Tasks";
+pub const EVIDENCE: &str = "Evidence";
+pub const LENSES: &str = "Lenses";
+pub const CONTENT: &str = "Content";
+pub const PLACE: &str = "Folder";
+pub const TYPE_CAPTION: &str = "Types";
+pub const CANCEL: &str = "Cancel";
+pub const SENDING: &str = "Sending to corrald…";
+pub const HINT: &str =
+    "Select a folder to see what it holds, or a document to read it with its revisions.";
+
+/// Why the library cannot be shown, in corrald's words (an older corrald does not know it).
+pub fn unavailable(why: &str) -> String {
+    format!("corrald could not read this project's documents: {why}. Refresh tries again.")
+}
+
+pub fn no_match(typed: &str) -> String {
+    format!("Nothing in this library matches “{}”.", typed.trim())
+}
+
+/// A folder or a document of the tree.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Item {
+    Folder(String),
+    Document(String),
+}
+
+/// What a create or a publish made, to open once the refreshed tree shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Made {
+    Folder,
+    Document,
+}
+
+/// The page's own state: the project it follows, where the owner is and what is typed.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct State {
+    pub project: Option<String>,
+    /// The root (none), a folder whose contents show, or the open document.
+    pub at: Option<Item>,
+    /// An older revision of the open document; none shows the current one.
+    pub revision: Option<u32>,
+    pub search: String,
+    /// The row the keyboard stands on.
+    pub cursor: Option<Item>,
+    pub draft: Option<Draft>,
+    /// The key of the operation the open form sent.
+    pub sent: Option<Id>,
+    /// After a create or a publish: what it made and the highest number the tree held before,
+    /// until the refreshed tree shows a newer one.
+    pub awaiting: Option<(Made, u64)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// The project shown; another one forgets where the owner was.
+    Follow(String),
+    /// Go to the root, a folder or a document.
+    Open(Option<Item>),
+    /// Go up from `from` to `to`, the keyboard standing on where it came from.
+    Up { to: Option<Item>, from: Item },
+    /// Show another revision of the open document; none the current one.
+    Revision(Option<u32>),
+    Search(String),
+    Cursor(Option<Item>),
+    /// Open a form, or close it (none).
+    Form(Option<Draft>),
+    Edit(Field, String),
+    /// The form's destination folder; none for the root.
+    Place(Option<String>),
+    /// The form's operation went out under `key`; a create or publish says what it makes.
+    Sent { key: Id, made: Option<(Made, u64)> },
+    /// corrald applied the form's operation.
+    Done,
+    /// corrald refused or failed it: the form stays open as typed, to send again.
+    Unsent,
+    /// The refreshed tree shows what was made.
+    Made(Item),
+}
+
+impl State {
+    /// The page opened at a document of `project`, as its address names it.
+    pub fn at_document(project: &str, document: &str) -> State {
+        State {
+            project: Some(project.to_owned()),
+            at: Some(Item::Document(document.to_owned())),
+            cursor: Some(Item::Document(document.to_owned())),
+            ..State::default()
+        }
+    }
+
+    pub fn act(&mut self, action: Action) {
+        match action {
+            Action::Follow(project) => {
+                if self.project.as_deref() != Some(project.as_str()) {
+                    *self = State {
+                        project: Some(project),
+                        ..State::default()
+                    };
+                }
+            }
+            Action::Open(item) => {
+                self.cursor = match &item {
+                    Some(Item::Document(_)) => item.clone(),
+                    _ => None,
+                };
+                self.at = item;
+                self.revision = None;
+                self.search.clear();
+            }
+            Action::Up { to, from } => {
+                self.at = to;
+                self.cursor = Some(from);
+                self.revision = None;
+            }
+            Action::Revision(revision) => self.revision = revision,
+            Action::Search(words) => {
+                self.search = words;
+                self.cursor = None;
+            }
+            Action::Cursor(item) => self.cursor = item,
+            Action::Form(draft) => {
+                self.draft = draft;
+                self.sent = None;
+            }
+            Action::Edit(field, value) => {
+                if let Some(draft) = &mut self.draft {
+                    draft.set(field, value);
+                }
+            }
+            Action::Place(place) => {
+                if let Some(draft) = &mut self.draft {
+                    draft.place = place;
+                }
+            }
+            Action::Sent { key, made } => {
+                self.sent = Some(key);
+                self.awaiting = made;
+            }
+            Action::Done => {
+                self.draft = None;
+                self.sent = None;
+            }
+            Action::Unsent => {
+                self.sent = None;
+                self.awaiting = None;
+            }
+            Action::Made(item) => {
+                self.awaiting = None;
+                self.act(Action::Open(Some(item)));
+            }
+        }
+    }
+
+    /// The folder whose contents the list shows: the open folder, the open document's folder,
+    /// else the root.
+    pub fn here(&self, tree: &DocumentTree) -> Option<String> {
+        match &self.at {
+            None => None,
+            Some(Item::Folder(id)) => tree::folder(tree, id).map(|folder| folder.id.clone()),
+            Some(item) => tree::parent_of(tree, item),
+        }
+    }
+
+    /// The rows the list shows: what the search finds while one is typed, else the contents of
+    /// the folder in view.
+    pub fn rows(&self, tree: &DocumentTree) -> Vec<Item> {
+        if self.search.trim().is_empty() {
+            tree::contents(tree, self.here(tree).as_deref())
+        } else {
+            tree::search(tree, &self.search)
+        }
+    }
+
+    /// What a create or a publish made, once the refreshed tree shows it: the folder or
+    /// document numbered past the highest the tree held before (numbers are never reused).
+    pub fn made(&self, tree: &DocumentTree) -> Option<Item> {
+        let (made, before) = self.awaiting?;
+        match made {
+            Made::Folder => tree
+                .folders
+                .iter()
+                .filter(|held| tree::number(&held.id) > before)
+                .max_by_key(|held| tree::number(&held.id))
+                .map(|held| Item::Folder(held.id.clone())),
+            Made::Document => tree
+                .documents
+                .iter()
+                .filter(|held| tree::number(&held.id) > before)
+                .max_by_key(|held| tree::number(&held.id))
+                .map(|held| Item::Document(held.id.clone())),
+        }
+    }
+
+    /// What a list key does: ↑ ↓ walk the rows, Enter opens the one the keyboard stands on,
+    /// Backspace and ← go up a folder (from a document, to its folder).
+    pub fn key(&self, tree: &DocumentTree, key: &str) -> Option<Action> {
+        let rows = self.rows(tree);
+        let at = self
+            .cursor
+            .as_ref()
+            .and_then(|cursor| rows.iter().position(|row| row == cursor));
+        match key {
+            "down" => {
+                let next = at.map_or(0, |at| (at + 1).min(rows.len().saturating_sub(1)));
+                rows.get(next).cloned().map(|row| Action::Cursor(Some(row)))
+            }
+            "up" => {
+                let next = at.map_or(rows.len().checked_sub(1)?, |at| at.saturating_sub(1));
+                rows.get(next).cloned().map(|row| Action::Cursor(Some(row)))
+            }
+            "enter" => at.map(|at| Action::Open(Some(rows[at].clone()))),
+            "backspace" | "left" => {
+                let from = self.at.clone()?;
+                let to = tree::parent_of(tree, &from).map(Item::Folder);
+                Some(Action::Up { to, from })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The tree of `project`.
+pub fn tree_target(project: &str) -> DetailRef {
+    DetailRef::Documents {
+        project: project.into(),
+    }
+}
+
+/// One document of `project` with its revisions.
+pub fn document_target(project: &str, id: &str) -> DetailRef {
+    DetailRef::Document {
+        project: project.into(),
+        id: id.into(),
+    }
+}
+
+/// The address path of a document: stable across moves and renames.
+pub fn link(project: &str, document: &str) -> String {
+    format!(
+        "insight/documents/{}/{}",
+        crate::model::address::escape_part(project),
+        crate::model::address::escape_part(document)
+    )
+}
+
+#[cfg(test)]
+mod tests;

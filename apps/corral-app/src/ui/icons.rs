@@ -55,6 +55,7 @@ const RUNTIME: ImageAsset = asset!("icons/runtime.svg");
 const DATA: ImageAsset = asset!("icons/data.svg");
 const LENSES: ImageAsset = asset!("icons/lenses.svg");
 const HISTORY: ImageAsset = asset!("icons/history.svg");
+const DOCUMENTS: ImageAsset = asset!("icons/documents.svg");
 
 /// The mock's sprite (`ui.js`, `i-*`). `Ask` is the sprite's `i-chat` speech bubble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -132,6 +133,8 @@ pub enum Icon {
     Lenses,
     /// Commits on a line with a branch off it: Insight › Git history.
     History,
+    /// A folder holding a page: Insight › Documents.
+    Documents,
     /// A machine with a pulse: Activity › Host performance, the daemon host.
     Host,
 }
@@ -154,6 +157,7 @@ impl Icon {
             Destination::Data => Icon::Data,
             Destination::Lenses => Icon::Lenses,
             Destination::History => Icon::History,
+            Destination::Documents => Icon::Documents,
             Destination::Settings => Icon::Settings,
         }
     }
@@ -222,6 +226,7 @@ impl Icon {
             Icon::Data => DATA,
             Icon::Lenses => LENSES,
             Icon::History => HISTORY,
+            Icon::Documents => DOCUMENTS,
         }
     }
 }

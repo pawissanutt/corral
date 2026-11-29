@@ -3,6 +3,7 @@ mod artifact;
 mod board_plan;
 mod cli;
 mod diagram;
+mod doc;
 mod editor;
 mod ext;
 mod hook;
@@ -132,6 +133,9 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
     }
     if let Command::Lens(command) = command {
         return lens::run(&root, &cwd, command, out);
+    }
+    if let Command::Doc(command) = command {
+        return doc::run(&root, command, out);
     }
     if let Command::Ext(ExtCommand::Deliver) = command {
         return ext::deliver(&root, &checked_config(&root)?, out);
@@ -451,6 +455,7 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
         | Command::Ext(_)
         | Command::Tool { .. }
         | Command::Lens(_)
+        | Command::Doc(_)
         | Command::Import { .. } => unreachable!("handled before opening the engine"),
     }
     Ok(0)

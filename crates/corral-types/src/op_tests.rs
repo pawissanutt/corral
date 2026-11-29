@@ -13,6 +13,21 @@ fn commands_render_documented_flags_and_escape_shell_arguments() {
             "corral lens draft site --kind state --about 'What happens?' --ready",
         ),
         (
+            Next::run(Op::Document(crate::DocumentOp::Publish {
+                project: "site".into(),
+                folder: Some("F-2".into()),
+                title: "Rollout findings".into(),
+                doc_type: "report".into(),
+                artifact: "T-7:3".into(),
+                description: None,
+                links: crate::DocumentLinks {
+                    tasks: vec!["T-7".into()],
+                    ..Default::default()
+                },
+            })),
+            "corral doc publish site T-7:3 --title 'Rollout findings' --type report --folder F-2 --task T-7",
+        ),
+        (
             Next::run(Op::LensRepair {
                 project: "site".into(),
                 id: "my-lens".into(),

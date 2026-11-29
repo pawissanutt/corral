@@ -201,9 +201,14 @@ impl AppState {
             && self.menus.get_untracked() == 0
             && matches!(
                 self.nav.with_untracked(|nav| nav.destination),
-                Destination::Structure | Destination::Runtime | Destination::Data
+                Destination::Structure
+                    | Destination::Runtime
+                    | Destination::Data
+                    | Destination::Documents
             );
-        if clear {
+        if clear && self.on_documents() {
+            self.run(vec![Effect::Focus(crate::model::documents::SEARCH_FIELD)]);
+        } else if clear {
             self.run(vec![Effect::Focus(crate::model::system::FILTER_FIELD)]);
         }
     }
@@ -234,6 +239,13 @@ impl AppState {
         };
         self.reduce(self.session, |state, feed, _, _| state.act(action, feed));
         true
+    }
+
+    /// Untracked: whether Insight › Documents is in view with no page over it.
+    fn on_documents(&self) -> bool {
+        self.nav.with_untracked(|nav| {
+            nav.destination == Destination::Documents && nav.live().is_none()
+        })
     }
 
     /// Whether a session page is on top.
@@ -412,6 +424,12 @@ impl AppState {
                     .set(Some(crate::model::assistant::COMPOSER_FIELD));
                 return;
             }
+            // Documents' search takes `/` as the page's own search key.
+            "/" if self.on_documents() => {
+                self.focus_to
+                    .set(Some(crate::model::documents::SEARCH_FIELD));
+                return;
+            }
             "/" => {
                 self.open_ask();
                 return;
@@ -501,6 +519,15 @@ impl AppState {
                     }
                 })
             }
+            (Destination::Documents, None) => {
+                let project = self.documents.with_untracked(|state| state.project.clone())?;
+                let action = self.feed.with_untracked(|feed| {
+                    let tree = crate::model::documents::served_tree(feed, &project)?;
+                    self.documents.with_untracked(|state| state.key(tree, key))
+                })?;
+                self.documents_act(action);
+                Some(Vec::new())
+            }
             (Destination::Home, None) => self.feed.with_untracked(|feed| {
                 let (order, selected) = self.home.with_untracked(|state| {
                     let order = home::order(feed, &scope, state);
@@ -545,5 +572,6 @@ impl AppState {
                 state.rewind.is_some() || state.start.open || state.removing.is_some()
             })
             || self.work.with(|state| state.composer.is_some())
+            || self.documents.with(|state| state.draft.is_some())
     }
 }

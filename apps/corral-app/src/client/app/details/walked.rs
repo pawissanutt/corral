@@ -326,6 +326,37 @@ pub(super) fn merge_pages(pages: &[DetailReply]) -> Result<Option<DetailBody>, S
         }
         return Ok(Some(DetailBody::SystemMap(map)));
     }
+    // A project's documents tree splits its folders and its documents across pages; every page
+    // repeats the project, so the first page's is kept.
+    if let Some(DetailBody::Documents(first)) = pages.first().and_then(|page| page.body.as_ref()) {
+        let mut tree = first.clone();
+        for page in &pages[1..] {
+            let Some(DetailBody::Documents(part)) = &page.body else {
+                return Err("Documents page kind changed.".into());
+            };
+            if part.project != first.project {
+                return Err("Documents page identity changed.".into());
+            }
+            tree.folders.extend(part.folders.iter().cloned());
+            tree.documents.extend(part.documents.iter().cloned());
+        }
+        return Ok(Some(DetailBody::Documents(tree)));
+    }
+    // A document's revisions, newest first, split across pages; every page repeats the
+    // document and its path.
+    if let Some(DetailBody::Document(first)) = pages.first().and_then(|page| page.body.as_ref()) {
+        let mut detail = first.clone();
+        for page in &pages[1..] {
+            let Some(DetailBody::Document(part)) = &page.body else {
+                return Err("Document page kind changed.".into());
+            };
+            if part.document.id != first.document.id {
+                return Err("Document page identity changed.".into());
+            }
+            detail.revisions.extend(part.revisions.iter().cloned());
+        }
+        return Ok(Some(DetailBody::Document(detail)));
+    }
     if let Some(DetailBody::SystemReview(first)) = pages.first().and_then(|page| page.body.as_ref())
     {
         let mut review = first.clone();
@@ -571,5 +602,80 @@ mod tests {
         let shas: Vec<&str> = merged.commits.iter().map(|c| c.sha.as_str()).collect();
         assert_eq!(shas, ["a", "older"]);
         assert!(merge_pages(&[page("a", "a"), page("b", "older")]).is_err());
+    }
+
+    /// A documents tree's folders and documents, and a document's revisions, join across pages.
+    #[test]
+    fn document_pages_join_their_split_lists() {
+        use corral_types::{
+            Actor, Document, DocumentDetail, DocumentFolder, DocumentRevision, DocumentTree,
+        };
+        let at = jiff::Timestamp::UNIX_EPOCH;
+        let reply = |body| DetailReply {
+            etag: "e".into(),
+            as_of: "2026-11-27T00:00:00Z".into(),
+            seq: 1,
+            next: Some("1".into()),
+            body: Some(body),
+        };
+        let folder = |id: &str| DocumentFolder {
+            id: id.into(),
+            project: "p".into(),
+            parent: None,
+            name: id.into(),
+            created: at,
+        };
+        let document = |id: &str| Document {
+            id: id.into(),
+            project: "p".into(),
+            folder: None,
+            title: id.into(),
+            doc_type: "report".into(),
+            description: None,
+            created: at,
+            updated: at,
+            revision: 2,
+            artifact: "T-1:2".into(),
+        };
+        let tree = |folders: Vec<DocumentFolder>, documents: Vec<Document>| {
+            reply(DetailBody::Documents(DocumentTree {
+                project: "p".into(),
+                folders,
+                documents,
+            }))
+        };
+        let Some(DetailBody::Documents(merged)) = merge_pages(&[
+            tree(vec![folder("F-1"), folder("F-2")], Vec::new()),
+            tree(vec![folder("F-3")], vec![document("D-1")]),
+            tree(Vec::new(), vec![document("D-2")]),
+        ])
+        .unwrap() else {
+            panic!("tree was not assembled");
+        };
+        assert_eq!(merged.folders.len(), 3);
+        assert_eq!(merged.documents.len(), 2);
+        let revision = |number: u32| DocumentRevision {
+            document: "D-1".into(),
+            number,
+            artifact: format!("T-1:{number}"),
+            note: None,
+            at,
+            by: Actor::Owner,
+            links: Default::default(),
+        };
+        let detail = |revisions| {
+            reply(DetailBody::Document(DocumentDetail {
+                document: document("D-1"),
+                path: Vec::new(),
+                revisions,
+            }))
+        };
+        let Some(DetailBody::Document(merged)) =
+            merge_pages(&[detail(vec![revision(2)]), detail(vec![revision(1)])]).unwrap()
+        else {
+            panic!("document was not assembled");
+        };
+        let numbers: Vec<u32> = merged.revisions.iter().map(|r| r.number).collect();
+        assert_eq!(numbers, [2, 1]);
     }
 }

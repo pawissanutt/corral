@@ -16,6 +16,8 @@ const LIST_MOVE: &[&str] = &["j", "k", "down", "up", "i", "."];
 /// Sessions: as Tasks, and N (Shift+N) the New build sheet.
 const SESSIONS_OPEN: &[&str] = &["j", "k", "down", "up", "enter", "i", "N", "."];
 const SESSIONS_MOVE: &[&str] = &["j", "k", "down", "up", "i", "N", "."];
+/// Insight › Documents: walk the rows, Enter opens one, Backspace and ← go up a folder.
+const DOCUMENTS: &[&str] = &["down", "up", "enter", "backspace", "left"];
 /// A session's page: `.` opens its More menu.
 const MENU: &[&str] = &["."];
 /// A task's page: `1` `2` `3` show Overview, Changes and History; `.` opens its More menu.
@@ -29,6 +31,7 @@ pub fn list_keys_live(destination: Destination, top: Option<&Live>) -> &'static 
         (Destination::Home, None) => HOME_OPEN,
         (Destination::Tasks, None) => LIST_OPEN,
         (Destination::Sessions, None) => SESSIONS_OPEN,
+        (Destination::Documents, None) => DOCUMENTS,
         _ => &[],
     }
 }
@@ -90,6 +93,12 @@ pub fn key_legend_live(
         ],
         (Destination::Timeline, None) => vec![("Tab", "lanes"), ("Enter", "select · open · fold")],
         (Destination::History, None) => vec![("Tab", "commits"), ("Enter", "select")],
+        (Destination::Documents, None) => vec![
+            ("↑ ↓", "move"),
+            ("Enter", "open"),
+            ("⌫ ←", "up a folder"),
+            ("/ F3", "search"),
+        ],
         _ => Vec::new(),
     }
 }

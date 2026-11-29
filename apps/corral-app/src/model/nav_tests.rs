@@ -228,3 +228,17 @@ fn a_wide_choice_never_unfolds_a_narrow_sidebar_and_survives_the_return_to_wide(
         assert_eq!(SidebarPref::from_slug(pref.slug()), Some(pref));
     }
 }
+
+/// Documents came in as Insight's page beside Lenses, never in its place: dropping either from
+/// Insight's pages would hide that page from the sidebar and the phone's list.
+#[test]
+fn insight_lists_documents_beside_lenses() {
+    assert!(Destination::INSIGHT.contains(&Destination::Documents));
+    assert!(Destination::INSIGHT.contains(&Destination::Lenses));
+    assert_eq!(Destination::Documents.area(), Area::Insight);
+    assert_eq!(Destination::Documents.system_view(), None);
+    assert_eq!(
+        Destination::from_slug("documents"),
+        Some(Destination::Documents)
+    );
+}

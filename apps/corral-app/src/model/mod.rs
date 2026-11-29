@@ -25,6 +25,8 @@ pub mod devices;
 /// Honest shell snapshot without a daemon or an explicitly chosen preview.
 pub mod disconnected;
 pub mod dock;
+/// Insight › Documents: a project's owner-curated library of folders and documents.
+pub mod documents;
 /// Reducer effects and environment switches.
 pub mod effect;
 /// A task's observed gate attempt and its bounded, followed log.

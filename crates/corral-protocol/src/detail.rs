@@ -290,6 +290,17 @@ pub enum DetailRef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branch: Option<String>,
     },
+    /// `documents.v1`: a configured project's Insight › Documents tree, folders and
+    /// documents in name order. Empty until the owner curates it.
+    Documents {
+        project: String,
+    },
+    /// `documents.v1`: one document of `project` with its revisions, newest first. A
+    /// document of another project is `not_found`, never served across projects.
+    Document {
+        project: String,
+        id: String,
+    },
     #[serde(other)]
     Other,
 }
@@ -364,6 +375,10 @@ pub enum DetailBody {
     Closed(ClosedPage),
     ProjectBranches(ProjectBranchesPage),
     GitHistory(GitHistoryPage),
+    Documents(#[schemars(with = "crate::schema_types::DocumentTree")] corral_types::DocumentTree),
+    Document(
+        #[schemars(with = "crate::schema_types::DocumentDetail")] corral_types::DocumentDetail,
+    ),
     #[serde(other, deserialize_with = "skip_body")]
     Other,
 }

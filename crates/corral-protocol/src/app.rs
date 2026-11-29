@@ -63,6 +63,9 @@ pub const ASSISTANT_V1: &str = "assistant.v1";
 /// Grants build operations and build rows whenever requested.
 pub const BUILD_V1: &str = "build.v1";
 pub const CLOSED_V1: &str = "closed.v1";
+/// Insight › Documents reads (`DetailRef::Documents`, `DetailRef::Document`) and owner
+/// curation through `Op::Document`.
+pub const DOCUMENTS_V1: &str = "documents.v1";
 /// Includes the complete JSON-RPC envelope, not only its result.
 pub const APP_CONTROL_MAX: usize = 60 * 1024;
 /// Maximum serialized body of a host session part, before the app RPC envelope.

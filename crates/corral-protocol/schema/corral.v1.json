@@ -3575,6 +3575,38 @@
           },
           {
             "properties": {
+              "body": {
+                "$ref": "#/components/schemas/DocumentTree"
+              },
+              "kind": {
+                "const": "documents",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "body"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "body": {
+                "$ref": "#/components/schemas/DocumentDetail"
+              },
+              "kind": {
+                "const": "document",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "body"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
               "kind": {
                 "const": "other",
                 "type": "string"
@@ -4614,6 +4646,44 @@
             "type": "object"
           },
           {
+            "description": "`documents.v1`: a configured project's Insight › Documents tree, folders and\ndocuments in name order. Empty until the owner curates it.",
+            "properties": {
+              "kind": {
+                "const": "documents",
+                "type": "string"
+              },
+              "project": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "project"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "`documents.v1`: one document of `project` with its revisions, newest first. A\ndocument of another project is `not_found`, never served across projects.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "document",
+                "type": "string"
+              },
+              "project": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "project",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
             "properties": {
               "kind": {
                 "const": "other",
@@ -5112,6 +5182,14 @@
           "commit"
         ],
         "type": "object"
+      },
+      "DocumentDetail": {
+        "type": "object",
+        "x-rust-type": "corral_types::DocumentDetail"
+      },
+      "DocumentTree": {
+        "type": "object",
+        "x-rust-type": "corral_types::DocumentTree"
       },
       "EdgeKind": {
         "enum": [
@@ -16676,7 +16754,8 @@
             32,
             33,
             34,
-            44
+            44,
+            49
           ]
         },
         {
@@ -16897,6 +16976,14 @@
                 "type": "string"
               },
               {
+                "const": "documents",
+                "type": "string"
+              },
+              {
+                "const": "document",
+                "type": "string"
+              },
+              {
                 "const": "other",
                 "type": "string"
               }
@@ -16971,7 +17058,9 @@
             8,
             9,
             46,
-            47
+            47,
+            48,
+            49
           ]
         },
         {

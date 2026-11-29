@@ -10,6 +10,7 @@ mod config;
 mod controls;
 mod details;
 mod diagram;
+mod documents;
 mod effects;
 mod engine;
 mod explorer;
@@ -62,6 +63,7 @@ pub fn feed(now: u64, date: String, clock: String, time_zone: Option<jiff::tz::T
     let mut feed = base(now, date, clock, time_zone);
     host::populate(&mut feed);
     workspace::populate(&mut feed, true);
+    documents::populate(&mut feed);
     sessions::populate(&mut feed);
     pi_script::populate(&mut feed);
     rollup::rebuild(&mut feed);
@@ -159,6 +161,7 @@ fn base(now: u64, date: String, clock: String, time_zone: Option<jiff::tz::TimeZ
         SETTINGS_V1,
         ASSISTANT_V1,
         CLOSED_V1,
+        corral_protocol::app::DOCUMENTS_V1,
         corral_protocol::app::CITATIONS_V1,
         corral_protocol::app::ARTIFACT_DIAGRAM_V1,
         DEVICE_V1,

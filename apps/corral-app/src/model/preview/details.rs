@@ -20,6 +20,9 @@ pub fn detail(feed: &mut Feed, target: &DetailRef, page: Option<&str>) -> Result
         DetailRef::GitHistory { project, branch } => {
             super::git_history::serve(feed, target, project, branch.as_deref(), page)
         }
+        DetailRef::Documents { .. } | DetailRef::Document { .. } => {
+            super::documents::serve(feed, target)
+        }
         DetailRef::Citation { reference } => {
             let found = super::artifacts::citation(feed, reference)?;
             put(feed, target.clone(), DetailBody::Citation(found));

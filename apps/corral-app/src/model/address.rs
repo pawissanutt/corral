@@ -35,6 +35,9 @@ pub enum Place {
     TaskImpact(Id, impact::Address),
     /// A session's page.
     Session(Id),
+    /// Insight › Documents scoped to a project with one document open
+    /// (`insight/documents/<project>/<D-n>`): a document's ID survives moves and renames.
+    Document(Id, Id),
     /// Home scoped to a project: where the former Project page went. Only an old address
     /// names it; the scope is not part of the address the app writes.
     Project(Id),
@@ -88,6 +91,18 @@ impl Place {
         }
     }
 
+    /// Insight › Documents' address names the open document while one shows.
+    pub fn with_document(self, state: &crate::model::documents::State) -> Self {
+        match (self, &state.project, &state.at) {
+            (
+                Place::Destination(Destination::Documents),
+                Some(project),
+                Some(crate::model::documents::Item::Document(id)),
+            ) => Place::Document(Id::from(project.as_str()), Id::from(id.as_str())),
+            (place, _, _) => place,
+        }
+    }
+
     /// Sets the Changes view an address names; addresses of other tabs leave it alone.
     pub fn restore_impact(&self, state: &mut impact::State) {
         match self {
@@ -123,6 +138,7 @@ impl Place {
                 path
             }
             Place::Session(id) => format!("{SESSION}/{}", escape(id.as_str())),
+            Place::Document(project, id) => crate::model::documents::link(project, id),
             Place::Project(id) => format!("{PROJECTS}/{}", escape(id.as_str())),
         }
     }
@@ -166,6 +182,13 @@ impl Place {
                 return Some(Place::Destination(page));
             }
             INSIGHT => {
+                let document = rest
+                    .strip_prefix(Destination::Documents.slug())
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .and_then(|rest| rest.split_once('/'));
+                if let Some((project, document)) = document {
+                    return Some(Place::Document(id(project)?, id(document)?));
+                }
                 if rest.is_empty() {
                     return Some(Place::List(Area::Insight));
                 }
@@ -205,6 +228,7 @@ impl Place {
                 nav.open_live(Live::Session(id));
             }
             Place::Project(_) => nav.go(Destination::Home),
+            Place::Document(..) => nav.go(Destination::Documents),
         }
     }
 
@@ -320,6 +344,28 @@ mod tests {
         assert_eq!(fresh.destination, Destination::Structure);
     }
 
+    /// A document's link has to open that document of that project after a reload, whatever
+    /// the project's name holds (a dot would make a web host serve a file instead).
+    #[test]
+    fn a_document_link_round_trips_to_its_project_and_document() {
+        let place = Place::Document(Id::from("site.v2"), Id::from("D-12"));
+        let path = place.path();
+        assert!(!path.contains('.'));
+        assert_eq!(Place::parse(&format!("/{path}")), Some(place.clone()));
+        let mut nav = NavState::new(Form::Desktop);
+        place.clone().open(&mut nav);
+        assert_eq!(nav.destination, Destination::Documents);
+        assert_eq!(
+            Place::parse("insight/documents"),
+            Some(Place::Destination(Destination::Documents))
+        );
+        let state = crate::model::documents::State::at_document("site.v2", "D-12");
+        assert_eq!(
+            Place::of(&nav, Form::Desktop, SHOWN).with_document(&state),
+            place
+        );
+    }
+
     /// System moved from Activity to Insight's pages: every link to the former page or one
     /// of its views has to open that view's page, and each page has its own address.
     #[test]
@@ -337,7 +383,7 @@ mod tests {
             assert_eq!(Place::parse(path), place, "{path}");
         }
         for destination in Destination::INSIGHT {
-            let page = destination.system_view().map_or("history", View::slug);
+            let page = destination.slug();
             assert_eq!(
                 Place::Destination(destination).path(),
                 format!("insight/{page}")

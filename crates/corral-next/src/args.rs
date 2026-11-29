@@ -227,6 +227,9 @@ pub(crate) enum Command {
     /// Check committed repository diagrams or file a draft or repair task.
     #[command(subcommand)]
     Lens(crate::lens::LensCommand),
+    /// Curate a project's Insight › Documents tree (owner only).
+    #[command(subcommand)]
+    Doc(crate::doc::DocCommand),
     /// List project tools or run one and print its stdout unchanged.
     Tool {
         /// Select the project before specifying a tool name.

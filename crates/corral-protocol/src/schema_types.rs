@@ -27,6 +27,8 @@ macro_rules! shared {
 shared! {
     Check: "object",
     ConfigProblem: "object",
+    DocumentDetail: "object",
+    DocumentTree: "object",
     Coverage: "object",
     Event: "object",
     GateAttempt: "object",

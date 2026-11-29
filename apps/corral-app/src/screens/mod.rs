@@ -10,6 +10,7 @@ pub mod agents;
 pub mod artifacts;
 pub mod assistant;
 pub(crate) mod cites;
+pub mod documents;
 pub(crate) mod gate;
 pub mod history;
 pub mod home;
@@ -171,6 +172,7 @@ fn screen(app: AppState, destination: Destination) -> AnyElement {
             system::screen(app)
         }
         Destination::History => history::screen(app),
+        Destination::Documents => documents::screen(app),
         Destination::Settings => settings::screen(app),
     }
 }

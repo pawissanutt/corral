@@ -45,6 +45,7 @@ impl AppState {
                 phone_list: self.phone_list.get(),
             };
             let place = self.nav.with(|nav| Place::of(nav, form, shown));
+            let place = self.documents.with(|state| place.with_document(state));
             if matches!(place, Place::Task(_, TaskTab::Changes)) {
                 self.impact.with(|state| place.with_impact(state))
             } else {
@@ -115,6 +116,7 @@ impl AppState {
             Place::List(area) if self.form == Form::Phone => self.phone_list_open.set(Some(area)),
             Place::List(area) => self.go_area(area),
             Place::Project(id) => self.open_project(id),
+            Place::Document(project, id) => self.open_document(project, id),
             Place::TaskImpact(ref id, _) | Place::Task(ref id, TaskTab::Changes) => {
                 // The address must not see a Changes tab with its previous view or pick.
                 batch(|| {

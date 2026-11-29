@@ -82,6 +82,7 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                         | settings::PI_SKILLS_V1
                         | settings::PI_HOSTED_TOOL_MODELS_V1
                         | wire::CLOSED_V1
+                        | app::DOCUMENTS_V1
                         | app::CITATIONS_V1
                         | app::ROUTE_PREVIEW_V1
                         | app::ARTIFACT_DIAGRAM_V1

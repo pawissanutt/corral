@@ -71,6 +71,9 @@ impl Store {
         connection
             .execute_batch(acp_initial::SCHEMA)
             .context("initialize ACP worker initial input outbox")?;
+        connection
+            .execute_batch(crate::project_documents::SCHEMA)
+            .context("initialize project document tables")?;
         let store = Self { connection };
         crate::artifacts::prepare_catalog(&store)?;
         Ok(store)

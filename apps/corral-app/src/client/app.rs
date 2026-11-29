@@ -71,6 +71,7 @@ pub(super) const CAPS: &[&str] = &[
     corral_protocol::config::PI_APP_STARTUP_V1,
     ASSISTANT_V1,
     CLOSED_V1,
+    corral_protocol::app::DOCUMENTS_V1,
     CITATIONS_V1,
     ROUTE_PREVIEW_V1,
     ASSISTANT_ATTACH_V1,
