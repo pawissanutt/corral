@@ -64,6 +64,7 @@ pub(crate) fn assistant(id: &str, kind: AssistantKind) -> AssistantRow {
         created: None,
         updated: None,
         build: None,
+        fresh: false,
     }
 }
 

@@ -494,41 +494,48 @@ impl AppState {
         let Some(outbox) = self.outbox.as_mut() else {
             return vec![];
         };
+        // A daemon without the capability ignores the field and would start on its default: the
+        // message is never sent; it leaves the outbox and its words go back to the saved draft.
+        let unsupported = !feed.with_untracked(|feed| {
+            feed.capable(corral_protocol::assistant::ASSISTANT_START_PROFILE_V1)
+        });
         let mut request = None;
+        let mut refused = false;
         let marked = outbox
-            .update_checked(|saved| match saved.messages.get_mut(id) {
-                Some(message) if !message.attempted => {
-                    message.attempted = true;
-                    request = Some(message.request.clone());
-                    Ok(())
+            .update_checked(|saved| {
+                refused = false;
+                match saved.messages.get_mut(id) {
+                    Some(message) if !message.attempted => {
+                        request = Some(message.request.clone());
+                        if unsupported && message.request.profile.is_some() {
+                            let message = saved.messages.remove(id);
+                            if let Some(message) = message {
+                                let draft = saved.drafts.entry(message.request.id).or_default();
+                                if draft.trim().is_empty() {
+                                    *draft = message.request.text;
+                                }
+                            }
+                            refused = true;
+                        } else {
+                            message.attempted = true;
+                        }
+                        Ok(())
+                    }
+                    _ => Err("settled elsewhere".into()),
                 }
-                _ => Err("settled elsewhere".into()),
             })
             .await;
         let (Ok(()), Some(request)) = (marked, request) else {
             return vec![];
         };
-        // A daemon without the capability ignores the field and would start on its default.
-        if request.profile.is_some()
-            && !feed.with_untracked(|feed| {
-                feed.capable(corral_protocol::assistant::ASSISTANT_START_PROFILE_V1)
-            })
-        {
-            feed.update(|feed| {
-                feed.operations.insert(
-                    Id::from(id),
-                    Operation {
-                        method: SESSION_SEND.into(),
-                        loading: false,
-                        value: None,
-                        error: Some(ClientError {
-                            code: "unsupported".into(),
-                            message: START_PROFILE_UNSUPPORTED.into(),
-                        }),
-                        refusal: None,
-                    },
-                );
-            });
+        if refused {
+            let draft = outbox.saved.drafts.get(&request.id).cloned();
+            if let Some(draft) = draft {
+                feed.update(|feed| {
+                    feed.drafts.insert(Id::from(request.id.as_str()), draft);
+                });
+            }
+            self.refuse_send(feed, &request, START_PROFILE_UNSUPPORTED.into());
             return vec![];
         }
         let params = value(&request);

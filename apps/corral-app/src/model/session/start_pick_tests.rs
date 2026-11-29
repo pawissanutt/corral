@@ -18,7 +18,7 @@ fn new_thread(capable: bool) -> Feed {
         config: json!({
             "profiles": {
                 "pi-sol": {"harness": "pi", "model": "openai/gpt-6.2-sol", "effort": "medium"},
-                "pi-sol-high": {"harness": "pi", "model": "openai/gpt-6.2-sol", "effort": "high"}
+                "pi-alt": {"harness": "pi", "model": "anthropic/claude-alt", "effort": "high"}
             }
         })
         .as_object()
@@ -93,22 +93,22 @@ fn a_profile_chosen_before_any_session_starts_nothing_and_rides_the_first_send()
         .iter()
         .map(|row| (row.label.as_str(), row.action.is_some()))
         .collect();
-    assert_eq!(rows, [("pi-sol", true), ("pi-sol-high", true)]);
+    assert_eq!(rows, [("pi-alt", true), ("pi-sol", true)]);
 
     // Choosing, and revising the choice, sends nothing and keeps the draft.
     assert_eq!(pick(&mut state, &feed, "pi-sol"), Vec::new());
-    assert_eq!(pick(&mut state, &feed, "pi-sol-high"), Vec::new());
+    assert_eq!(pick(&mut state, &feed, "pi-alt"), Vec::new());
     assert_eq!(
         composer(&state, &feed),
         (
-            Some("openai/gpt-6.2-sol".into()),
+            Some("anthropic/claude-alt".into()),
             Some("high".into()),
             "draft words".into()
         )
     );
-    assert_eq!(send(&mut state, &feed, "first"), Some("pi-sol-high".into()));
+    assert_eq!(send(&mut state, &feed, "first"), Some("pi-alt".into()));
     // A refused first send is retried on the same choice, never on the default.
-    assert_eq!(send(&mut state, &feed, "again"), Some("pi-sol-high".into()));
+    assert_eq!(send(&mut state, &feed, "again"), Some("pi-alt".into()));
 }
 
 #[test]
@@ -129,17 +129,14 @@ fn without_a_choice_the_default_applies_and_a_choice_is_never_dropped() {
     row.question_id = None;
     started.assistants.insert(chat, row);
     let mut state = State::default();
-    state.ui_mut(&quick()).picker.start = Some("pi-sol-high".into());
-    assert_eq!(
-        send(&mut state, &started, "next"),
-        Some("pi-sol-high".into())
-    );
+    state.ui_mut(&quick()).picker.start = Some("pi-alt".into());
+    assert_eq!(send(&mut state, &started, "next"), Some("pi-alt".into()));
 
     // A daemon that would ignore the choice gets no send: the draft stays and the choice clears.
     let old = new_thread(false);
     let mut state = State::default();
     state.ui_mut(&quick()).draft = "kept".into();
-    state.ui_mut(&quick()).picker.start = Some("pi-sol-high".into());
+    state.ui_mut(&quick()).picker.start = Some("pi-alt".into());
     assert_eq!(composer(&state, &old).1.as_deref(), Some("medium"));
     let refused = Action::Send {
         session: quick(),
@@ -151,4 +148,45 @@ fn without_a_choice_the_default_applies_and_a_choice_is_never_dropped() {
     assert_eq!(state.act(refused, &old), Vec::new());
     assert_eq!(state.ui(QUICK).draft, "kept");
     assert_eq!(send(&mut state, &old, "then"), None);
+}
+
+#[test]
+fn after_a_failed_first_launch_the_kept_draft_goes_out_on_a_revised_choice() {
+    let mut feed = new_thread(true);
+    let sample = crate::model::preview::feed(0, String::new(), String::new(), None);
+    let chat = Id::from(quick_id(&sample).expect("the sample has a quick chat"));
+    let mut row = sample.assistants.get(&chat).unwrap().clone();
+    row.state = corral_protocol::rows::AssistantState::Cold;
+    row.wait = None;
+    row.question_id = None;
+    row.model = None;
+    row.effort = None;
+    row.profile = Some("pi-alt".into());
+    row.fresh = true;
+    feed.assistants.insert(chat, row);
+    let mut state = State::default();
+    state.ui_mut(&quick()).draft = "kept draft".into();
+    // The composer shows the profile the failed launch holds and still offers the profiles.
+    assert_eq!(composer(&state, &feed).1.as_deref(), Some("high"));
+    let open = PickerAction::Open {
+        session: quick(),
+        kind: PickerKind::Model,
+    };
+    state.act(Action::Picker(open), &feed);
+    let id = quick();
+    let env = daemon_env(&feed, Form::Desktop);
+    let cx = Cx::new(&feed, state.ui(QUICK), &id, env, &FACTS);
+    let picker = model_picker(&cx).expect("the list opens");
+    assert_eq!(picker.unavailable, None);
+    assert_eq!(picker.rows.len(), 2);
+    assert_eq!(pick(&mut state, &feed, "pi-sol"), Vec::new());
+    assert_eq!(
+        composer(&state, &feed),
+        (
+            Some("openai/gpt-6.2-sol".into()),
+            Some("medium".into()),
+            "kept draft".into()
+        )
+    );
+    assert_eq!(send(&mut state, &feed, "kept draft"), Some("pi-sol".into()));
 }

@@ -17,11 +17,30 @@ use crate::model::effect::Effect;
 use crate::model::hue::Hue;
 use crate::model::session::{Action, Cx, ReadState, State};
 
-/// Whether `session` is a new quick thread whose daemon takes a start profile.
+/// Whether `session` is a new quick thread whose daemon takes a start profile: none yet, or one
+/// whose first launch failed (`AssistantRow.fresh`), so the restored draft can go out on a
+/// revised choice.
 pub fn offered(feed: &Feed, session: &str) -> bool {
     session == QUICK
-        && assistant::row(feed, QUICK).is_none()
+        && assistant::row(feed, QUICK).is_none_or(|row| row.fresh)
         && feed.capable(ASSISTANT_START_PROFILE_V1)
+}
+
+/// The profile corrald holds for a quick thread whose launch failed.
+fn failed_profile(feed: &Feed) -> Option<String> {
+    assistant::row(feed, QUICK)
+        .filter(|row| row.fresh)
+        .and_then(|row| row.profile.clone())
+}
+
+/// The profile a new thread's composer shows: the choice, else the one a failed launch holds.
+pub(crate) fn starts_on(feed: &Feed, ui: &PickerUi) -> Option<ModelChoice> {
+    let name = chosen(feed, ui)
+        .map(|model| model.name)
+        .or_else(|| failed_profile(feed))?;
+    assistant::models(feed)
+        .into_iter()
+        .find(|model| model.name == name)
 }
 
 /// The profile chosen here, while the configuration still lists it.
@@ -50,15 +69,17 @@ pub(crate) fn send_blocked(feed: &Feed, profile: Option<&str>) -> Option<&'stati
 /// configuration no longer lists, the choice no longer applies: the composer shows what the next
 /// send starts on (that thread's model, or the default).
 pub(crate) fn settle_refused(feed: &Feed, session: &str, ui: &mut PickerUi) {
-    if session == QUICK && (assistant::row(feed, QUICK).is_some() || chosen(feed, ui).is_none()) {
+    let started = assistant::row(feed, QUICK).is_some_and(|row| !row.fresh);
+    if session == QUICK && (started || chosen(feed, ui).is_none()) {
         ui.start = None;
     }
 }
 
-/// The profile the new thread starts on: the choice, else the configured default.
+/// The profile the new thread starts on: the choice, else a failed launch's, else the default.
 fn effective(feed: &Feed, ui: &PickerUi) -> Option<String> {
     chosen(feed, ui)
         .map(|model| model.name)
+        .or_else(|| failed_profile(feed))
         .or_else(|| assistant::configured_profile(feed))
 }
 

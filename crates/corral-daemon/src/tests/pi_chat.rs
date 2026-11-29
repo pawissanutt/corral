@@ -275,7 +275,7 @@ auto_land = false
     (fixture, placement)
 }
 
-fn chat_host(socket: PathBuf, dir: &Path) -> Host {
+pub(super) fn chat_host(socket: PathBuf, dir: &Path) -> Host {
     let host = Host::start(
         socket,
         dir.file_name().unwrap().to_str().unwrap().into(),
@@ -496,49 +496,9 @@ reviewer = 'pi-sol'
     let next: SessionSent = owner.ok(SESSION_SEND, quick_send("cleared", "new quick chat"));
     assert_ne!(next.session, sent.session);
     last_route("medium");
-
-    // A profile chosen before the first message starts only that new thread on it.
-    owner.ok::<AssistantRow>(
-        ASSISTANT_SESSION,
-        AssistantSessionOp::End {
-            session: next.session.clone(),
-        },
-    );
-    let launches = route.lock().unwrap().len();
-    let chosen = |cmd: &str, profile: &str| SessionSend {
-        profile: Some(profile.into()),
-        ..quick_send(cmd, "first message")
-    };
-    let unknown = owner
-        .call(SESSION_SEND, chosen("unknown", "generic"))
-        .unwrap_err();
-    assert_eq!(unknown.code, rpc::ErrorCode::Refused, "{unknown:?}");
-    assert_eq!(route.lock().unwrap().len(), launches, "nothing started");
-    let first: SessionSent = owner.ok(SESSION_SEND, chosen("chosen", "pi-sol-high"));
-    assert_ne!(first.session, next.session);
-    last_route("high");
-    assert_eq!(
-        shown().as_deref(),
-        Some("pi-sol"),
-        "the default is unchanged"
-    );
-    let started = owner
-        .call(SESSION_SEND, chosen("again", "pi-sol"))
-        .unwrap_err();
-    assert_eq!(started.code, rpc::ErrorCode::Refused, "{started:?}");
-    let named = owner
-        .call(
-            SESSION_SEND,
-            SessionSend {
-                id: first.session.clone(),
-                ..chosen("named", "pi-sol-high")
-            },
-        )
-        .unwrap_err();
-    assert_eq!(named.code, rpc::ErrorCode::Refused, "{named:?}");
 }
 
-fn quick_send(cmd: &str, text: &str) -> SessionSend {
+pub(super) fn quick_send(cmd: &str, text: &str) -> SessionSend {
     SessionSend {
         id: QUICK_THREAD.into(),
         cmd_id: cmd.into(),

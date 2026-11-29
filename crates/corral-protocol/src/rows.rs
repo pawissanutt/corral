@@ -165,6 +165,10 @@ pub struct AssistantRow {
     pub updated: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildFacts>,
+    /// A quick thread corrald has never started a host for (its first launch failed): a send
+    /// naming a profile (`assistant.start_profile.v1`) may still choose the one it starts on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fresh: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

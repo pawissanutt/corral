@@ -620,6 +620,10 @@
               "null"
             ]
           },
+          "fresh": {
+            "description": "A quick thread corrald has never started a host for (its first launch failed): a send\nnaming a profile (`assistant.start_profile.v1`) may still choose the one it starts on.",
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },

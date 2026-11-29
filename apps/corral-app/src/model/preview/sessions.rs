@@ -77,6 +77,7 @@ fn row(
         created: Some(stamp(feed.now.saturating_sub(3600))),
         updated: Some(stamp(feed.now)),
         build: None,
+        fresh: false,
     }
 }
 

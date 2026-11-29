@@ -118,7 +118,10 @@ impl State {
     /// does not wait for it. A scope with no chat yet has nothing to warm; its first send starts
     /// one.
     pub fn warm(&mut self, scope: &str, feed: &Feed) -> Vec<Effect> {
-        let cold = live::row(feed, scope).is_some_and(|row| row.state == AssistantState::Cold);
+        // A thread whose first launch failed is not retried behind the owner's back: its
+        // composer may hold a revised choice for the next send.
+        let cold = live::row(feed, scope)
+            .is_some_and(|row| row.state == AssistantState::Cold && !row.fresh);
         if !cold || !feed.ready() || !self.live.warmed.insert(scope.to_owned()) {
             return Vec::new();
         }

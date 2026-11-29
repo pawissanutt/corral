@@ -437,7 +437,12 @@ impl AppState {
     }
 
     /// This device did not take the message: it never left, and its operation says why.
-    fn refuse_send(&mut self, feed: Signal<Feed>, request: &SessionSend, message: String) {
+    pub(super) fn refuse_send(
+        &mut self,
+        feed: Signal<Feed>,
+        request: &SessionSend,
+        message: String,
+    ) {
         let error = local_error(message);
         feed.update(|feed| {
             let mut state =
@@ -626,5 +631,48 @@ mod tests {
         let saved = Outbox::load("full-outbox-regression", "device").unwrap();
         assert_eq!(saved.saved.drafts["quick"], request.text);
         assert!(!saved.saved.messages.contains_key("keep-intent"));
+    }
+
+    /// A kept message naming a new thread's model is never sent to a daemon that would ignore
+    /// it: it leaves the outbox unsent (not as a lost send), and its words go back to the draft.
+    #[test]
+    fn a_kept_choice_is_settled_unsent_against_a_daemon_without_start_profiles() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let feed = signal(Feed::default());
+        let mut app = AppState::new();
+        let mut outbox = Outbox::load("start-profile-replay", "device").unwrap();
+        let request = SessionSend {
+            id: "quick".into(),
+            cmd_id: "chosen".into(),
+            text: "start on my model".into(),
+            policy: corral_protocol::session_state::SendPolicy::FollowUp,
+            to: None,
+            typed_at: None,
+            attachments: Vec::new(),
+            profile: Some("alt".into()),
+        };
+        outbox
+            .update(|saved| {
+                saved.messages.insert(
+                    request.cmd_id.clone(),
+                    outbox::Message {
+                        request: request.clone(),
+                        attempted: false,
+                    },
+                );
+            })
+            .unwrap();
+        app.outbox = Some(outbox);
+        let sent = crate::client::durable::wait(app.replay(feed, "chosen"));
+        assert!(sent.is_empty());
+        assert!(feed.with_untracked(|feed| feed.operations["chosen"].error.is_some()));
+        assert_eq!(
+            feed.with_untracked(|feed| feed.drafts["quick"].clone()),
+            request.text
+        );
+        let saved = Outbox::load("start-profile-replay", "device").unwrap();
+        assert!(!saved.saved.messages.contains_key("chosen"));
+        assert_eq!(saved.saved.drafts["quick"], request.text);
     }
 }

@@ -471,6 +471,7 @@ impl Build {
                 children: page.map_or(children, |s| s.children),
                 diff: journal.diff,
             }),
+            fresh: false,
         }
     }
 }

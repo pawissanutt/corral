@@ -148,6 +148,15 @@ impl Chat {
         format!("A-{}", self.number)
     }
 
+    /// A live quick thread no host has run: its first launch has not succeeded yet.
+    fn fresh(&self) -> Result<bool> {
+        Ok(self.meta.quick
+            && !self.meta.ended
+            && self.meta.task.is_none()
+            && self.meta.automation.is_none()
+            && sessions::host_record(&self.dir)?.is_none())
+    }
+
     fn save(&self) -> Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(&self.dir).context("create chat record")?;
         serde_json::to_writer(&mut file, &self.meta).context("write chat record")?;
@@ -419,7 +428,9 @@ fn current(shared: &Shared, config: &Config, scope: &str) -> Result<Chat> {
 }
 
 /// The chat `scope` names, a new one started on `chosen` (else the workspace's default) when
-/// the quick thread has none. A chosen profile never changes a thread that already exists.
+/// the quick thread has none. A chosen profile never reaches a thread a host has run: its model
+/// may have changed since under the same profile name. A thread whose first launch failed has
+/// never run, so the choice (revised or the same, on retry) replaces its profile.
 fn current_on(shared: &Shared, config: &Config, scope: &str, chosen: Option<&str>) -> Result<Chat> {
     if let Some(choice) = chosen {
         ensure_new_quick(scope)?;
@@ -427,15 +438,20 @@ fn current_on(shared: &Shared, config: &Config, scope: &str, chosen: Option<&str
     }
     let start = || chosen.map_or_else(|| default_profile(shared, config).into(), str::to_owned);
     match lookup(shared, scope)? {
-        Some(chat) if !chat.meta.ended => match chosen {
-            Some(choice) if chat.meta.profile != choice => Err(refuse(
-                format!(
-                    "this quick thread already started on profile {:?}; change its model from the open thread",
-                    chat.meta.profile
-                ),
+        Some(mut chat) if !chat.meta.ended => match chosen {
+            Some(_) if !chat.fresh()? => Err(refuse(
+                "this quick thread has already started; its own model picker changes it",
                 vec![],
             )),
-            _ => Ok(chat),
+            Some(choice) => {
+                if chat.meta.profile != choice {
+                    chat.meta.profile = choice.to_owned();
+                    chat.save()?;
+                    shared.publish();
+                }
+                Ok(chat)
+            }
+            None => Ok(chat),
         },
         Some(chat) if chat.meta.automation.is_some() => Err(refuse(
             "automation chat ended; the rule will allocate a new chat when it fires",
@@ -461,6 +477,7 @@ fn ensure_new_quick(scope: &str) -> Result<()> {
 impl Chat {
     fn row(self, shared: &Shared) -> Result<AssistantRow> {
         let chat = self;
+        let fresh = chat.fresh()?;
         let resolved = chat.resolve(shared)?;
         let mut status_unavailable = false;
         let host = resolved.session.as_ref().and_then(|session| {
@@ -567,6 +584,7 @@ impl Chat {
             created: None,
             updated: None,
             build: None,
+            fresh,
         })
     }
 }

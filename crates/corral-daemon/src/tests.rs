@@ -31,6 +31,7 @@ pub(crate) mod fake_host;
 mod pending_op;
 mod pi_build;
 mod pi_chat;
+mod pi_chat_start;
 mod project_registration;
 mod system;
 
