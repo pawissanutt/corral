@@ -2,6 +2,7 @@
 //! the simple engine, refuses with the same typed next steps, or changes the sample records and
 //! appends the events the engine would. Nothing leaves this process.
 
+mod inbox;
 mod pipeline;
 
 use corral_protocol::detail::TaskDetail;
@@ -50,7 +51,9 @@ pub fn act(feed: &mut Feed, act: &Act) -> Result<(), String> {
     let mut result = Ok(());
     match outcome {
         Ok(task) => {
+            super::inbox::settle(feed);
             rebuild(feed);
+            super::inbox::again(feed);
             super::pi::sync(feed);
             operation.value = serde_json::to_value(OpReply::Done {
                 seq: feed.changes_head,
@@ -113,6 +116,9 @@ fn apply(feed: &mut Feed, op: &Op, force: bool) -> Applied {
                 "Preview usage comes from its sample runs; nothing was recorded".into(),
             ));
         }
+        Op::InboxHandoff { .. } | Op::InboxRead { .. } | Op::InboxAcknowledge { .. } => {
+            return inbox::apply(feed, op).unwrap_or(Ok(None));
+        }
         _ => crate::model::act::target(op).unwrap_or_default().to_owned(),
     };
     let mut rec = record(feed, &id).ok_or_else(|| Fail::Missing(format!("task {id} not found")))?;
@@ -171,7 +177,10 @@ fn apply(feed: &mut Feed, op: &Op, force: bool) -> Applied {
         | Op::Sync
         | Op::Document(_)
         | Op::ArtifactAdd { .. }
-        | Op::UsageAdd { .. } => {}
+        | Op::UsageAdd { .. }
+        | Op::InboxHandoff { .. }
+        | Op::InboxRead { .. }
+        | Op::InboxAcknowledge { .. } => {}
     }
     Ok(Some(id))
 }

@@ -12,6 +12,7 @@ mod devices;
 mod dock;
 mod files;
 mod finder;
+mod inbox;
 mod keys;
 mod live;
 mod ops;
@@ -82,6 +83,8 @@ pub struct AppState {
     pub history: Signal<crate::model::history::State>,
     /// Insight › Documents: the project followed, where the owner is, the search and a form.
     pub documents: Signal<crate::model::documents::State>,
+    /// Activity › Inbox: the view, search words, selection and the items marked read here.
+    pub inbox: source::StateSource<crate::model::inbox::State>,
     /// A task page's Changes view (Diff or Impact) and the Impact's pick.
     pub impact: Signal<review::impact::State>,
     pub agents: source::StateSource<agents::State>,
@@ -269,6 +272,15 @@ impl AppState {
             system: signal(launch_system),
             history: signal(crate::model::history::State::default()),
             documents: signal(launch_documents),
+            inbox: source::StateSource::new(
+                data,
+                crate::model::inbox::State::new(crate::model::id::IdSupply::new(format!(
+                    "{namespace}-id"
+                ))),
+                crate::model::inbox::State::new(crate::model::id::IdSupply::new(format!(
+                    "{namespace}-if"
+                ))),
+            ),
             impact: signal(launch_impact),
             agents: source::StateSource::new(
                 data,

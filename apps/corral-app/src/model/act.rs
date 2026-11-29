@@ -217,6 +217,9 @@ pub fn target(op: &Op) -> Option<&str> {
         | Op::LensRepair { .. }
         | Op::UsageAdd { .. }
         | Op::Document(_)
+        | Op::InboxHandoff { .. }
+        | Op::InboxRead { .. }
+        | Op::InboxAcknowledge { .. }
         | Op::Sync => None,
     }
 }
@@ -274,6 +277,10 @@ pub fn label(op: &Op, force: bool) -> String {
         Op::ArtifactAdd { .. } => "Add artifact".into(),
         Op::UsageAdd { .. } => "Add usage".into(),
         Op::Document(op) => crate::model::documents::op_label(op).into(),
+        Op::InboxHandoff { .. } => "Hand off".into(),
+        Op::InboxRead { read: true, .. } => "Mark read".into(),
+        Op::InboxRead { .. } => "Mark unread".into(),
+        Op::InboxAcknowledge { .. } => "Acknowledge".into(),
         Op::Sync => "Sync".into(),
     }
 }

@@ -228,6 +228,7 @@ fn projects(feed: &Feed, records: &[TaskDetail]) -> BTreeMap<Id, ProjectRow> {
                     local_branches: Some(branches(records, id, effective.base.as_deref())),
                     effective: Some(effective),
                     config,
+                    inbox: super::inbox::count(feed, id),
                 },
             )
         })

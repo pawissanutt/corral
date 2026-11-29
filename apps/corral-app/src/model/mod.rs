@@ -45,6 +45,7 @@ pub mod host;
 pub mod hue;
 /// Owned daemon identifiers.
 pub mod id;
+pub mod inbox;
 /// What every list page shares: sections, the walked selection, a table's columns.
 pub mod list;
 /// Live records, their routes and the shared selection.

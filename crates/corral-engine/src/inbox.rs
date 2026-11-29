@@ -321,18 +321,22 @@ impl Store {
             let (Some(blocked), Some(seq)) = (task.blocked.as_ref(), seq) else {
                 continue;
             };
-            // Another process may backfill the same block at once; the source is unique.
-            let exists: bool = self
-                .connection
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM inbox WHERE source=?1)",
-                    [format!("blocked:{seq}")],
-                    |row| row.get(0),
-                )
-                .context("check backfilled block")?;
-            if !exists {
-                self.open_question(&task, None, seq as u64, blocked, Actor::Auto)?;
-            }
+            // Another process may open the store at once: check and insert under the
+            // write lock so neither fails on the unique source.
+            self.transaction(|store| {
+                let exists: bool = store
+                    .connection
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM inbox WHERE source=?1)",
+                        [format!("blocked:{seq}")],
+                        |row| row.get(0),
+                    )
+                    .context("check backfilled block")?;
+                if !exists {
+                    store.open_question(&task, None, seq as u64, blocked, Actor::Auto)?;
+                }
+                Ok(())
+            })?;
         }
         Ok(())
     }

@@ -334,6 +334,7 @@ mod tests {
                     open_by_status: None,
                     effective: None,
                     local_branches: None,
+                    inbox: None,
                 },
             );
         }

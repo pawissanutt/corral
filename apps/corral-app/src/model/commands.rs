@@ -651,7 +651,7 @@ pub const fn destination_key(destination: Destination) -> Option<&'static str> {
         Destination::Timeline => None,
         Destination::Usage => Some("u"),
         Destination::Artifacts => Some("f"),
-        Destination::Host => None,
+        Destination::Host | Destination::Inbox => None,
         Destination::Structure => Some("m"),
         Destination::Runtime
         | Destination::Data

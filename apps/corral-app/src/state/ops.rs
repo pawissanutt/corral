@@ -32,6 +32,7 @@ fn same(sent: &Act, act: &Act) -> bool {
             | Op::LensRepair { .. }
             | Op::ArtifactAdd { .. }
             | Op::UsageAdd { .. }
+            | Op::InboxHandoff { .. }
     );
     !adds && sent.op == act.op && sent.force == act.force
 }

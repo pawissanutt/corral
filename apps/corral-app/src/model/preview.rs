@@ -17,6 +17,7 @@ mod explorer;
 mod fleet;
 mod git_history;
 mod host;
+mod inbox;
 mod parts;
 mod parts_ops;
 mod parts_sample;
@@ -67,6 +68,7 @@ pub fn feed(now: u64, date: String, clock: String, time_zone: Option<jiff::tz::T
     documents::populate(&mut feed);
     sessions::populate(&mut feed);
     pi_script::populate(&mut feed);
+    inbox::populate(&mut feed);
     rollup::rebuild(&mut feed);
     pi_rows::settle_all(&mut feed);
     feed
@@ -165,6 +167,7 @@ fn base(now: u64, date: String, clock: String, time_zone: Option<jiff::tz::TimeZ
         CLOSED_V1,
         corral_protocol::app::DOCUMENTS_V1,
         corral_protocol::app::CITATIONS_V1,
+        corral_protocol::app::INBOX_V1,
         corral_protocol::app::ARTIFACT_DIAGRAM_V1,
         DEVICE_V1,
         STREAM_TERMINAL_V1,

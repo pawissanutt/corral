@@ -52,6 +52,7 @@ pub fn area_pages(app: AppState, area: Area) -> Vec<Destination> {
 /// A page's name where the folded terminal sidebar lists it under its place's key.
 pub const fn page_short(page: Destination) -> &'static str {
     match page {
+        Destination::Inbox => "Inbox",
         Destination::Feed => "Feed",
         Destination::Timeline => "Time",
         Destination::Usage => "Usage",

@@ -56,6 +56,7 @@ const DATA: ImageAsset = asset!("icons/data.svg");
 const LENSES: ImageAsset = asset!("icons/lenses.svg");
 const HISTORY: ImageAsset = asset!("icons/history.svg");
 const DOCUMENTS: ImageAsset = asset!("icons/documents.svg");
+const INBOX: ImageAsset = asset!("icons/inbox.svg");
 
 /// The mock's sprite (`ui.js`, `i-*`). `Ask` is the sprite's `i-chat` speech bubble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -137,6 +138,8 @@ pub enum Icon {
     Documents,
     /// A machine with a pulse: Activity › Host performance, the daemon host.
     Host,
+    /// A tray: Activity › Inbox, what was brought to the owner.
+    Inbox,
 }
 
 impl Icon {
@@ -152,6 +155,7 @@ impl Icon {
             Destination::Usage => Icon::Usage,
             Destination::Artifacts => Icon::Files,
             Destination::Host => Icon::Host,
+            Destination::Inbox => Icon::Inbox,
             Destination::Structure => Icon::System,
             Destination::Runtime => Icon::Runtime,
             Destination::Data => Icon::Data,
@@ -227,6 +231,7 @@ impl Icon {
             Icon::Lenses => LENSES,
             Icon::History => HISTORY,
             Icon::Documents => DOCUMENTS,
+            Icon::Inbox => INBOX,
         }
     }
 }

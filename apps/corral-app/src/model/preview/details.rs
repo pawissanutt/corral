@@ -19,6 +19,7 @@ pub fn detail(feed: &mut Feed, target: &DetailRef, page: Option<&str>) -> Result
     }
     match target {
         DetailRef::Artifacts { .. } => super::artifacts::list(feed, target, page),
+        DetailRef::Inbox { .. } => super::inbox::serve(feed, target),
         DetailRef::ProjectBranches { project } => project_branches(feed, target, project, page),
         DetailRef::GitHistory { project, branch } => {
             super::git_history::serve(feed, target, project, branch.as_deref(), page)

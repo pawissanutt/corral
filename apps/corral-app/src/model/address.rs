@@ -550,7 +550,8 @@ mod tests {
         let page = |destination| Some(Place::Destination(destination));
         for (path, place) in [
             ("now", page(Destination::Home)),
-            ("inbox", page(Destination::Home)),
+            ("inbox", page(Destination::Inbox)),
+            ("activity/inbox", page(Destination::Inbox)),
             ("now/T-1", task("T-1")),
             ("plans", page(Destination::Tasks)),
             ("plans/T-885", task("T-885")),

@@ -23,7 +23,6 @@ fn place_keys_and_slugs_round_trip() {
 fn the_former_destinations_open_their_new_homes() {
     for (slug, home) in [
         ("now", Destination::Home),
-        ("inbox", Destination::Home),
         ("changes", Destination::Feed),
         ("plans", Destination::Tasks),
         ("review", Destination::Tasks),
@@ -241,4 +240,12 @@ fn insight_lists_documents_beside_lenses() {
         Destination::from_slug("documents"),
         Some(Destination::Documents)
     );
+}
+
+/// The former `inbox` slug used to open Home; now it names Activity › Inbox, so a stored
+/// destination or a link to the Inbox must not land on Home.
+#[test]
+fn the_inbox_slug_opens_the_inbox_not_home() {
+    assert_eq!(Destination::from_slug("inbox"), Some(Destination::Inbox));
+    assert_eq!(Destination::Inbox.area(), Area::Activity);
 }

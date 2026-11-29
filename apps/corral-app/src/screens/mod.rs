@@ -16,6 +16,7 @@ pub(crate) mod gate;
 pub mod history;
 pub mod home;
 pub mod host;
+pub mod inbox;
 pub mod landing;
 pub(crate) mod markdown;
 mod markdown_links;
@@ -187,7 +188,8 @@ fn screen(app: AppState, destination: Destination) -> AnyElement {
         Destination::Home => home::screen(app),
         Destination::Tasks => tasks::screen(app),
         Destination::Sessions => sessions::screen(app),
-        Destination::Feed
+        Destination::Inbox
+        | Destination::Feed
         | Destination::Timeline
         | Destination::Usage
         | Destination::Artifacts

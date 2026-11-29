@@ -218,6 +218,9 @@ fn op_verb(op: &Op) -> Option<Verb> {
         | Op::ArtifactAdd { .. }
         | Op::UsageAdd { .. }
         | Op::Document(_)
+        | Op::InboxHandoff { .. }
+        | Op::InboxRead { .. }
+        | Op::InboxAcknowledge { .. }
         | Op::Sync => return None,
     })
 }

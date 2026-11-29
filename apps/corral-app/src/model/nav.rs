@@ -37,6 +37,8 @@ pub enum Destination {
     Tasks,
     /// Every session, grouped by state.
     Sessions,
+    /// Activity › Inbox: what someone brought to the owner's attention, and its outcome.
+    Inbox,
     /// Activity › Feed: what changed.
     Feed,
     /// Activity › Timeline.
@@ -65,10 +67,11 @@ pub enum Destination {
 
 impl Destination {
     /// Destinations in navigation order.
-    pub const ALL: [Destination; 15] = [
+    pub const ALL: [Destination; 16] = [
         Self::Home,
         Self::Tasks,
         Self::Sessions,
+        Self::Inbox,
         Self::Feed,
         Self::Timeline,
         Self::Usage,
@@ -82,8 +85,9 @@ impl Destination {
         Self::History,
         Self::Settings,
     ];
-    /// Activity's pages, in the order the sidebar lists them.
-    pub const ACTIVITY: [Destination; 5] = [
+    /// Activity's pages, in the order the sidebar lists them: the owner's Inbox first.
+    pub const ACTIVITY: [Destination; 6] = [
+        Self::Inbox,
         Self::Feed,
         Self::Timeline,
         Self::Usage,
@@ -106,6 +110,7 @@ impl Destination {
             Self::Home => "Home",
             Self::Tasks => "Tasks",
             Self::Sessions => "Sessions",
+            Self::Inbox => "Inbox",
             Self::Feed => "Feed",
             Self::Timeline => "Timeline",
             Self::Usage => "Usage",
@@ -126,6 +131,7 @@ impl Destination {
             Self::Home => "home",
             Self::Tasks => "tasks",
             Self::Sessions => "sessions",
+            Self::Inbox => "inbox",
             Self::Feed => "feed",
             Self::Timeline => "timeline",
             Self::Usage => "usage",
@@ -146,7 +152,7 @@ impl Destination {
     pub fn from_slug(slug: &str) -> Option<Destination> {
         match slug {
             "system" => Some(Self::Structure),
-            "now" | "inbox" => Some(Self::Home),
+            "now" => Some(Self::Home),
             "plans" | "review" => Some(Self::Tasks),
             "agents" | "builds" => Some(Self::Sessions),
             "changes" | "activity" => Some(Self::Feed),
@@ -159,9 +165,12 @@ impl Destination {
             Self::Home => Area::Home,
             Self::Tasks => Area::Tasks,
             Self::Sessions => Area::Sessions,
-            Self::Feed | Self::Timeline | Self::Usage | Self::Artifacts | Self::Host => {
-                Area::Activity
-            }
+            Self::Inbox
+            | Self::Feed
+            | Self::Timeline
+            | Self::Usage
+            | Self::Artifacts
+            | Self::Host => Area::Activity,
             Self::Structure
             | Self::Runtime
             | Self::Data
@@ -211,7 +220,7 @@ pub enum Area {
     Home,
     Tasks,
     Sessions,
-    /// Feed, Timeline, Usage, Artifacts and Host performance.
+    /// Inbox, Feed, Timeline, Usage, Artifacts and Host performance.
     Activity,
     /// Structure, Runtime, Data, Lenses, Documents and Git history: one project's analysis.
     Insight,
