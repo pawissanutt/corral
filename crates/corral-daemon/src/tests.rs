@@ -31,6 +31,7 @@ pub(crate) mod fake_host;
 mod pending_op;
 mod pi_build;
 mod pi_chat;
+mod project_registration;
 mod system;
 
 pub(super) struct Fixture {
@@ -62,7 +63,7 @@ impl Fixture {
         &self.shared
     }
 
-    fn with_repository() -> Self {
+    pub(super) fn with_repository() -> Self {
         let fixture = Self::new();
         Self::init_repository(&fixture);
         fixture

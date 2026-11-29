@@ -180,11 +180,12 @@ impl Shared {
     }
 
     pub(crate) fn refresh_config(&self) -> Result<()> {
-        self.update_config_fingerprint(|| crate::config::fingerprint(&self.root))
+        self.update_config_fingerprint(true, || crate::config::fingerprint(&self.root))
     }
 
     pub(crate) fn update_config_fingerprint(
         &self,
+        wake_sync: bool,
         observe: impl FnOnce() -> Result<Option<[u8; 32]>>,
     ) -> Result<()> {
         let mut last = self
@@ -195,7 +196,9 @@ impl Shared {
         if *last != current {
             *last = current;
             self.publish();
-            self.nudge(None);
+            if wake_sync {
+                self.nudge(None);
+            }
         }
         Ok(())
     }

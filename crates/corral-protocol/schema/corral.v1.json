@@ -2654,17 +2654,15 @@
         "description": "The `config.get` result and `config.put` parameters. Raw TOML preserves comments and formatting.",
         "properties": {
           "revision": {
-            "description": "Content fingerprint of the returned file; not a write precondition.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Saved content fingerprint from `config.get`; required as a precondition for `config.put`.",
+            "type": "string"
           },
           "toml": {
             "type": "string"
           }
         },
         "required": [
+          "revision",
           "toml"
         ],
         "type": "object"
@@ -8117,6 +8115,49 @@
       "Pong": {
         "type": "object"
       },
+      "ProjectAdd": {
+        "additionalProperties": false,
+        "description": "Register one existing Git checkout on the workspace bound to the local owner socket.",
+        "properties": {
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gate": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "key": {
+            "type": "string"
+          },
+          "path": {
+            "description": "Absolute checkout path, or a path relative to the workspace root.",
+            "type": "string"
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "path"
+        ],
+        "type": "object"
+      },
       "ProjectBranchesPage": {
         "properties": {
           "branches": {
@@ -8131,6 +8172,67 @@
           "branches"
         ],
         "type": "object"
+      },
+      "ProjectRegistration": {
+        "description": "The saved project and effective settings relevant to onboarding.",
+        "properties": {
+          "auto_dispatch": {
+            "type": "boolean"
+          },
+          "auto_land": {
+            "type": "boolean"
+          },
+          "base": {
+            "description": "Validated local base; can be absent for an existing registration.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gate": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "key": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProjectRegistrationStatus"
+          }
+        },
+        "required": [
+          "status",
+          "key",
+          "path",
+          "gate",
+          "auto_dispatch",
+          "auto_land"
+        ],
+        "type": "object"
+      },
+      "ProjectRegistrationStatus": {
+        "enum": [
+          "added",
+          "already_registered"
+        ],
+        "type": "string"
       },
       "ProjectRow": {
         "description": "A configured project and the count of tasks that are neither Done nor Dropped.",
@@ -14477,13 +14579,10 @@
       "params": [
         {
           "name": "revision",
-          "required": false,
+          "required": true,
           "schema": {
-            "description": "Content fingerprint of the returned file; not a write precondition.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Saved content fingerprint from `config.get`; required as a precondition for `config.put`.",
+            "type": "string"
           }
         },
         {
@@ -14497,7 +14596,7 @@
       "result": {
         "name": "result",
         "schema": {
-          "type": "null"
+          "$ref": "#/components/schemas/ConfigDocument"
         }
       },
       "x-notification": false,
@@ -14506,12 +14605,113 @@
       },
       "x-wire-errors": [
         {
+          "code": "unauthenticated",
+          "message": "unauthenticated"
+        },
+        {
           "code": "invalid_params",
           "message": "invalid_params"
         },
         {
+          "code": "refused",
+          "message": "refused"
+        },
+        {
+          "code": "conflict",
+          "message": "conflict"
+        },
+        {
+          "code": "internal",
+          "message": "internal"
+        }
+      ]
+    },
+    {
+      "name": "project.add",
+      "params": [
+        {
+          "name": "base",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "gate",
+          "required": false,
+          "schema": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "key",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "path",
+          "required": true,
+          "schema": {
+            "description": "Absolute checkout path, or a path relative to the workspace root.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "profile",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "reviewer",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ProjectRegistration"
+        }
+      },
+      "x-notification": false,
+      "x-params-schema": {
+        "$ref": "#/components/schemas/ProjectAdd"
+      },
+      "x-wire-errors": [
+        {
           "code": "unauthenticated",
           "message": "unauthenticated"
+        },
+        {
+          "code": "invalid_params",
+          "message": "invalid_params"
+        },
+        {
+          "code": "refused",
+          "message": "refused"
+        },
+        {
+          "code": "conflict",
+          "message": "conflict"
         },
         {
           "code": "internal",

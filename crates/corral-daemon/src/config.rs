@@ -6,8 +6,9 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use corral_engine::{Config, Refusal, Store};
+use corral_engine::{Config, Refusal, Store, refuse};
 use corral_protocol::config::ConfigDocument;
+use corral_types::ConfigProblem;
 use sha2::{Digest, Sha256};
 
 use crate::state::Shared;
@@ -17,6 +18,7 @@ pub(crate) mod pi_hosted_tool_models;
 pub(crate) mod pi_hosted_tools;
 pub(crate) mod pi_skills;
 pub(crate) mod pi_startup;
+pub(crate) mod project;
 
 fn path(root: &Path) -> PathBuf {
     root.join(crate::STATE_DIR).join("corral.toml")
@@ -48,17 +50,21 @@ pub(crate) fn get_at(root: &Path) -> Result<ConfigDocument> {
     })
 }
 
-pub(crate) fn put(shared: &Shared, mut document: ConfigDocument) -> Result<ConfigDocument> {
-    let candidate = Config::check(shared.root(), &document.toml).map_err(|problems| {
-        let mut reason = String::from("configuration problems:");
-        for problem in &problems {
-            reason.push_str(&format!("\n{problem}"));
-        }
-        Refusal {
-            reason,
-            next: Vec::new(),
-            problems: Some(problems),
-        }
+pub(crate) fn put(shared: &Shared, document: ConfigDocument) -> Result<ConfigDocument> {
+    save(shared, document, None)
+}
+
+fn save(
+    shared: &Shared,
+    mut document: ConfigDocument,
+    new_project: Option<&str>,
+) -> Result<ConfigDocument> {
+    let candidate = Config::check(shared.root(), &document.toml).map_err(config_problems)?;
+    let expected = document.revision.as_deref().ok_or_else(|| {
+        refuse(
+            "Missing saved configuration revision. Reload it before saving.",
+            vec![],
+        )
     })?;
     let state = shared.root().join(crate::STATE_DIR);
     let fence = crate::automation::fence(&state)?;
@@ -76,19 +82,23 @@ pub(crate) fn put(shared: &Shared, mut document: ConfigDocument) -> Result<Confi
     file.as_file().sync_all()?;
     let digest = Sha256::digest(document.toml.as_bytes()).into();
     let store = Store::open(&state.join("corral.db"))?;
-    shared.update_config_fingerprint(|| {
+    // Registration updates read models without waking task sync.
+    shared.update_config_fingerprint(new_project.is_none(), || {
         let current = fingerprint(shared.root())?.context("missing corral.toml")?;
-        if document.revision.as_ref().is_some_and(|expected| {
-            let current = current
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
-            expected != &current
-        }) {
+        if expected != format!("{:x}", sha2::digest::Output::<Sha256>::from(current)) {
             return Err(StaleRevision.into());
         }
         // An immediate transaction excludes event writers through config publication.
         store.transaction(|store| {
+            // Reusing an orphaned key could let periodic sync pick up old work even without a nudge.
+            if let Some(key) = new_project
+                && store.open_project_counts()?.contains_key(key)
+            {
+                return Err(refuse(
+                    format!("project key {key:?} belongs to open tasks; choose a new key or ask the owner to resolve those tasks before restoring the key"),
+                    vec![],
+                ));
+            }
             crate::automation::stage(
                 &fence,
                 current,
@@ -105,6 +115,18 @@ pub(crate) fn put(shared: &Shared, mut document: ConfigDocument) -> Result<Confi
     })?;
     document.revision = Some(revision(&document.toml));
     Ok(document)
+}
+
+fn config_problems(problems: Vec<ConfigProblem>) -> Refusal {
+    let mut reason = String::from("configuration problems:");
+    for problem in &problems {
+        reason.push_str(&format!("\n{problem}"));
+    }
+    Refusal {
+        reason,
+        next: Vec::new(),
+        problems: Some(problems),
+    }
 }
 
 #[derive(Debug)]

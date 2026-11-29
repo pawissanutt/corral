@@ -309,6 +309,15 @@ pub(crate) fn serve(
             Ok(config::get(shared)?)
         }),
         settings::CONFIG_PUT => answer!(Ok(config::put(shared, decode(params)?)?)),
+        settings::PROJECT_ADD => answer!({
+            if !matches!(peer, Peer::Unix) {
+                return Err(Failure::new(
+                    ErrorCode::Unauthenticated,
+                    "project.add requires the local owner socket; use Settings to register remotely",
+                ));
+            }
+            Ok(config::project::add(shared, decode(params)?)?)
+        }),
         settings::PI_STARTUP => {
             answer!(config::pi_startup::handle(shared.root(), decode(params)?).map_err(invalid))
         }

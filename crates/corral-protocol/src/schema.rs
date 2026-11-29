@@ -138,7 +138,30 @@ fn document() -> Value {
             false,
             &common,
         ),
-        method::<config::ConfigDocument, ()>(&mut generator, config::CONFIG_PUT, false, &common),
+        method::<config::ConfigDocument, config::ConfigDocument>(
+            &mut generator,
+            config::CONFIG_PUT,
+            false,
+            &[
+                rpc::ErrorCode::Unauthenticated,
+                InvalidParams,
+                Refused,
+                Conflict,
+                Internal,
+            ],
+        ),
+        method::<config::ProjectAdd, config::ProjectRegistration>(
+            &mut generator,
+            config::PROJECT_ADD,
+            false,
+            &[
+                rpc::ErrorCode::Unauthenticated,
+                InvalidParams,
+                Refused,
+                Conflict,
+                Internal,
+            ],
+        ),
         method::<acp::HarnessAcpProbe, acp::AcpProbe>(
             &mut generator,
             acp::HARNESS_ACP_PROBE,

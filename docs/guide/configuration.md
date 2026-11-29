@@ -3,6 +3,14 @@
 Configure the workspace engine in `.corral-next/corral.toml` and the Pi host in
 `.corral-next/pi.toml`. See the [daemon guide](daemon.md) for browser and device access.
 
+## Register a project
+
+Use **Settings → Configuration → Projects → Add project**, or register an existing Git
+checkout with `corral-next --root <workspace> project add <key> <checkout>` against the local
+workspace daemon. Saves use the current config revision; reload before retrying a conflict.
+See the [assistant runbook](project-registration.md) for preflight, optional settings, and
+owner approval and verification.
+
 ## External harness profiles (ACP)
 
 Opt in under **Settings → Configuration → Harnesses** and use **Profiles** to inspect,

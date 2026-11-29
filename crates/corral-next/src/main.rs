@@ -10,6 +10,7 @@ mod lens;
 mod output;
 #[cfg(unix)]
 mod pi_startup_cmd;
+mod project;
 
 use std::{
     collections::BTreeMap,
@@ -87,6 +88,9 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
     if let Command::PiStartup(command) = command {
         pi_startup_cmd::run(command, out)?;
         return Ok(0);
+    }
+    if let Command::Project(command) = command {
+        return project::run(command, out);
     }
     let cwd = env::current_dir().context("read current directory")?;
     if let Command::Init { first_id } = command {
@@ -435,6 +439,7 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
         #[cfg(unix)]
         Command::PiStartup(_) => unreachable!("handled before opening the engine"),
         Command::Init { .. }
+        | Command::Project(_)
         | Command::BoardPlan(_)
         | Command::Config(_)
         | Command::Ext(_)

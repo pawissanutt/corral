@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const CONFIG_GET: &str = "config.get";
 pub const CONFIG_PUT: &str = "config.put";
+pub const PROJECT_ADD: &str = "project.add";
 pub const PI_STARTUP_V1: &str = "config.pi_startup.v1";
 pub const PI_STARTUP: &str = "config.pi_startup";
 pub const PI_APP_STARTUP_V1: &str = "config.pi_app_startup.v1";
@@ -21,11 +22,49 @@ pub struct ConfigGet {}
 
 /// The `config.get` result and `config.put` parameters. Raw TOML preserves comments and formatting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(extend("required" = ["revision", "toml"]))]
 pub struct ConfigDocument {
     pub toml: String,
-    /// Content fingerprint of the returned file; not a write precondition.
+    /// Saved content fingerprint from `config.get`; required as a precondition for `config.put`.
+    #[schemars(required)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
+}
+
+/// Register one existing Git checkout on the workspace bound to the local owner socket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectAdd {
+    pub key: String,
+    /// Absolute checkout path, or a path relative to the workspace root.
+    pub path: String,
+    pub base: Option<String>,
+    #[serde(default)]
+    pub gate: Vec<String>,
+    pub reviewer: Option<String>,
+    pub profile: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectRegistrationStatus {
+    Added,
+    AlreadyRegistered,
+}
+
+/// The saved project and effective settings relevant to onboarding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectRegistration {
+    pub status: ProjectRegistrationStatus,
+    pub key: String,
+    pub path: String,
+    /// Validated local base; can be absent for an existing registration.
+    pub base: Option<String>,
+    pub gate: Vec<String>,
+    pub reviewer: Option<String>,
+    pub profile: Option<String>,
+    pub auto_dispatch: bool,
+    pub auto_land: bool,
 }
 
 /// Read the startup setting, or update the single key without exposing raw Pi TOML.

@@ -213,6 +213,9 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: Option<UsageCommand>,
     },
+    /// Register a project through the running workspace daemon.
+    #[command(subcommand)]
+    Project(ProjectCommand),
     /// Check the workspace configuration.
     #[command(subcommand)]
     Config(ConfigCommand),
@@ -384,6 +387,31 @@ pub(crate) enum UsageCommand {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum ProjectCommand {
+    /// Add a project; existing registrations are not modified.
+    ///
+    /// Requires --root or an established CORRAL_NEXT_ROOT binding and a running local daemon.
+    Add {
+        /// Unique project key.
+        key: String,
+        /// Existing Git checkout root, absolute or relative to the workspace.
+        path: String,
+        /// Local base branch (otherwise inherit or discover).
+        #[arg(long)]
+        base: Option<String>,
+        /// Gate command for future runs; repeat for multiple commands.
+        #[arg(long)]
+        gate: Vec<String>,
+        /// Configured reviewer profile override.
+        #[arg(long)]
+        reviewer: Option<String>,
+        /// Configured worker profile preference.
+        #[arg(long)]
+        profile: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 pub(crate) enum ConfigCommand {
     Check,
 }
@@ -417,6 +445,39 @@ fn duration(value: &str) -> anyhow::Result<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_add_accepts_repeated_gates_and_globals() {
+        let cli = Cli::try_parse_from([
+            "corral-next",
+            "--root",
+            "workspace",
+            "project",
+            "add",
+            "site",
+            "repo",
+            "--gate",
+            "cargo test",
+            "--gate",
+            "cargo fmt --check",
+            "--base",
+            "main",
+            "--reviewer",
+            "review",
+            "--profile",
+            "worker",
+            "--json",
+        ])
+        .unwrap();
+        assert_eq!(cli.root, Some("workspace".into()));
+        assert!(cli.json);
+        assert!(
+            matches!(cli.command, Command::Project(ProjectCommand::Add { key, path, base, gate, reviewer, profile })
+            if key == "site" && path == "repo" && base.as_deref() == Some("main")
+                && gate == ["cargo test", "cargo fmt --check"]
+                && reviewer.as_deref() == Some("review") && profile.as_deref() == Some("worker"))
+        );
+    }
 
     #[test]
     fn tool_preserves_arguments_after_the_name() {

@@ -153,10 +153,19 @@ pub(crate) fn scrub_env(
 
 /// Runs git and returns the raw output without checking the exit status.
 fn git_raw(dir: &Path, args: &[&str]) -> Result<Output> {
+    git_raw_configured(dir, args, |_| {})
+}
+
+fn git_raw_configured(
+    dir: &Path,
+    args: &[&str],
+    configure: impl FnOnce(&mut Command),
+) -> Result<Output> {
     work::record();
     let _timer = work::timed();
     let mut command = Command::new("git");
     scrub_env(&mut command, std::env::vars_os().map(|(name, _)| name));
+    configure(&mut command);
     let _leases = inherit_command_leases(&mut command)?;
     command
         .arg("-C")
@@ -275,6 +284,47 @@ pub fn local_branch_exists(repo: &Path, branch: &str) -> Result<bool> {
     let name = format!("refs/heads/{branch}");
     let args = ["show-ref", "--verify", "--quiet", &name];
     let out = git_raw(repo, &args)?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(fail(repo, &args, &out)),
+    }
+}
+
+#[cfg(test)]
+#[path = "local_branch_tests.rs"]
+mod local_branch_tests;
+
+/// Check whether an exact local branch resolves to a commit without fetching missing objects.
+pub fn local_branch_has_commit(repo: &Path, branch: &str) -> Result<bool> {
+    validate_branch_name(branch)?;
+    let local_object = |command: &mut Command| {
+        command
+            .env("GIT_NO_LAZY_FETCH", "1")
+            // Older Git may try a promisor fetch anyway. Deny every transport before it
+            // can contact the remote or execute a checkout-configured remote helper.
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_NO_REPLACE_OBJECTS", "1");
+    };
+    let reference = format!("refs/heads/{branch}");
+    // Check the exact ref first; rev-parse alone can fall back to similarly named tags.
+    let exists = ["show-ref", "--verify", "--quiet", &reference];
+    let out = git_raw_configured(repo, &exists, local_object)?;
+    match out.status.code() {
+        Some(0) => (),
+        Some(1) => return Ok(false),
+        _ => return Err(fail(repo, &exists, &out)),
+    }
+    let commit = format!("{reference}^{{commit}}");
+    let args = [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        &commit,
+    ];
+    let out = git_raw_configured(repo, &args, local_object)?;
     match out.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),

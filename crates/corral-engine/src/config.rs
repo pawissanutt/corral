@@ -20,6 +20,7 @@ mod extension;
 mod harness;
 mod profile;
 mod project;
+pub mod registration;
 mod routing;
 pub use extension::{Extension, ExtensionTool, Slot};
 pub use harness::Harness;
