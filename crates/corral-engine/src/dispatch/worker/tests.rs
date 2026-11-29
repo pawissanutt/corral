@@ -99,11 +99,11 @@ fn acp_initial_restart_never_resends_claimed_input_even_if_host_did_not_see_it()
         Some(Initial::Unknown)
     );
     assert!(
-        !engine
+        engine
             .store
             .transaction(|store| store.claim_acp_initial(&run))
             .unwrap()
-            .is_some()
+            .is_none()
     );
 }
 

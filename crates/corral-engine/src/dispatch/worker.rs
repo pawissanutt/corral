@@ -35,7 +35,7 @@ impl Engine {
             .get(profile)
             .context("unknown profile")?;
         let harness = self.config.harnesses.get(&definition.harness);
-        if !harness.is_some_and(|h| h.acp_argv.is_some()) {
+        if harness.is_none_or(|h| h.acp_argv.is_none()) {
             if request.mode.is_some() {
                 return Err(refuse("--acp-mode requires an ACP worker profile", vec![]));
             }

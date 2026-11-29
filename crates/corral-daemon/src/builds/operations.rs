@@ -159,11 +159,11 @@ fn start_acp(
     // configuration parser diagnostics: they may quote credential-bearing argv.
     let config = Config::load(&shared.root().join(crate::STATE_DIR).join("corral.toml"))
         .map_err(|_| refuse("ACP start requires valid saved workspace configuration; check Settings → Configuration", vec![]))?;
-    if !config
+    if config
         .profiles
         .get(profile)
         .and_then(|profile| config.harnesses.get(&profile.harness))
-        .is_some_and(|harness| harness.acp_argv.is_some())
+        .is_none_or(|harness| harness.acp_argv.is_none())
     {
         return Err(refuse(
             "Select a configured ACP workspace profile in Settings → Configuration",
@@ -261,7 +261,7 @@ fn require_checkout_vacant(shared: &Shared, build_root: &Path, cwd: &Path) -> Re
             path.is_absolute() && cwd.starts_with(path)
         };
         if !overlaps(&build.record.worktree)
-            && !(build.record.here && overlaps(&build.record.repo_root))
+            && (!build.record.here || !overlaps(&build.record.repo_root))
         {
             continue;
         }

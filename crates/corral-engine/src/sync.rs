@@ -30,10 +30,10 @@ struct Observation {
 impl Engine {
     pub fn sync(&self) -> Result<()> {
         for run in self.store.live_runs(None)? {
-            if matches!(run.session, Some(SessionRef::Acp { .. })) {
-                if let Err(error) = self.recover_acp_initial(&run) {
-                    self.sync_error(&run.task, Some(&run.id), "ACP initial delivery", &error)?;
-                }
+            if matches!(run.session, Some(SessionRef::Acp { .. }))
+                && let Err(error) = self.recover_acp_initial(&run)
+            {
+                self.sync_error(&run.task, Some(&run.id), "ACP initial delivery", &error)?;
             }
             if let Err(error) = self.reconcile_observation(&run) {
                 self.sync_error(&run.task, Some(&run.id), "session reconciliation", &error)?;

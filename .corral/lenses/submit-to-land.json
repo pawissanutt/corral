@@ -102,7 +102,7 @@
       "anchor": {
         "kind": "text",
         "path": "crates/corral-engine/src/pipeline.rs",
-        "text": "if let Some(project) = project.as_ref().filter(|p| !p.gate.is_empty())"
+        "text": "let checked = if let Some(project) = project.as_ref().filter(|p| !p.gate.is_empty())"
       }
     },
     {
