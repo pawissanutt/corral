@@ -39,6 +39,14 @@ pub fn target(reference: &str) -> DetailRef {
     }
 }
 
+/// Whether the content held for `target` is a head the preview stopped reading (or one still
+/// being read), which the client drops when its head mode ends; full size then reads it anew.
+pub fn cut_head(feed: &Feed, target: &DetailRef) -> bool {
+    feed.detail(target).is_some_and(|cache| {
+        cache.loading || cache.pages.last().is_some_and(|page| page.next.is_some())
+    })
+}
+
 /// One line of a diff or a log, its colour decided here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {

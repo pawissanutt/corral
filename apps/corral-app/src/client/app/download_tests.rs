@@ -157,15 +157,17 @@ fn bytes_that_do_not_match_the_catalog_are_never_finished() {
 }
 
 /// The preview reads a large text artifact's head, not all of it up to the cache's bound, and
-/// keeps it marked truncated.
+/// keeps it marked truncated; opening it full size (head mode off, then a fresh read, as the
+/// finder does) reads the whole report within the bound, up to the line at its end.
 #[test]
-fn a_large_text_artifact_previews_its_head_without_reading_the_rest() {
+fn a_large_text_artifact_previews_its_head_and_reads_whole_when_opened() {
     let runtime = nsh_core::element::Runtime::default();
     let _entered = runtime.enter();
     let mut app = AppState::new();
     let feed = signal(Feed::default());
     app.ready = true;
-    let content = "a line of a long log\n".repeat(20_000).into_bytes();
+    let mut content = "a line of a long log\n".repeat(20_000).into_bytes();
+    content.extend_from_slice(b"END OF REPORT\n");
     let target = DetailRef::Artifact {
         reference: "T-1:2".into(),
     };
@@ -202,6 +204,40 @@ fn a_large_text_artifact_previews_its_head_without_reading_the_rest() {
         };
         assert!(head.truncated);
         assert!(content.starts_with(head.content.as_bytes()));
+        assert!(!head.content.contains("END OF REPORT"));
+        assert!(crate::model::artifacts::cut_head(feed, &target));
+    });
+
+    app.request(
+        feed,
+        ClientRequest::ArtifactHead {
+            target: target.clone(),
+            on: false,
+        },
+    );
+    let mut outgoing = app.request(
+        feed,
+        ClientRequest::Detail {
+            request_id: "full".into(),
+            request: DetailGet {
+                target: target.clone(),
+                etag: None,
+                page: None,
+            },
+        },
+    );
+    while let Some(next) = outgoing.pop() {
+        outgoing = app
+            .event(feed, serve(next, &content, true, 8 * 1024))
+            .unwrap();
+    }
+    feed.with_untracked(|feed| {
+        let Some(DetailBody::Artifact(whole)) = feed.detail(&target).and_then(|cache| cache.body())
+        else {
+            panic!("the whole report was not published");
+        };
+        assert!(!whole.truncated);
+        assert!(whole.content.ends_with("END OF REPORT\n"));
     });
 }
 

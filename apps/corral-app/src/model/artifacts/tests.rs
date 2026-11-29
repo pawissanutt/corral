@@ -722,11 +722,33 @@ fn deliverables_lead_with_guides_reports_and_featured_results() {
         query: "project:site".into(),
         ..State::default()
     };
+    // `site` holds routine evidence and a record only, served as a daemon that ignores the
+    // deliverables narrowing would serve them.
+    task(&mut feed, "T-6", "site");
+    let site = vec![
+        artifact("T-6", 3, ArtifactKind::Evidence, "landing-checks.txt", 30),
+        artifact("T-6", 2, ArtifactKind::Gate, "gate log", 20),
+        artifact("T-6", 1, ArtifactKind::Evidence, "hero-mobile.png", 10),
+    ];
     let target = state.request(&feed);
-    served(&mut feed, &target, vec![Vec::new()], false);
+    served(&mut feed, &target, vec![site.clone()], false);
     let results = page(&state, &feed, Form::Desktop).results;
+    assert!(
+        results.rows.is_empty(),
+        "routine evidence is no deliverable"
+    );
     assert!(results.to_all, "an empty library routes to All artifacts");
     assert!(results.empty.is_some_and(|empty| empty.contains("site")));
     state.act(Action::All(true), &feed);
-    assert!(state.all);
+    let target = state.request(&feed);
+    assert!(
+        matches!(&target, DetailRef::Artifacts { narrowing: Some(n), .. }
+            if n.all && n.project.as_deref() == Some("site")),
+        "All artifacts keeps the project"
+    );
+    served(&mut feed, &target, vec![site], false);
+    assert_eq!(
+        titles(&page(&state, &feed, Form::Desktop)),
+        ["landing-checks.txt", "gate log", "hero-mobile.png"]
+    );
 }

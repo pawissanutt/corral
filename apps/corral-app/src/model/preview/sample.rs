@@ -298,9 +298,11 @@ fn papers(feed: &Feed, record: &mut TaskDetail) {
                 "landing-hero-mobile.png",
                 3 * DAY - HOUR,
             ),
+            // Routine evidence only: `site` has no deliverable, so Deliverables shows it the
+            // empty library's way to All artifacts.
             (
-                ArtifactKind::Report,
-                "landing-copy-report.md",
+                ArtifactKind::Evidence,
+                "landing-copy-checks.txt",
                 3 * DAY - 2 * HOUR,
             ),
         ],

@@ -20,7 +20,7 @@ mod tests;
 
 pub use content::{
     Body, Content, FULL_PARTIAL_LINES, Line, PREVIEW_BYTES, PREVIEW_LINES, content, content_of,
-    is_html, target as content_target,
+    cut_head, is_html, target as content_target,
 };
 pub(crate) use content::{log_hue, plain_text, utf8_text};
 

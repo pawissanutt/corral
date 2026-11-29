@@ -160,16 +160,17 @@ fn keep_loaded(app: AppState, page: Memo<Page>) {
         compare_reads,
         Some(corral_protocol::app::ARTIFACT_DIAGRAM_COMPARE_V1),
     );
+    // What shows, and whether full size: a preview reads only the head, full size all of it
+    // within the device's bound.
     let shown = computed(move || {
-        page.with(|page| {
-            page.full
-                .as_ref()
-                .or(page.preview.as_ref())
-                .map(|shown| shown.read.clone())
+        page.with(|page| match (&page.full, &page.preview) {
+            (Some(full), _) => Some((full.read.clone(), true)),
+            (None, Some(preview)) => Some((preview.read.clone(), false)),
+            (None, None) => None,
         })
     });
-    // The shown artifact is read only to its head; one no longer shown gives its head up, so a
-    // view that needs all of it (a review's gate log) reads it whole.
+    // The previewed artifact is read only to its head; one no longer previewed gives its head
+    // up, so a view that needs all of it (full size, a review's gate log) reads it whole.
     let headed: std::rc::Rc<std::cell::RefCell<Option<DetailRef>>> = Default::default();
     let head = move |target: DetailRef, on: bool| {
         _ = requests::send(ClientRequest::ArtifactHead { target, on });
@@ -177,19 +178,38 @@ fn keep_loaded(app: AppState, page: Memo<Page>) {
     {
         let headed = headed.clone();
         effect(move || {
+            let shown = shown.get();
             let target = shown
-                .get()
-                .map(|reference| artifacts::content_target(&reference));
-            let previous = headed.replace(target.clone());
+                .as_ref()
+                .map(|(reference, _)| artifacts::content_target(reference));
+            let whole = shown.is_some_and(|(_, full)| full);
+            let wanted = target.clone().filter(|_| !whole);
+            let previous = headed.replace(wanted.clone());
             untracked(|| {
                 if let Some(previous) =
-                    previous.filter(|previous| Some(previous) != target.as_ref())
+                    previous.filter(|previous| Some(previous) != wanted.as_ref())
                 {
                     head(previous, false);
                 }
-                if let Some(target) = target {
-                    head(target.clone(), true);
-                    app.load(target);
+                let Some(target) = target else { return };
+                match wanted {
+                    Some(target) => {
+                        head(target.clone(), true);
+                        app.load(target);
+                    }
+                    // A head read cut at the preview is dropped as its head mode ends, after
+                    // which the whole is asked for again; one held whole stays.
+                    None if app
+                        .feed
+                        .with_untracked(|feed| artifacts::cut_head(feed, &target)) =>
+                    {
+                        requests::detail(corral_protocol::detail::DetailGet {
+                            target,
+                            etag: None,
+                            page: None,
+                        });
+                    }
+                    None => app.load(target),
                 }
             });
         });
@@ -326,8 +346,10 @@ fn field_bar(app: AppState, page: Memo<Page>) -> AnyElement {
                         .gap(px(10.0))
                         .child(field(app))
                         .child(count.font_family(FONT_TEXT).text_size(px(small)))
-                        .child(show(app, page)),
+                        .when(form == Form::Desktop, |row| row.child(show(app, page))),
                 )
+                // The phone's switch spans its own row, so each mode keeps its whole name.
+                .when(form == Form::Phone, |bar| bar.child(show(app, page)))
                 .child(
                     text(page.with_untracked(|page| page.hint))
                         .max_w(px(MEASURE_FORM))
