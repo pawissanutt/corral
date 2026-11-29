@@ -30,7 +30,7 @@ mod tests;
 
 #[path = "acp_images.rs"]
 mod images;
-pub(crate) use images::{attachments_allowed, submit};
+pub(crate) use images::{FRAME_REFUSED, attachments_allowed, submit};
 
 pub(crate) const RECORD: &str = "acp-host.json";
 pub(crate) const TRANSCRIPT: &str = "acp-transcript.jsonl";

@@ -34,13 +34,22 @@ pub(crate) struct Shared {
     pub(crate) session_live: crate::topics::SessionLive,
     pub(crate) chat: crate::assistant::Service,
     pub(crate) build_ops: Mutex<()>,
-    /// In-flight ACP sends per retained image copy (`sessions::acp::Sidecars`).
-    pub(crate) acp_sidecars: Mutex<std::collections::HashMap<PathBuf, usize>>,
+    /// What the in-flight ACP sends of each retained image copy know (`sessions::acp` images).
+    pub(crate) acp_sidecars: Mutex<std::collections::HashMap<PathBuf, AcpSidecar>>,
     #[cfg(test)]
     pub(crate) acp_host_override: std::sync::OnceLock<PathBuf>,
     pub(crate) late_ops: crate::ops::Late,
     state: Mutex<State>,
     pub(crate) changed: Condvar,
+}
+
+/// One retained ACP image copy while sends of it are in flight: kept until its last sender
+/// settles, then removed only when one of them created it and every one was refused.
+#[derive(Debug, Default)]
+pub(crate) struct AcpSidecar {
+    pub(crate) holders: usize,
+    pub(crate) created: bool,
+    pub(crate) needed: bool,
 }
 
 pub(crate) struct State {

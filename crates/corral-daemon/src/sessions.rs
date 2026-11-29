@@ -375,10 +375,10 @@ fn send_acp(
         args["typed_at"] = json!(typed_at);
     }
     // Leave framing headroom, including for heavily escaped text. No Pi spill files.
-    ensure!(
-        device.len() <= 64 && views::json_len(&args)? <= 60 * 1024,
-        "invalid: ACP input exceeds v2 framing bound"
-    );
+    ensure!(device.len() <= 64, "invalid: ACP device name is too long");
+    if views::json_len(&args)? > 60 * 1024 {
+        return Err(refuse(acp::FRAME_REFUSED, vec![]));
+    }
     let unknown = || {
         refuse(
             "ACP input delivery unknown; do not resend automatically",
