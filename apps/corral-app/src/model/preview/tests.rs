@@ -237,6 +237,7 @@ fn ended_quick_thread_starts_a_new_session_on_the_next_send() {
             to: None,
             typed_at: Some("2027-01-15T08:00:00Z".into()),
             attachments: vec![],
+            profile: None,
         },
     };
     effect(&mut feed, &send).unwrap();

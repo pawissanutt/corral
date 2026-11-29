@@ -326,6 +326,12 @@ pub(crate) fn send(shared: &Shared, device: &str, request: SessionSend) -> Resul
     if is_chat(&request.id) {
         return assistant::send_session(shared, device, &request);
     }
+    if request.profile.is_some() {
+        return Err(refuse(
+            "only a new quick thread starts on a chosen profile",
+            vec![],
+        ));
+    }
     let session = resolve(shared, &request.id)?;
     if session.acp.is_some() {
         return send_acp(shared, device, &session, &request);

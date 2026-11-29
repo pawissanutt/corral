@@ -625,6 +625,7 @@ impl State {
         let typed_at = stamp(feed.now);
         let ui = self.ui_mut(&session);
         let to = ui.to.clone();
+        let profile = super::actions::start_profile(feed, session.as_str(), &ui.picker);
         // A child takes a steer only; follow-ups queue for the session's own agent.
         let policy = if to.is_some() {
             SendPolicy::Steer
@@ -656,6 +657,7 @@ impl State {
                 to,
                 typed_at,
                 attachments,
+                profile,
             },
         }]
     }

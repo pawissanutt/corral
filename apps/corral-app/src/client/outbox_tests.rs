@@ -10,6 +10,7 @@ fn message(id: &str) -> Message {
             to: None,
             typed_at: Some("2026-11-15T10:00:00Z".into()),
             attachments: Vec::new(),
+            profile: None,
         },
         attempted: false,
     }

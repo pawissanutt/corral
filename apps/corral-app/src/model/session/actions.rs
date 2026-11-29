@@ -29,12 +29,17 @@ use super::{
 mod picker;
 #[path = "slash.rs"]
 mod slash;
+#[path = "start_pick.rs"]
+mod start_pick;
 
 pub use picker::{
     PickRow, Picker, PickerAction, PickerKind, PickerUi, ScopeSwitch, picker as model_picker,
 };
 pub(super) use picker::{change_pending as model_change_pending, changing as model_changing};
 pub use slash::{SlashMenu, SlashRow, slash};
+pub(super) use start_pick::{
+    chosen as start_chosen, for_send as start_profile, offered as start_offered,
+};
 
 /// Each part's rows, in catalog order.
 const PARTS: &[fn(&Cx<'_>) -> Option<ActionGroup>] = &[

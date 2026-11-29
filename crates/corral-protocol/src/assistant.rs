@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub const ASSISTANT_WARM: &str = "assistant.warm";
 pub const ASSISTANT_SESSION: &str = "assistant.session";
 pub const QUICK_THREAD: &str = "quick";
+/// `session.send` to `quick` may name the profile a new thread starts on (`SessionSend.profile`).
+pub const ASSISTANT_START_PROFILE_V1: &str = "assistant.start_profile.v1";
 pub const MESSAGE_TEXT_MAX: usize = 16 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

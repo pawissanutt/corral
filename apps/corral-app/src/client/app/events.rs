@@ -455,6 +455,7 @@ mod tests {
             to: None,
             typed_at: None,
             attachments: Vec::new(),
+            profile: None,
         })
     }
 

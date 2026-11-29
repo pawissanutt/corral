@@ -506,6 +506,7 @@ mod tests {
             to: None,
             typed_at: None,
             attachments,
+            profile: None,
         };
         let outgoing = app.request(feed, ClientRequest::SessionSend(request.clone()));
         assert_eq!(
@@ -588,6 +589,7 @@ mod tests {
                 url: "https://example.com/owner".into(),
                 title: None,
             }],
+            profile: None,
         };
         outbox
             .update(|saved| {

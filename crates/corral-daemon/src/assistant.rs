@@ -415,29 +415,47 @@ fn create(
 }
 
 fn current(shared: &Shared, config: &Config, scope: &str) -> Result<Chat> {
+    current_on(shared, config, scope, None)
+}
+
+/// The chat `scope` names, a new one started on `chosen` (else the workspace's default) when
+/// the quick thread has none. A chosen profile never changes a thread that already exists.
+fn current_on(shared: &Shared, config: &Config, scope: &str, chosen: Option<&str>) -> Result<Chat> {
+    if let Some(choice) = chosen {
+        ensure_new_quick(scope)?;
+        profile(config, choice)?;
+    }
+    let start = || chosen.map_or_else(|| default_profile(shared, config).into(), str::to_owned);
     match lookup(shared, scope)? {
-        Some(chat) if !chat.meta.ended => Ok(chat),
+        Some(chat) if !chat.meta.ended => match chosen {
+            Some(choice) if chat.meta.profile != choice => Err(refuse(
+                format!(
+                    "this quick thread already started on profile {:?}; change its model from the open thread",
+                    chat.meta.profile
+                ),
+                vec![],
+            )),
+            _ => Ok(chat),
+        },
         Some(chat) if chat.meta.automation.is_some() => Err(refuse(
             "automation chat ended; the rule will allocate a new chat when it fires",
             vec![],
         )),
         // End starts a new thread, so its profile comes from the workspace, not the ended chat.
-        Some(chat) => create(
-            shared,
-            chat.meta.quick,
-            chat.meta.task,
-            default_profile(shared, config).into(),
-            None,
-        ),
-        None if scope == QUICK_THREAD => create(
-            shared,
-            true,
-            None,
-            default_profile(shared, config).into(),
-            None,
-        ),
+        Some(chat) => create(shared, chat.meta.quick, chat.meta.task, start(), None),
+        None if scope == QUICK_THREAD => create(shared, true, None, start(), None),
         None => Err(NotFound("chat session not found").into()),
     }
+}
+
+fn ensure_new_quick(scope: &str) -> Result<()> {
+    if scope == QUICK_THREAD {
+        return Ok(());
+    }
+    Err(refuse(
+        "only a new quick thread starts on a chosen profile",
+        vec![],
+    ))
 }
 
 impl Chat {
@@ -568,9 +586,9 @@ pub(crate) fn input_entry_id(session: &str, request_id: &str) -> String {
     format!("{session}/input/{request_id}")
 }
 
-fn start_on_send(shared: &Shared, scope: &str) -> Result<(Chat, SessionRef)> {
+fn start_on_send(shared: &Shared, scope: &str, chosen: Option<&str>) -> Result<(Chat, SessionRef)> {
     let config = owner_config(shared, scope)?;
-    let chat = current(shared, &config, scope)?;
+    let chat = current_on(shared, &config, scope, chosen)?;
     automation::require_resumed(&chat)?;
     let session = chat.start(shared, &config)?;
     Ok((chat, session))
@@ -586,7 +604,7 @@ pub(crate) fn send_session(
         .mutation
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (chat, session) = start_on_send(shared, &request.id)?;
+    let (chat, session) = start_on_send(shared, &request.id, request.profile.as_deref())?;
     sessions::send_on(shared, device, &chat.id(), &session, None, request)
 }
 

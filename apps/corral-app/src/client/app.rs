@@ -74,6 +74,7 @@ pub(super) const CAPS: &[&str] = &[
     CITATIONS_V1,
     ROUTE_PREVIEW_V1,
     ASSISTANT_ATTACH_V1,
+    corral_protocol::assistant::ASSISTANT_START_PROFILE_V1,
     SESSION_V1,
     SESSION_FLEET_V1,
     STREAM_TERMINAL_V1,

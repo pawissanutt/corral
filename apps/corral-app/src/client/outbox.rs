@@ -48,6 +48,7 @@ fn stored_send<'de, D: Deserializer<'de>>(stored: D) -> Result<SessionSend, D::E
         to: None,
         typed_at: earlier.typed_at,
         attachments: earlier.attachments,
+        profile: None,
     })
 }
 

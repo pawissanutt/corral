@@ -11916,6 +11916,13 @@
           "policy": {
             "$ref": "#/components/schemas/SendPolicy"
           },
+          "profile": {
+            "description": "The chat profile a new `quick` thread starts on (`assistant.start_profile.v1`). Refused\nfor any other session, and when the thread already exists on another profile.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "text": {
             "description": "At most `crate::assistant::MESSAGE_TEXT_MAX` bytes.",
             "type": "string"
@@ -18048,6 +18055,17 @@
           "required": true,
           "schema": {
             "$ref": "#/components/schemas/SendPolicy"
+          }
+        },
+        {
+          "name": "profile",
+          "required": false,
+          "schema": {
+            "description": "The chat profile a new `quick` thread starts on (`assistant.start_profile.v1`). Refused\nfor any other session, and when the thread already exists on another profile.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {

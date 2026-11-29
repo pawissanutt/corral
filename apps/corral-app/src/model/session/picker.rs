@@ -23,6 +23,8 @@ use crate::model::hue::Hue;
 use crate::model::session::{Action, Can, Cx, Host, State};
 use crate::model::session::{Pending, ReadState};
 
+use super::start_pick;
+
 /// Which list is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerKind {
@@ -46,6 +48,9 @@ pub struct PickerUi {
     /// The draft the `/` menu was closed on (Esc keeps the text); it opens again once the draft
     /// changes.
     pub slash_closed: Option<String>,
+    /// The profile a new quick thread starts on, chosen before its first message
+    /// (`start_pick`); none for the configured default.
+    pub start: Option<String>,
 }
 
 impl PickerUi {
@@ -57,6 +62,7 @@ impl PickerUi {
         follow: None,
         slash_at: None,
         slash_closed: None,
+        start: None,
     };
 }
 
@@ -172,6 +178,8 @@ pub struct PickRow {
 pub(crate) enum Choice {
     Model(ModelChoice),
     Effort(String),
+    /// A chat profile a new thread starts on.
+    Profile(crate::model::assistant::ModelChoice),
 }
 
 fn models<'f>(feed: &'f Feed, session: &str) -> Option<&'f SessionModels> {
@@ -233,6 +241,9 @@ fn ordered<'m>(models: &'m SessionModels, current: Option<&str>) -> Vec<&'m Mode
 
 /// The choices the open list (or `kind`) offers now, in its order, filtered.
 pub(crate) fn choices(feed: &Feed, session: &str, ui: &PickerUi, kind: PickerKind) -> Vec<Choice> {
+    if start_pick::offered(feed, session) {
+        return start_pick::choices(feed, ui, kind);
+    }
     let current = current_model(feed, session);
     match kind {
         PickerKind::Model => {
@@ -313,6 +324,9 @@ fn model_meta(model: &ModelChoice) -> String {
 
 /// Why the session cannot change its model now, if it cannot.
 pub(crate) fn unavailable(cx: &Cx<'_>) -> Option<String> {
+    if start_pick::offered(cx.feed, cx.id.as_str()) {
+        return None;
+    }
     if changing(cx) {
         return Some("Waiting for the model change to finish".into());
     }
@@ -412,6 +426,7 @@ fn row_of(cx: &Cx<'_>, at: usize, choice: &Choice, blocked: bool, stars: bool) -
                 }),
             }
         }
+        Choice::Profile(model) => start_pick::row(at, model, &session, false, false),
     }
 }
 
@@ -442,6 +457,9 @@ fn highlight(shown: &[Choice], ui: &PickerUi) -> usize {
 pub fn picker(cx: &Cx<'_>) -> Option<Picker> {
     let ui = &cx.ui.picker;
     let kind = ui.open?;
+    if start_pick::offered(cx.feed, cx.id.as_str()) {
+        return Some(start_pick::picker(cx, kind));
+    }
     let session = cx.id.clone();
     let blocked = unavailable(cx);
     let favorites = (kind == PickerKind::Model)
@@ -636,6 +654,9 @@ fn state_serves(feed: &Feed, session: &str) -> bool {
 }
 
 pub(crate) fn act(state: &mut State, action: PickerAction, feed: &Feed) -> Vec<Effect> {
+    if let Some(effects) = start_pick::act(state, &action, feed) {
+        return effects;
+    }
     // Shortcuts and already-rendered actions can reach the reducer despite muted controls.
     match &action {
         PickerAction::Choose(session)
@@ -708,6 +729,8 @@ pub(crate) fn act(state: &mut State, action: PickerAction, feed: &Feed) -> Vec<E
                 }
                 Choice::Model(model) => send(state, &session, model.id, None, MODEL_CHANGE),
                 Choice::Effort(level) => effort(state, &session, level, feed),
+                // Only a new thread lists profiles, and `start_pick` answers it.
+                Choice::Profile(_) => Vec::new(),
             }
         }
         PickerAction::Pick { session, model } => send(state, &session, model, None, MODEL_CHANGE),

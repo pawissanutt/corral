@@ -109,7 +109,9 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                     || chat
                         && matches!(
                             cap.as_str(),
-                            wire::ASSISTANT_V1 | attachment::ASSISTANT_ATTACH_V1
+                            wire::ASSISTANT_V1
+                                | attachment::ASSISTANT_ATTACH_V1
+                                | chat::ASSISTANT_START_PROFILE_V1
                         )
             })
             .collect(),

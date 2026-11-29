@@ -10,6 +10,7 @@ fn send(session: &str, id: &str, text: &str) -> SessionSend {
         to: None,
         typed_at: Some("2026-11-15T10:00:00Z".into()),
         attachments: vec![],
+        profile: None,
     }
 }
 

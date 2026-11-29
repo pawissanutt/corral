@@ -31,6 +31,10 @@ pub struct SessionSend {
     pub typed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<SendAttachment>,
+    /// The chat profile a new `quick` thread starts on (`assistant.start_profile.v1`). Refused
+    /// for any other session, and when the thread already exists on another profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

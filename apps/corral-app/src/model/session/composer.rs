@@ -611,18 +611,24 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
             }),
         ),
         None => (
-            cx.model().map(|label| ModelPill {
-                label,
-                pending: cx.state.and_then(|state| state.pending_model.clone()),
-                unavailable: acp_unavailable(
-                    cx.feed,
-                    cx.id,
-                    "model",
-                    "choose the model in the ACP agent's startup configuration",
-                )
-                .or_else(|| unavailable(cx.can("model"))),
-                opens: None,
-            }),
+            cx.model()
+                .or_else(|| {
+                    // A new thread's list is the chat profiles, even when its default names none.
+                    super::actions::start_offered(cx.feed, cx.id.as_str())
+                        .then(|| "harness default".to_owned())
+                })
+                .map(|label| ModelPill {
+                    label,
+                    pending: cx.state.and_then(|state| state.pending_model.clone()),
+                    unavailable: acp_unavailable(
+                        cx.feed,
+                        cx.id,
+                        "model",
+                        "choose the model in the ACP agent's startup configuration",
+                    )
+                    .or_else(|| unavailable(cx.can("model"))),
+                    opens: None,
+                }),
             cx.state
                 .filter(|state| !state.effort_levels.is_empty())
                 .map(|state| EffortControl {

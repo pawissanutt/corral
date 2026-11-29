@@ -90,6 +90,7 @@ fn aggregate_retention_plateaus_without_evicting_readers_or_unresolved_sends() {
                         to: None,
                         typed_at: None,
                         attachments: Vec::new(),
+                        profile: None,
                     },
                     attempted: true,
                 },

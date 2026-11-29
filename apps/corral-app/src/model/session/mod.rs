@@ -91,6 +91,8 @@ mod queue_tests;
 #[cfg(test)]
 mod sidebar_tests;
 #[cfg(test)]
+mod start_pick_tests;
+#[cfg(test)]
 mod startup_tests;
 #[cfg(test)]
 mod tabs_tests;
@@ -596,11 +598,19 @@ impl<'a> Cx<'a> {
             .and_then(|state| state.model.clone())
             .or_else(|| self.row.and_then(|row| row.model.clone()))
             .or_else(|| self.run.and_then(|row| row.run.model.clone()))
+            .or_else(|| self.start_choice().map(|profile| profile.model))
             .or_else(|| {
                 self.quick_startup_known()
                     .then(|| crate::model::assistant::configured_model(self.feed))
                     .flatten()
             })
+    }
+
+    /// The profile chosen on this device for the new thread `quick` starts, while it is new.
+    fn start_choice(&self) -> Option<crate::model::assistant::ModelChoice> {
+        actions::start_offered(self.feed, self.id.as_str())
+            .then(|| actions::start_chosen(self.feed, &self.ui.picker))
+            .flatten()
     }
 
     /// `quick` with no current chat: the next message starts one.
@@ -625,6 +635,10 @@ impl<'a> Cx<'a> {
     }
 
     pub fn effort(&self) -> Option<String> {
+        // A profile chosen for a new thread names its effort, or leaves it to the harness.
+        if let Some(profile) = self.start_choice() {
+            return profile.effort;
+        }
         self.state
             .and_then(|state| state.effort.clone())
             .or_else(|| self.row.and_then(|row| row.effort.clone()))
