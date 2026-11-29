@@ -6,9 +6,7 @@ use corral_protocol::detail::{DetailBody, DetailRef};
 use corral_types::{Actor, Artifact, ArtifactKind, DocumentDetail, DocumentTree, Reference};
 
 use super::tree;
-use super::{
-    EMPTY_FOLDER, Item, ROOT, State, document_target, no_match, tree_target,
-};
+use super::{EMPTY_FOLDER, Item, ROOT, State, document_target, no_match, tree_target};
 use crate::model::artifacts::content::{self, Content};
 use crate::model::daemon::Feed;
 use crate::model::projects::{Scope, known_projects};
@@ -292,11 +290,15 @@ fn crumbs(tree: &DocumentTree, state: &State, document: Option<&DocView>) -> Vec
         (Some(Item::Document(_)), Some(document)) => document.folder.clone(),
         _ => state.here(tree),
     };
-    crumbs.extend(tree::chain(tree, folder.as_deref()).into_iter().map(|held| Crumb {
-        label: held.name.clone(),
-        to: Some(Item::Folder(held.id.clone())),
-        current: false,
-    }));
+    crumbs.extend(
+        tree::chain(tree, folder.as_deref())
+            .into_iter()
+            .map(|held| Crumb {
+                label: held.name.clone(),
+                to: Some(Item::Folder(held.id.clone())),
+                current: false,
+            }),
+    );
     if let Some(document) = document {
         crumbs.push(Crumb {
             label: document.title.clone(),
@@ -323,7 +325,11 @@ fn artifact_of(feed: &Feed, reference: &str, title: &str, at: jiff::Timestamp) -
     let (task, id) = reference.split_once(':').unwrap_or((reference, ""));
     Artifact {
         task: parsed.map_or(task, Reference::task).to_owned(),
-        id: id.split('#').next().and_then(|n| n.parse().ok()).unwrap_or_default(),
+        id: id
+            .split('#')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_default(),
         sha256: String::new(),
         bytes: 0,
         kind: ArtifactKind::Report,
@@ -355,19 +361,23 @@ fn document(
         .or_else(|| tree::document(tree, id));
     let title = held.map_or_else(|| id.to_owned(), |held| held.title.clone());
     let current = held.map_or(0, |held| held.revision);
-    let revisions = detail.map(|detail| detail.revisions.as_slice()).unwrap_or_default();
+    let revisions = detail
+        .map(|detail| detail.revisions.as_slice())
+        .unwrap_or_default();
     let shown_number = state
         .revision
         .filter(|number| revisions.iter().any(|revision| revision.number == *number))
         .unwrap_or(current);
-    let shown = revisions.iter().find(|revision| revision.number == shown_number);
+    let shown = revisions
+        .iter()
+        .find(|revision| revision.number == shown_number);
     let artifact = shown
         .map(|revision| revision.artifact.clone())
         .or_else(|| held.map(|held| held.artifact.clone()))
         .unwrap_or_default();
-    let folder = held.and_then(|held| held.folder.clone()).or_else(|| {
-        detail.and_then(|detail| detail.path.last().map(|folder| folder.id.clone()))
-    });
+    let folder = held
+        .and_then(|held| held.folder.clone())
+        .or_else(|| detail.and_then(|detail| detail.path.last().map(|folder| folder.id.clone())));
     let place = match detail {
         Some(detail) if !detail.path.is_empty() => detail
             .path
@@ -408,7 +418,9 @@ fn document(
             shown: revision.number == shown_number,
         })
         .collect();
-    let links = shown.map(|revision| revision.links.clone()).unwrap_or_default();
+    let links = shown
+        .map(|revision| revision.links.clone())
+        .unwrap_or_default();
     let at = held.map_or(jiff::Timestamp::UNIX_EPOCH, |held| held.updated);
     let row = artifact_of(feed, &artifact, &title, at);
     let content_target = content::target(&artifact);

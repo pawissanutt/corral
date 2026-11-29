@@ -27,7 +27,8 @@ pub const SEARCH_FIELD: &str = "field-documents-search";
 pub const SEARCH_LABEL: &str = "Search documents";
 pub const SEARCH_PLACEHOLDER: &str = "Search titles, types, descriptions, folders";
 pub const ASK_HEADING: &str = "Pick a project";
-pub const ASK_WORDS: &str = "Documents is one project's library. Choose a project, or pick one in the scope switcher.";
+pub const ASK_WORDS: &str =
+    "Documents is one project's library. Choose a project, or pick one in the scope switcher.";
 pub const EMPTY_HEADING: &str = "No documents yet";
 pub const EMPTY_WORDS: &str = "This project's library is empty. Create a folder to organise it, or publish an artifact as a document by its exact reference (such as T-12:3): the document shows that artifact and links to it.";
 pub const EMPTY_FOLDER: &str = "This folder is empty. Publish a document or create a folder in it.";
@@ -105,7 +106,10 @@ pub enum Action {
     /// Go to the root, a folder or a document.
     Open(Option<Item>),
     /// Go up from `from` to `to`, the keyboard standing on where it came from.
-    Up { to: Option<Item>, from: Item },
+    Up {
+        to: Option<Item>,
+        from: Item,
+    },
     /// Show another revision of the open document; none the current one.
     Revision(Option<u32>),
     Search(String),
@@ -116,7 +120,10 @@ pub enum Action {
     /// The form's destination folder; none for the root.
     Place(Option<String>),
     /// The form's operation went out under `key`; a create or publish says what it makes.
-    Sent { key: Id, made: Option<(Made, u64)> },
+    Sent {
+        key: Id,
+        made: Option<(Made, u64)>,
+    },
     /// corrald applied the form's operation.
     Done,
     /// corrald refused or failed it: the form stays open as typed, to send again.

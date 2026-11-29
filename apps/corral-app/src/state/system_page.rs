@@ -23,10 +23,11 @@ impl AppState {
     /// Insight › Documents scoped to `project` with document `id` open, as its link names it.
     pub fn open_document(&self, project: Id, id: Id) {
         self.set_scope(Scope::Project(project.clone()));
-        self.documents.set(crate::model::documents::State::at_document(
-            project.as_str(),
-            id.as_str(),
-        ));
+        self.documents
+            .set(crate::model::documents::State::at_document(
+                project.as_str(),
+                id.as_str(),
+            ));
         self.go(Destination::Documents);
     }
 

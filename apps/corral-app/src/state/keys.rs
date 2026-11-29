@@ -243,9 +243,8 @@ impl AppState {
 
     /// Untracked: whether Insight › Documents is in view with no page over it.
     fn on_documents(&self) -> bool {
-        self.nav.with_untracked(|nav| {
-            nav.destination == Destination::Documents && nav.live().is_none()
-        })
+        self.nav
+            .with_untracked(|nav| nav.destination == Destination::Documents && nav.live().is_none())
     }
 
     /// Whether a session page is on top.
@@ -520,7 +519,9 @@ impl AppState {
                 })
             }
             (Destination::Documents, None) => {
-                let project = self.documents.with_untracked(|state| state.project.clone())?;
+                let project = self
+                    .documents
+                    .with_untracked(|state| state.project.clone())?;
                 let action = self.feed.with_untracked(|feed| {
                     let tree = crate::model::documents::served_tree(feed, &project)?;
                     self.documents.with_untracked(|state| state.key(tree, key))

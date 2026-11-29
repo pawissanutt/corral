@@ -8,12 +8,21 @@ use corral_types::{DocumentLinks, DocumentOp, Op};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormKind {
     NewFolder,
-    RenameFolder { folder: String },
-    MoveFolder { folder: String },
+    RenameFolder {
+        folder: String,
+    },
+    MoveFolder {
+        folder: String,
+    },
     Publish,
     /// `base`: the revision the owner saw, so a newer one refuses rather than being overtaken.
-    Revise { document: String, base: u32 },
-    MoveDocument { document: String },
+    Revise {
+        document: String,
+        base: u32,
+    },
+    MoveDocument {
+        document: String,
+    },
     /// The document's words as they were, so only what changed is sent.
     RenameDocument {
         document: String,

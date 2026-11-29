@@ -36,7 +36,13 @@ fn library() -> DocumentTree {
             folder("F-2", Some("F-1"), "Decisions"),
         ],
         documents: vec![
-            document("D-1", Some("F-2"), "Socket only", "decision", "How the app reaches corrald"),
+            document(
+                "D-1",
+                Some("F-2"),
+                "Socket only",
+                "decision",
+                "How the app reaches corrald",
+            ),
             document("D-2", None, "Onboarding", "guide", "First steps for owners"),
         ],
     }

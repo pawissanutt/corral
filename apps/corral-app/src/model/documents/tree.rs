@@ -146,10 +146,16 @@ pub fn highest(tree: &DocumentTree) -> (u64, u64) {
 pub fn type_suggestions(tree: Option<&DocumentTree>, typed: &str) -> Vec<String> {
     let typed = typed.trim().to_lowercase();
     let mut out: Vec<String> = Vec::new();
-    let used = tree
-        .into_iter()
-        .flat_map(|tree| tree.documents.iter().map(|held| held.doc_type.to_lowercase()));
-    for kind in super::TYPES.iter().map(|kind| (*kind).to_owned()).chain(used) {
+    let used = tree.into_iter().flat_map(|tree| {
+        tree.documents
+            .iter()
+            .map(|held| held.doc_type.to_lowercase())
+    });
+    for kind in super::TYPES
+        .iter()
+        .map(|kind| (*kind).to_owned())
+        .chain(used)
+    {
         if kind.starts_with(&typed) && kind != typed && !out.contains(&kind) {
             out.push(kind);
         }
