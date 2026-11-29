@@ -6,8 +6,9 @@ import { installRemote } from "../src/host/remote/index.ts";
 import { SessionRecord } from "../src/host/session-record.ts";
 import { connect, testHandlers } from "./support/bridge-client.ts";
 import { codeHost } from "./support/code-host.ts";
+import { nextEvent } from "./support/wait.ts";
 
-for (const mode of ["manual", "automatic", "interrupted typed"] as const) {
+for (const mode of ["manual", "automatic after run", "interrupted typed", "automatic before run"] as const) {
   test(`owner input waits for ${mode} Pi compaction and drains in order once`, async () => {
     const compact = Promise.withResolvers<string>();
     const compacting = Promise.withResolvers<string>();
@@ -36,7 +37,7 @@ for (const mode of ["manual", "automatic", "interrupted typed"] as const) {
     installRemote(host, owner, dir);
     const bridge = await startBridge({ path: join(dir, "compact.sock"), events, sessionId: "A-compact" });
     bridge.attach(testHandlers({ submit: (input, request) => owner.submit(input, undefined, request),
-      queueState: limit => owner.queueState(limit) }), host.liveEvents, host.remoteRegistry);
+      queueState: limit => owner.queueState(limit), queueWithdraw: key => owner.withdraw(key) }), host.liveEvents, host.remoteRegistry);
     const call = async (command: string, args: Record<string, unknown> = {}) => {
       const client = await connect(bridge.path);
       try { return await client.request({ version: 2, id: command, command, args }); }
@@ -44,7 +45,11 @@ for (const mode of ["manual", "automatic", "interrupted typed"] as const) {
     };
     try {
       session.settingsManager.applyOverrides({ compaction: { enabled: false, keepRecentTokens: 1 } });
-      await fx.turn([{ text: "a retained reply" }], "an earlier prompt to condense");
+      const preRun = mode === "automatic before run";
+      const input = session.model!.contextWindow - 10_000;
+      await fx.turn([{ text: "a retained reply", ...(preRun ? { usage: { input, output: 3 } } : {}) }],
+        "an earlier prompt to condense");
+      let older: string | undefined;
       const submit = (input_id: string, text: string, busy_policy: "follow_up" | "steer") =>
         call("submit_input", { input_id, text, busy_policy, origin: "owner" });
       let first: ReturnType<typeof submit> | undefined;
@@ -55,22 +60,28 @@ for (const mode of ["manual", "automatic", "interrupted typed"] as const) {
         await inputPreflight.promise;
         work = call("compact");
       } else if (mode === "interrupted typed") {
+        // A cancelled prior turn can leave its Pi follow-up queue behind.
+        await session.followUp("Older follow-up");
+        older = host.queue.items()[0]!.key;
         work = submit("compact", "/compact", "steer");
       } else {
         session.settingsManager.applyOverrides({ compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 100_000 } });
-        const input = session.model!.contextWindow - 10_000;
-        work = fx.turn([{ text: "trigger the threshold", usage: { input, output: 3 } }], "threshold input");
+        work = preRun ? submit("kickoff", "Start a fresh turn", "steer")
+          : fx.turn([{ text: "trigger the threshold", usage: { input, output: 3 } }], "threshold input");
       }
       void work.catch(() => {});
-      expect(await compacting.promise).toBe(mode === "automatic" ? "threshold" : "manual");
+      expect(await compacting.promise).toBe(mode.startsWith("automatic") ? "threshold" : "manual");
+      if (preRun) expect(await work).toMatchObject({ ok: true, result: { disposition: "pending" } });
       expect(host.remoteState(owner).state.activity?.phase).toBe("compacting");
       // Manual: this prompt already entered Pi's preflight; automatic: a stale app
       // still sends Steer while the summary is running. Neither request can start now.
+      const queueSecond = async () => expect(await submit("second", "Second after compaction", "follow_up"))
+        .toMatchObject({ ok: true, result: { disposition: "queued" } });
+      if (mode === "manual") await queueSecond();
       releaseInput.resolve();
       expect(await (first ?? submit("first", "First after compaction", "steer")))
         .toMatchObject({ ok: true, result: { disposition: "queued" } });
-      expect(await submit("second", "Second after compaction", "follow_up"))
-        .toMatchObject({ ok: true, result: { disposition: "queued" } });
+      if (mode !== "manual") await queueSecond();
       if (mode === "interrupted typed") {
         expect(await submit("first", "First after compaction", "steer"))
           .toMatchObject({ ok: true, result: { disposition: "queued" } });
@@ -81,6 +92,7 @@ for (const mode of ["manual", "automatic", "interrupted typed"] as const) {
         expect(refused).toMatchObject({ ok: false, error: { code: "bad_attachment" } });
       }
       expect(await call("queue_state")).toMatchObject({ ok: true, result: { items: [
+        ...(older ? [{ item: older, text: "Older follow-up", mode: "follow_up" }] : []),
         { item: "first", text: "First after compaction", mode: "follow_up" },
         { item: "second", text: "Second after compaction", mode: "follow_up" },
       ] } });
@@ -89,7 +101,7 @@ for (const mode of ["manual", "automatic", "interrupted typed"] as const) {
       const events = live.result?.events as { kind: string; input?: string; state?: string }[];
       expect(events.filter(event => event.kind === "live_input" && event.state === "started")).toEqual([]);
       expect(events.filter(event => event.kind === "live_input" && event.state === "queued").map(event => event.input))
-        .toEqual(["first", "second"]);
+        .toEqual(mode === "manual" ? ["second", "first"] : ["first", "second"]);
 
       const delivered = Promise.withResolvers<void>();
       const unsubscribe = session.subscribe(event => {
@@ -99,13 +111,20 @@ for (const mode of ["manual", "automatic", "interrupted typed"] as const) {
         if (keys.includes("second")) delivered.resolve();
       });
       try {
-        fx.transport.script([{ text: "first answer" }, { text: "second answer" }]);
+        fx.transport.script([...(preRun ? [{ text: "kickoff answer" }] : []), { text: "first answer" }, { text: "second answer" }]);
+        const held = older ? nextEvent(host.liveEvents.events, event => event.kind === "live_state"
+          && host.liveEvents.notices.some(note => note.text.includes("earlier queued input"))) : undefined;
         if (mode === "interrupted typed") session.abortCompaction();
         compact.resolve("condensed fixture history");
         const outcome = await work;
         if (mode === "manual") expect(outcome).toMatchObject({ ok: true });
-        if (mode === "interrupted typed") {
+        if (older) {
           expect(outcome).toMatchObject({ ok: true, result: { disposition: "rejected" } });
+          await held;
+          expect(await call("queue_state")).toMatchObject({ ok: true, result: {
+            items: [{ item: older }, { item: "first" }, { item: "second" }],
+          } });
+          expect(await call("queue_withdraw", { key: older })).toMatchObject({ ok: true, result: { outcome: "withdrawn" } });
         }
         await delivered.promise;
       } finally { unsubscribe(); }
@@ -113,6 +132,7 @@ for (const mode of ["manual", "automatic", "interrupted typed"] as const) {
         && entry.message.role === "user" && "corralRequestId" in entry.message
         ? [[entry.message.corralRequestId, entry.message.content]] : []);
       expect(messages).toEqual([
+        ...(preRun ? [["kickoff", [{ type: "text", text: "Start a fresh turn" }]]] : []),
         ["first", [{ type: "text", text: "First after compaction" }]],
         ["second", [{ type: "text", text: "Second after compaction" }]],
       ]);

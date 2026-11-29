@@ -5,7 +5,7 @@
 
 use corral_protocol::assistant::SendAttachment;
 use corral_protocol::detail::{DetailGet, DetailRef};
-use corral_protocol::session_host::SessionSend;
+use corral_protocol::session_host::{SessionAction, SessionSend};
 use corral_protocol::session_state::SendPolicy;
 
 use crate::model::agents::{Control, acp_unavailable};
@@ -584,6 +584,42 @@ impl State {
                 control: turn.map_or(Control::Rewinds, Control::rewind_turn),
                 confirmed: false,
             }];
+        }
+        // A click or Enter with the slash menu dismissed still runs the explicit host action.
+        // Don't hold the app's input transport on the summary through the legacy prompt route.
+        if attachments.is_empty()
+            && self.ui(&session).to.is_none()
+            && let Some(instructions) = text.strip_prefix("/compact")
+            && (instructions.is_empty() || instructions.starts_with([' ', '\t']))
+            && let Some(capability) = feed
+                .live
+                .get(&session)
+                .and_then(|live| live.state.as_ref())
+                .and_then(|state| {
+                    state
+                        .can
+                        .iter()
+                        .find(|capability| capability.id == "compact")
+                })
+        {
+            let ui = self.ui_mut(&session);
+            if let Some(why) = &capability.unavailable {
+                ui.notices.push(Hue::Held, why.clone(), feed.now);
+                return Vec::new();
+            }
+            ui.draft.clear();
+            ui.recall = None;
+            let instructions = instructions.trim();
+            return self.act(
+                Action::Command(super::CommandAction::Host {
+                    session,
+                    action: SessionAction::Compact {
+                        instructions: (!instructions.is_empty()).then(|| instructions.to_owned()),
+                    },
+                    what: "Compact",
+                }),
+                feed,
+            );
         }
         let key = self.ids.next_id();
         let typed_at = stamp(feed.now);

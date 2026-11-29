@@ -812,6 +812,8 @@ fn a_child_scope_never_reads_outside_its_session_directory() {
     assert_eq!(refused.code, rpc::ErrorCode::Refused);
 }
 
+#[path = "pi_build/compact.rs"]
+mod compact;
 mod managed_code;
 #[path = "pi_build/retained_child.rs"]
 mod retained_child;

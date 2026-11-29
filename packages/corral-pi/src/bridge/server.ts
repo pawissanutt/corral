@@ -33,6 +33,8 @@ export interface BridgeHandlers {
 
 interface EventRing {
   since(seq: number, byteLimit: number): object;
+  readonly compacting?: boolean;
+  onAutomaticCompaction?(listener: () => void): () => void;
 }
 
 export interface BridgeServerOptions {
@@ -157,19 +159,25 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
       : parseSubmitInput(frame.args);
     const identity = { request_id: frame.id, input: input.inputId ?? frame.id };
     const request = { ...identity, origin: input.origin, busy_policy: input.busyPolicy };
-    const outcome = automation
-      ? host.submitAutomation?.(input, frame.id, frame.args.nonce) ?? Promise.resolve<SubmitResult>({ disposition: "rejected", reason: "unbound_automation" })
-      : host.submit(input, frame.id);
     if (automation) {
       // Unlike an ordinary submission, a firing must report a definite admission, not park or poll.
-      const result = await outcome;
+      const result = await (host.submitAutomation?.(input, frame.id, frame.args.nonce)
+        ?? Promise.resolve<SubmitResult>({ disposition: "rejected", reason: "unbound_automation" }));
       options.events.emit("input", { ...request, ...result });
       return { ...identity, ...result };
     }
     const pending = Symbol("pending");
     const deadline = Promise.withResolvers<typeof pending>();
     const timer = setTimeout(() => deadline.resolve(pending), options.inputReplyMs ?? INPUT_REPLY_MS);
-    const result = await Promise.race([outcome, deadline.promise]).finally(() => clearTimeout(timer));
+    // An automatic compaction can block this prompt's own preflight. Release the
+    // caller with the existing pending result so it can read status and send more.
+    const unwatch = input.origin === "owner" && !liveEvents?.compacting
+      ? liveEvents?.onAutomaticCompaction?.(() => deadline.resolve(pending)) : undefined;
+    const outcome = Promise.resolve().then(() => host.submit(input, frame.id));
+    const result = await Promise.race([outcome, deadline.promise]).finally(() => {
+      clearTimeout(timer);
+      unwatch?.();
+    });
     if (result === pending) {
       options.events.emit("input", { ...request, disposition: "pending" });
       void outcome.then(

@@ -116,9 +116,15 @@ export class LiveEvents {
   childCounts: Counts = { live: 0, waiting: 0, total: 0 };
   private turnActivity: Activity | undefined;
   private compaction: Activity | undefined;
+  private readonly automaticCompactionListeners = new Set<() => void>();
 
   get activity(): Activity | undefined { return this.compaction ?? this.turnActivity; }
   get compacting(): boolean { return this.compaction !== undefined; }
+
+  onAutomaticCompaction(listener: () => void): () => void {
+    this.automaticCompactionListeners.add(listener);
+    return () => this.automaticCompactionListeners.delete(listener);
+  }
   private retryActive = false;
   private readState: (() => StateProjection) | undefined;
   private state: BoundedSessionState | undefined;
@@ -410,6 +416,7 @@ export class LiveEvents {
         break;
       case "compaction_start":
         this.compaction = { phase: "compacting", since: new Date().toISOString() };
+        if (event.reason !== "manual") for (const notify of this.automaticCompactionListeners) notify();
         this.stateChanged();
         break;
       case "compaction_end":

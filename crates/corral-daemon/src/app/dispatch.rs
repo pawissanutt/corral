@@ -27,8 +27,12 @@ use crate::{
     views,
 };
 
+#[path = "compact.rs"]
+mod compact;
 #[path = "pane_keys.rs"]
 mod pane_keys;
+
+pub(crate) use compact::Pending as PendingCompaction;
 
 pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
     let chat = hello.caps.iter().any(|cap| {
@@ -281,7 +285,23 @@ pub(crate) fn serve(
         }),
         host::SESSION_CHILD => answer!(Ok(forward::child(shared, decode(params)?)?)),
         host::SESSION_JOB => answer!(Ok(forward::job(shared, decode(params)?)?)),
-        host::SESSION_ACTION => answer!(Ok(forward::action(shared, decode(params)?)?)),
+        host::SESSION_ACTION => match decode::<host::SessionActionRequest>(params) {
+            Ok(request) if matches!(request.action, host::SessionAction::Compact { .. }) => {
+                let started = (|| -> Result<(), Failure> {
+                    let waker = topics.ensure_waker()?;
+                    topics.compaction.start(shared, waker, id.clone(), request)
+                })();
+                match started {
+                    Ok(()) => Ok(()),
+                    Err(error) => respond::<()>(conn, id, Err(error)),
+                }
+            }
+            decoded => respond(
+                conn,
+                id,
+                decoded.and_then(|request| forward::action(shared, request).map_err(Into::into)),
+            ),
+        },
         settings::CONFIG_GET => answer!({
             let _: settings::ConfigGet = decode(params)?;
             Ok(config::get(shared)?)

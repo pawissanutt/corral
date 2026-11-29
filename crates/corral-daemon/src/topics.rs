@@ -29,6 +29,7 @@ pub(crate) struct Subscriptions<'a> {
     sessions: app::SessionTopics,
     // Only the connection loop writes frames, including deferred RPC replies.
     pub(crate) acp_probe: crate::config::acp_probe::Pending,
+    pub(crate) compaction: dispatch::PendingCompaction,
     pub(crate) model_discovery: crate::config::pi_hosted_tool_models::Pending,
     pub(crate) operations: PendingOperations,
     waker: Option<Arc<Waker>>,
@@ -53,6 +54,7 @@ impl<'a> Subscriptions<'a> {
             rows: Vec::new(),
             terminals: app::TerminalTopics::default(),
             sessions: app::SessionTopics::default(),
+            compaction: Default::default(),
             model_discovery: Default::default(),
             operations: Default::default(),
             waker: None,
@@ -221,6 +223,7 @@ impl<'a> Subscriptions<'a> {
             })?;
         }
         self.acp_probe.flush(self.shared, conn)?;
+        self.compaction.flush(conn)?;
         self.model_discovery.flush(conn)?;
         let mut i = 0;
         while i < self.rows.len() {

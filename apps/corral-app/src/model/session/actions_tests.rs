@@ -93,3 +93,45 @@ fn an_unavailable_action_stays_listed_with_its_reason_and_does_not_run() {
         "choosing an unavailable row runs nothing"
     );
 }
+
+#[test]
+fn submitting_typed_compact_directly_uses_the_host_action_not_a_message() {
+    use corral_protocol::session_host::{SessionAction, SessionActionRequest};
+    use corral_protocol::session_state::SendPolicy;
+
+    use super::{Action, State};
+    use crate::model::effect::Effect;
+
+    let id = Id::from("B-k3x9");
+    let mut feed = working_build(&id);
+    let mut state = State::default();
+    let draft = "/compact keep the decision";
+    state.act(
+        Action::Draft {
+            session: id.clone(),
+            text: draft.into(),
+        },
+        &feed,
+    );
+    let send = Action::Send {
+        session: id.clone(),
+        text: draft.into(),
+        policy: SendPolicy::Steer,
+        attachments: vec![],
+        restore: None,
+    };
+    assert!(state.act(send.clone(), &feed).is_empty());
+    assert_eq!(state.ui(&id).draft, draft);
+
+    let live = feed.live.get_mut(&id).expect("the host is live");
+    let facts = live.state.as_mut().expect("the host reported its state");
+    facts.open = false;
+    facts.can[1].unavailable = None;
+    assert!(
+        matches!(state.act(send, &feed).as_slice(), [Effect::SessionAction {
+        request: SessionActionRequest { action: SessionAction::Compact { instructions: Some(text) }, .. }, ..
+    }] if text == "keep the decision")
+    );
+    assert!(state.ui(&id).draft.is_empty());
+    assert!(state.ui(&id).echoes.is_empty());
+}

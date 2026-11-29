@@ -10,6 +10,8 @@ import { rejectInput } from "./remote/input.ts";
 import type { HostSession } from "./session.ts";
 
 const COMPACTION_QUEUE_LIMIT = 64;
+type CompactionInput = HeldInput & { readonly arrival: number };
+type CompactionAdmission = { readonly key: string; readonly arrival: number };
 
 /** One ordering point for pause and input admission; provider turns run outside it. */
 export class RemoteOwner {
@@ -18,11 +20,14 @@ export class RemoteOwner {
   private flushing: HeldInput | undefined;
   // An idle manual compaction has no Pi run to consume its follow-ups. Admit these to
   // the host's existing queue view, then submit one exact item at a time through Pi.
-  private readonly afterCompaction: HeldInput[] = [];
+  private readonly afterCompaction: CompactionInput[] = [];
   private readonly consumed = new Map<string, SubmitResult>();
+  private readonly admitting = new Set<string>();
+  private arrival = 0;
   private drainingCompaction = false;
-  private drainingItem: HeldInput | undefined;
-  private blockedItem: HeldInput | undefined;
+  private drainingItem: CompactionInput | undefined;
+  private blockedItem: CompactionInput | undefined;
+  private olderQueueNotice: CompactionInput | undefined;
 
   constructor(private readonly host: HostSession, private readonly events: EventLog, private readonly record: SessionRecord,
     private readonly sessionFile: string, private readonly runtimeDir: string) {
@@ -32,9 +37,9 @@ export class RemoteOwner {
     host.liveEvents.events.on(event => { if (event.kind === "live_state") this.wakeCompactionQueue(); });
   }
 
-  private order<T>(operation: () => Promise<T>, release?: Promise<void>): Promise<T> {
+  private order<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.transitions.then(operation);
-    this.transitions = (release ? Promise.race([result, release]) : result).catch(() => undefined);
+    this.transitions = result.catch(() => undefined);
     return result;
   }
 
@@ -68,25 +73,34 @@ export class RemoteOwner {
 
   submit(input: SessionInput, images?: ImageContent[], requestId?: string, pane = false): Promise<SubmitResult> {
     const inputId = input.inputId ?? requestId;
-    // Typed /compact runs the same long action as the Compact button. Order its start,
-    // not its summary, against later admissions; they must be able to queue meanwhile.
-    const release = input.origin === "owner" && inputId !== undefined && !pane && !images?.length
-      && !input.attachments?.length && (input.to === undefined || input.to === "parent")
-      && /^\/compact(?:[ \t]|$)/.test(input.text) && this.host.remoteRegistry.get("compact")
-      ? Promise.withResolvers<void>() : undefined;
-    return this.order(() => this.track(input, async () => {
+    // Only tagged ordinary parent messages use the compaction queue; commands, child
+    // inputs and owner answers keep their own admission paths.
+    const compaction = input.inputId !== undefined && input.origin === "owner" && !pane && !images?.length
+      && (input.to === undefined || input.to === "parent") && !input.text.trimStart().startsWith("/")
+      ? { key: input.inputId, arrival: ++this.arrival } : undefined;
+    const parkNow = compaction && this.host.liveEvents.compacting && !this.paused && !this.record.held.length
+      && !this.host.pendingOwnerQuestions().length;
+    const admit = () => this.track(input, async () => {
       if (this.automationRetired) return { disposition: "rejected", reason: "retired" };
       if (input.inputId !== undefined) {
         const consumed = this.consumed.get(input.inputId);
         if (consumed) return consumed;
         if (this.afterCompaction.some(item => item.queueKey === input.inputId)) return { disposition: "queued" };
+        if (this.admitting.has(input.inputId)) return { disposition: "pending" };
       }
       if (inputId !== undefined && (this.host.queue.has(inputId) || this.record.held.some(item => item.queueKey === inputId))) {
         return { disposition: "rejected", reason: "input_already_queued" };
       }
+      if (compaction) this.admitting.add(compaction.key);
       if (inputId !== undefined) this.host.liveEvents.input({ input: inputId, state: "accepted" });
       try {
-        const result = await this.admit(input, images, requestId, pane, release?.resolve);
+        let result: SubmitResult;
+        if (parkNow) {
+          loadOwnerAttachments(this.runtimeDir, input.attachments, this.host.session.model);
+          result = this.deferCompaction(input, compaction, requestId);
+        } else {
+          result = await this.admit(input, images, requestId, pane, compaction);
+        }
         if (inputId !== undefined && result.disposition === "rejected") {
           this.host.liveEvents.input(rejectInput(inputId, result.reason));
         }
@@ -95,8 +109,13 @@ export class RemoteOwner {
         if (inputId !== undefined) this.host.liveEvents.input(rejectInput(inputId,
           error instanceof BridgeRefusal ? error.reason : error instanceof Error ? error.message : undefined));
         throw error;
+      } finally {
+        if (compaction) this.admitting.delete(compaction.key);
       }
-    }), release?.promise);
+    });
+    // A typed /compact or a prompt's own pre-run compaction may hold the transition.
+    // Parking only appends; the eventual prompt start still waits on that transition.
+    return parkNow ? admit() : this.order(admit);
   }
 
   private async track(input: SessionInput, submit: () => Promise<SubmitResult>): Promise<SubmitResult> {
@@ -125,8 +144,8 @@ export class RemoteOwner {
     }
   }
 
-  private async admit(input: SessionInput, images?: ImageContent[], requestId?: string, pane = false,
-    releaseOnCompaction?: () => void): Promise<SubmitResult> {
+  private async admit(input: SessionInput, images: ImageContent[] | undefined, requestId: string | undefined, pane: boolean,
+    compaction: CompactionAdmission | undefined): Promise<SubmitResult> {
     if (input.to !== undefined && input.to !== "parent") {
       if (input.attachments?.length || images?.length) return { disposition: "rejected", reason: "child_attachments_unsupported" };
       return await this.host.deliverRemoteChildInput(input.to, input.text)
@@ -146,38 +165,33 @@ export class RemoteOwner {
     const resumed = input.origin === "owner" && await this.flush();
     if (input.origin === "owner" && !input.attachments?.length && !images?.length &&
         await this.host.replyToQuestion(input.text)) return { disposition: "handled" };
-    const key = input.inputId;
-    // Only ordinary, identified owner messages participate. Slash commands and owner
-    // answers retain their own admission paths; the app's images are attachment metadata.
-    const canDefer = key !== undefined && input.origin === "owner" && !pane && !images?.length
-      && !input.text.trimStart().startsWith("/");
-    if (canDefer && (this.host.liveEvents.compacting
+    if (compaction && (this.host.liveEvents.compacting
       || (this.afterCompaction.length && (input.busyPolicy !== "steer" || !this.host.session.isStreaming)))) {
-      return this.deferCompaction(input, key, requestId);
+      return this.deferCompaction(input, compaction, requestId);
     }
-    const unsubscribe = releaseOnCompaction && this.host.session.subscribe(event => {
-      if (event.type === "compaction_start" && event.reason === "manual") releaseOnCompaction();
-    });
     const result = await this.host.submitLocal(
-      { ...input, text: input.text + loaded.text, busyPolicy: resumed && key === undefined ? "steer" : input.busyPolicy },
+      { ...input, text: input.text + loaded.text, busyPolicy: resumed && input.inputId === undefined ? "steer" : input.busyPolicy },
       images ?? (loaded.images.length ? loaded.images : undefined),
-      { requestId, text: input.text, pane, ...(canDefer ? { compaction: "defer" } : {}) },
-    ).finally(unsubscribe);
+      { requestId, text: input.text, pane, ...(compaction ? { compaction: "defer" } : {}) },
+    );
     // Pi may have run asynchronous preflight while a compaction began. This is a
     // pre-start refusal, never a retry of an input that Pi accepted or started.
-    return canDefer && result.disposition === "rejected" && result.reason === "compaction_in_progress"
-      ? this.deferCompaction(input, key, requestId) : result;
+    return compaction && result.disposition === "rejected" && result.reason === "compaction_in_progress"
+      ? this.deferCompaction(input, compaction, requestId) : result;
   }
 
-  private deferCompaction(input: SessionInput, key: string, requestId: string | undefined): SubmitResult {
+  private deferCompaction(input: SessionInput, { key, arrival }: CompactionAdmission, requestId: string | undefined): SubmitResult {
     if (!this.host.remoteActionsReady) return { disposition: "rejected", reason: "host_not_ready" };
     if (this.afterCompaction.length >= COMPACTION_QUEUE_LIMIT) {
       return { disposition: "rejected", reason: "Compaction queue is full; edit or remove a queued message" };
     }
-    this.afterCompaction.push({ ...input, busyPolicy: "follow_up", queueKey: key, requestId });
+    // A prompt may have entered Pi preflight before a later message could park now.
+    const later = this.afterCompaction.findIndex(item => item.arrival > arrival);
+    const index = later < 0 ? this.afterCompaction.length : later;
+    this.afterCompaction.splice(index, 0, { ...input, busyPolicy: "follow_up", queueKey: key, requestId, arrival });
     this.host.noteCompactionInput(input.text);
     this.host.liveEvents.input({ input: key, state: "queued", policy: "follow_up",
-      position: this.host.queue.count("follow_up") + this.afterCompaction.length });
+      position: this.host.queue.count("follow_up") + index + 1 });
     this.wakeCompactionQueue();
     return { disposition: "queued" };
   }
@@ -199,6 +213,16 @@ export class RemoteOwner {
         const item = this.afterCompaction[0];
         if (!item || this.paused || !this.host.remoteActionsReady) return false;
         if (!this.host.session.isIdle) return true;
+        // Pi normally consumes its own queue before going idle. A stopped run can
+        // leave one behind; a fresh prompt here would jump ahead of those items.
+        if (this.host.session.agent.hasQueuedMessages()) {
+          if (this.olderQueueNotice !== item) {
+            this.olderQueueNotice = item;
+            this.host.liveEvents.note("warn", "Waiting behind earlier queued input. Edit or remove the earlier items to continue.", Date.now());
+          }
+          return false;
+        }
+        this.olderQueueNotice = undefined;
         this.drainingItem = item;
         try {
           const loaded = loadOwnerAttachments(this.runtimeDir, item.attachments, this.host.session.model);
