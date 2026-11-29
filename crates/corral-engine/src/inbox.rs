@@ -43,10 +43,30 @@ pub(crate) const SCHEMA: &str = "
         card_session TEXT,
         card TEXT,
         document TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS inbox_card ON inbox(card_session, card, open);
     CREATE INDEX IF NOT EXISTS inbox_task_open ON inbox(task, open);
     CREATE INDEX IF NOT EXISTS inbox_project ON inbox(project, open, unread);
     CREATE INDEX IF NOT EXISTS inbox_open ON inbox(open, kind);";
+
+/// Bring an Inbox table made before its card columns up to `SCHEMA`, then index them.
+pub(crate) fn upgrade(connection: &rusqlite::Connection) -> Result<()> {
+    for column in ["card_session", "card"] {
+        let present: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('inbox') WHERE name=?1)",
+                [column],
+                |row| row.get(0),
+            )
+            .context("read inbox columns")?;
+        if !present {
+            connection
+                .execute_batch(&format!("ALTER TABLE inbox ADD COLUMN {column} TEXT"))
+                .context("add inbox card column")?;
+        }
+    }
+    connection
+        .execute_batch("CREATE INDEX IF NOT EXISTS inbox_card ON inbox(card_session, card, open)")
+        .context("index inbox cards")
+}
 
 /// The most rows one Inbox read returns.
 pub const INBOX_LIST_MAX: usize = 200;

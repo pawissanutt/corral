@@ -289,7 +289,7 @@ fn terminal_error_samples<const N: usize>(
     let states = samples.map(|(waiting, input, question)| {
         let owner_questions: Vec<_> = question
             .into_iter()
-            .map(|question| json!({"question": question}))
+            .map(|question| json!({"question": question, "approval": false}))
             .collect();
         json!({
             "paused": false, "turn": {"open": false}, "owner_questions": owner_questions,

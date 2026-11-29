@@ -508,7 +508,7 @@ impl Engine {
         card: Option<corral_types::inbox::InboxCard>,
     ) -> Result<()> {
         if task.blocked.as_ref().map(unbound) == Some(unbound(&blocked))
-            && store.open_card(&task.id)? == card
+            && store.last_card(&task.id)? == card
         {
             return Ok(());
         }

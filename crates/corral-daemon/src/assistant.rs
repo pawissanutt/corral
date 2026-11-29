@@ -74,9 +74,10 @@ struct Question {
     /// The card that answers it, multi-question records included.
     #[serde(default)]
     card: Option<String>,
-    /// A tool approval: its command or file preview stays on the card.
+    /// A tool approval: its command or file preview stays on the card. Absent from older
+    /// hosts, which may send an approval's words, so only `false` keeps them.
     #[serde(default)]
-    approval: bool,
+    approval: Option<bool>,
 }
 
 fn root(shared: &Shared) -> PathBuf {
@@ -546,7 +547,7 @@ impl Chat {
             if let Some(q) = host.owner_questions.into_iter().next() {
                 let wait = WaitReason {
                     code: "owner_question".into(),
-                    text: if q.approval {
+                    text: if q.approval != Some(false) {
                         "Tool approval".into()
                     } else {
                         q.question

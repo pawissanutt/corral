@@ -77,6 +77,7 @@ impl Store {
         connection
             .execute_batch(crate::inbox::SCHEMA)
             .context("initialize owner inbox")?;
+        crate::inbox::upgrade(&connection)?;
         let store = Self { connection };
         crate::artifacts::prepare_catalog(&store)?;
         store

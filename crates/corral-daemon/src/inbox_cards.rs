@@ -35,7 +35,22 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[AssistantRow]) -> Result<()> {
             })
         })
         .collect();
-    let sessions: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+    // A probe that failed or a host not running says nothing about the card: keep it open.
+    let sessions: Vec<String> = rows
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.state,
+                AssistantState::Waiting
+                    | AssistantState::Ready
+                    | AssistantState::Working
+                    | AssistantState::Paused
+                    | AssistantState::Failed
+                    | AssistantState::Ended
+            )
+        })
+        .map(|row| row.id.clone())
+        .collect();
     let mut hasher = DefaultHasher::new();
     (&sessions, &cards).hash(&mut hasher);
     let fingerprint = hasher.finish();

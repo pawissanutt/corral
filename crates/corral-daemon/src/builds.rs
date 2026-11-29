@@ -153,9 +153,10 @@ struct LegacyQuestion {
     question: String,
     #[serde(default)]
     card: Option<String>,
-    /// A tool approval: its command or file preview stays on the card.
+    /// A tool approval: its command or file preview stays on the card. Absent from older
+    /// hosts, which may send an approval's words, so only `false` keeps them.
     #[serde(default)]
-    approval: bool,
+    approval: Option<bool>,
 }
 
 impl Build {
@@ -324,7 +325,7 @@ impl Build {
                 owner_questions.first().map(|q| {
                     (
                         q.id.as_deref().or(q.card.as_deref()),
-                        if q.approval {
+                        if q.approval != Some(false) {
                             "Tool approval"
                         } else {
                             q.question.as_str()

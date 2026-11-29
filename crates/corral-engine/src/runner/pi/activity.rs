@@ -61,9 +61,10 @@ struct Question {
     /// The card that holds it; absent from older hosts.
     #[serde(default)]
     card: Option<String>,
-    /// A tool approval, which only its card may answer.
+    /// Whether it is a tool approval; absent from older hosts, which may send an approval's
+    /// command in `question`, so only an explicit `false` lets its words be kept.
     #[serde(default)]
-    approval: bool,
+    approval: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -179,12 +180,12 @@ impl PiRunner<'_> {
         {
             activity.question = Some(HostQuestion {
                 card: card.clone(),
-                approval: *approval,
+                approval: *approval != Some(false),
             });
         }
         let status = if let Some(question) = question {
             SessionStatus::Blocked {
-                excerpt: if question.approval {
+                excerpt: if question.approval != Some(false) {
                     APPROVAL_EXCERPT.to_owned()
                 } else {
                     question.question

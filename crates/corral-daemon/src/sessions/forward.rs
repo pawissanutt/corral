@@ -251,6 +251,7 @@ pub(crate) fn card_answer(
                 && reply.approval_host.is_none(),
             AcpControlError::Unconfirmed
         );
+        let _ = crate::inbox_cards::answered(shared, &id, &card, &answers, &reply);
         return Ok(reply);
     }
     // Never let a stale ACP card fall through to an unrelated Pi session with a

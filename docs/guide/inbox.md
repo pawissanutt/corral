@@ -42,9 +42,12 @@ options and, except for an approval, the typed text.
 Tool approvals keep their payload on the live card only. The Pi host reports an approval in its
 state as `approval: true` with its kind only (`Tool approval (bash)`), and the engine and corrald
 replace any approval's words with a fixed summary before they reach a block, an event, an item
-or its search text. Attachment content and tool arguments are never copied into the Inbox.
+or its search text. A question from a host that does not say `approval: false` (an older host)
+is treated as an approval. Attachment content and tool arguments are never copied into the Inbox.
 
-A build's waiting card (a question, a plan review or its exit) becomes an item titled by the
+corrald brings chats' and builds' cards to the Inbox whenever it reads their rows for a client
+that follows builds (the app does); a host it cannot read leaves the item open rather than
+calling the card gone. A build's waiting card (a question, a plan review or its exit) becomes an item titled by the
 build; its card title stays on the card, since corrald cannot tell an approval's from it.
 
 ## Shared conventions (with Documents)

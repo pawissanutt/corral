@@ -343,7 +343,6 @@ impl Engine {
             // A host's question card is answered only on that card: ordinary text is neither
             // consent to a tool call nor a structured answer, and must not unblock it.
             if task.status == Status::Blocked
-                && self.actor != Actor::Auto
                 && let Some(card) = store.open_card(id)?
             {
                 return Err(refuse(
@@ -364,6 +363,19 @@ impl Engine {
                 let Some(session) = self.live_session(&run)? else {
                     return Err(refuse("reply requires a live worker", vec![next_retry(id)]));
                 };
+                // The host may have asked since the last sync: its card, not this text,
+                // answers that question.
+                if let Ok((_, _, Some(activity))) = self.session_runner().observe_activity(session)
+                    && let Some(question) = activity.question
+                {
+                    return Err(refuse(
+                        format!(
+                            "{id}'s worker now asks question {} on its card: answer it there; nothing was sent",
+                            question.card
+                        ),
+                        vec![],
+                    ));
+                }
                 session
             };
             let origin = if self.actor == Actor::Auto {

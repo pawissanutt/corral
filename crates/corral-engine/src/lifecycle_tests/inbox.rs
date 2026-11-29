@@ -201,3 +201,29 @@ fn a_block_bound_reply_is_delivered_once_and_never_to_a_newer_block() {
     assert_eq!(answered, ["blue", "option one"]);
     assert!(list(&cx, InboxView::ToReview, None).is_empty());
 }
+
+/// A store whose Inbox table predates its card columns still opens, and gains them.
+#[test]
+fn an_inbox_table_without_card_columns_is_upgraded_on_open() {
+    let root = crate::tests::tempdir();
+    let path = root.path().join("store.sqlite");
+    drop(crate::Store::open(&path).unwrap());
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "DROP INDEX inbox_card; ALTER TABLE inbox DROP COLUMN card;
+             ALTER TABLE inbox DROP COLUMN card_session;",
+        )
+        .unwrap();
+    drop(connection);
+    let store = crate::Store::open(&path).unwrap();
+    let columns: i64 = store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('inbox') WHERE name IN ('card','card_session')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(columns, 2);
+}

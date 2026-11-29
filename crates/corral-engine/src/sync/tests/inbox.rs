@@ -100,10 +100,25 @@ fn a_tool_approval_is_bound_to_its_card_and_never_kept() {
         .unwrap();
     assert!(again.is_none(), "a duplicate answer records nothing");
 
+    // A sample taken before the host saw the answer, from a host that does not classify its
+    // questions, neither asks the answered card again nor keeps its words.
+    let stale = json!({
+        "paused": false, "turn": {"open": false}, "last_error": null,
+        "owner_questions": [{"card": "q-approve",
+            "question": format!("Allow this bash command once?\nrm -rf /tmp/{MARKER}")}],
+        "activity": {"settled": true, "busy": false, "waiting": true, "turn": 1, "inputs": {}},
+    });
+    let sample = observe(&f, &mut run, stale);
+    f.sample(&run, 2, sample);
+    assert!(
+        items(&f, InboxView::ToReview, None).is_empty(),
+        "the answered card stays answered"
+    );
+
     // The worker goes on: the block ends without a second outcome.
     f.sample(
         &run,
-        2,
+        3,
         Observation {
             status: Some(SessionStatus::Working),
             ..idle()

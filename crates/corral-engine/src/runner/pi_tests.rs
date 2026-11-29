@@ -63,7 +63,7 @@ fn hello(protocol: u32, session_id: &str) -> Handler {
 fn state(paused: bool, open: bool, question: Option<&str>, last_error: Option<&str>) -> Handler {
     let questions: Vec<_> = question
         .into_iter()
-        .map(|text| json!({"id": "Q1", "question": text, "status": "pending"}))
+        .map(|text| json!({"id": "Q1", "question": text, "status": "pending", "approval": false}))
         .collect();
     expect(
         "get_state",

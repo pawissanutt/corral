@@ -640,8 +640,8 @@ fn quick_chat_lifecycle_answers_and_restarts_without_automation() {
     text(&mut watch(&path, "A-1"), "assistant live text");
     let state = placement.state("A-1");
     state.lock().unwrap().questions = vec![
-        json!({"id": "question-1", "question": "Which change?"}),
-        json!({"id": "question-2", "question": "Next question"}),
+        json!({"id": "question-1", "question": "Which change?", "approval": false}),
+        json!({"id": "question-2", "question": "Next question", "approval": false}),
     ];
     let rows = crate::assistant::rows(fixture.shared(), false).unwrap();
     assert_eq!(rows[0].state, wire::rows::AssistantState::Waiting);

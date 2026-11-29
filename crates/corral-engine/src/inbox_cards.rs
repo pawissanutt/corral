@@ -61,6 +61,29 @@ impl Store {
         Ok(())
     }
 
+    /// The card of `task`'s latest block question, answered or not: a sample taken before the
+    /// host saw its answer must not ask the same card again.
+    pub(crate) fn last_card(&self, task: &str) -> Result<Option<InboxCard>> {
+        if !self.has_inbox()? {
+            return Ok(None);
+        }
+        let document: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT document FROM inbox WHERE task=?1 AND kind='question'
+                   AND substr(source,1,8)='blocked:' ORDER BY seq DESC LIMIT 1",
+                [task],
+                |row| row.get(0),
+            )
+            .optional()
+            .context("read the task's latest question")?;
+        Ok(document
+            .map(|document| serde_json::from_str::<InboxItem>(&document))
+            .transpose()
+            .context("decode inbox item")?
+            .and_then(|item| item.card))
+    }
+
     /// The card that holds `task`'s open block, when a host asked it.
     pub(crate) fn open_card(&self, task: &str) -> Result<Option<InboxCard>> {
         Ok(self
@@ -81,6 +104,22 @@ impl Store {
             ))
             .context("prepare open inbox cards")?;
         documents(&mut statement, params)
+    }
+
+    /// The item of a card a pass closed as gone (`Resumed` by Corral) with no answer of its own.
+    fn passed_card(&self, session: &str, card: &str) -> Result<Option<InboxItem>> {
+        let mut statement = self
+            .connection
+            .prepare_cached(
+                "SELECT document FROM inbox WHERE open=0 AND card_session=?1 AND card=?2 ORDER BY seq DESC",
+            )
+            .context("prepare passed inbox cards")?;
+        let items: Vec<InboxItem> = documents(&mut statement, params![session, card])?;
+        Ok(items.into_iter().find(|item| {
+            item.outcome.as_ref().is_some_and(|outcome| {
+                outcome.resolution == InboxResolution::Resumed && outcome.by == Actor::Auto
+            })
+        }))
     }
 
     fn has_source(&self, source: &str) -> Result<bool> {
@@ -133,11 +172,11 @@ impl Engine {
         text: Option<&str>,
     ) -> Result<Option<InboxItem>> {
         self.store.transaction(|store| {
-            let Some(mut item) = store
+            let open = store
                 .open_where("card_session=?1 AND card=?2", params![session, card])?
                 .into_iter()
-                .next()
-            else {
+                .next();
+            let Some(mut item) = open.or(store.passed_card(session, card)?) else {
                 return Ok(None);
             };
             let approval = item.card.as_ref().is_some_and(|card| card.approval);
