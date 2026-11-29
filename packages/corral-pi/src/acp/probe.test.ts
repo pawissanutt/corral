@@ -38,7 +38,7 @@ function fixture(mode = "ok") {
   mkdirSync(cwd, { mode: 0o700 });
   writeFileSync(script, agent);
   writeFileSync(path, JSON.stringify({ version: 1, profile: "configured", harness: "fixture",
-    argv: ["node", script, mode], options: { mode: "build" }, cwd }), { mode: 0o600 });
+    argv: [process.execPath, script, mode], options: { mode: "build" }, cwd }), { mode: 0o600 });
   return { dir, cwd, path };
 }
 
