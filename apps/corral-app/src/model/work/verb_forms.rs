@@ -15,6 +15,7 @@ use crate::model::tasks::meta;
 pub struct VerbComposer {
     pub title: String,
     pub fields: Vec<VerbField>,
+    pub notice: Option<String>,
     pub error: Option<String>,
     pub submit_label: String,
     pub record: Record,
@@ -245,13 +246,17 @@ fn task_base(
     field
 }
 
-/// The worker profile a dispatch runs: every configured profile, the one the engine would pick
-/// marked and chosen. When the app cannot tell which, the first choice leaves it to the engine.
+/// Offer configured profiles as explicit overrides. Preselect the predicted profile only when
+/// known; otherwise a blank selection leaves dispatch to the engine.
 fn profile(ctx: &FormContext) -> VerbField {
     if ctx.profiles.is_empty() {
         return text(
             "Profile",
-            "Worker profile; empty uses the resolved default",
+            if ctx.profile_blockage.is_some() {
+                "Explicit worker profile override"
+            } else {
+                "Worker profile; empty uses the resolved default"
+            },
             ctx.profile.clone().unwrap_or_default(),
         );
     }
@@ -277,7 +282,12 @@ fn profile(ctx: &FormContext) -> VerbField {
             0,
             Choice {
                 value: String::new(),
-                label: "Routing decides".into(),
+                label: if ctx.profile_blockage.is_some() {
+                    "No automatic profile"
+                } else {
+                    "Routing decides"
+                }
+                .into(),
             },
         );
     }
@@ -446,7 +456,12 @@ impl State {
             Record::Workspace | Record::Session(_) => None,
         };
         let task = row.as_ref().map(|row| row.task());
-        let fields = fields(verb, task, &FormContext::new(feed, task));
+        let ctx = FormContext::new(feed, task);
+        let fields = fields(verb, task, &ctx);
+        let notice = ctx
+            .profile_blockage
+            .filter(|_| verb == Verb::Dispatch)
+            .map(|reason| format!("Default routing blocked: {reason}"));
         if fields.is_empty() {
             return match super::verb_build::op(&record, verb, &[], &[]) {
                 Ok(op) => self.send(op, false, false),
@@ -457,6 +472,7 @@ impl State {
             title: verb.title(&record),
             initial: fields.iter().map(|field| field.value.clone()).collect(),
             fields,
+            notice,
             error: None,
             submit_label: verb.submit_label().into(),
             record,
@@ -487,6 +503,7 @@ impl State {
                     title: verb.title(&record),
                     initial: values,
                     fields,
+                    notice: None,
                     error: None,
                     submit_label: crate::model::act::label(&next.op, next.force),
                     record,
@@ -543,6 +560,68 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dispatch_form_does_not_offer_a_default_when_the_daemon_blocks_routing() {
+        use corral_protocol::rows::SettingsSnapshot;
+        use corral_types::WorkerRoutePreview;
+        use serde_json::json;
+
+        let config = json!({
+            "defaults": {"profile": "ordinary"},
+            "profiles": {"ordinary": {"acp_mode": "native"}}
+        });
+        let mut feed = Feed {
+            settings: Some(SettingsSnapshot {
+                config: config.as_object().unwrap().clone(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let task = Task {
+            id: "T-1".into(),
+            status: Status::Ready,
+            ..Default::default()
+        };
+        let mut row = crate::model::daemon::task_row(task.clone());
+        let reason = "Choose exactly one routing label: general, ui";
+        row.worker_route = Some(WorkerRoutePreview::Blocked {
+            reason: reason.into(),
+        });
+        feed.board_received(1, vec![crate::model::daemon::Task::new(row)], &[], true);
+
+        assert_eq!(FormContext::new(&feed, Some(&task)).profile, None);
+        assert!(!crate::model::work::dispatch_needs_acp(
+            &feed,
+            &json!({"dispatch": {"id": "T-1"}}),
+        ));
+        let mut state = State::default();
+        state.start_verb(Record::Task(Id::new("T-1")), Verb::Dispatch, &feed);
+        let composer = state.composer.as_ref().unwrap();
+        let field = &composer.fields[0];
+        assert!(field.value.is_empty());
+        assert!(composer.notice.as_deref().unwrap().contains(reason));
+        assert!(
+            field
+                .choices
+                .iter()
+                .any(|choice| choice.value == "ordinary")
+        );
+        assert!(
+            field
+                .choices
+                .iter()
+                .all(|choice| !choice.label.ends_with(" · default"))
+        );
+
+        let mut selected = composer.initial.clone();
+        selected[0] = "ordinary".into();
+        assert!(matches!(
+            state.submit_verb(selected).as_slice(),
+            [Effect::Act(Act { op: Op::Dispatch { profile: Some(profile), .. }, .. })]
+                if profile == "ordinary"
+        ));
+    }
 
     #[test]
     fn edit_closed_task_prefills_saved_optional_fields() {

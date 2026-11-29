@@ -1,9 +1,10 @@
 //! What an operation's form offers beyond the task itself, read from the served rows and
 //! configuration: the worker profiles with the one the engine would pick, the projects, the
-//! base branch a task starts from and the project's local branches to land onto. The engine's
-//! `resolved_profile` names the default where corrald serves it; an older one is followed in
-//! the engine's order, and where the app cannot tell (a routing rule that matches titles by
-//! pattern), it says so and leaves the choice to the engine.
+//! base branch a task starts from and the project's local branches to land onto. A served
+//! `worker_route` is authoritative even when blocked. Only older rows fall back to
+//! `resolved_profile` or the app's best-effort prediction.
+use corral_protocol::rows::TaskRow;
+use corral_types::WorkerRoutePreview;
 use serde_json::Value;
 
 use crate::model::daemon::Feed;
@@ -13,9 +14,10 @@ use crate::model::daemon::Feed;
 pub struct FormContext {
     /// Configured worker profiles, by name.
     pub profiles: Vec<String>,
-    /// The profile a dispatch without one runs: the row's `resolved_profile`, else as the app
-    /// resolves it; `None` when routing decides by title pattern or nothing names one.
+    /// The predicted profile for a dispatch without an explicit override, if known.
     pub profile: Option<String>,
+    /// The daemon's reason why there is no default route. An explicit override is still offered.
+    pub profile_blockage: Option<String>,
     /// Configured projects, by id.
     pub projects: Vec<String>,
     /// The branch the task starts from and lands onto; `None` for the repository's default.
@@ -87,9 +89,8 @@ fn default_of(feed: &Feed, key: &str) -> Option<String> {
     text(config(feed)?.get("defaults")?.get(key))
 }
 
-/// The worker profile the engine resolves for `task` without a dispatch flag: the task's own,
-/// the first matching routing rule, the project's, then the workspace default.
-fn resolved_profile(feed: &Feed, task: &corral_types::Task) -> Option<String> {
+/// Compatibility prediction for daemons that do not serve the routing decision.
+fn legacy_profile(feed: &Feed, task: &corral_types::Task) -> Option<String> {
     if let Some(profile) = &task.profile {
         return Some(profile.clone());
     }
@@ -106,6 +107,20 @@ fn resolved_profile(feed: &Feed, task: &corral_types::Task) -> Option<String> {
     effective(feed, task.project.as_deref())
         .and_then(|settings| settings.profile.clone())
         .or_else(|| default_of(feed, "profile"))
+}
+
+fn dispatch_profile(
+    feed: &Feed,
+    task: &corral_types::Task,
+    row: Option<&TaskRow>,
+) -> Result<Option<String>, String> {
+    match row.and_then(|row| row.worker_route.as_ref()) {
+        Some(WorkerRoutePreview::Resolved { profile, .. }) => Ok(Some(profile.clone())),
+        Some(WorkerRoutePreview::Blocked { reason }) => Err(reason.clone()),
+        None => Ok(row
+            .and_then(|row| row.resolved_profile.clone())
+            .or_else(|| legacy_profile(feed, task))),
+    }
 }
 
 fn profile_row<'a>(feed: &'a Feed, profile: &str) -> Option<&'a Value> {
@@ -138,17 +153,16 @@ pub fn dispatch_needs_acp(feed: &Feed, op: &Value) -> bool {
     let Some(id) = dispatch["id"].as_str() else {
         return false;
     };
-    let profile = feed.board.task(id).and_then(|row| {
-        row.row
-            .resolved_profile
-            .clone()
-            .or_else(|| resolved_profile(feed, row.task()))
+    let profile = feed.board.task(id).map_or(Ok(None), |row| {
+        dispatch_profile(feed, row.task(), Some(&row.row))
     });
     match profile {
-        Some(profile) => is_acp_profile(feed, &profile),
-        None => config(feed)
+        Ok(Some(profile)) => is_acp_profile(feed, &profile),
+        Ok(None) => config(feed)
             .and_then(|cfg| cfg.get("profiles")?.as_object())
             .is_some_and(|profiles| profiles.keys().any(|name| is_acp_profile(feed, name))),
+        // Let the daemon report its routing refusal rather than guessing that ACP is required.
+        Err(_) => false,
     }
 }
 
@@ -165,7 +179,7 @@ pub fn dispatch_mode(feed: &Feed, profile: &str) -> (String, Vec<String>) {
     }
     if profile.is_empty() {
         return (
-            "Routing chooses the profile; a native mode override requires an ACP worker.".into(),
+            "Select an ACP worker profile to override its native mode.".into(),
             vec![],
         );
     }
@@ -226,11 +240,16 @@ impl FormContext {
         };
         let project = task.and_then(|task| task.project.as_deref());
         let row = task.and_then(|task| feed.board.task(&task.id));
+        let (profile, profile_blockage) = match task.map_or(Ok(None), |task| {
+            dispatch_profile(feed, task, row.map(|row| &row.row))
+        }) {
+            Ok(profile) => (profile, None),
+            Err(reason) => (None, Some(reason)),
+        };
         Self {
             profiles: names("profiles"),
-            profile: row
-                .and_then(|row| row.row.resolved_profile.clone())
-                .or_else(|| task.and_then(|task| resolved_profile(feed, task))),
+            profile,
+            profile_blockage,
             projects: feed.projects.keys().map(ToString::to_string).collect(),
             base: task
                 .and_then(|task| task.base.clone())

@@ -500,15 +500,16 @@ fn command_row(
 
 fn composer(app: AppState) -> Modal {
     let form = app.form;
-    let (title, fields, submit, verb) = app.work.with_untracked(|state| {
+    let (title, fields, submit, verb, notice) = app.work.with_untracked(|state| {
         state.composer.as_ref().map_or_else(
-            || (String::new(), Vec::new(), String::new(), None),
+            || (String::new(), Vec::new(), String::new(), None, None),
             |composer| {
                 (
                     composer.title.clone(),
                     composer.fields.clone(),
                     composer.submit_label.clone(),
                     Some(composer.verb),
+                    composer.notice.clone(),
                 )
             },
         )
@@ -696,6 +697,16 @@ fn composer(app: AppState) -> Modal {
             Form::Phone => 14.0,
         }))
         .when(form != Form::Terminal, |body| body.pt(px(4.0)))
+        .children(notice.map(|line| {
+            text(line)
+                .text_color(hue_ink(Hue::Held))
+                .when(form != Form::Terminal, |words| {
+                    words
+                        .font_family(FONT_TEXT)
+                        .text_size(px(12.5))
+                        .line_height(px(18.0))
+                })
+        }))
         .children(rows)
         .into_element();
     Modal {
