@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import { AcpExecutableError, AcpRequestError, AcpResponseError, AcpTransport, type AcpTransportCallbacks, type AcpTransportStartOptions } from "./transport.ts";
 
 import {
-  actorId, byCategory, choices, completeConfig, keys, legacy, MAX_SETTINGS_BYTES, obj, offered, recordableId, wireId,
+  actorId, byCategory, choices, completeConfig, keys, legacy, MAX_SETTINGS_BYTES, obj, offered, recordableId, wireId, withdrawn,
   type AcpOptionReceipt, type AcpSessionSettings, type AcpStartupOptions, type Choice, type Key, type LegacyKey, type Obj,
 } from "./options.ts";
 
@@ -74,7 +74,11 @@ const diagnostics = {
   agent_rejected: "agent rejected request; check its configuration or authentication",
   option_stale: "option value changed; refresh settings", option_audit_failed: "could not save settings receipt",
   option_invalid: "invalid option request",
+  mode_withdrawn: "requested mode not offered once the other options were set",
+  model_withdrawn: "requested model not offered once the other options were set",
+  effort_withdrawn: "requested effort not offered once the other options were set",
 } as const;
+const withdrawnReason = { mode: "mode_withdrawn", model: "model_withdrawn", effort: "effort_withdrawn" } as const;
 export class AcpSessionError extends Error {
   constructor(readonly reason: keyof typeof diagnostics) { super(`ACP ${diagnostics[reason]}`); }
 }
@@ -228,7 +232,12 @@ export class AcpSession {
       return value === undefined ? [] : [{ key, value, initial: choice(key, value) }];
     });
     const sameSelector = (key: Key, value: string, initial: Choice): Choice => {
-      const current = byCategory(this.#config, this.#choices(), key);
+      const list = this.#choices();
+      const current = byCategory(this.#config, list, key);
+      // An earlier change (a model, say) may drop this selector or this value from the catalog.
+      if (withdrawn(list, key) || (current?.option.id === initial.option.id && !offered(current, value))) {
+        throw new AcpSessionError(withdrawnReason[key]);
+      }
       if (!offered(current, value) || current.option.id !== initial.option.id || current.legacyKey !== initial.legacyKey) {
         throw new AcpSessionError("option_unverified");
       }
@@ -289,6 +298,8 @@ export class AcpSession {
       // is not a verified owner edit. Do not allow more prompts in that case.
       for (const previous of before) {
         const observed = after.find(({ option }) => option.id === previous.option.id);
+        // The agent may drop a selector the change made irrelevant; the changed one must remain.
+        if (!observed && previous.option.id !== configId) continue;
         const expected = previous.option.id === configId ? value : previous.option.current_value;
         if (!observed || observed.option.current_value !== expected || observed.legacyKey !== previous.legacyKey ||
             observed.option.category !== previous.option.category) throw new AcpSessionError("option_unverified");
@@ -323,17 +334,19 @@ export class AcpSession {
       await this.#waitForLegacy(legacyKey, value, signal);
     } else {
       const revision = this.#configRevision;
-      const before = this.#config;
+      const known = this.#choices();
       const result = await rpc("session/set_config_option", { sessionId, configId: option.id, value });
       signal.throwIfAborted();
       const catalog = choices(result.configOptions, this.#opened, this.#legacyCurrent, this.#requested);
       const acknowledged = catalog.find(({ option: item, legacyKey }) => !legacyKey && item.id === option.id);
-      if (!completeConfig(before, result.configOptions) || !acknowledged || acknowledged.option.category !== option.category ||
+      if (!completeConfig(result.configOptions) || !acknowledged || acknowledged.option.category !== option.category ||
           acknowledged.option.current_value !== value) throw new AcpSessionError("option_unverified");
       // A same-session full-state notification observed while awaiting the RPC
-      // must agree with the response, not be overwritten by older evidence.
-      if (revision === this.#configRevision) this.#config = result.configOptions;
-      else if (!completeConfig(before, this.#config) || !sameCurrents(catalog, this.#choices())) {
+      // must agree with the response, not be overwritten by older evidence. One that only
+      // restates the state before this request (agy's late echo of the previous change)
+      // carries no news, and the response wins.
+      if (revision === this.#configRevision || sameCurrents(known, this.#choices())) this.#config = result.configOptions;
+      else if (!completeConfig(this.#config) || !sameCurrents(catalog, this.#choices())) {
         throw new AcpSessionError("option_unverified");
       }
     }

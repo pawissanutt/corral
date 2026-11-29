@@ -124,7 +124,10 @@ test("unadvertised, ambiguous, or unverified options fail closed", async () => {
     agent.opened = { sessionId, modes, models, configOptions: [initial, effort] };
     if (cases === "ambiguous") agent.opened.configOptions = [initial, select("alternative", "model", "m1", "m1", "m2")];
     agent.script["session/set_config_option"] = ({ params }) => {
-      if (cases === "contradictory-update") agent.update({ sessionUpdate: "config_option_update", configOptions: [initial, effort] });
+      // A notification that only restated the earlier state would be stale, not contradictory.
+      if (cases === "contradictory-update") {
+        agent.update({ sessionUpdate: "config_option_update", configOptions: [initial, select("eff", "thought_level", "high", "low", "high")] });
+      }
       const settingEffort = (params as { configId: string }).configId === "eff";
       return { configOptions: [
         cases === "wrong-current" || settingEffort ? initial : configured,
@@ -139,6 +142,28 @@ test("unadvertised, ambiguous, or unverified options fail closed", async () => {
       cases === "unsupported" || cases === "ambiguous" ? 0 : cases === "wrong-current" || cases === "contradictory-update" ? 1 : 2);
     await session.stop();
     assert.equal(agent.closes, 1);
+  }
+});
+
+test("a model change may drop the effort selector; only a request for that effort fails, and names it", async () => {
+  for (const effort of [undefined, "high"]) {
+    const agent = new Agent();
+    const opened = [select("model", "model", "m1", "m1", "m2"), select("eff", "thought_level", "low", "low", "high")];
+    agent.opened = { sessionId, configOptions: opened };
+    agent.script["session/set_config_option"] = () => {
+      // agy's late echo of the state before this change arrives ahead of the response.
+      agent.update({ sessionUpdate: "config_option_update", configOptions: opened });
+      return { configOptions: [select("model", "model", "m2", "m1", "m2")] };
+    };
+    const session = agent.session();
+    const started = session.start({ ...launch, model: "m2", ...(effort ? { effort } : {}) });
+    if (effort) {
+      await assert.rejects(started, { reason: "effort_withdrawn" });
+    } else {
+      await started;
+      assert.deepEqual(session.negotiated?.options, { model: "m2" });
+    }
+    await session.stop();
   }
 });
 
@@ -396,7 +421,7 @@ test("an idle owner edit locks out prompts and concurrent edits until verified a
 });
 
 test("uncertain native settings or an unavailable audit close the session without a receipt", async () => {
-  for (const failure of ["partial", "different", "loss", "audit"] as const) {
+  for (const failure of ["dropped", "different", "loss", "audit"] as const) {
     const agent = new Agent();
     const initial = select("mode", "mode", "ask", "ask", "build");
     const model = select("model", "model", "a", "a", "b");
@@ -409,7 +434,8 @@ test("uncertain native settings or an unavailable audit close the session withou
     agent.script["session/set_config_option"] = () => {
       if (failure === "loss") { agent.loss(); return new Promise(() => {}); }
       const ack = failure === "different" ? initial : { ...initial, currentValue: "build" };
-      return { configOptions: failure === "partial" ? [ack] : [ack, model] };
+      // An agent may drop other selectors, never the one it was asked to change.
+      return { configOptions: failure === "dropped" ? [model] : [ack, model] };
     };
     await session.start(launch);
     await assert.rejects(session.setOption("mode", "build", "ask", "actor"), {
@@ -421,6 +447,21 @@ test("uncertain native settings or an unavailable audit close the session withou
     await session.stop();
     assert.equal(agent.closes, 1);
   }
+});
+
+test("an owner model change may drop the effort selector", async () => {
+  const agent = new Agent();
+  const effort = select("eff", "thought_level", "low", "low", "high");
+  agent.opened.configOptions = [select("model", "model", "a", "a", "b"), effort];
+  let receipts = 0;
+  const session = agent.session({ onOptionChanged: () => { receipts++; } });
+  agent.script["session/set_config_option"] = () => ({ configOptions: [select("model", "model", "b", "a", "b")] });
+  await session.start(launch);
+  await session.setOption("model", "b", "a", "actor");
+  assert.equal(receipts, 1);
+  assert.equal(session.state, "idle");
+  assert.deepEqual(session.negotiated?.options, { model: "b" });
+  await session.stop();
 });
 
 test("legacy owner edit needs same-session current update; missing verification times out", async ({ mock }) => {

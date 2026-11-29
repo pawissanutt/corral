@@ -24,6 +24,7 @@ PROBE_REASONS = frozenset({
     "invalid_spec", "startup_timeout", "startup_failed", "agent_rejected", "protocol_version",
     "invalid_session_identity", "option_not_advertised", "option_unverified", "transport_lost",
     "cleanup_unconfirmed", "host_unavailable", "host_timeout", "host_output_invalid",
+    "mode_withdrawn", "model_withdrawn", "effort_withdrawn",
 })
 
 

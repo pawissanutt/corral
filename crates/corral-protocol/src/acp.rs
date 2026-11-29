@@ -52,6 +52,11 @@ pub enum AcpProbeFailure {
     HostUnavailable,
     HostTimeout,
     HostOutputInvalid,
+    // The requested setting was offered at startup, but not once the profile's other
+    // settings were applied (agy drops its effort selector for some models).
+    ModeWithdrawn,
+    ModelWithdrawn,
+    EffortWithdrawn,
     #[serde(other)]
     Other,
 }
@@ -83,6 +88,15 @@ impl AcpProbeFailure {
             Self::HostTimeout => "The Corral ACP host did not finish the probe in time.",
             Self::HostOutputInvalid => {
                 "The Corral ACP host returned an unusable probe result. Check its version."
+            }
+            Self::ModeWithdrawn => {
+                "The agent does not offer the profile's mode once its other options are set. Clear the mode or change the other options."
+            }
+            Self::ModelWithdrawn => {
+                "The agent does not offer the profile's model once its mode is set. Clear the model or choose another mode."
+            }
+            Self::EffortWithdrawn => {
+                "The agent does not offer the profile's effort with its model. Clear Effort or choose another model."
             }
             Self::Other => "The ACP probe reported an unrecognized failure.",
         }

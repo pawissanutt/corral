@@ -111,10 +111,17 @@ export function byCategory(config: unknown, list: readonly Choice[], key: Key): 
   return list.find(({ option }) => option.category === categories[key]);
 }
 
-/** A set_config_option result is a full catalog, not a patch. */
-export function completeConfig(before: unknown, after: unknown): boolean {
-  if (!Array.isArray(before) || !Array.isArray(after) || after.length > MAX_OPTIONS) return false;
-  return before.every(entry => {
+/** Whether no selector in a category remains, as when a model change drops its effort option. */
+export const withdrawn = (list: readonly Choice[], key: Key): boolean =>
+  !list.some(({ option }) => option.category === categories[key]);
+
+/**
+ * A set_config_option result is the whole catalog, not a patch. ACP lets a change reshape it:
+ * an agent may drop selectors the change made irrelevant (agy drops effort for some models).
+ */
+export function completeConfig(after: unknown): boolean {
+  if (!Array.isArray(after) || after.length > MAX_OPTIONS) return false;
+  return after.every(entry => {
     const id = obj(entry)?.id;
     return wireId(id) && after.filter(candidate => obj(candidate)?.id === id).length === 1;
   });

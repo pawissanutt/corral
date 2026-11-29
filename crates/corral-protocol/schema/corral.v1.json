@@ -221,6 +221,9 @@
           "host_unavailable",
           "host_timeout",
           "host_output_invalid",
+          "mode_withdrawn",
+          "model_withdrawn",
+          "effort_withdrawn",
           "other"
         ],
         "type": "string"

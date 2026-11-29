@@ -6,6 +6,7 @@ import { AcpTransport } from "./transport.ts";
 const failures = [
   "invalid_spec", "startup_timeout", "startup_failed", "agent_rejected", "protocol_version",
   "invalid_session_identity", "option_not_advertised", "option_unverified", "transport_lost", "cleanup_unconfirmed",
+  "mode_withdrawn", "model_withdrawn", "effort_withdrawn",
 ] as const;
 type Failure = (typeof failures)[number];
 export type AcpProbeOutcome = { status: "ok"; settings: AcpSessionSettings } | { status: "error"; reason: Failure };
