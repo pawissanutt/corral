@@ -187,12 +187,11 @@ fn register(
                         error.message
                     );
                 }
-                if error.code == rpc::ErrorCode::Refused {
-                    if let Some(data) = error.data
-                        && let Ok(refusal) = serde_json::from_value::<corral_engine::Refusal>(data)
-                    {
-                        return Err(refusal.into());
-                    }
+                if error.code == rpc::ErrorCode::Refused
+                    && let Some(data) = error.data
+                    && let Ok(refusal) = serde_json::from_value::<corral_engine::Refusal>(data)
+                {
+                    return Err(refusal.into());
                 }
                 anyhow::bail!("daemon {method}: {}", error.message);
             }

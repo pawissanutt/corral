@@ -51,7 +51,7 @@ pub fn local_base(repo: &Path, configured: Option<&str>) -> Result<String> {
     let guidance =
         || format!("base {base:?} must name a local branch with a commit; specify one with --base");
     ensure!(
-        corral_git::local_branch_has_commit(repo, &base).with_context(&guidance)?,
+        corral_git::local_branch_has_commit(repo, &base).with_context(guidance)?,
         "{}",
         guidance()
     );
