@@ -214,6 +214,20 @@ fn attach<'a>(
     if crate::views::json_len(args)? + ATTACHMENT_FRAME_BYTES > INPUT_FRAME_BYTES {
         return Err(refuse(FRAME_REFUSED, vec![]));
     }
+    // A digest names a file in the store, and keys what its sends share: only a well-formed one.
+    let digest = |sha256: &str| {
+        sha256.len() == 64
+            && sha256
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    if request
+        .attachments
+        .iter()
+        .any(|entry| matches!(entry, SendAttachment::Upload { sha256, .. } if !digest(sha256)))
+    {
+        return Err(refuse("ACP image digest is not a SHA-256", vec![]));
+    }
     // Each directory is opened without following links and used only through its descriptor.
     let session = private_dir(rustix::fs::CWD, dir.as_path())?;
     let runtime = private_dir(&session, Path::new("runtime"))?;

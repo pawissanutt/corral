@@ -246,6 +246,19 @@ harness = "missing"
         let store = build_root.join(&id).join("runtime/attachments");
         assert!(store.is_dir());
         assert!(!store.join(&sha256).exists());
+        // A draft that escapes past the room images need is refused before the host is asked,
+        // typed, so the app puts its batch back.
+        let framed = images
+            .call(
+                SESSION_SEND,
+                json!({"id":id, "cmd_id":"image:framed", "text":"\u{1}".repeat(9 * 1024),
+                       "policy":"steer",
+                       "attachments":[{"kind":"upload", "upload":upload, "sha256":sha256}]}),
+            )
+            .unwrap_err();
+        let refusal: corral_types::Refusal =
+            serde_json::from_value(framed.data.clone().expect(&framed.message)).unwrap();
+        assert_eq!(refusal.reason, "ACP input exceeds v2 framing bound");
         let live = detail(&mut owner, &id);
         assert_eq!(live.host, HostPresence::Running);
         assert!(live.replyable);
