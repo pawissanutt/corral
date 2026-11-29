@@ -88,7 +88,10 @@ pub(super) fn begin(shared: &Shared, device: &str, request: AttachmentBegin) -> 
         .uploads
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    super::config(shared)?;
+    // Uploads serve Pi Chat and sessions, and ACP Build/Code without Pi Chat.
+    if !crate::builds::acp_host_available(shared) {
+        super::config(shared)?;
+    }
     ensure!(
         label(&request.name) && label(&request.media_type) && digest(&request.sha256),
         "invalid: invalid attachment metadata"
@@ -202,6 +205,37 @@ pub(super) fn discard(shared: &Shared, device: &str, request: AttachmentDiscard)
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error).context("discard attachment upload"),
     }
+}
+
+/// The recorded metadata of each completed upload, retaining nothing. Links are refused.
+pub(crate) fn uploaded(
+    shared: &Shared,
+    device: &str,
+    attachments: &[SendAttachment],
+) -> Result<Vec<AttachmentBegin>> {
+    attachments
+        .iter()
+        .map(|entry| {
+            let SendAttachment::Upload {
+                upload: idempotency_id,
+                sha256,
+            } = entry
+            else {
+                bail!("invalid: only uploaded attachments are accepted here");
+            };
+            let dir = upload(shared, device, idempotency_id)?;
+            let metadata = read(&dir)?;
+            ensure!(
+                sha256 == &metadata.sha256,
+                "invalid: attachment digest does not match upload"
+            );
+            ensure!(
+                size(&dir.join("bytes"))? == metadata.bytes,
+                "invalid: attachment upload is incomplete"
+            );
+            Ok(metadata)
+        })
+        .collect()
 }
 
 pub(crate) fn prepare(

@@ -4,7 +4,7 @@ use std::{
     fs::Metadata,
     io::{Read, Seek, SeekFrom},
     os::unix::{
-        fs::{MetadataExt, PermissionsExt},
+        fs::{DirBuilderExt, MetadataExt, PermissionsExt},
         net::UnixStream,
     },
     path::{Path, PathBuf},
@@ -19,6 +19,7 @@ use corral_engine::{
 use corral_protocol::{
     acp::{AcpPermissionReceipt, AcpSessionSettings},
     assistant::SendAttachment,
+    attachment::AttachmentKind,
     detail::CardKind,
     session_host::SessionSend,
     session_state::{Capability, HostNotice, SessionMode, SessionState, UsageBrief},
@@ -516,7 +517,7 @@ pub(crate) fn attachments(
     if request
         .attachments
         .iter()
-        .any(|entry| matches!(entry, SendAttachment::Link { .. }))
+        .any(|entry| !matches!(entry, SendAttachment::Upload { .. }))
     {
         return Err(refuse("ACP sessions accept image attachments only", vec![]));
     }
@@ -524,15 +525,55 @@ pub(crate) fn attachments(
         .dir
         .as_ref()
         .ok_or_else(|| refuse(HOST_UNAVAILABLE, vec![]))?;
-    let files = assistant::attachments::prepare(shared, device, dir, &request.attachments)?;
-    for path in [dir.join("runtime"), dir.join("runtime/attachments")] {
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-            .with_context(|| format!("secure attachment directory {}", path.display()))?;
-    }
-    if files.iter().any(|entry| entry["kind"] != "image") {
+    // Check every upload before retaining any, so a refused input leaves no copy.
+    let uploads = assistant::attachments::uploaded(shared, device, &request.attachments)?;
+    if uploads
+        .iter()
+        .any(|upload| upload.kind != AttachmentKind::Image)
+    {
         return Err(refuse("ACP sessions accept image attachments only", vec![]));
     }
+    if uploads.len() > IMAGE_MAX_COUNT
+        || uploads.iter().map(|upload| upload.bytes).sum::<u64>() > IMAGE_TOTAL_BYTES
+    {
+        return Err(refuse(
+            "ACP accepts at most 4 images, 6 MiB in total",
+            vec![],
+        ));
+    }
+    for path in [dir.join("runtime"), dir.join("runtime/attachments")] {
+        private_dir(&path)?;
+    }
+    let files = assistant::attachments::prepare(shared, device, dir, &request.attachments)?;
     Ok(files)
+}
+
+const IMAGE_MAX_COUNT: usize = 4;
+const IMAGE_TOTAL_BYTES: u64 = 6 * 1024 * 1024;
+
+/// A real (not symlinked) directory only this user can enter, created 0700 when missing.
+fn private_dir(path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            ensure!(
+                meta.file_type().is_dir(),
+                "invalid: {} is not a private directory",
+                path.display()
+            );
+            if meta.mode() & 0o777 != 0o700 {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+                    .with_context(|| format!("secure attachment directory {}", path.display()))?;
+            }
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(path)
+            .with_context(|| format!("create attachment directory {}", path.display())),
+        Err(error) => {
+            Err(error).with_context(|| format!("inspect attachment directory {}", path.display()))
+        }
+    }
 }
 
 pub(crate) fn option_id(value: &str) -> bool {

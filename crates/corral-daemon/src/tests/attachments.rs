@@ -32,6 +32,17 @@ fn image(upload: impl Into<String>, bytes: u64) -> AttachmentBegin {
 }
 
 #[test]
+fn an_acp_only_workspace_stages_images_without_pi_chat() {
+    let fixture = Fixture::new();
+    let shared = fixture.shared();
+    let host = fixture.root().join("acp-host-fixture");
+    fs::write(&host, "").unwrap();
+    shared.acp_host_override.set(host).unwrap();
+    let ack = attach_begin(shared, "local", image("acp-image", 4)).unwrap();
+    assert_eq!((ack.received, ack.ready), (0, false));
+}
+
+#[test]
 fn attachment_staging_exceeds_former_quotas_and_prunes_expired_uploads() {
     let fixture = fixture();
     let shared = fixture.shared();

@@ -11,6 +11,15 @@ use corral_protocol::{
 use std::os::unix::fs::PermissionsExt;
 
 fn welcome(client: &mut Client, capable: bool) -> wire::Welcome {
+    let caps: &[&str] = if capable {
+        &[wire::SESSION_ACP_V1]
+    } else {
+        &[]
+    };
+    hello(client, caps)
+}
+
+fn hello(client: &mut Client, caps: &[&str]) -> wire::Welcome {
     client.ok(
         wire::HELLO,
         wire::Hello {
@@ -22,10 +31,7 @@ fn welcome(client: &mut Client, capable: bool) -> wire::Welcome {
                 kind: "app".into(),
                 version: "fixture".into(),
             },
-            caps: capable
-                .then(|| wire::SESSION_ACP_V1.to_owned())
-                .into_iter()
-                .collect(),
+            caps: caps.iter().map(|cap| (*cap).to_owned()).collect(),
         },
     )
 }
@@ -80,6 +86,13 @@ harness = "missing"
     let mut old = Client::connect(&sock);
     assert_eq!(welcome(&mut owner, true).caps, [wire::SESSION_ACP_V1]);
     assert!(welcome(&mut old, false).caps.is_empty());
+    // Composer image uploads reach ACP Build/Code without native Pi Chat.
+    let attach = corral_protocol::attachment::ASSISTANT_ATTACH_V1;
+    let mut images = Client::connect(&sock);
+    assert_eq!(
+        hello(&mut images, &[wire::SESSION_ACP_V1, attach]).caps,
+        [wire::SESSION_ACP_V1, attach]
+    );
     let code_req = json!({"project":"demo", "harness_profile":"external", "name":"code-fixture"});
     let build_req = json!({"project":"demo", "harness_profile":"external", "name":"fixture", "here":false,
                           "model":"model override", "acp_mode":"override:mode"});

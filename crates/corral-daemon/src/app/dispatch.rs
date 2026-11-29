@@ -103,6 +103,8 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                                 | app::SESSION_FILE_SEARCH_V1
                         )
                     || acp_session && cap == wire::SESSION_ACP_V1
+                    // ACP Build/Code take composer images without native Pi Chat.
+                    || acp_session && cap == attachment::ASSISTANT_ATTACH_V1
                     || chat
                         && matches!(
                             cap.as_str(),
