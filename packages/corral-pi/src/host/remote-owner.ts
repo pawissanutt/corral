@@ -165,9 +165,14 @@ export class RemoteOwner {
     const resumed = input.origin === "owner" && await this.flush();
     if (input.origin === "owner" && !input.attachments?.length && !images?.length &&
         await this.host.replyToQuestion(input.text)) return { disposition: "handled" };
-    if (compaction && (this.host.liveEvents.compacting
-      || (this.afterCompaction.length && (input.busyPolicy !== "steer" || !this.host.session.isStreaming)))) {
-      return this.deferCompaction(input, compaction, requestId);
+    if (compaction) {
+      const session = this.host.session;
+      // Keep an explicit Send available to start a normal Pi turn when an older
+      // native item is stranded; the app cannot withdraw read-only entries.
+      const immediate = input.busyPolicy === "steer" && (session.isStreaming || session.agent.hasQueuedMessages());
+      if (this.host.liveEvents.compacting || (this.afterCompaction.length && !immediate)) {
+        return this.deferCompaction(input, compaction, requestId);
+      }
     }
     const result = await this.host.submitLocal(
       { ...input, text: input.text + loaded.text, busyPolicy: resumed && input.inputId === undefined ? "steer" : input.busyPolicy },
@@ -218,7 +223,7 @@ export class RemoteOwner {
         if (this.host.session.agent.hasQueuedMessages()) {
           if (this.olderQueueNotice !== item) {
             this.olderQueueNotice = item;
-            this.host.liveEvents.note("warn", "Waiting behind earlier queued input. Edit or remove the earlier items to continue.", Date.now());
+            this.host.liveEvents.note("warn", "Waiting behind earlier queued input. Send starts a new turn to resume that queue, or remove the earlier items if editable.", Date.now());
           }
           return false;
         }

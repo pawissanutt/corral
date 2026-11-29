@@ -37,7 +37,7 @@ for (const mode of ["manual", "automatic after run", "interrupted typed", "autom
     installRemote(host, owner, dir);
     const bridge = await startBridge({ path: join(dir, "compact.sock"), events, sessionId: "A-compact" });
     bridge.attach(testHandlers({ submit: (input, request) => owner.submit(input, undefined, request),
-      queueState: limit => owner.queueState(limit), queueWithdraw: key => owner.withdraw(key) }), host.liveEvents, host.remoteRegistry);
+      queueState: limit => owner.queueState(limit) }), host.liveEvents, host.remoteRegistry);
     const call = async (command: string, args: Record<string, unknown> = {}) => {
       const client = await connect(bridge.path);
       try { return await client.request({ version: 2, id: command, command, args }); }
@@ -111,7 +111,11 @@ for (const mode of ["manual", "automatic after run", "interrupted typed", "autom
         if (keys.includes("second")) delivered.resolve();
       });
       try {
-        fx.transport.script([...(preRun ? [{ text: "kickoff answer" }] : []), { text: "first answer" }, { text: "second answer" }]);
+        fx.transport.script([
+          ...(preRun ? [{ text: "kickoff answer" }] : []),
+          ...(older ? [{ text: "wake answer" }, { text: "older input answered" }] : []),
+          { text: "first answer" }, { text: "second answer" },
+        ]);
         const held = older ? nextEvent(host.liveEvents.events, event => event.kind === "live_state"
           && host.liveEvents.notices.some(note => note.text.includes("earlier queued input"))) : undefined;
         if (mode === "interrupted typed") session.abortCompaction();
@@ -124,7 +128,10 @@ for (const mode of ["manual", "automatic after run", "interrupted typed", "autom
           expect(await call("queue_state")).toMatchObject({ ok: true, result: {
             items: [{ item: older }, { item: "first" }, { item: "second" }],
           } });
-          expect(await call("queue_withdraw", { key: older })).toMatchObject({ ok: true, result: { outcome: "withdrawn" } });
+          // The older item belongs to the pane, so the app can't edit it. An explicit idle
+          // Send starts a Pi turn that consumes it, without moving a queued item past it.
+          expect(await submit("wake", "Resume the conversation", "steer"))
+            .toMatchObject({ ok: true, result: { disposition: "started" } });
         }
         await delivered.promise;
       } finally { unsubscribe(); }
@@ -133,9 +140,16 @@ for (const mode of ["manual", "automatic after run", "interrupted typed", "autom
         ? [[entry.message.corralRequestId, entry.message.content]] : []);
       expect(messages).toEqual([
         ...(preRun ? [["kickoff", [{ type: "text", text: "Start a fresh turn" }]]] : []),
+        ...(older ? [["wake", [{ type: "text", text: "Resume the conversation" }]]] : []),
         ["first", [{ type: "text", text: "First after compaction" }]],
         ["second", [{ type: "text", text: "Second after compaction" }]],
       ]);
+      if (older) {
+        const history = session.sessionManager.getEntries().flatMap(entry => entry.type === "message" && entry.message.role === "user"
+          ? [entry.message.content] : []);
+        expect(history.slice(-3)).toEqual(["Older follow-up", "First after compaction", "Second after compaction"]
+          .map(text => [{ type: "text", text }]));
+      }
       expect(await call("queue_state")).toMatchObject({ ok: true, result: { items: [] } });
       expect(host.remoteState(owner).state.activity?.phase).not.toBe("compacting");
       // Even an explicit replay of this command id on a new connection cannot send it again.
