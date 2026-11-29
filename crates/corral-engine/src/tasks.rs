@@ -6,9 +6,9 @@ use jiff::Timestamp;
 use serde_json::json;
 
 use crate::{
-    Applied, ArtifactKind, Engine, Next, Op, Run, Runner,
+    Applied, ArtifactKind, Config, Engine, Next, Op, Run, Runner,
     config::EffectiveProject,
-    error::refuse,
+    error::{as_refusal, refuse},
     events::{EventKind, NewEvent},
     model::{Actor, Blocked, Outcome, Status, Task},
     store::Store,
@@ -100,8 +100,8 @@ impl Engine {
         validate_size(new.size.as_deref())?;
         let tags = normalize_tags(new.tags).map_err(|reason| refuse(reason, vec![]))?;
         let now = Timestamp::now();
-        let task = Task {
-            id: store.next_task_id()?,
+        let mut task = Task {
+            id: String::new(),
             title: new.title,
             body: new.body,
             status: new.status,
@@ -121,6 +121,15 @@ impl Engine {
             created: now,
             updated: now,
         };
+        if task.status == Status::Ready {
+            require_ready_route(&self.config, &task, false).map_err(|error| {
+                refuse(
+                    format!("{error}; correct the route or let the task start in Backlog by omitting --ready"),
+                    vec![],
+                )
+            })?;
+        }
+        task.id = store.next_task_id()?;
         store.insert_task(&task)?;
         let mut detail = json!({"status":task.status,"title":task.title});
         if !lens_keys.is_empty() {
@@ -359,6 +368,10 @@ impl Engine {
     }
 
     fn set_status(&self, store: &Store, task: &mut Task, status: Status) -> Result<()> {
+        if status == Status::Ready && task.status != Status::Ready {
+            // Refuse before a forced move can stop a live run.
+            require_ready_route(&self.config, task, true)?;
+        }
         if status.holds_slot() && !task.status.holds_slot() {
             let project = self.project_for(task)?;
             self.require_dispatch_slot(store, task.project.as_deref(), project.as_ref())?;
@@ -572,6 +585,48 @@ fn validate_size(size: Option<&str>) -> Result<()> {
 
 fn planning(status: Status) -> bool {
     matches!(status, Status::Idea | Status::Backlog | Status::Ready)
+}
+
+/// Call only on entry to Ready. Unlike dispatch, admission cannot use a one-run
+/// override, and unfiled tasks have no ID to edit.
+pub(crate) fn require_ready_route(config: &Config, task: &Task, persisted: bool) -> Result<()> {
+    if config.routing_labels.is_none() {
+        return Ok(());
+    }
+    config
+        .resolve_worker_route(task, None)
+        .map(|_| ())
+        .map_err(|error| {
+            let refusal = as_refusal(&error);
+            let reason = refusal.map_or_else(
+                || format!("check routing configuration in .corral-next/corral.toml: {error:#}"),
+                |refusal| refusal.reason.clone(),
+            );
+            let mut next = Vec::new();
+            if persisted {
+                if let Some(refusal) = refusal {
+                    next.extend(
+                        refusal
+                            .next
+                            .iter()
+                            .filter(|next| matches!(next.op, Op::Edit { .. }))
+                            .cloned(),
+                    );
+                }
+                if next.is_empty() {
+                    next.extend(config.profiles.keys().map(|profile| {
+                        Next::run(Op::Edit {
+                            id: task.id.clone(),
+                            edit: TaskEdit {
+                                profile: Some(Some(profile.clone())),
+                                ..TaskEdit::default()
+                            },
+                        })
+                    }));
+                }
+            }
+            refuse(format!("cannot enter Ready: {reason}"), next)
+        })
 }
 
 #[cfg(test)]

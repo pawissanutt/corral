@@ -57,6 +57,14 @@ impl Engine {
             if !project.auto_dispatch {
                 continue;
             }
+            // Existing Ready tasks can become ineligible after a policy or metadata
+            // change. Readback shows the refusal; don't attempt a launch every poll.
+            // dispatch_as checks again under the writer transaction before launch.
+            if self.config.routing_labels.is_some()
+                && self.config.resolve_worker_route(&task, None).is_err()
+            {
+                continue;
+            }
             match self.dispatch_as(
                 &task.id,
                 None,

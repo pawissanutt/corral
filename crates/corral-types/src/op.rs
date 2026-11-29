@@ -204,6 +204,9 @@ impl Next {
                         option(f, "--tag", tag)?;
                     }
                 }
+                if let Some(profile) = &edit.profile {
+                    option(f, "--profile", profile.as_deref().unwrap_or(""))?;
+                }
                 if let Some(base) = &edit.base {
                     option(f, "--base", base.as_deref().unwrap_or(""))?;
                 }

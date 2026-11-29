@@ -57,11 +57,12 @@ fn commands_render_documented_flags_and_escape_shell_arguments() {
             Next::run(Op::Edit {
                 id: "T-042".into(),
                 edit: TaskEdit {
+                    profile: Some(Some("specialist".into())),
                     base: Some(None),
                     ..TaskEdit::default()
                 },
             }),
-            "corral edit T-042 --base ''",
+            "corral edit T-042 --profile specialist --base ''",
         ),
         (
             Next::run(Op::Verdict {

@@ -1,5 +1,5 @@
 //! Rows for the acknowledged application topics.
-use corral_types::{Check, GateAttempt, Run, SessionStatus, Status, Task};
+use corral_types::{Check, GateAttempt, Run, SessionStatus, Status, Task, WorkerRoutePreview};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -37,9 +37,13 @@ pub struct TaskRow {
     /// In `task.depends_on` order, including dependencies that are no longer open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies: Option<Vec<DependencyStatus>>,
-    /// Worker profile dispatch would select without an explicit override.
+    /// Compatibility projection of `worker_route` when it resolves to a profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_profile: Option<String>,
+    /// Current route for a fresh worker without a per-dispatch override; not `run`'s profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<crate::schema_types::WorkerRoutePreview>")]
+    pub worker_route: Option<WorkerRoutePreview>,
     /// Present only for a filed board-plan parent: a summary, never dispatched, whose
     /// state follows its children. Their nonzero counts by status, Done and Dropped included;
     /// empty when it has none.

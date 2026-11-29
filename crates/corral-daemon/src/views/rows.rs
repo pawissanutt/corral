@@ -17,7 +17,7 @@ use corral_protocol::{
     rows::*,
     subscription::{BoardCursor, Topic},
 };
-use corral_types::{GateAttempt, GateAttemptState, SystemRow};
+use corral_types::{GateAttempt, GateAttemptState, SystemRow, WorkerRoutePreview};
 use serde::Serialize;
 
 use crate::state::Shared;
@@ -463,7 +463,7 @@ pub(super) fn task_rows(engine: &Engine, mut tasks: Vec<Task>) -> Result<Vec<Tas
     }
     tasks
         .into_iter()
-        .map(|task| {
+        .map(|mut task| {
             let (worker, reviewer) = active.remove(&task.id).unwrap_or_default();
             // Preserve the legacy preference for the worker when both are live.
             let run = worker.or_else(|| reviewer.clone());
@@ -471,11 +471,23 @@ pub(super) fn task_rows(engine: &Engine, mut tasks: Vec<Task>) -> Result<Vec<Tas
             let ready =
                 task.status == Status::Review && engine.store.has_ready_since_done(&task.id)?;
             let max_rounds = engine.config.task_max_rounds(&task);
-            let resolved_profile = engine
-                .config
-                .resolve_worker_route(&task, None)
-                .ok()
-                .map(|route| route.profile);
+            let worker_route = engine.config.worker_route_preview(&task);
+            let resolved_profile = match &worker_route {
+                WorkerRoutePreview::Resolved { profile, .. } => Some(profile.clone()),
+                WorkerRoutePreview::Blocked { reason } => {
+                    if engine.config.routing_labels.is_some()
+                        && task.status == Status::Ready
+                        && !plans.contains_key(&task.id)
+                    {
+                        let blocked = format!("Worker routing blocked: {reason}");
+                        task.attention = Some(match task.attention.take() {
+                            Some(existing) => format!("{existing} {blocked}"),
+                            None => blocked,
+                        });
+                    }
+                    None
+                }
+            };
             let dependencies = task
                 .depends_on
                 .iter()
@@ -508,6 +520,7 @@ pub(super) fn task_rows(engine: &Engine, mut tasks: Vec<Task>) -> Result<Vec<Tas
                 reviewer,
                 dependencies: Some(dependencies),
                 resolved_profile,
+                worker_route: Some(worker_route),
             })
         })
         .collect()

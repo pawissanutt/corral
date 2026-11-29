@@ -7,7 +7,7 @@ use std::{
 use anyhow::{Context, Result};
 use corral_engine::{
     Actor, Applied, Artifact, ArtifactCitation, Check, Event, Next, PendingReviewVerdict, Run,
-    Task, UsageSummary, UsageTotal, as_refusal,
+    Task, UsageSummary, UsageTotal, WorkerRoutePreview, as_refusal,
 };
 use serde::Serialize;
 use unicode_width::UnicodeWidthStr;
@@ -83,6 +83,7 @@ impl Output<'_> {
                 artifacts,
                 references,
                 pending_review_verdict,
+                worker_route,
             } = view;
             writeln!(out, "{}: {}", task.id, task.title)?;
             writeln!(
@@ -110,6 +111,22 @@ impl Output<'_> {
             ] {
                 if let Some(value) = value {
                     writeln!(out, "{label}: {value}")?;
+                }
+            }
+            match worker_route {
+                WorkerRoutePreview::Resolved {
+                    profile,
+                    label,
+                    reason,
+                } => {
+                    write!(out, "Predicted worker: {profile}")?;
+                    if let Some(label) = label {
+                        write!(out, " (routing label: {label})")?;
+                    }
+                    writeln!(out, " — {reason}")?;
+                }
+                WorkerRoutePreview::Blocked { reason } => {
+                    writeln!(out, "Worker routing blocked: {reason}")?;
                 }
             }
             writeln!(out, "Size: {}", task.size.as_deref().unwrap_or("unset"))?;
@@ -234,6 +251,7 @@ pub(crate) struct TaskView {
     pub references: Vec<ArtifactCitation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_review_verdict: Option<PendingVerdictView>,
+    pub worker_route: WorkerRoutePreview,
 }
 
 #[derive(Serialize)]

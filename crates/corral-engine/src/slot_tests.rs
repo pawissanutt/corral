@@ -91,6 +91,104 @@ fn manual_dispatch_and_sync_compete_for_one_slot() {
 }
 
 #[test]
+fn auto_dispatch_bypasses_unclassified_ready_work_without_attempting_admission() {
+    use crate::{TaskEdit, config::RoutingLabel};
+
+    let mut cx = Fixture::new(&[]);
+    cx.project().auto_dispatch = Some(true);
+    let unclassified = cx.new_task("old Ready task", Status::Ready, Priority::P1, vec![]);
+    let valid = cx.new_task(
+        "explicitly routed task",
+        Status::Ready,
+        Priority::P2,
+        vec![],
+    );
+    let edit_tags = |engine: &Engine, id: &str, tags: Vec<String>| {
+        engine
+            .edit_task(
+                id,
+                TaskEdit {
+                    tags: Some(tags),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    };
+    edit_tags(&cx.engine, &valid, vec!["general".into()]);
+    cx.engine.config.routing_labels = Some(
+        [(
+            "general".into(),
+            RoutingLabel {
+                description: "Ordinary work".into(),
+                aliases: vec![],
+            },
+        )]
+        .into(),
+    );
+    let seq = cx.engine.store.task_event_seq(&unclassified).unwrap();
+    cx.engine.sync().unwrap();
+    cx.engine.sync().unwrap();
+
+    assert_eq!(cx.task(&unclassified).status, Status::Ready);
+    assert_eq!(cx.engine.store.task_event_seq(&unclassified).unwrap(), seq);
+    // Even a refused launch would have opened the task's checkout lock.
+    assert!(
+        !cx.repo
+            .join(".git")
+            .join(format!("corral-{unclassified}.checkout.lock"))
+            .exists()
+    );
+    assert!(cx.engine.store.list_runs(&unclassified).unwrap().is_empty());
+    assert_eq!(cx.engine.store.occupied_slots(None).unwrap(), 1);
+    let admitted = cx
+        .engine
+        .store
+        .latest_run(&valid, Role::Worker)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        admitted.profile,
+        cx.engine
+            .config
+            .resolve_profile(&cx.task(&valid), None)
+            .unwrap()
+    );
+    assert_eq!(cx.runner.starts().len(), 1);
+
+    let without_route = edit_tags(&cx.engine, &valid, vec![]);
+    assert!(
+        cx.engine
+            .config
+            .resolve_worker_route(&without_route, None)
+            .is_err()
+    );
+    cx.engine.sync().unwrap();
+    assert_eq!(cx.task(&valid).status, Status::Running);
+    assert_eq!(cx.runner.starts().len(), 1);
+    assert!(cx.runner.stops().is_empty());
+    let retried = cx.engine.retry(&valid, None, true, None).unwrap();
+    assert_eq!(retried.profile, admitted.profile);
+
+    cx.engine
+        .edit_task(
+            &unclassified,
+            TaskEdit {
+                profile: Some(Some("omp".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    cx.engine.sync().unwrap();
+    let overridden = cx
+        .engine
+        .store
+        .latest_run(&unclassified, Role::Worker)
+        .unwrap()
+        .unwrap();
+    assert_eq!(overridden.profile, "omp");
+}
+
+#[test]
 fn force_records_only_the_skipped_checks_and_stops_live_sessions() {
     let mut cx = Fixture::new(&["false"]);
     cx.engine.pipeline = PipelineMode::Off;

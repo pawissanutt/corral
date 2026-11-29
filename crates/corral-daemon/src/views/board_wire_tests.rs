@@ -11,6 +11,7 @@ use corral_protocol::{
     rpc::{self, ResponseOutcome},
     subscription::{SubDelta, SubOpen, Topic},
 };
+use corral_types::WorkerRoutePreview;
 use serde_json::{Value, json};
 
 use super::{
@@ -441,13 +442,23 @@ path = "missing-repo"
 #[test]
 fn served_worker_profile_uses_dispatch_routing_without_a_flag() {
     let fixture = Fixture::new();
+    fixture.project();
+    // A task made Ready before the routing menu was enabled can become unroutable.
+    let unclassified = fixture.task(NewTask {
+        title: "Not classified".into(),
+        project: Some("demo".into()),
+        status: Status::Ready,
+        ..Default::default()
+    });
     fs::write(
         fixture.shared.root().join(".corral-next/corral.toml"),
         r#"
+[runner]
+mode = "process"
 [defaults]
 profile = "generic"
 [projects.demo]
-path = "."
+path = "repo"
 profile = "claude"
 [routing_labels.general]
 description = "Ordinary work"
@@ -477,7 +488,15 @@ profile = "omo"
         tags: vec!["general".into()],
         ..Default::default()
     });
-    let unclassified = fixture.named_task("Not classified", Some("demo"));
+    let worker = fixture
+        .apply(Op::Dispatch {
+            id: routed.clone(),
+            profile: Some("omp".into()),
+            base: None,
+            acp_mode: None,
+        })
+        .run
+        .unwrap();
     let pinned = fixture.task(NewTask {
         title: "Frontend with a pin".into(),
         project: Some("demo".into()),
@@ -487,16 +506,43 @@ profile = "omo"
     let SubDelta::Tasks { delta } = subscribe(&fixture.shared, Topic::Tasks) else {
         panic!("expected tasks");
     };
+    let row = |id: &str| delta.rows.iter().find(|row| row.task.id == id).unwrap();
     for (id, profile) in [
-        (routed, Some("omo")),
-        (project, Some("claude")),
-        (default, Some("generic")),
-        (pinned, Some("omp")),
-        (unclassified, None),
+        (&routed, "omo"),
+        (&project, "claude"),
+        (&default, "generic"),
+        (&pinned, "omp"),
     ] {
-        let row = delta.rows.iter().find(|row| row.task.id == id).unwrap();
-        assert_eq!(row.resolved_profile.as_deref(), profile);
+        let row = row(id);
+        assert_eq!(row.resolved_profile.as_deref(), Some(profile));
+        assert!(matches!(
+            &row.worker_route,
+            Some(WorkerRoutePreview::Resolved { profile: predicted, reason, .. })
+                if predicted == profile && !reason.is_empty()
+        ));
     }
+    assert!(matches!(
+        &row(&routed).worker_route,
+        Some(WorkerRoutePreview::Resolved { label: Some(label), .. }) if label == "infra"
+    ));
+    assert_eq!(worker.profile, "omp");
+    assert_eq!(row(&routed).run.as_ref().unwrap().profile, worker.profile);
+    let blocked = row(&unclassified);
+    assert!(blocked.resolved_profile.is_none());
+    let Some(WorkerRoutePreview::Blocked { reason }) = &blocked.worker_route else {
+        panic!("expected routing blockage");
+    };
+    assert!(reason.contains("missing routing label") && reason.contains("general"));
+    assert_eq!(blocked.task.status, Status::Ready);
+    assert!(blocked.task.attention.as_ref().unwrap().contains(reason));
+    let stored = fixture
+        .shared
+        .engine()
+        .unwrap()
+        .store
+        .require_task(&unclassified)
+        .unwrap();
+    assert!(stored.attention.is_none());
 }
 
 #[test]

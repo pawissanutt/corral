@@ -56,6 +56,40 @@ shared! {
     UsageSummary: "object",
 }
 
+pub struct WorkerRoutePreview;
+
+impl JsonSchema for WorkerRoutePreview {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "WorkerRoutePreview".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "x-rust-type": "corral_types::WorkerRoutePreview",
+            "oneOf": [
+                {
+                    "type": "object",
+                    "required": ["state", "profile", "reason"],
+                    "properties": {
+                        "state": {"const": "resolved"},
+                        "profile": {"type": "string"},
+                        "label": {"type": ["string", "null"]},
+                        "reason": {"type": "string"}
+                    }
+                },
+                {
+                    "type": "object",
+                    "required": ["state", "reason"],
+                    "properties": {
+                        "state": {"const": "blocked"},
+                        "reason": {"type": "string"}
+                    }
+                }
+            ]
+        })
+    }
+}
+
 pub struct Artifact;
 
 impl JsonSchema for Artifact {

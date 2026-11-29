@@ -19,6 +19,7 @@ pub mod pricing;
 mod references;
 mod system;
 mod task_metadata;
+mod worker_route;
 
 pub use facts::*;
 pub use gate_attempt::{GateAttempt, GateAttemptPage, GateAttemptState};
@@ -26,6 +27,7 @@ pub use op::{ConfigProblem, Next, Op, Refusal};
 pub use references::{Reference, references_in, section_slug};
 pub use system::*;
 pub use task_metadata::{BUILTIN_TAGS, TASK_SIZES, TaskDifficulty, normalize_tags, validate_tag};
+pub use worker_route::WorkerRoutePreview;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

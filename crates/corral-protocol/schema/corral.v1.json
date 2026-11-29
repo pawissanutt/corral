@@ -13294,7 +13294,7 @@
             ]
           },
           "resolved_profile": {
-            "description": "Worker profile dispatch would select without an explicit override.",
+            "description": "Compatibility projection of `worker_route` when it resolves to a profile.",
             "type": [
               "string",
               "null"
@@ -13333,6 +13333,17 @@
           },
           "task": {
             "$ref": "#/components/schemas/Task"
+          },
+          "worker_route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerRoutePreview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Current route for a fresh worker without a per-dispatch override; not `run`'s profile."
           }
         },
         "required": [
@@ -13943,6 +13954,51 @@
           "other"
         ],
         "type": "string"
+      },
+      "WorkerRoutePreview": {
+        "oneOf": [
+          {
+            "properties": {
+              "label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "profile": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "const": "resolved"
+              }
+            },
+            "required": [
+              "state",
+              "profile",
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "const": "blocked"
+              }
+            },
+            "required": [
+              "state",
+              "reason"
+            ],
+            "type": "object"
+          }
+        ],
+        "x-rust-type": "corral_types::WorkerRoutePreview"
       },
       "WorkflowEdge": {
         "additionalProperties": false,

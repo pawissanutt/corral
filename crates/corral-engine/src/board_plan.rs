@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     Config, Engine, Status, Store, Task, actor_from_env,
     events::{EventKind, NewEvent},
+    tasks::require_ready_route,
 };
 
 pub use corral_types::board_plan::MAX_PLAN_BYTES;
@@ -166,7 +167,7 @@ impl Engine {
             // projects, profiles, and dependencies may have changed since commit.
             let config = Config::load(&state_dir.join("corral.toml"))?;
             let plan = validate(store, &config, payload)?;
-            let receipt = file(store, plan, start)?;
+            let receipt = file(store, &config, plan, start)?;
             store.record_board_plan_receipt(
                 &id,
                 hash.as_deref()
@@ -282,7 +283,10 @@ fn validate_task(config: &Config, task: &mut BoardPlanTask) -> Result<()> {
     if let Some(profile) = &task.profile {
         header(profile, MAX_LABEL_BYTES, "worker profile")?;
         if !config.profiles.contains_key(profile) {
-            return Err(invalid(format!("unknown worker profile {profile:?}")));
+            return Err(invalid(format!(
+                "board task {:?} names unknown worker profile {profile:?}; choose a configured profile",
+                task.key
+            )));
         }
     }
     if let Some(size) = task.size.as_deref()
@@ -375,25 +379,59 @@ fn validate_graph(store: &Store, tasks: &BTreeMap<&str, &BoardPlanTask>) -> Resu
     Ok(())
 }
 
-fn file(store: &Store, plan: BoardPlan, start: bool) -> Result<BoardPlanReceipt> {
+fn file(store: &Store, config: &Config, plan: BoardPlan, start: bool) -> Result<BoardPlanReceipt> {
     let now = Timestamp::now();
     let actor = actor_from_env();
+    let status = if start {
+        Status::Ready
+    } else {
+        Status::Backlog
+    };
+    // Validate the effective children before allocating IDs or writing summaries.
+    // File-only and proposal checks do not put work in the queue.
+    let mut children = Vec::with_capacity(plan.tasks.len());
+    for item in plan.tasks {
+        let project = item.project.unwrap_or_else(|| plan.project.clone());
+        let task = Task {
+            title: item.title,
+            body: item.body,
+            status,
+            project: Some(project.clone()),
+            kind: item.kind,
+            size: item.size,
+            difficulty: item.difficulty,
+            tags: item.tags,
+            profile: item.profile,
+            depends_on: item.depends,
+            created: now,
+            updated: now,
+            ..Task::default()
+        };
+        if start {
+            require_ready_route(config, &task, false).map_err(|error| {
+                invalid(format!(
+                    "board task {:?}: {error}; correct its routing or file without starting",
+                    item.key
+                ))
+            })?;
+        }
+        children.push((item.key, project, task));
+    }
     let mut parents = Vec::new();
     let mut parent_ids = BTreeMap::new();
-    for task in &plan.tasks {
-        let project = task.project.as_deref().unwrap_or(&plan.project);
+    for (_, project, _) in &children {
         if !parent_ids.contains_key(project) {
             let id = store.next_task_id()?;
-            parent_ids.insert(project.to_owned(), id.clone());
+            parent_ids.insert(project.clone(), id.clone());
             parents.push(BoardPlanParent {
-                project: project.to_owned(),
+                project: project.clone(),
                 id,
             });
         }
     }
     let mut ids = BTreeMap::new();
-    for task in &plan.tasks {
-        ids.insert(task.key.clone(), store.next_task_id()?);
+    for (key, _, _) in &children {
+        ids.insert(key.clone(), store.next_task_id()?);
     }
     let insert = |task: Task| -> Result<()> {
         store.insert_task(&task)?;
@@ -418,44 +456,23 @@ fn file(store: &Store, plan: BoardPlan, start: bool) -> Result<BoardPlanReceipt>
             ..Task::default()
         })?;
     }
-    let status = if start {
-        Status::Ready
-    } else {
-        Status::Backlog
-    };
-    let mut tasks = Vec::with_capacity(plan.tasks.len());
-    for task in plan.tasks {
-        let project = task.project.unwrap_or_else(|| plan.project.clone());
-        let id = ids[&task.key].clone();
-        let depends_on: Vec<_> = task
-            .depends
-            .into_iter()
-            .map(|dependency| ids.get(&dependency).cloned().unwrap_or(dependency))
-            .collect();
-        insert(Task {
-            id: id.clone(),
-            title: task.title,
-            body: task.body,
-            status,
-            project: Some(project.clone()),
-            kind: task.kind,
-            size: task.size,
-            difficulty: task.difficulty,
-            tags: task.tags,
-            profile: task.profile,
-            parent: Some(parent_ids[&project].clone()),
-            depends_on: depends_on.clone(),
-            created: now,
-            updated: now,
-            ..Task::default()
-        })?;
+    let mut tasks = Vec::with_capacity(children.len());
+    for (key, project, mut task) in children {
+        task.id.clone_from(&ids[&key]);
+        task.parent = Some(parent_ids[&project].clone());
+        for dependency in &mut task.depends_on {
+            if let Some(id) = ids.get(dependency) {
+                dependency.clone_from(id);
+            }
+        }
         tasks.push(BoardPlanFiledTask {
-            key: task.key,
+            key,
             project,
-            id,
+            id: task.id.clone(),
             status,
-            depends_on,
+            depends_on: task.depends_on.clone(),
         });
+        insert(task)?;
     }
     Ok(BoardPlanReceipt { parents, tasks })
 }
@@ -509,6 +526,83 @@ mod tests {
         );
         assert_eq!(store.latest_seq()?, 3);
         assert_eq!(store.next_task_number()?, 103);
+        Ok(())
+    }
+
+    #[test]
+    fn start_refuses_unroutable_child_without_filing_any_of_the_plan() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let engine = Engine::init(root.path(), Some(100))?;
+        std::fs::write(
+            engine.state_dir.join("corral.toml"),
+            r#"
+[projects.core]
+path = '.'
+[projects.app]
+path = '.'
+[routing_labels.general]
+description = 'Ordinary work'
+[routing_labels.ui]
+description = 'Interface work'
+aliases = ['frontend']
+[[routing]]
+label = 'ui'
+project = 'app'
+size = ['s']
+difficulty = ['routine']
+profile = 'pi'
+"#,
+        )?;
+        let id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        let mut plan = json!({
+            "title": "Parent", "project": "core", "why": "Proposal rationale",
+            "tasks": [
+                {"key": "api", "title": "API", "tags": ["general"], "depends": [], "body": "Brief"},
+                {"key": "ui-work", "title": "Interface", "project": "app", "size": "m",
+                 "difficulty": "routine", "tags": ["frontend"], "depends": ["api"], "body": "Brief"}
+            ]
+        });
+        let original = serde_json::to_vec(&plan)?;
+        Engine::check_board_plan(root.path(), &original)?;
+
+        let error = Engine::file_board_plan(root.path(), id, true, &original).unwrap_err();
+        let refusal = error
+            .downcast_ref::<BoardPlanRefusal>()
+            .expect("plan refusal");
+        assert_eq!(refusal.code, "invalid_plan");
+        assert!(refusal.refusal.contains("ui-work"));
+        let store = &engine.store;
+        assert!(store.list_tasks(&TaskFilter::default())?.is_empty());
+        assert!(store.board_plan_receipt(id)?.is_none());
+        assert_eq!(store.latest_seq()?, 0);
+        assert_eq!(store.next_task_number()?, 100);
+
+        plan["tasks"][1]["size"] = json!("s");
+        let corrected = serde_json::to_vec(&plan)?;
+        let receipt = Engine::file_board_plan(root.path(), id, true, &corrected)?;
+        assert_eq!(receipt.parents.len(), 2);
+        for parent in &receipt.parents {
+            assert_eq!(store.require_task(&parent.id)?.status, Status::Backlog);
+        }
+        assert_eq!(receipt.tasks.len(), 2);
+        assert_eq!(receipt.tasks[0].project, "core");
+        assert_eq!(receipt.tasks[1].project, "app");
+        assert_eq!(receipt.tasks[1].depends_on, [receipt.tasks[0].id.clone()]);
+        for task in &receipt.tasks {
+            assert_eq!(store.require_task(&task.id)?.status, Status::Ready);
+        }
+        assert_eq!(store.latest_seq()?, 4);
+        assert_eq!(store.next_task_number()?, 104);
+
+        // The same incomplete route may still be left as a Backlog draft.
+        let draft_id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef";
+        let draft = Engine::file_board_plan(root.path(), draft_id, false, &original)?;
+        assert!(
+            draft
+                .tasks
+                .iter()
+                .all(|task| task.status == Status::Backlog)
+        );
         Ok(())
     }
 

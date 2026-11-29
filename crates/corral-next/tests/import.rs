@@ -1,4 +1,8 @@
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
 
 use corral_engine::{
     Actor, Engine, EventKind, Priority, Status, TaskDifficulty, events::EventFilter,
@@ -15,15 +19,19 @@ fn write_task(dir: &Path, id: &str, status: &str, metadata: &str) {
     .unwrap();
 }
 
-fn import(root: &Path, dir: &Path, flags: &[&str]) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_corral-next"))
+fn import_output(root: &Path, dir: &Path, flags: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_corral-next"))
         .arg("--root")
         .arg(root)
         .args(["--json", "import"])
         .arg(dir)
         .args(flags)
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+fn import(root: &Path, dir: &Path, flags: &[&str]) -> Value {
+    let output = import_output(root, dir, flags);
     assert!(
         output.status.success(),
         "{}",
@@ -163,6 +171,44 @@ fn previews_and_imports_a_legacy_export_without_replacing_tasks_or_reusing_ids()
     let dropped = engine.store.require_task("T-051").unwrap();
     assert_eq!(dropped.status, Status::Dropped);
     assert_eq!(dropped.parent.as_deref(), Some("T-012"));
+}
+
+#[test]
+fn opted_in_import_refuses_unroutable_ready_records_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let export = root.join("export");
+    fs::create_dir(&export).unwrap();
+    let engine = Engine::init(root, None).unwrap();
+    fs::write(
+        engine.state_dir.join("corral.toml"),
+        "[routing_labels.general]\ndescription = 'Ordinary work'\n",
+    )
+    .unwrap();
+    write_task(&export, "T-010", "idea", "");
+    write_task(&export, "T-011", "ready", "");
+    for flags in [&["--dry-run"][..], &[]] {
+        let refusal = import_output(root, &export, flags);
+        assert_eq!(refusal.status.code(), Some(2));
+        let message = String::from_utf8(refusal.stderr).unwrap();
+        assert!(message.contains("T-011") && message.contains("general"));
+    }
+    assert_eq!(engine.store.latest_seq().unwrap(), 0);
+    assert_eq!(engine.store.next_task_number().unwrap(), 1);
+    assert!(
+        engine
+            .store
+            .list_tasks(&Default::default())
+            .unwrap()
+            .is_empty()
+    );
+
+    write_task(&export, "T-011", "backlog", "");
+    import(root, &export, &[]);
+    assert_eq!(
+        engine.store.require_task("T-011").unwrap().status,
+        Status::Backlog
+    );
 }
 
 #[test]

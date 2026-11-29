@@ -205,6 +205,23 @@ profile = 'pi-opus'
 "#,
     )
     .unwrap();
+    let engine = Engine::open(&ws.root).unwrap();
+    let refusal = ws.cli(&["new", "Unclassified work", "-p", "project", "--ready"]);
+    assert_eq!(refusal.status.code(), Some(2));
+    let message = String::from_utf8(refusal.stderr).unwrap();
+    assert!(message.contains("missing routing label"), "{message}");
+    assert!(
+        message.contains("general") && message.contains("ui"),
+        "{message}"
+    );
+    assert!(
+        engine
+            .store
+            .list_tasks(&Default::default())
+            .unwrap()
+            .is_empty()
+    );
+
     let task = ws
         .new_task(
             "Tighten Corral App transcript spacing and wrap long owner questions",
@@ -224,16 +241,43 @@ profile = 'pi-opus'
         .task
         .unwrap();
     assert_eq!(task.kind, None);
-    let engine = Engine::open(&ws.root).unwrap();
-    let predicted = engine.config.resolve_worker_route(&task, None).unwrap();
-    assert_eq!(predicted.profile, "pi-opus");
+    let view: serde_json::Value = ws.json(&["show", &task.id]);
+    let predicted = &view["worker_route"];
+    assert_eq!(predicted["state"], "resolved");
+    assert_eq!(predicted["profile"], "pi-opus");
+    assert_eq!(predicted["label"], "ui");
+    let human = ws.ok(&["show", &task.id]);
+    assert!(human.contains("Predicted worker: pi-opus"), "{human}");
+    let reason = predicted["reason"].as_str().unwrap();
+    assert!(!reason.is_empty() && human.contains(reason), "{human}");
     let dispatched: Applied = ws.json(&["dispatch", &task.id]);
-    assert_eq!(dispatched.run.unwrap().profile, predicted.profile);
+    assert_eq!(predicted["profile"], dispatched.run.unwrap().profile);
 
     let draft = ws
         .new_task("Unclassified work", &["--tag", "bug"])
         .task
         .unwrap();
+    let view: serde_json::Value = ws.json(&["show", &draft.id]);
+    assert_eq!(view["worker_route"]["state"], "blocked");
+    let reason = view["worker_route"]["reason"].as_str().unwrap();
+    assert!(reason.contains("missing routing label") && reason.contains("general"));
+    let human = ws.ok(&["show", &draft.id]);
+    assert!(
+        human.contains(&format!("Worker routing blocked: {reason}")),
+        "{human}"
+    );
+    let refusal = ws.cli(&["move", &draft.id, "ready"]);
+    assert_eq!(refusal.status.code(), Some(2));
+    let message = String::from_utf8(refusal.stderr).unwrap();
+    assert!(
+        message.contains("missing routing label") && message.contains("general"),
+        "{message}"
+    );
+    assert_eq!(
+        engine.store.require_task(&draft.id).unwrap().status,
+        Status::Backlog
+    );
+
     let refusal = ws.cli(&["dispatch", &draft.id]);
     assert_eq!(refusal.status.code(), Some(2));
     let message = String::from_utf8(refusal.stderr).unwrap();
@@ -256,6 +300,39 @@ profile = 'pi-opus'
     assert_eq!(
         engine.store.get_task(&draft.id).unwrap().unwrap().tags,
         ["bug", "general"]
+    );
+
+    ws.ok(&[
+        "edit", &draft.id, "--tag", "bug", "--tag", "general", "--tag", "ui",
+    ]);
+    let refusal = ws.cli(&["move", &draft.id, "ready"]);
+    assert_eq!(refusal.status.code(), Some(2));
+    assert!(
+        String::from_utf8(refusal.stderr)
+            .unwrap()
+            .contains("conflicting routing labels")
+    );
+    ws.ok(&["edit", &draft.id, "--profile", "pi-terra"]);
+    ws.ok(&["move", &draft.id, "ready"]);
+    let dispatched: Applied = ws.json(&["dispatch", &draft.id, "--profile", "pi-opus"]);
+    let worker = dispatched.run.unwrap();
+    assert_eq!(worker.profile, "pi-opus");
+    let view: serde_json::Value = ws.json(&["show", &draft.id]);
+    assert_eq!(view["task"]["status"], "running");
+    assert_eq!(view["worker_route"]["state"], "resolved");
+    assert_eq!(view["worker_route"]["profile"], "pi-terra");
+    assert!(
+        view["worker_route"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("saved")
+    );
+    assert_eq!(view["runs"][0]["profile"], worker.profile);
+    let human = ws.ok(&["show", &draft.id]);
+    assert!(human.contains("Predicted worker: pi-terra"), "{human}");
+    assert!(
+        human.contains(&format!("{} worker: pi-opus", worker.id)),
+        "{human}"
     );
 }
 

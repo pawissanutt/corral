@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
-use corral_types::{ConfigProblem, TaskDifficulty, validate_tag};
+use corral_types::{ConfigProblem, TaskDifficulty, WorkerRoutePreview, validate_tag};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::{Config, problem};
-use crate::{Next, Op, Task, TaskEdit, refuse};
+use crate::{Next, Op, Task, TaskEdit, as_refusal, refuse};
 
 const GENERAL: &str = "general";
 
@@ -88,7 +88,7 @@ impl Config {
             return Err(refuse(
                 format!(
                     "no worker rule matches routing label {label:?} and this task's metadata; \
-                     add a matching [[routing]] rule in .corral-next/corral.toml or set --profile"
+                     add a matching [[routing]] rule in .corral-next/corral.toml or set a worker profile override"
                 ),
                 self.dispatch_profile_choices(task),
             ));
@@ -112,9 +112,34 @@ impl Config {
             return route(name, label, RouteReason::WorkspaceDefault);
         }
         Err(refuse(
-            "no worker profile resolves for this task; set --profile",
+            "no worker profile resolves for this task; set a worker profile override",
             self.dispatch_profile_choices(task),
         ))
+    }
+
+    /// Predict the route for a new worker, not the profile of a current or past run.
+    pub fn worker_route_preview(&self, task: &Task) -> WorkerRoutePreview {
+        match self.resolve_worker_route(task, None) {
+            Ok(WorkerRoute {
+                profile,
+                label,
+                reason,
+            }) => WorkerRoutePreview::Resolved {
+                profile,
+                label,
+                reason: match reason {
+                    RouteReason::DispatchOverride => "explicit dispatch profile override".into(),
+                    RouteReason::SavedOverride => "saved task profile override".into(),
+                    RouteReason::Rule { index } => format!("matched routing[{index}]"),
+                    RouteReason::ProjectDefault => "project default profile".into(),
+                    RouteReason::WorkspaceDefault => "workspace default profile".into(),
+                },
+            },
+            Err(error) => WorkerRoutePreview::Blocked {
+                reason: as_refusal(&error)
+                    .map_or_else(|| format!("{error:#}"), |refusal| refusal.reason.clone()),
+            },
+        }
     }
 
     /// Profile-only compatibility API for callers that don't display the reason.

@@ -1,7 +1,7 @@
-use std::io::Write;
+use std::{io::Write, path::Path};
 
 use anyhow::{Context, Result};
-use corral_engine::Engine;
+use corral_engine::{Applied, Engine, Op};
 use serde_json::json;
 
 use crate::output::{Output, PendingVerdictView, TaskView};
@@ -31,6 +31,7 @@ pub(crate) fn show(engine: &Engine, out: &mut Output<'_>, id: &str) -> Result<()
             .transpose()?;
         Ok(TaskView {
             references: engine.artifact_references(&task.body),
+            worker_route: engine.config.worker_route_preview(&task),
             task,
             runs: engine.store.list_runs(id)?,
             checks: engine.store.list_latest_checks(id)?,
@@ -39,6 +40,11 @@ pub(crate) fn show(engine: &Engine, out: &mut Output<'_>, id: &str) -> Result<()
         })
     })?;
     out.show(&view)
+}
+
+pub(crate) fn sync_watch_pass(root: &Path) -> Result<Applied> {
+    // Keep admissions on the current workspace policy, as the daemon does.
+    Engine::open(root)?.apply(Op::Sync, false)
 }
 
 pub(crate) fn review_verdict(
@@ -52,4 +58,20 @@ pub(crate) fn review_verdict(
     out.value(&json!({"recorded": true}), |out, _| {
         writeln!(out, "Verdict recorded for {task} {run}")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watch_pass_refuses_to_sync_with_unreadable_config() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let engine = Engine::init(root, None)?;
+        sync_watch_pass(root)?;
+        std::fs::write(engine.state_dir.join("corral.toml"), "[routing_labels.")?;
+        assert!(sync_watch_pass(root).is_err());
+        Ok(())
+    }
 }

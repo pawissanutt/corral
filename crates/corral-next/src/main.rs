@@ -756,7 +756,7 @@ fn watch_sync(engine: &Engine, out: &mut Output<'_>) -> Result<()> {
     let interval = engine.config.sync.watch_secs;
     ensure!(interval > 0, "sync.watch_secs must be greater than zero");
     loop {
-        match engine.apply(Op::Sync, false) {
+        match cli::sync_watch_pass(&engine.root) {
             Ok(applied) => out.applied(&applied)?,
             Err(error) => {
                 out.report(&error);

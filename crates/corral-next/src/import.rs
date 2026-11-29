@@ -7,8 +7,8 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use corral_engine::{
-    Actor, Config, EventKind, Priority, Status, Store, Task, TaskDifficulty, events::NewEvent,
-    refuse,
+    Actor, Config, EventKind, Priority, Status, Store, Task, TaskDifficulty, WorkerRoutePreview,
+    events::NewEvent, refuse,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -573,6 +573,21 @@ fn summarize(
     }
     let importing: BTreeSet<_> = selected.iter().map(|task| task.id.as_str()).collect();
     for task in &selected {
+        // Classic exports cannot carry routing choices. In an opted-in workspace
+        // don't let a legacy status put an unclassified task directly in the queue.
+        if task.status == Status::Ready
+            && config.routing_labels.is_some()
+            && let WorkerRoutePreview::Blocked { reason } = config.worker_route_preview(task)
+        {
+            return Err(refuse(
+                format!(
+                    "cannot import {} as Ready: {reason}; in the export, set unclassified Ready \
+                     tasks to backlog, then choose their routing labels after import",
+                    task.id
+                ),
+                vec![],
+            ));
+        }
         *report.imported.entry(task.status.as_str()).or_default() += 1;
         if let Some(closing) = closing(task, export.legacy.get(&task.id), history) {
             *report.closing_dates.entry(closing.source).or_default() += 1;

@@ -1,5 +1,5 @@
 use crate::{
-    Actor, Blocked, Engine, LaunchSpec, Outcome, Runner, Status, as_refusal,
+    Actor, Blocked, Config, Engine, LaunchSpec, Op, Outcome, Runner, Status, as_refusal,
     events::EventKind,
     tasks::{NewTask, TaskEdit},
     testing::FakeRunner,
@@ -66,6 +66,69 @@ fn normal_move_rules_refusal_next_and_forced_any_to_any() {
             );
         }
     }
+}
+
+#[test]
+fn ready_admission_checks_transitions_but_does_not_trap_existing_ready_tasks() {
+    let root = crate::tests::tempdir();
+    let mut engine = Engine::init(root.path(), None).unwrap();
+    engine.actor = Actor::Owner;
+    let existing = engine
+        .new_task(NewTask {
+            title: "Legacy Ready task".into(),
+            status: Status::Ready,
+            ..NewTask::default()
+        })
+        .unwrap();
+    engine.config = Config::parse(
+        "[routing_labels.general]\ndescription = 'Ordinary work'\n\
+         [routing_labels.ui]\ndescription = 'Interface work'\n",
+    )
+    .unwrap();
+
+    let draft = engine
+        .new_task(NewTask {
+            title: "Unmatched specialist".into(),
+            status: Status::Idea,
+            tags: vec!["ui".into()],
+            ..NewTask::default()
+        })
+        .unwrap();
+    let dropped = engine.drop_task(&draft.id).unwrap();
+    let error = engine
+        .move_task(&dropped.id, Status::Ready, true)
+        .unwrap_err();
+    assert_eq!(engine.store.require_task(&dropped.id).unwrap(), dropped);
+    let choices = &as_refusal(&error).unwrap().next;
+    assert!(!choices.is_empty());
+    assert!(choices.iter().all(|choice| matches!(
+        &choice.op, Op::Edit { id, edit } if id == &dropped.id && matches!(&edit.profile, Some(Some(_)))
+    )));
+    // Applying a saved override repairs admission; a one-run override is not offered.
+    engine.apply(choices[0].op.clone(), false).unwrap();
+    assert_eq!(
+        engine
+            .move_task(&dropped.id, Status::Ready, true)
+            .unwrap()
+            .status,
+        Status::Ready
+    );
+
+    engine.comment(&existing.id, "Still editable").unwrap();
+    engine
+        .move_task(&existing.id, Status::Ready, false)
+        .unwrap();
+    let fixed = engine
+        .edit_task(
+            &existing.id,
+            TaskEdit {
+                tags: Some(vec!["general".into(), "bug".into()]),
+                ..TaskEdit::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(fixed.status, Status::Ready);
+    assert!(engine.config.resolve_worker_route(&fixed, None).is_ok());
 }
 
 #[test]
