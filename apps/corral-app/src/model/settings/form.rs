@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value as Json};
 use toml_edit::{DocumentMut, Item};
 
+use super::acp_choices::Setting;
 use super::document::{self, Path};
 use super::editor::{Editor, Part, Typed};
 use super::{acp, extensions, harnesses};
@@ -30,6 +31,12 @@ pub enum Kind {
     /// Names with string values; the names in document order.
     Pairs {
         names: Vec<String>,
+    },
+    /// An ACP profile's agent-reported option ID: a list from the last matching probe
+    /// (`acp_choices`), else free text under the note and the hint to probe.
+    AcpOption {
+        setting: Setting,
+        profile: String,
     },
 }
 
@@ -320,6 +327,10 @@ fn entry(doc: &DocumentMut, feed: &Feed, part: Part, name: &str, profiles: &[Str
     let root = part.root().unwrap_or_default();
     let at = |key: &str| Path::entry(root, name, key);
     let acp = part == Part::Profiles && acp::is_acp(doc, name);
+    let option = |setting| Kind::AcpOption {
+        setting,
+        profile: name.to_owned(),
+    };
     let fields = match part {
         Part::Projects => PROJECT_KEYS
             .iter()
@@ -375,12 +386,15 @@ fn entry(doc: &DocumentMut, feed: &Feed, part: Part, name: &str, profiles: &[Str
                     }
                     field(at(key), key, Kind::Text).offer("Harnesses", harnesses)
                 }
-                "acp_mode" if acp => field(at(key), key, Kind::Text)
+                "acp_mode" if acp => field(at(key), key, option(Setting::Mode))
                     .note("Exact agent-reported ID. Leave blank to use the agent's policy without requesting a mode."),
                 "acp_mode" => field(at(key), key, Kind::Text)
                     .note("Unsupported by this harness. Clear this ID or select an ACP harness."),
-                "model" | "effort" if acp => field(at(key), key, Kind::Text)
-                    .note("Exact agent-reported ID, not a Corral or Pi selector. Blank means no override."),
+                "model" | "effort" if acp => {
+                    let setting = if key == "model" { Setting::Model } else { Setting::Effort };
+                    field(at(key), key, option(setting))
+                        .note("Exact agent-reported ID, not a Corral or Pi selector. Blank means no override.")
+                }
                 "args" if acp => lines(doc, at(key), key, "Add argument")
                     .note("ACP profiles do not support extra profile arguments. Remove these entries and edit ACP argv under Harnesses instead."),
                 "args" => lines(doc, at(key), key, "Add argument")

@@ -2,6 +2,7 @@
 //! push, and this device's connection.
 
 pub mod acp;
+pub mod acp_choices;
 pub mod automation;
 pub mod connect;
 pub mod document;

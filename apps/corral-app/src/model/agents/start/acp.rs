@@ -4,6 +4,8 @@
 use corral_protocol::acp::{AcpConfigOption, AcpProbe, AcpProbeOutcome, AcpStartupOptions};
 use corral_protocol::app::SESSION_ACP_V1;
 
+// Argv and every ACP label render literally, with terminal and bidi controls escaped.
+use crate::model::settings::acp_choices::{Setting, inert, offered};
 use crate::model::settings::live::{Standing, standing};
 
 use super::{Choice, Feed, Start, StartAction, Value, choice, config, text};
@@ -145,20 +147,17 @@ impl Field {
         }
     }
 
-    fn key(self) -> &'static str {
+    /// The profile key it overrides, which Settings offers from the same probe.
+    fn setting(self) -> Setting {
         match self {
-            Self::Mode => "acp_mode",
-            Self::Model => "model",
-            Self::Effort => "effort",
+            Self::Mode => Setting::Mode,
+            Self::Model => Setting::Model,
+            Self::Effort => Setting::Effort,
         }
     }
 
-    fn category(self) -> &'static str {
-        match self {
-            Self::Mode => "mode",
-            Self::Model => "model",
-            Self::Effort => "thought_level",
-        }
+    fn key(self) -> &'static str {
+        self.setting().key()
     }
 
     fn value(self, options: &AcpStartupOptions) -> Option<&str> {
@@ -178,22 +177,8 @@ impl Field {
     }
 
     fn catalog(self, probe: Option<&AcpProbe>) -> Option<&AcpConfigOption> {
-        let AcpProbeOutcome::Ok { settings } = &probe?.outcome else {
-            return None;
-        };
-        let mut matches = settings
-            .options
-            .iter()
-            .filter(|option| option.category.as_deref() == Some(self.category()));
-        let first = matches.next()?;
-        matches.next().is_none().then_some(first)
+        self.setting().catalog(probe)
     }
-}
-
-fn offered(option: Option<&AcpConfigOption>, value: &str) -> bool {
-    option.is_some_and(|option| {
-        !value.is_empty() && option.values.iter().filter(|item| item.id == value).count() == 1
-    })
 }
 
 fn observation<'a>(pick: &Pick, feed: &'a Feed) -> Option<&'a AcpProbe> {
@@ -252,21 +237,6 @@ pub struct OptionField {
     pub label: &'static str,
     pub choices: Vec<Choice>,
     pub note: String,
-}
-
-/// Render argv literally and keep terminal and bidi controls out of all ACP labels.
-fn inert(value: &str) -> String {
-    let mut shown = String::new();
-    for ch in value.chars() {
-        if ch.is_control()
-            || matches!(ch, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        {
-            shown.extend(ch.escape_unicode());
-        } else {
-            shown.push(ch);
-        }
-    }
-    shown
 }
 
 pub(super) fn profile_field(pick: Option<&Pick>, feed: &Feed) -> ProfileField {

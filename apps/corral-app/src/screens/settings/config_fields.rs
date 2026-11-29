@@ -175,7 +175,10 @@ pub(super) fn on_jump(
 /// for it, read live.
 fn under(app: AppState, field: &Field, live: Memo<Live>) -> AnyElement {
     let path = field.path.clone();
-    let note = field.note;
+    // An ACP option's control says its own note: only its free-text form shows this one.
+    let note = field
+        .note
+        .filter(|_| !matches!(field.kind, Kind::AcpOption { .. }));
     let typed = matches!(field.kind, Kind::Typed(_));
     let lines = computed(move || {
         let unset = live.with(|live| live.draft.get(&path).is_none())
@@ -277,6 +280,9 @@ pub fn field(app: AppState, field: &Field, live: Memo<Live>) -> AnyElement {
         Kind::Switch { inherit } => switch(app, &field.path, *inherit, live),
         Kind::Lines { count, add } => lines(app, &field.path, field.label, *count, add, live),
         Kind::Pairs { names } => pairs(app, &field.path, names, live),
+        Kind::AcpOption { setting, profile } => {
+            super::config::acp::option(app, field, *setting, profile, live)
+        }
     };
     row(
         app,
@@ -290,7 +296,11 @@ pub fn field(app: AppState, field: &Field, live: Memo<Live>) -> AnyElement {
     )
 }
 
-fn text_field(app: AppState, field: &Field, live: Memo<Live>) -> AnyElement {
+pub(in crate::screens::settings) fn text_field(
+    app: AppState,
+    field: &Field,
+    live: Memo<Live>,
+) -> AnyElement {
     let path = field.path.clone();
     let read = path.clone();
     let handle = element_ref();

@@ -623,7 +623,7 @@ fn command(app: AppState, item: &Entry, live: Memo<Live>) -> AnyElement {
     panel(app, parts)
 }
 
-fn panel(app: AppState, body: Vec<AnyElement>) -> AnyElement {
+pub(super) fn panel(app: AppState, body: Vec<AnyElement>) -> AnyElement {
     let panel = view().min_w(px(0.0));
     if app.form == Form::Terminal {
         return panel.children(body).into_element();

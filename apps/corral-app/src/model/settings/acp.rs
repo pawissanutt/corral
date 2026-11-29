@@ -6,6 +6,7 @@ use toml_edit::{Array, DocumentMut, Item, Value};
 
 use super::{
     State,
+    acp_choices::Setting,
     document::{self, Path},
     editor::Editor,
     form::built_in_table,
@@ -22,9 +23,38 @@ pub enum Preset {
     OpenCode,
 }
 
+pub const PRESETS_HEADING: &str = "ACP presets";
+pub const PRESETS_TAG: &str = "Opt-in";
+pub const PRESETS_INTRO: &str = "Presets add to the draft only. Save, then probe the profile under Profiles. No default, installation or login is changed.";
+pub const PRESET_ADD: &str = "Add";
+
 impl Preset {
     pub const ALL: [Self; 3] = [Self::Agy, Self::AgyAuto, Self::OpenCode];
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Agy => "agy",
+            Self::AgyAuto => "agy-auto",
+            Self::OpenCode => "OpenCode",
+        }
+    }
+
+    pub fn note(self) -> &'static str {
+        match self {
+            Self::Agy => "Antigravity CLI · agent’s default policy",
+            Self::AgyAuto => "Antigravity CLI · requests the agent’s Auto policy.",
+            Self::OpenCode => "OpenCode · agent’s default policy",
+        }
+    }
+
+    /// What a preset that changes approvals must say beside its button.
+    pub fn caution(self) -> Option<&'static str> {
+        (self == Self::AgyAuto).then_some(
+            "It may change what the agent asks you to approve; it is not a Corral permission bypass.",
+        )
+    }
+
+    /// The button's accessible name, which says which preset it adds.
     pub fn label(self) -> &'static str {
         match self {
             Self::Agy => "Add agy (harness default)",
@@ -149,7 +179,13 @@ struct Subject {
     store: Option<String>,
 }
 
-fn subject(editor: &Editor, feed: &Feed, profile: &str) -> Result<Subject, &'static str> {
+/// The saved profile the draft still matches, apart from the profile keys in `ignored`.
+fn subject(
+    editor: &Editor,
+    feed: &Feed,
+    profile: &str,
+    ignored: &[&str],
+) -> Result<Subject, &'static str> {
     let draft = document::parse(&editor.draft).map_err(|_| "Fix the draft before probing.")?;
     if !is_acp(&draft, profile) {
         return Err("Probe requires a configured ACP profile.");
@@ -162,7 +198,16 @@ fn subject(editor: &Editor, feed: &Feed, profile: &str) -> Result<Subject, &'sta
         let row = |doc, path: &Path| {
             document::get(doc, path)
                 .and_then(|item| item.clone().into_value().ok())
-                .map(|value| value.to_string())
+                .map(|mut value| {
+                    if let Some(table) = value.as_inline_table_mut().filter(|_| !ignored.is_empty())
+                    {
+                        for key in ignored {
+                            table.remove(key);
+                        }
+                        table.fmt();
+                    }
+                    value.to_string()
+                })
         };
         let same = |path| row(&draft, &path) == row(saved, &path);
         same(Path::of(&["profiles", profile]))
@@ -208,7 +253,7 @@ impl Probe {
         profile: &str,
         fixture: bool,
     ) -> Observation {
-        let target = subject(editor, feed, profile);
+        let target = subject(editor, feed, profile, &[]);
         let blocked = if fixture || !feed.ready() {
             Some("Probe requires a live, enrolled connection to the daemon.")
         } else if !feed.capable(ACP_SETTINGS_V1) {
@@ -218,32 +263,49 @@ impl Probe {
         } else {
             target.as_ref().err().copied()
         };
-        let reply = self
-            .reply
-            .as_ref()
-            .and_then(|(subject, reply)| (target.as_ref().ok() == Some(subject)).then_some(reply));
-        let projected = target.as_ref().ok().and_then(|_| {
-            feed.settings
-                .as_ref()?
-                .acp_probes
-                .iter()
-                .find(|observation| observation.profile == profile)
-        });
-        let local = reply.and_then(|reply| reply.as_ref().ok());
-        let last = [projected, local]
-            .into_iter()
-            .flatten()
-            .max_by_key(|probe| probe.probed_at.parse::<jiff::Timestamp>().ok())
-            .cloned();
+        let target = target.ok();
         Observation {
             blocked,
             running: self
                 .pending
                 .as_ref()
                 .is_some_and(|(pending, _)| pending.profile == profile),
-            last,
-            error: reply.and_then(|reply| reply.as_ref().err()).cloned(),
+            last: self.last(feed, profile, target.as_ref()),
+            error: self
+                .reply(target.as_ref())
+                .and_then(|reply| reply.as_ref().err())
+                .cloned(),
         }
+    }
+
+    /// The last probe whose option lists still fit the draft: its profile may differ from the
+    /// saved one only in the option IDs the lists choose.
+    pub fn catalog(&self, editor: &Editor, feed: &Feed, profile: &str) -> Option<AcpProbe> {
+        let keys = Setting::ALL.map(Setting::key);
+        let target = subject(editor, feed, profile, &keys).ok();
+        self.last(feed, profile, target.as_ref())
+    }
+
+    fn reply(&self, target: Option<&Subject>) -> Option<&Result<AcpProbe, String>> {
+        self.reply
+            .as_ref()
+            .and_then(|(subject, reply)| (target == Some(subject)).then_some(reply))
+    }
+
+    fn last(&self, feed: &Feed, profile: &str, target: Option<&Subject>) -> Option<AcpProbe> {
+        target?;
+        let projected = feed
+            .settings
+            .as_ref()?
+            .acp_probes
+            .iter()
+            .find(|observation| observation.profile == profile);
+        let local = self.reply(target).and_then(|reply| reply.as_ref().ok());
+        [projected, local]
+            .into_iter()
+            .flatten()
+            .max_by_key(|probe| probe.probed_at.parse::<jiff::Timestamp>().ok())
+            .cloned()
     }
 
     pub fn pending(&self) -> Option<&Id> {
@@ -314,7 +376,7 @@ impl State {
         {
             return None;
         }
-        let subject = subject(&self.config, feed, profile).ok()?;
+        let subject = subject(&self.config, feed, profile, &[]).ok()?;
         let key = self.ids.next_id();
         self.acp_probe.pending = Some((subject, key.clone()));
         self.acp_probe.reply = None;
