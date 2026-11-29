@@ -563,6 +563,7 @@ mod tests {
                 upload: "up-1".into(),
                 sha256: state.sha256.clone(),
             }],
+            profile: None,
         };
         assert_eq!(
             app.request(feed, ClientRequest::SessionSend(request)).len(),
