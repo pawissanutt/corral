@@ -143,6 +143,24 @@ test("ACP agent messages coalesce thinking and text, split large text, and recor
   }
 });
 
+test("ACP tools past the per-turn limit leave the open message whole", t => {
+  const dir = makeDir(t);
+  const journal = ready(dir);
+  try {
+    journal.accept("owner:1", "hi");
+    journal.begin("owner:1", 1);
+    for (let i = 0; i < 128; i++) journal.update({ kind: "tool", toolCallId: `t${i}`, status: "pending" });
+    journal.update({ kind: "text", text: "a" });
+    const marker = journaled(journal.update({ kind: "tool", toolCallId: "over-1", status: "pending" }));
+    assert.deepEqual(marker.map(entry => entry.message?.content), [[{ type: "text", text: "a" }],
+      [{ type: "text", text: "[ACP output omitted at the journal limit]" }]]);
+    journal.update({ kind: "text", text: "b" });
+    assert.deepEqual(journal.update({ kind: "tool", toolCallId: "over-2", status: "pending" }), []);
+    journal.update({ kind: "text", text: "c" });
+    assert.equal(journal.openDraft?.text, "bc");
+  } finally { journal.close("stopped"); }
+});
+
 test("ACP cold inspection distinguishes crash before dispatch and an ambiguous dispatch", t => {
   const dir = makeDir(t);
   const code = `

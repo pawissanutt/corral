@@ -1,8 +1,8 @@
 // Metadata-only bridge boundary. Bytes come only from the session's digest-addressed store.
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
-import { join } from "node:path";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { BridgeRefusal } from "../bridge/protocol.ts";
+import { openChild } from "./open-child.ts";
 import { sha256Hex } from "../tools/corral.ts";
 import { sniffImageType } from "../tools/image-type.ts";
 
@@ -51,12 +51,11 @@ export function parseOwnerAttachments(value: unknown): OwnerAttachment[] {
   return value as OwnerAttachment[];
 }
 
-// Descriptor-relative paths retain both directories across renames. O_NOFOLLOW applies to
-// each untrusted component; no metadata ever supplies a path. Unsupported fd filesystems fail closed.
-const fdPath = (fd: number, name: string): string => join(process.platform === "linux" ? "/proc/self/fd" : "/dev/fd", String(fd), name);
+// Descriptor-relative opens (openat) retain both directories across renames. O_NOFOLLOW applies
+// to each untrusted component; no metadata ever supplies a path.
 const DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 function readAttachment(directory: number, attachment: OwnerAttachment): Buffer {
-  const fd = openSync(fdPath(directory, attachment.sha256!), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const fd = openChild(directory, attachment.sha256!, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size !== attachment.bytes) bad(`${attachment.id} is not a regular file of the declared length`);
@@ -94,7 +93,7 @@ function withAttachments<T>(runtimeDir: string, list: readonly OwnerAttachment[]
   try {
     if (list.some(item => item.kind !== "link")) {
       runtime = openSync(runtimeDir, DIRECTORY);
-      directory = openSync(fdPath(runtime, "attachments"), DIRECTORY);
+      directory = openChild(runtime, "attachments", DIRECTORY);
     }
     return read(directory);
   } catch (error) {

@@ -150,15 +150,14 @@ function raw(value: unknown): unknown {
   const bytes = Buffer.byteLength(encoded);
   if (bytes > RAW_BYTES) return { omitted: "too_large", bytes };
   const parsed: unknown = JSON.parse(encoded);
-  return depth(parsed) > RAW_DEPTH ? { omitted: "too_deep" } : wellFormed(parsed);
+  return deeper(parsed, RAW_DEPTH) ? { omitted: "too_deep" } : wellFormed(parsed);
 }
 
-/** Nesting depth of parsed JSON; a reader such as serde_json refuses deep nesting. */
-function depth(value: unknown): number {
-  if (!value || typeof value !== "object") return 0;
-  let deepest = 0;
-  for (const item of Array.isArray(value) ? value : Object.values(value)) deepest = Math.max(deepest, depth(item));
-  return deepest + 1;
+/** Whether parsed JSON nests more than `limit` levels; stops descending at the limit. */
+function deeper(value: unknown, limit: number): boolean {
+  if (!value || typeof value !== "object") return false;
+  if (limit === 0) return true;
+  return (Array.isArray(value) ? value : Object.values(value)).some(item => deeper(item, limit - 1));
 }
 
 /** JSON with every string and key well-formed UTF-16, so any JSON reader accepts the journal line. */

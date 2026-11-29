@@ -1,36 +1,6 @@
 import { closeSync, constants as f, fstatSync, openSync, readSync } from "node:fs";
-import { join } from "node:path";
 import { TOML } from "bun";
-import { dlopen, FFIType, ptr, read } from "bun:ffi";
-
-function loadFileOps() {
-  const apple = process.platform === "darwin";
-  const errno = apple ? "__error" : "__errno_location";
-  const { symbols } = dlopen(apple ? "libSystem.B.dylib" : "libc.so.6", {
-    openat: { args: [FFIType.i32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
-    [errno]: { args: [], returns: FFIType.ptr },
-  });
-  return { openat: symbols.openat, errno: symbols[errno]!, cloexec: apple ? 0x01000000 : 0o2000000 };
-}
-let native: ReturnType<typeof loadFileOps> | null | undefined;
-
-function openChild(dir: number, name: ".corral-next" | "pi.toml", flags: number): number {
-  // Darwin's /dev/fd is not a traversable alias to the directory. Use openat(2)
-  // relative to the retained descriptor, never a second lookup from the workspace path.
-  if (native === undefined) {
-    try { native = loadFileOps(); }
-    catch (error) {
-      if (process.platform !== "linux") throw error;
-      native = null; // Linux without glibc still has descriptor-relative procfs paths.
-    }
-  }
-  if (!native) return openSync(join("/proc/self/fd", String(dir), name), flags);
-  const child = Buffer.from(`${name}\0`);
-  const fd = native.openat(dir, ptr(child), flags | native.cloexec) as number;
-  if (fd >= 0) return fd;
-  const missing = read.i32(native.errno() as number) === 2;
-  throw Object.assign(new Error("could not open workspace setting"), { code: missing ? "ENOENT" : "EIO" });
-}
+import { openChild } from "./open-child.ts";
 
 /** Match the daemon's regular-file, no-follow and byte bounds. Parser errors can quote secrets. */
 export function readPiSettings(root: string): Record<string, unknown> {

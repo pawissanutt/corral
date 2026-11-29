@@ -37,12 +37,14 @@ function capPatch(patch: string, max: number): string {
   return (end < 0 ? "" : head.slice(0, end + 1)) + TRUNCATED;
 }
 
+/** Lines with their newline, so a missing final newline is itself a difference. */
 function lines(text: string): string[] {
-  if (!text) return [];
-  const list = text.split("\n");
-  if (list.at(-1) === "") list.pop();
-  return list;
+  return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 }
+
+/** One patch line; a line without its newline is marked as unified diffs do. */
+const patchLine = (mark: string, line: string) =>
+  line.endsWith("\n") ? `${mark}${line}` : `${mark}${line}\n\\ No newline at end of file\n`;
 
 /** One-hunk unified patch of the changed region with three context lines; "" when equal. */
 export function unifiedPatch(path: string, oldText: string, newText: string): string {
@@ -61,12 +63,12 @@ export function unifiedPatch(path: string, oldText: string, newText: string): st
   const newCount = b.length - suffix + after - start;
   const head = (count: number) => `${count ? start + 1 : start},${count}`;
   const body = [
-    ...a.slice(start, prefix).map(line => ` ${line}`),
-    ...removed.map(line => `-${line}`),
-    ...added.map(line => `+${line}`),
-    ...a.slice(a.length - suffix, a.length - suffix + after).map(line => ` ${line}`),
+    ...a.slice(start, prefix).map(line => patchLine(" ", line)),
+    ...removed.map(line => patchLine("-", line)),
+    ...added.map(line => patchLine("+", line)),
+    ...a.slice(a.length - suffix, a.length - suffix + after).map(line => patchLine(" ", line)),
   ];
-  const patch = `--- a/${path}\n+++ b/${path}\n@@ -${head(oldCount)} +${head(newCount)} @@\n${body.map(line => `${line}\n`).join("")}`;
+  const patch = `--- a/${path}\n+++ b/${path}\n@@ -${head(oldCount)} +${head(newCount)} @@\n${body.join("")}`;
   return capPatch(patch, PATCH_BYTES);
 }
 

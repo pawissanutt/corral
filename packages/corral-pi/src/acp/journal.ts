@@ -410,7 +410,10 @@ export class AcpJournal {
       const call = this.toolId(update.toolCallId);
       const old = turn.tools.get(call);
       if (old?.done) return [];
-      if (!old && turn.tools.size >= MAX_TOOLS) return [...this.#flush(turn), ...this.#truncate(turn)];
+      if (!old && turn.tools.size >= MAX_TOOLS) {
+        // Past the limit, untracked tools are ignored and leave the open message alone.
+        return turn.truncated ? [] : [...this.#flush(turn), ...this.#truncate(turn)];
+      }
       const { kind: _kind, toolCallId: _id, status, ...facts } = update;
       const kind = old?.kind ?? update.toolKind ?? "other";
       const latest: AcpToolFacts = { ...old?.latest, ...facts };
