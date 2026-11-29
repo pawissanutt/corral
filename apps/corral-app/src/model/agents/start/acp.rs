@@ -220,6 +220,7 @@ pub(super) fn unavailable(pick: &Pick, feed: &Feed) -> Option<String> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileField {
+    pub label: &'static str,
     pub choices: Vec<Choice>,
     pub note: Option<String>,
 }
@@ -243,7 +244,7 @@ pub(super) fn profile_field(pick: Option<&Pick>, feed: &Feed) -> ProfileField {
     let reason = gate(feed);
     let mut choices = vec![choice(
         "seg-build-harness-pi".into(),
-        "Pi (default)",
+        "corral-pi",
         pick.is_none(),
         StartAction::Harness(None),
     )];
@@ -253,7 +254,7 @@ pub(super) fn profile_field(pick: Option<&Pick>, feed: &Feed) -> ProfileField {
         selected |= this.is_some();
         let mut row = choice(
             format!("seg-build-harness-acp-{index}"),
-            format!("{} (ACP)", inert(name)),
+            agent_label(profile.harness_name, name),
             this.is_some(),
             StartAction::Harness(Some(name.into())),
         );
@@ -266,7 +267,7 @@ pub(super) fn profile_field(pick: Option<&Pick>, feed: &Feed) -> ProfileField {
     if let Some(pick) = pick.filter(|_| !selected) {
         let mut row = choice(
             "seg-build-harness-stale".into(),
-            format!("{} (ACP)", inert(&pick.name)),
+            agent_label(text(&pick.profile, "harness").unwrap_or("ACP"), &pick.name),
             true,
             StartAction::Harness(Some(pick.name.clone())),
         );
@@ -278,7 +279,16 @@ pub(super) fn profile_field(pick: Option<&Pick>, feed: &Feed) -> ProfileField {
     } else {
         Some("Add an ACP profile in Settings › Configuration to opt in.".into())
     };
-    ProfileField { choices, note }
+    ProfileField {
+        label: "Agent",
+        choices,
+        note,
+    }
+}
+
+/// An ACP profile's chip leads with the harness that runs it, as Pi's chip does.
+fn agent_label(harness: &str, profile: &str) -> String {
+    format!("{} · {}", inert(harness), inert(profile))
 }
 
 pub(super) fn options(pick: &Pick, feed: &Feed) -> Options {

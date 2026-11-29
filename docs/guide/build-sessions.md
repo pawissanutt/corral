@@ -10,8 +10,8 @@ from the app, or resume a stopped app-started Pi build from the terminal.
 
 ## Start
 
-In the app, choose **Agents › New › New build session…**. Leave **Profile** on
-**Pi (default)** and choose a project, name, model and whether to use a new worktree
+In the app, choose **Agents › New › New build session…**. Leave **Agent** on
+**corral-pi** and choose a project, name, model and whether to use a new worktree
 or the checkout.
 
 From a terminal in the checkout, for example:

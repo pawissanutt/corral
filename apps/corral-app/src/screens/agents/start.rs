@@ -147,7 +147,7 @@ fn content(app: AppState) -> Modal {
             .into_element()
     };
     let profile = field(
-        "Profile",
+        untracked(|| sheet.with(|s| s.as_ref().map(|s| s.profile.label).unwrap_or_default())),
         choices(app, sheet, |s| s.profile.choices.clone()),
         Some(quiet(app, sheet, |s| s.profile.note.clone(), Hue::Held)),
     );
