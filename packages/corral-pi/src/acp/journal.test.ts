@@ -106,8 +106,18 @@ test("ACP agent messages coalesce thinking and text, split large text, and recor
   const dir = makeDir(t);
   const journal = ready(dir);
   try {
-    journal.accept("owner:1", "hi");
+    journal.accept("owner:1", "hi", "owner", undefined, [["image/png", 1, "digest"]]);
+    // The same text without the image is another input, not a retry.
+    assert.throws(() => journal.accept("owner:1", "hi"), /input_id_conflict/);
     journal.begin("owner:1", 1);
+    journal.update({ kind: "text", text: "before " });
+    journal.update({ kind: "tool", toolCallId: "run-1", toolKind: "execute", status: "pending" });
+    journal.update({ kind: "text", text: "while " });
+    // Progress journals nothing and leaves the open message whole.
+    assert.deepEqual(journal.update({ kind: "tool", toolCallId: "run-1", status: "in_progress", content: [{ text: "out" }] }), []);
+    journal.update({ kind: "text", text: "running" });
+    assert.equal(journal.openDraft?.text, "while running");
+    journal.update({ kind: "tool", toolCallId: "run-1", status: "completed" });
     journal.update({ kind: "thinking", text: "plan" });
     journal.update({ kind: "text", text: "answer" });
     // Thinking after text starts the next message.
@@ -127,7 +137,7 @@ test("ACP agent messages coalesce thinking and text, split large text, and recor
     journal.finish({ kind: "completed", stopReason: "end_turn" });
   } finally { journal.close("stopped"); }
   const text = entries(dir).flatMap(entry => entry.message?.content ?? []).map(part => part.type === "text" ? part.text : "").join("");
-  assert.equal(text, "hi" + "answer" + "x".repeat(100 * 1024));
+  assert.equal(text, "hi" + "before " + "while running" + "out" + "answer" + "x".repeat(100 * 1024));
   for (const line of readFileSync(join(dir, ACP_TRANSCRIPT_NAME), "utf8").trimEnd().split("\n")) {
     assert.ok(Buffer.byteLength(line) <= 64 * 1024);
   }

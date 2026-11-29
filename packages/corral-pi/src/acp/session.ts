@@ -146,7 +146,17 @@ function raw(value: unknown): unknown {
   try { encoded = JSON.stringify(value); } catch { return { omitted: "unserializable" }; }
   if (encoded === undefined) return { omitted: "unserializable" };
   const bytes = Buffer.byteLength(encoded);
-  return bytes <= RAW_BYTES ? JSON.parse(encoded) as unknown : { omitted: "too_large", bytes };
+  return bytes <= RAW_BYTES ? wellFormed(JSON.parse(encoded)) : { omitted: "too_large", bytes };
+}
+
+/** JSON with every string and key well-formed UTF-16, so any JSON reader accepts the journal line. */
+function wellFormed(value: unknown): unknown {
+  if (typeof value === "string") return value.toWellFormed();
+  if (Array.isArray(value)) return value.map(wellFormed);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key.toWellFormed(), wellFormed(item)]));
+  }
+  return value;
 }
 
 function locations(value: unknown): { path: string; line?: number }[] | undefined {
@@ -178,7 +188,7 @@ function toolContent(value: unknown): AcpToolContent[] | undefined {
       const small = (text: unknown) => typeof text === "string" && Buffer.byteLength(text) <= DIFF_TEXT_BYTES;
       const fits = Buffer.byteLength(entry.path) <= PATH_BYTES && small(newText) && (oldText == null || small(oldText));
       if (!fits || typeof newText !== "string") return [{ diff: { path, newText: "", omitted: true } }];
-      return [{ diff: typeof oldText === "string" ? { path, oldText, newText } : { path, newText } }];
+      return [{ diff: typeof oldText === "string" ? { path, oldText: clean(oldText), newText: clean(newText) } : { path, newText: clean(newText) } }];
     }
     if (entry?.type === "terminal") return [{ terminal: true }];
     return [];

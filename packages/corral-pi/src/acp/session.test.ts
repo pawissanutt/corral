@@ -252,6 +252,9 @@ test("prompt projects only matched-session text and allowlisted tool summaries; 
   agent.update({ sessionUpdate: "tool_call", toolCallId: "one", kind: "execute", status: "pending", rawInput: "secret", title: "secret" });
   agent.update({ sessionUpdate: "tool_call_update", toolCallId: "one", kind: "wrong", status: "completed", rawOutput: "secret" });
   agent.update({ sessionUpdate: "tool_call_update", toolCallId: "bad\x1b[31m" });
+  // A lone surrogate would make the journal line unreadable to a strict JSON reader.
+  agent.update({ sessionUpdate: "tool_call_update", toolCallId: "two", rawInput: { "k\uD800": ["v\uDC00"] } });
+  assert.deepEqual(updates.pop(), { kind: "tool", toolCallId: "two", rawInput: { "k\uFFFD": ["v\uFFFD"] } });
   assert.deepEqual(updates, [
     { kind: "text", text: "Hello\nworld" },
     { kind: "thinking", text: "private reasoning" },

@@ -39,7 +39,12 @@ function argumentsText(value: unknown): Record<string, unknown> {
 
 interface Queued {
   id: string;
+  /** The prompt as sent and journaled, with any attachment note. */
   text: string;
+  /** The owner's own words. */
+  draft: string;
+  /** The queue's view: the owner's words and how many images go with them. */
+  shown: string;
   bytes: number;
   images: AcpPromptImage[];
   imageBytes: number;
@@ -95,10 +100,10 @@ export class AcpInputs {
   get lastError() { return this.#lastError; }
   get storageFull() { return !this.journal.canAccept; }
   get canQueue() { return this.#queue.length < QUEUE_MAX && this.#bytes < QUEUE_BYTES; }
-  queue(limit = QUEUE_MAX) { return this.#queue.slice(0, limit).map(({ id, text }) => queuePreview(id, text)); }
+  queue(limit = QUEUE_MAX) { return this.#queue.slice(0, limit).map(({ id, shown }) => queuePreview(id, shown)); }
 
   queueState(limit: number) {
-    const items = this.#queue.slice(0, limit).map(({ id, text }, index) => {
+    const items = this.#queue.slice(0, limit).map(({ id, shown: text }, index) => {
       const { key: item, policy: mode, ...view } = queuePreview(id, text);
       return { ...view, item, mode, position: index + 1, state: "queued",
         text_sha256: createHash("sha256").update(text).digest("hex") };
@@ -146,13 +151,17 @@ export class AcpInputs {
     if (!input.text.isWellFormed() || (!input.text.trim() && !attachments.length)) return reject("expected nonblank Unicode text");
     // The note names each image by digest, so a retry with the same images matches.
     const text = input.text + (attachments.length ? attachmentNote(attachments) : "");
+    // The images' own identity, so typed text that copies a note is not a retry of an image input.
+    const identity = attachments.length ? attachments.map(item => [item.media_type, item.bytes, item.sha256]) : undefined;
+    const count = attachments.length;
+    const shown = count ? `${input.text}${input.text.trim() ? " " : ""}[+${count} image${count === 1 ? "" : "s"}]` : text;
     const bytes = Buffer.byteLength(text);
     try {
       const prior = this.journal.receipt(id);
       if (prior) {
         // Validate the immutable payload even on an idle retry, while the queue is
         // full, or during shutdown. No duplicate is authorized for dispatch.
-        return this.#duplicate(this.journal.accept(id, text, input.origin).receipt);
+        return this.#duplicate(this.journal.accept(id, text, input.origin, undefined, identity).receipt);
       }
       if (!this.#enabled) return reject("ACP input is not available");
       if (!this.#active && this.session.state !== "idle") return reject("ACP session is not idle");
@@ -175,10 +184,10 @@ export class AcpInputs {
       }
       const { fresh, receipt } = this.journal.accept(id, text, input.origin, {
         typed_at: input.typedAt, device: input.device,
-      });
+      }, identity);
       if (!fresh) return this.#duplicate(receipt);
       this.#input({ input: id, state: "accepted" });
-      const item = { id, text, bytes, images, imageBytes };
+      const item = { id, text, draft: input.text, shown, bytes, images, imageBytes };
       if (!this.#active) {
         try { return this.#start(item); }
         catch { this.#fail(); return { disposition: "pending", reason: LOST }; }
@@ -216,7 +225,8 @@ export class AcpInputs {
         this.#imageBytes -= item.imageBytes;
         this.#input({ input: id, state: "withdrawn" });
         this.#queueChanged();
-        return { outcome: "withdrawn", item: id, text: item.text };
+        // Edit gets back the owner's words, not the generated attachment note.
+        return { outcome: "withdrawn", item: id, text: item.draft };
       }
       const turn = this.journal.receipt(id)?.turn;
       return turn === undefined ? { outcome: "unknown_item" } : { outcome: "already_started", turn };
@@ -233,7 +243,7 @@ export class AcpInputs {
     }
     const ack = Promise.withResolvers<SubmitResult>();
     this.#initialAck = ack.resolve;
-    try { this.#start({ id, text, bytes: Buffer.byteLength(text), images: [], imageBytes: 0 }); }
+    try { this.#start({ id, text, draft: text, shown: text, bytes: Buffer.byteLength(text), images: [], imageBytes: 0 }); }
     catch { this.#fail(); }
     return ack.promise;
   }

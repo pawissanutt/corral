@@ -295,7 +295,9 @@ export class AcpJournal {
 
   receipt(cmdId: string): AcpInputReceipt | undefined { return this.#inputs.get(cmdId)?.receipt; }
 
-  accept(cmdId: string, text: string, origin: Origin = "owner", metadata?: InputMetadata): { fresh: boolean; receipt: AcpInputReceipt } {
+  /** `identity` names any non-text payload (image digests), so the same text without it is a conflict. */
+  accept(cmdId: string, text: string, origin: Origin = "owner", metadata?: InputMetadata,
+    identity?: unknown): { fresh: boolean; receipt: AcpInputReceipt } {
     if (typeof cmdId !== "string" || !INPUT_ID.test(cmdId) || typeof text !== "string" || !text.trim() ||
         !text.isWellFormed()) return refuse("invalid_input");
     if (origin === "dispatch") {
@@ -311,7 +313,7 @@ export class AcpJournal {
     if (bytes(text) > ACP_INPUT_MAX_BYTES) return refuse("input_too_large");
     const encoded = bytes(JSON.stringify(text));
     if (encoded > ACP_INPUT_MAX_BYTES) return refuse("input_too_large");
-    const fingerprint = hash([origin, text]);
+    const fingerprint = hash(identity === undefined ? [origin, text] : [origin, text, identity]);
     const current = this.#inputs.get(cmdId);
     if (current) {
       if (current.fingerprint !== fingerprint) return refuse("input_id_conflict");
@@ -405,16 +407,21 @@ export class AcpJournal {
         }
         return steps;
       }
-      steps.push(...this.#flush(turn));
       const call = this.toolId(update.toolCallId);
       const old = turn.tools.get(call);
-      if (old?.done) return steps;
-      if (!old && turn.tools.size >= MAX_TOOLS) return [...steps, ...this.#truncate(turn)];
+      if (old?.done) return [];
+      if (!old && turn.tools.size >= MAX_TOOLS) return this.#truncate(turn);
       const { kind: _kind, toolCallId: _id, status, ...facts } = update;
       const kind = old?.kind ?? update.toolKind ?? "other";
       const latest: AcpToolFacts = { ...old?.latest, ...facts };
       const name = old?.name ?? `acp_${kind}`;
       const done = status === "completed" || status === "failed";
+      if (old && !done) {
+        // Progress journals nothing, so it must not split the agent's open message.
+        old.latest = latest;
+        return [];
+      }
+      steps.push(...this.#flush(turn));
       const messages: JournalMessage[] = [];
       if (!old) messages.push({ role: "assistant", content: [{ type: "toolCall", id: call, name, arguments: toolArguments(latest, kind) }] });
       if (done) {
