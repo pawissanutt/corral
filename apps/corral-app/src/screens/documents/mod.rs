@@ -18,6 +18,7 @@ mod form;
 use nsh_core::prelude::*;
 
 use crate::model::act::ActStatus;
+use crate::model::documents::open::Go;
 use crate::model::documents::{
     ASK_HEADING, ASK_WORDS, Action, Crumb, Draft, EMPTY_HEADING, EMPTY_WORDS, FormKind, HINT, Item,
     LOADING, MOVE, NEW_FOLDER, PUBLISH, Page, REFRESH, RENAME, REVISE, Row, SEARCH_FIELD,
@@ -26,7 +27,7 @@ use crate::model::documents::{
 use crate::model::list::inspector_width;
 use crate::model::projects::Scope;
 use crate::model::text::span;
-use crate::model::{Form, Hue};
+use crate::model::{Form, Hue, Id, Live};
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, button};
 use crate::ui::kit::chip::chip;
@@ -54,6 +55,7 @@ pub fn screen(app: AppState) -> AnyElement {
         app.feed.with(|feed| page(&state, feed, &scope, app.form))
     });
     keep_loaded(app, data);
+    follow_opens(app);
     follow_sent(app, data);
     let asking = computed(move || data.with(|page| page.project.is_none()));
     let content = dynamic(move || {
@@ -83,21 +85,10 @@ fn keep_loaded(app: AppState, data: Memo<Page>) {
         }
     });
     let wanted = computed(move || {
-        let mut targets = Vec::new();
         if !app.daemon() {
-            return targets;
+            return Vec::new();
         }
-        data.with(|page| {
-            targets.extend(page.target.clone());
-            if let Some(document) = &page.document {
-                targets.push(document.target.clone());
-                if !document.artifact.is_empty() {
-                    targets.push(document.citation_target.clone());
-                    targets.push(document.content_target.clone());
-                }
-            }
-        });
-        targets
+        data.with(crate::model::documents::page::reads)
     });
     effect(move || {
         let targets = wanted.get();
@@ -119,6 +110,44 @@ fn keep_loaded(app: AppState, data: Memo<Page>) {
         {
             untracked(|| app.refresh(target));
         }
+    });
+}
+
+/// Sends the check a pressed source, task or evidence waits for, and opens it once corrald
+/// allows it; a refusal says so and opens nothing.
+fn follow_opens(app: AppState) {
+    let check = computed(move || {
+        app.documents
+            .with(|state| state.opening.as_ref().map(|opening| opening.target.clone()))
+    });
+    effect(move || {
+        if let Some(target) = check.get() {
+            untracked(|| app.load(target));
+        }
+    });
+    let outcome = computed(move || {
+        app.feed.with(|feed| {
+            app.documents
+                .with(|state| crate::model::documents::open::checked(state, feed))
+        })
+    });
+    effect(move || {
+        let Some(outcome) = outcome.get() else {
+            return;
+        };
+        untracked(|| {
+            app.documents_act(Action::Checked);
+            match outcome {
+                Ok(Go::Artifact(reference)) => {
+                    app.artifacts_act(crate::model::artifacts::Action::Cite {
+                        reference,
+                        section: None,
+                    })
+                }
+                Ok(Go::Task(task)) => app.open_live(Live::Task(Id::from(task.as_str()))),
+                Err(why) => app.run(vec![crate::model::effect::Effect::Toast(why)]),
+            }
+        });
     });
 }
 

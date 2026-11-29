@@ -401,7 +401,10 @@ impl AppState {
         let held = self.detail_pages.get(&key).map_or(0, Vec::len);
         // An artifact past the device's bound shows the pages held so far, still marked
         // truncated, rather than nothing; the finder's stops sooner, at the preview's head.
-        let artifact = matches!(request.target, DetailRef::Artifact { .. });
+        let artifact = matches!(
+            request.target,
+            DetailRef::Artifact { .. } | DetailRef::DocumentSource { .. }
+        );
         if !self.count_detail_page(&key, &page, held) {
             if artifact && held > 0 {
                 let pages = self.detail_pages.remove(&key).unwrap_or_default();

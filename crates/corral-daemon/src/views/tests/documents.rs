@@ -115,6 +115,51 @@ fn published_report_keeps_its_link_and_opens_each_revision_through_the_daemon() 
         .collect();
     assert_eq!(sources, ["# Audit v2", "# Audit v1"]);
 
+    // Documents reads a revision's content and opens its links only through checks made at
+    // that read: the held detail above authorizes nothing once the task leaves the project.
+    let source = |revision| DetailRef::DocumentSource {
+        project: "demo".into(),
+        id: id.clone(),
+        revision,
+    };
+    let open = |reference: &str| DetailRef::DocumentOpen {
+        project: "demo".into(),
+        id: id.clone(),
+        revision: 1,
+        reference: reference.into(),
+        attempt: 1,
+    };
+    let Some(DetailBody::Artifact(page)) = get(&fixture, source(1)).unwrap() else {
+        panic!("expected revision 1's content");
+    };
+    assert_eq!(page.content, "# Audit v1");
+    assert!(matches!(
+        get(&fixture, open(&first)).unwrap(),
+        Some(DetailBody::DocumentOpen(_))
+    ));
+    // Not a link of revision 1: refused even though it is in the project.
+    assert!(get(&fixture, open(&second)).unwrap_err().is::<NotFound>());
+    let config = fixture.shared.root().join(".corral-next/corral.toml");
+    let toml = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!("{toml}[projects.other]\npath = \"repo\"\n"),
+    )
+    .unwrap();
+    fixture.apply(Op::Drop { id: task.clone() });
+    fixture.apply(Op::Edit {
+        id: task.clone(),
+        edit: corral_types::TaskEdit {
+            project: Some(Some("other".into())),
+            ..Default::default()
+        },
+    });
+    for target in [source(1), source(2), open(&first)] {
+        assert!(get(&fixture, target).unwrap_err().is::<NotFound>());
+    }
+    // Activity › Artifacts keeps serving the artifact itself.
+    assert_eq!(text(&fixture, &first), "# Audit v1");
+
     let elsewhere = get(
         &fixture,
         DetailRef::Document {

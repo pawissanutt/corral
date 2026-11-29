@@ -301,6 +301,27 @@ pub enum DetailRef {
         project: String,
         id: String,
     },
+    /// `documents.v1`: the content of revision `revision`'s source, served as
+    /// `DetailBody::Artifact` only while that source still belongs to `project` (checked at
+    /// every read); otherwise `not_found`. Documents reads content through this, never
+    /// through the unscoped `Artifact`.
+    DocumentSource {
+        project: String,
+        id: String,
+        revision: u32,
+    },
+    /// `documents.v1`: whether `reference` (the revision's source, or a task or evidence it
+    /// links) may be opened from this document now: `DetailBody::DocumentOpen` while it still
+    /// belongs to `project`, else `not_found`. `attempt` is chosen by the client so that each
+    /// open is a fresh read rather than a held answer.
+    DocumentOpen {
+        project: String,
+        id: String,
+        revision: u32,
+        reference: String,
+        #[serde(default)]
+        attempt: u64,
+    },
     #[serde(other)]
     Other,
 }
@@ -379,8 +400,15 @@ pub enum DetailBody {
     Document(
         #[schemars(with = "crate::schema_types::DocumentDetail")] corral_types::DocumentDetail,
     ),
+    DocumentOpen(DocumentOpened),
     #[serde(other, deserialize_with = "skip_body")]
     Other,
+}
+
+/// A Documents open corrald allowed: the reference, still in the document's project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DocumentOpened {
+    pub reference: String,
 }
 
 fn skip_body<'de, D: serde::Deserializer<'de>>(body: D) -> Result<(), D::Error> {

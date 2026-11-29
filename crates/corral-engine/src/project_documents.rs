@@ -406,6 +406,21 @@ impl Engine {
         }))
     }
 
+    /// What revision `revision` of document `id` may open now, checked against `project` at
+    /// this read: its source (no `reference`), else `reference` when it is that source or a
+    /// linked task or evidence still in the project. `None` when it may not.
+    pub fn document_opens(
+        &self,
+        project: &str,
+        id: &str,
+        revision: u32,
+        reference: Option<&str>,
+    ) -> Result<Option<String>> {
+        Ok(self
+            .document_detail(project, id)?
+            .and_then(|detail| detail.opens(revision, reference)))
+    }
+
     fn require_document_project(&self, project: &str) -> Result<()> {
         if project.trim().is_empty()
             || reserved_project_name(project)

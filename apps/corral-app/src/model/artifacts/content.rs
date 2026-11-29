@@ -383,7 +383,19 @@ pub fn content_of(
     form: Form,
     full: bool,
 ) -> Content {
-    let Some(cache) = feed.detail(&target(reference)) else {
+    content_at(feed, &target(reference), artifact, reference, form, full)
+}
+
+/// `content_of`, read from `read` (a detail serving `reference` as `DetailBody::Artifact`).
+pub fn content_at(
+    feed: &Feed,
+    read: &DetailRef,
+    artifact: &Artifact,
+    reference: &str,
+    form: Form,
+    full: bool,
+) -> Content {
+    let Some(cache) = feed.detail(read) else {
         return Content {
             body: Body::Loading,
             cut: None,

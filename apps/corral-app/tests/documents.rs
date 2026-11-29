@@ -33,6 +33,23 @@ fn library() -> Headless {
     app
 }
 
+/// A document's content and its Open in Artifacts went through the unscoped artifact read:
+/// both now wait for corrald's project check, and still reach their artifact once it allows.
+#[test]
+fn a_documents_source_shows_and_opens_after_its_project_check() {
+    let mut app = library();
+    app.press("id:documents-row-F-1").unwrap();
+    app.wait_for("id:documents-row-D-1").unwrap();
+    app.press("id:documents-row-D-1").unwrap();
+    app.wait_for("id:btn-documents-source").unwrap();
+    // The current revision's content, read through DocumentSource.
+    app.wait_for("text:One Actions menu lists every engine operation for a task, always enabled.")
+        .unwrap();
+    app.press("id:btn-documents-source").unwrap();
+    app.wait_for("text:Back to results").unwrap();
+    app.wait_for("text:actions-menu-report.md").unwrap();
+}
+
 /// With Publish open, pressing New folder kept the Publish form on screen while Send created a
 /// folder: the form shown and the operation sent must be the same one.
 #[test]

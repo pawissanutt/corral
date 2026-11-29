@@ -125,6 +125,32 @@ pub(super) fn read(engine: &Engine, query: DetailGet) -> Result<DetailReply> {
                     .ok_or(NotFound("document not found"))?;
                 paged_reply(&query, seq, DetailBody::Document(detail))
             }
+            DetailRef::DocumentSource {
+                project,
+                id,
+                revision,
+            } => {
+                let reference = engine
+                    .document_opens(project, id, *revision, None)?
+                    .ok_or(NotFound("document source not found"))?;
+                citation::artifact(engine, &query, seq, &reference)
+            }
+            DetailRef::DocumentOpen {
+                project,
+                id,
+                revision,
+                reference,
+                ..
+            } => {
+                let reference = engine
+                    .document_opens(project, id, *revision, Some(reference))?
+                    .ok_or(NotFound("document link not found"))?;
+                paged_reply(
+                    &query,
+                    seq,
+                    DetailBody::DocumentOpen(DocumentOpened { reference }),
+                )
+            }
             _ => paged_reply(&query, seq, body(engine, &query.target)?),
         }
     })

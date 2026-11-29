@@ -3607,6 +3607,22 @@
           },
           {
             "properties": {
+              "body": {
+                "$ref": "#/components/schemas/DocumentOpened"
+              },
+              "kind": {
+                "const": "document_open",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "body"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
               "kind": {
                 "const": "other",
                 "type": "string"
@@ -4684,6 +4700,70 @@
             "type": "object"
           },
           {
+            "description": "`documents.v1`: the content of revision `revision`'s source, served as\n`DetailBody::Artifact` only while that source still belongs to `project` (checked at\nevery read); otherwise `not_found`. Documents reads content through this, never\nthrough the unscoped `Artifact`.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "document_source",
+                "type": "string"
+              },
+              "project": {
+                "type": "string"
+              },
+              "revision": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "project",
+              "id",
+              "revision"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "`documents.v1`: whether `reference` (the revision's source, or a task or evidence it\nlinks) may be opened from this document now: `DetailBody::DocumentOpen` while it still\nbelongs to `project`, else `not_found`. `attempt` is chosen by the client so that each\nopen is a fresh read rather than a held answer.",
+            "properties": {
+              "attempt": {
+                "default": 0,
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "document_open",
+                "type": "string"
+              },
+              "project": {
+                "type": "string"
+              },
+              "reference": {
+                "type": "string"
+              },
+              "revision": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "project",
+              "id",
+              "revision",
+              "reference"
+            ],
+            "type": "object"
+          },
+          {
             "properties": {
               "kind": {
                 "const": "other",
@@ -5186,6 +5266,18 @@
       "DocumentDetail": {
         "type": "object",
         "x-rust-type": "corral_types::DocumentDetail"
+      },
+      "DocumentOpened": {
+        "description": "A Documents open corrald allowed: the reference, still in the document's project.",
+        "properties": {
+          "reference": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "type": "object"
       },
       "DocumentTree": {
         "type": "object",
@@ -16547,7 +16639,17 @@
           "name": "attempt",
           "required": false,
           "schema": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "default": 0,
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
           },
           "x-required-in": [
             3
@@ -16755,7 +16857,9 @@
             33,
             34,
             44,
-            49
+            49,
+            50,
+            51
           ]
         },
         {
@@ -16984,6 +17088,14 @@
                 "type": "string"
               },
               {
+                "const": "document_source",
+                "type": "string"
+              },
+              {
+                "const": "document_open",
+                "type": "string"
+              },
+              {
                 "const": "other",
                 "type": "string"
               }
@@ -17060,7 +17172,9 @@
             46,
             47,
             48,
-            49
+            49,
+            50,
+            51
           ]
         },
         {
@@ -17085,19 +17199,33 @@
             39,
             40,
             41,
-            42
+            42,
+            51
           ]
         },
         {
           "name": "revision",
           "required": false,
           "schema": {
-            "description": "Omit for the first read. Echo the returned revision for subsequent reads.",
-            "type": [
-              "string",
-              "null"
+            "anyOf": [
+              {
+                "description": "Omit for the first read. Echo the returned revision for subsequent reads.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
             ]
-          }
+          },
+          "x-required-in": [
+            50,
+            51
+          ]
         },
         {
           "name": "scope",

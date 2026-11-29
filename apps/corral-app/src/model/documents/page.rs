@@ -93,9 +93,9 @@ pub struct DocView {
     pub tasks: Vec<String>,
     pub evidence: Vec<String>,
     pub lenses: Vec<String>,
-    /// The detail the content is read from, and the catalog row naming it.
+    /// The read the shown revision's content comes from: `DocumentSource`, which corrald
+    /// checks against the project every time, never the unscoped `Artifact`.
     pub content_target: DetailRef,
-    pub citation_target: DetailRef,
     pub content: Content,
     /// The document's address, which survives moves and renames.
     pub link: String,
@@ -133,6 +133,19 @@ fn status_of(feed: &Feed, target: &DetailRef, held: bool) -> Status {
         (true, Some(why)) => Status::Stale(why),
         (true, None) => Status::Ready,
     }
+}
+
+/// The reads the page keeps: the tree, the open document, and the content of its shown
+/// revision through the project-checked `DocumentSource` once the detail names a source.
+pub fn reads(page: &Page) -> Vec<DetailRef> {
+    let mut targets: Vec<_> = page.target.clone().into_iter().collect();
+    if let Some(document) = &page.document {
+        targets.push(document.target.clone());
+        if !document.artifact.is_empty() {
+            targets.push(document.content_target.clone());
+        }
+    }
+    targets
 }
 
 /// The tree corrald served for `project`, when it has.
@@ -454,7 +467,11 @@ fn document(
     }
     let at = held.map_or(jiff::Timestamp::UNIX_EPOCH, |held| held.updated);
     let row = artifact_of(feed, &artifact, &title, at);
-    let content_target = content::target(&artifact);
+    let content_target = DetailRef::DocumentSource {
+        project: project.to_owned(),
+        id: id.to_owned(),
+        revision: shown_number,
+    };
     let content = if withheld && fresh {
         Content {
             body: content::Body::Facts(WITHHELD_SOURCE),
@@ -466,7 +483,7 @@ fn document(
             cut: None,
         }
     } else {
-        content::content_of(feed, &row, &artifact, form, true)
+        content::content_at(feed, &content_target, &row, &artifact, form, true)
     };
     DocView {
         id: id.to_owned(),
@@ -484,9 +501,6 @@ fn document(
         tasks: links.tasks,
         evidence: links.evidence,
         lenses: links.lenses,
-        citation_target: DetailRef::Citation {
-            reference: artifact,
-        },
         content_target,
         content,
         link: format!("/{}", super::link(project, id)),

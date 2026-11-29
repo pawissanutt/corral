@@ -190,3 +190,24 @@ pub struct DocumentDetail {
     pub path: Vec<DocumentFolder>,
     pub revisions: Vec<DocumentRevision>,
 }
+
+impl DocumentDetail {
+    /// What revision `number` may open from this detail, as read for its project (withheld
+    /// sources and links already left out): its source without `reference`, else `reference`
+    /// when it is that source or one of the revision's linked tasks or evidence.
+    pub fn opens(&self, number: u32, reference: Option<&str>) -> Option<String> {
+        let revision = self
+            .revisions
+            .iter()
+            .find(|revision| revision.number == number)?;
+        let source = (!revision.withheld && !revision.artifact.is_empty())
+            .then_some(revision.artifact.as_str());
+        match reference {
+            None => source.map(str::to_owned),
+            Some(reference) => (source == Some(reference)
+                || revision.links.tasks.iter().any(|task| task == reference)
+                || revision.links.evidence.iter().any(|link| link == reference))
+            .then(|| reference.to_owned()),
+        }
+    }
+}

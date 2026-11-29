@@ -201,6 +201,113 @@ fn a_held_document_opens_no_source_or_link_until_corrald_reads_it_again() {
     }
 }
 
+/// A held detail that still looked current (no task change heard: a dropped task moving
+/// projects) opened an older revision's source through the unscoped Artifact read, and its
+/// links navigated straight from the held references.
+#[test]
+fn a_current_looking_detail_reads_and_opens_only_through_corralds_project_check() {
+    use corral_protocol::detail::{DetailBody, DocumentOpened};
+    let mut feed = crate::model::preview::feed(0, String::new(), String::new(), None);
+    feed.details.retain(|_, cache| {
+        !matches!(
+            cache.target,
+            DetailRef::Documents { .. } | DetailRef::Document { .. }
+        )
+    });
+    let tree = library();
+    serve(&mut feed, DetailBody::Documents(tree.clone()));
+    let mut document = tree.documents[1].clone();
+    document.revision = 2;
+    let revision = |number: u32| corral_types::DocumentRevision {
+        document: "D-2".into(),
+        number,
+        artifact: format!("T-1:{number}"),
+        withheld: false,
+        note: None,
+        at: Timestamp::UNIX_EPOCH,
+        by: corral_types::Actor::Owner,
+        links: corral_types::DocumentLinks {
+            evidence: vec![format!("T-1:{number}")],
+            ..Default::default()
+        },
+        withheld_links: 0,
+    };
+    serve(
+        &mut feed,
+        DetailBody::Document(corral_types::DocumentDetail {
+            document,
+            path: Vec::new(),
+            revisions: vec![revision(2), revision(1)],
+        }),
+    );
+    let mut state = State::at_document("corral", "D-2");
+    state.act(Action::Revision(Some(1)));
+    let scope = crate::model::projects::Scope::Project(Id::from("corral"));
+    let shown = page::page(&state, &feed, &scope, crate::model::Form::Desktop);
+    // The never-opened revision's content is asked of the project-checked read only.
+    let reads = page::reads(&shown);
+    assert!(reads.contains(&DetailRef::DocumentSource {
+        project: "corral".into(),
+        id: "D-2".into(),
+        revision: 1,
+    }));
+    assert!(!reads.iter().any(|read| matches!(
+        read,
+        DetailRef::Artifact { .. } | DetailRef::Citation { .. }
+    )));
+    // Pressing its evidence opens nothing until corrald answers this press's own check.
+    state.act(Action::Check {
+        revision: 1,
+        go: open::Go::Artifact("T-1:1".into()),
+    });
+    let first = state.opening.clone().expect("a check waits").target;
+    assert_eq!(open::checked(&state, &feed), None);
+    let mut refused = feed.clone();
+    refused.details.insert(
+        crate::model::daemon::detail_key(&first),
+        crate::model::daemon::DetailCache {
+            transcript_seams: Default::default(),
+            target: first.clone(),
+            pages: Vec::new(),
+            loading: false,
+            stale: false,
+            error: Some(crate::model::daemon::ClientError {
+                code: "not_found".into(),
+                message: "document link not found".into(),
+            }),
+            merged: None,
+        },
+    );
+    assert!(matches!(open::checked(&state, &refused), Some(Err(_))));
+    // An earlier allowed answer never stands in for a later press.
+    let mut allowed = feed.clone();
+    allowed.details.insert(
+        crate::model::daemon::detail_key(&first),
+        crate::model::daemon::DetailCache {
+            transcript_seams: Default::default(),
+            target: first.clone(),
+            pages: Vec::new(),
+            loading: false,
+            stale: false,
+            error: None,
+            merged: Some(DetailBody::DocumentOpen(DocumentOpened {
+                reference: "T-1:1".into(),
+            })),
+        },
+    );
+    assert_eq!(
+        open::checked(&state, &allowed),
+        Some(Ok(open::Go::Artifact("T-1:1".into())))
+    );
+    state.act(Action::Checked);
+    state.act(Action::Check {
+        revision: 1,
+        go: open::Go::Artifact("T-1:1".into()),
+    });
+    assert_ne!(state.opening.as_ref().map(|o| &o.target), Some(&first));
+    assert_eq!(open::checked(&state, &allowed), None);
+}
+
 /// Breadcrumbs named only the folder in view: a document two folders down lost the way back
 /// to the folders above it.
 #[test]

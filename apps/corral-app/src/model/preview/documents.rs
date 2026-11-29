@@ -147,7 +147,49 @@ pub(super) fn serve(feed: &mut Feed, target: &DetailRef) -> Result<(), String> {
             Some(DetailBody::Document(_)) => Ok(()),
             _ => Err(format!("not_found: project {project} has no document {id}")),
         },
+        DetailRef::DocumentSource {
+            project,
+            id,
+            revision,
+        } => {
+            let reference = opens(feed, project, id, *revision, None)
+                .ok_or_else(|| "not_found: document source not found".to_owned())?;
+            let page = super::artifacts::content(feed, &reference)?;
+            put(feed, target.clone(), DetailBody::Artifact(page));
+            Ok(())
+        }
+        DetailRef::DocumentOpen {
+            project,
+            id,
+            revision,
+            reference,
+            ..
+        } => {
+            let reference = opens(feed, project, id, *revision, Some(reference))
+                .ok_or_else(|| "not_found: document link not found".to_owned())?;
+            let opened = corral_protocol::detail::DocumentOpened { reference };
+            put(feed, target.clone(), DetailBody::DocumentOpen(opened));
+            Ok(())
+        }
         _ => Err(format!("Preview has no sample of {target:?}")),
+    }
+}
+
+/// What a revision of the sample's document may open, as corrald answers it.
+fn opens(
+    feed: &Feed,
+    project: &str,
+    id: &str,
+    revision: u32,
+    reference: Option<&str>,
+) -> Option<String> {
+    let target = DetailRef::Document {
+        project: project.into(),
+        id: id.into(),
+    };
+    match body(feed, &target)? {
+        DetailBody::Document(detail) => detail.opens(revision, reference),
+        _ => None,
     }
 }
 

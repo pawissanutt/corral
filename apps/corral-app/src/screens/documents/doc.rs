@@ -12,12 +12,13 @@ use nsh_core::prelude::*;
 
 use super::quiet;
 use crate::model::artifacts::content::{Body, Content};
+use crate::model::documents::open::Go;
 use crate::model::documents::{
     Action, CONTENT, DocView, EVIDENCE, LENSES, LOADING_DOCUMENT, OPEN_SOURCE, Page, RELATED,
     REVISIONS, RevisionRow, SOURCE, STALE, Status, TASKS, unavailable,
 };
 use crate::model::text::span;
-use crate::model::{Destination, Form, Hue, Id, Live};
+use crate::model::{Destination, Form, Hue};
 use crate::screens::markdown::{artifact_markdown, provide_styles};
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, button};
@@ -117,7 +118,7 @@ fn document_view(app: AppState, doc: DocView) -> AnyElement {
         )),
         Status::Ready => {}
     }
-    parts.push(source(app, &doc.artifact));
+    parts.push(source(app, &doc.artifact, doc.revision));
     parts.extend(
         doc.facts.iter().map(|(label, value)| {
             label_value(app, *label, plain(app, value.clone()).into_element())
@@ -137,7 +138,7 @@ fn document_view(app: AppState, doc: DocView) -> AnyElement {
                 .map(|row| revision(app, row, current)),
         );
     }
-    if let Some(related) = related(app, &doc.tasks, &doc.evidence, &doc.lenses) {
+    if let Some(related) = related(app, doc.revision, &doc.tasks, &doc.evidence, &doc.lenses) {
         parts.push(h3(app, RELATED, None));
         parts.push(related);
     }
@@ -158,7 +159,7 @@ fn document_view(app: AppState, doc: DocView) -> AnyElement {
 }
 
 /// The exact artifact reference the shown revision names, which opens it in Artifacts.
-fn source(app: AppState, artifact: &str) -> AnyElement {
+fn source(app: AppState, artifact: &str, revision: u32) -> AnyElement {
     if artifact.is_empty() {
         return label_value(app, SOURCE, dim(app, "—").into_element());
     }
@@ -175,12 +176,7 @@ fn source(app: AppState, artifact: &str) -> AnyElement {
             OPEN_SOURCE,
             ButtonKind::Ghost,
             "btn-documents-source",
-            move || {
-                app.artifacts_act(crate::model::artifacts::Action::Cite {
-                    reference: reference.clone(),
-                    section: None,
-                })
-            },
+            move || check(app, revision, Go::Artifact(reference.clone())),
         ))
         .into_element();
     label_value(app, SOURCE, line)
@@ -218,9 +214,16 @@ fn revision(app: AppState, row: RevisionRow, current: u32) -> AnyElement {
     list_row_tall(app, label, row.id, move || shown, press, vec![lines])
 }
 
+/// A press opens nothing yet: corrald first checks that the reference still belongs to the
+/// document's project (`documents::open`).
+fn check(app: AppState, revision: u32, go: Go) {
+    app.documents_act(Action::Check { revision, go });
+}
+
 /// Links, never copies: a task opens its page, evidence its artifact, a lens Insight › Lenses.
 fn related(
     app: AppState,
+    revision: u32,
     tasks: &[String],
     evidence: &[String],
     lenses: &[String],
@@ -251,7 +254,7 @@ fn related(
                 task.clone(),
                 ButtonKind::Ghost,
                 format!("btn-documents-task-{task}"),
-                move || app.open_live(Live::Task(Id::from(open.as_str()))),
+                move || check(app, revision, Go::Task(open.clone())),
             )
         })
         .collect();
@@ -264,12 +267,7 @@ fn related(
                 reference.clone(),
                 ButtonKind::Ghost,
                 format!("btn-documents-evidence-{reference}"),
-                move || {
-                    app.artifacts_act(crate::model::artifacts::Action::Cite {
-                        reference: open.clone(),
-                        section: None,
-                    })
-                },
+                move || check(app, revision, Go::Artifact(open.clone())),
             )
         })
         .collect();

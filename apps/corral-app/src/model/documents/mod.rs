@@ -7,6 +7,7 @@
 //! A document's address (`insight/documents/<project>/<D-n>`) survives moves and renames.
 
 pub mod form;
+pub mod open;
 pub mod page;
 pub mod tree;
 
@@ -107,6 +108,10 @@ pub struct State {
     /// After a create or a publish: what it made and the highest number the tree held before,
     /// until the refreshed tree shows a newer one.
     pub awaiting: Option<(Made, u64)>,
+    /// An open waiting for corrald's check of it.
+    pub opening: Option<open::Opening>,
+    /// Counts the checks started, so each is a read of its own.
+    pub checks: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,6 +145,13 @@ pub enum Action {
     Unsent,
     /// The refreshed tree shows what was made.
     Made(Item),
+    /// Open what revision `revision` names once corrald confirms it is still the project's.
+    Check {
+        revision: u32,
+        go: open::Go,
+    },
+    /// The waiting open was done or refused.
+    Checked,
 }
 
 /// The scope and page a launch address naming a document opens.
@@ -167,6 +179,14 @@ impl State {
     }
 
     pub fn act(&mut self, action: Action) {
+        // Another place or project leaves a waiting open behind.
+        if matches!(
+            action,
+            Action::Follow(_) | Action::Open(_) | Action::Up { .. }
+        ) {
+            self.opening = None;
+        }
+
         match action {
             Action::Follow(project) => {
                 if self.project.as_deref() != Some(project.as_str()) {
@@ -191,6 +211,8 @@ impl State {
                 self.revision = None;
             }
             Action::Revision(revision) => self.revision = revision,
+            Action::Check { revision, go } => self.check(revision, go),
+            Action::Checked => self.opening = None,
             Action::Search(words) => {
                 self.search = words;
                 self.cursor = None;
