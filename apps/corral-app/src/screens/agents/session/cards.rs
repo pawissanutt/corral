@@ -39,7 +39,11 @@ const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /// Words at a card's size in `ink`, wrapping.
 pub(super) fn words(form: Form, content: impl Into<SharedString>, ink: AdaptiveColor) -> Text {
-    let words = text(content.into()).text_color(ink);
+    sized(form, text(content.into()).text_color(ink))
+}
+
+/// `words` at a card's size, wrapping: what [`words`] draws, for words that follow the model.
+pub(super) fn sized(form: Form, words: Text) -> Text {
     match form {
         Form::Terminal => words,
         Form::Desktop => words
@@ -78,6 +82,19 @@ pub(super) fn frame(
     rows: Vec<AnyElement>,
     accent: bool,
 ) -> AnyElement {
+    frame_with(app, test_id, title, None, trailing, rows, accent)
+}
+
+/// [`frame`] with its title cut, with an ellipsis, to `lines` when given.
+pub(super) fn frame_with(
+    app: AppState,
+    test_id: &str,
+    title: impl Fn() -> String + 'static,
+    lines: Option<u32>,
+    trailing: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+    accent: bool,
+) -> AnyElement {
     let form = app.form;
     let title = text(title)
         .role(AccessibilityRole::Header)
@@ -85,6 +102,10 @@ pub(super) fn frame(
         .min_w(px(0.0))
         .font_weight(FontWeight::BOLD)
         .text_color(color(Token::Ink));
+    let title = match lines {
+        Some(lines) => title.number_of_lines(lines),
+        None => title,
+    };
     if form == Form::Terminal {
         let head = view()
             .flex_row()
@@ -325,10 +346,13 @@ fn option_keys(
         pass_through: pass,
         ..KeyOptions::default()
     };
-    let at = Rc::new(Cell::new(0usize));
+    // None until an option has had the focus: a list drawn without giving one the keys (an
+    // owner question's, whose body has them) starts from before its first, so Down and Home
+    // reach option 1 and Up and End the last.
+    let at = Rc::new(Cell::new(None::<usize>));
     for (index, (_, handle)) in options.iter().enumerate() {
         let at = at.clone();
-        handle.on_focus_in(move || at.set(index));
+        handle.on_focus_in(move || at.set(Some(index)));
     }
     for key in MENU_WALK {
         let (options, at, gate) = (options.clone(), at.clone(), gate.clone());
@@ -336,10 +360,18 @@ fn option_keys(
             if !gate() {
                 return;
             }
-            if let Some(next) = menu_step(key, at.get(), options.len())
+            let next = match at.get() {
+                Some(at) => menu_step(key, at, options.len()),
+                None => match key {
+                    "down" | "home" => (!options.is_empty()).then_some(0),
+                    "up" | "end" => options.len().checked_sub(1),
+                    _ => None,
+                },
+            };
+            if let Some(next) = next
                 && let Some((_, handle)) = options.get(next)
             {
-                at.set(next);
+                at.set(Some(next));
                 handle.focus();
             }
         });

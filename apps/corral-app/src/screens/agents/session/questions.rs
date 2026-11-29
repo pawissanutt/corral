@@ -5,9 +5,22 @@
 //! unanswered question until every one has an answer. Review lists each answer or `○
 //! unanswered`. Until the card's body is read it is the title and where the read stands, with
 //! Retry after a failure. The keys: 1–9 choose, the arrows walk the options, ← → the tabs.
-//! test ids `seg-answer-<n>`, `seg-answer-review`, `opt-<card>-<n>`, `field-answer-<card>-<n>`,
-//! `field-answer-<card>-<n>-note`, `review-<n>`, `btn-send-answers`, `btn-answer-close`,
-//! `card-read`, `btn-cards-retry`.
+//!
+//! A question can be paragraphs long, and corral-pi titles an `ask_user` card with its first
+//! question cut to 160 bytes. The card keeps what answers it in view however short its window:
+//! its head (the title, cut to two lines, one in a terminal), the tabs (one row, scrolling
+//! sideways), the field of a question that takes only words, where it stands and Send stay
+//! put, and the context, the question whole, its options and the words beside them, or
+//! Review, scroll between them (`answer-body`). The body
+//! takes what the window leaves of the page's head, the rest of the card and, while there is
+//! room, some of the conversation: half the window at most, less a phone's keyboard. Each
+//! question and Review opens at the body's top. A question that takes only words gives its
+//! field the keys, as it is outside the body; otherwise the body has them (PgDn / PgUp, Tab
+//! in), and the first Down reaches option 1. No option takes the focus as it is drawn: a
+//! terminal scrolls to what takes the focus, past a long question's opening.
+//! test ids `answer-body`, `seg-answer-<n>`, `seg-answer-review`, `opt-<card>-<n>`,
+//! `field-answer-<card>-<n>`, `field-answer-<card>-<n>-note`, `review-<n>`, `btn-send-answers`,
+//! `btn-answer-close`, `card-read`, `btn-cards-retry`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,8 +38,45 @@ use crate::ui::term;
 use crate::ui::tokens::{FONT_TEXT, Token, color};
 
 use super::super::run;
-use super::cards::{foot_row, frame, options_list, quiet, slot, standing, words};
+use super::cards::{foot_row, frame_with, options_list, quiet, sized, slot, standing, words};
 use super::decision::text_row;
+
+/// What the window keeps besides the card, and the least of the question the body shows while
+/// it fits, in points (a terminal's in rows).
+#[derive(Debug, Clone, Copy)]
+struct Room {
+    /// What the page keeps besides the card and its conversation: its head (a desktop page's
+    /// head and tabs, a phone's title bar, a terminal's head), the dock's line, the status row.
+    head: f32,
+    /// The conversation left in view while the window has room for it.
+    keep: f32,
+    /// Three lines of the question.
+    least: f32,
+}
+
+const fn room(form: Form) -> Room {
+    match form {
+        Form::Desktop => Room {
+            head: 120.0,
+            keep: 120.0,
+            least: 54.0,
+        },
+        Form::Phone => Room {
+            head: 104.0,
+            keep: 96.0,
+            least: 60.0,
+        },
+        Form::Terminal => Room {
+            head: 4.0,
+            keep: 6.0,
+            least: 3.0,
+        },
+    }
+}
+
+/// The longest a tab is before its header is cut, in points (a terminal's in columns).
+const TAB_MOST: f32 = 180.0;
+const TERM_TAB_MOST: f32 = 24.0;
 
 /// The answer card in the composer's place, built once per card.
 pub(super) fn answer(app: AppState, page: Memo<SessionPage>) -> AnyElement {
@@ -72,9 +122,11 @@ fn answer_card(app: AppState, card: Memo<Option<AnswerCard>>) -> AnyElement {
     let tabs =
         computed(move || card.with(|c| c.as_ref().map(|c| c.tabs.clone()).unwrap_or_default()));
     tab_keys(app, tabs);
+    let revealed = Rc::new(Cell::new(None::<usize>));
     let tabs = dynamic(move || {
         let tabs = tabs.get();
-        (!tabs.is_empty()).then(|| untracked(|| tab_row(app, &tabs)))
+        let revealed = revealed.clone();
+        (!tabs.is_empty()).then(|| untracked(|| tab_row(app, &tabs, &revealed)))
     });
     let shown = computed(move || {
         card.with(|c| {
@@ -86,6 +138,11 @@ fn answer_card(app: AppState, card: Memo<Option<AnswerCard>>) -> AnyElement {
         shown
             .get()
             .map(|index| untracked(|| question(app, card, index)))
+    });
+    let fields = dynamic(move || {
+        shown
+            .get()
+            .and_then(|index| untracked(|| pinned_words(app, card, index)))
     });
     let review = computed(move || card.with(|c| c.as_ref().and_then(|c| c.review.clone())));
     let review = dynamic(move || {
@@ -171,17 +228,135 @@ fn answer_card(app: AppState, card: Memo<Option<AnswerCard>>) -> AnyElement {
             foot_row(app, note, vec![pressed])
         }))
     });
-    slot(
+    let filled = computed(move || {
+        card.with(|c| {
+            c.as_ref().is_some_and(|c| {
+                c.meta.is_some()
+                    || c.body.is_some()
+                    || c.more
+                    || c.question.is_some()
+                    || c.review.is_some()
+            })
+        })
+    });
+    // What the card takes besides its body, as last laid out: the body takes what the window
+    // leaves of it.
+    let (whole, shown_body) = (signal(0.0f32), signal(0.0f32));
+    let chrome = move || (whole.get() - shown_body.get()).max(0.0);
+    let scroller = element_ref();
+    opening(card, scroller);
+    let body = scroll()
+        .test_id("answer-body")
+        .element_ref(&scroller)
+        .focusable(true)
+        .min_w(px(0.0))
+        .max_h(move || body_most(form, chrome()))
+        .style_when(move || !filled.get(), |s| s.hidden())
+        .on_layout(move |frame: &Bounds<Points>| settle(shown_body, frame.size.height.0))
+        .child(
+            view()
+                .min_w(px(0.0))
+                .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
+                .children(vec![context, question, review]),
+        )
+        .into_element();
+    // The title is cut: corral-pi's is the first question, drawn whole in the body.
+    let framed = slot(
         app,
-        frame(
+        frame_with(
             app,
             &test_id,
             move || card.with(|c| c.as_ref().map(|c| c.title.clone()).unwrap_or_default()),
+            Some(if form == Form::Terminal { 1 } else { 2 }),
             close,
-            vec![context, tabs, question, review, state, foot],
+            vec![tabs, body, fields, state, foot],
             true,
         ),
-    )
+    );
+    view()
+        .flex_none()
+        .on_layout(move |frame: &Bounds<Points>| settle(whole, frame.size.height.0))
+        .child(framed)
+        .into_element()
+}
+
+/// Keeps `height` in `at` once it moves by half a point or more, so a layout that only repeats
+/// itself sets nothing.
+fn settle(at: Signal<f32>, height: f32) {
+    if (at.get_untracked() - height).abs() >= 0.5 {
+        at.set(height);
+    }
+}
+
+/// Each question and Review opens at the body's top, the body holding the keys unless the
+/// question takes only words, whose field takes them itself. A change within what is shown (a
+/// pick, a word typed, the answer sending) keeps the scroll and the focus.
+fn opening(card: Memo<Option<AnswerCard>>, scroller: ElementRef) {
+    let place = computed(move || {
+        card.with(|c| {
+            let c = c.as_ref()?;
+            let words_only = c
+                .question
+                .as_ref()
+                .is_some_and(|q| q.options.is_empty() && q.words.is_some());
+            (c.question.is_some() || c.review.is_some()).then(|| {
+                (
+                    c.question.as_ref().map(|q| q.index),
+                    c.review.is_some(),
+                    words_only,
+                )
+            })
+        })
+    });
+    effect(move || {
+        if let Some((_, _, words_only)) = place.get() {
+            after_answer(move || {
+                scroller.scroll_to(point(px(0.0), px(0.0)), false);
+                if !words_only {
+                    scroller.focus();
+                }
+            });
+        }
+    });
+}
+
+/// The most the card's body takes before it scrolls, given the `chrome` the rest of the card
+/// takes: half the window, less where the window is short, keeping the page's head, the rest of
+/// the card and some of the conversation in view; once the window has no room for that
+/// conversation, three lines of the question; once it has no room for those, what is left, so
+/// Send stays on screen. On a phone the window is what the software keyboard, or else the home
+/// indicator, and the notch leave of it: the page lifts its foot over the keyboard. A
+/// terminal's in whole rows.
+fn body_most(form: Form, chrome: f32) -> Points {
+    let unit = if form == Form::Terminal {
+        term::rows(1.0).0
+    } else {
+        1.0
+    };
+    let Room { head, keep, least } = room(form);
+    let height = if form == Form::Phone {
+        let inset = safe_area();
+        window().height.0 - keyboard_height().0.max(inset.bottom.0) - inset.top.0
+    } else {
+        window().height.0
+    };
+    // With the keyboard up the answer controls already leave little space. Do not
+    // reserve the full page-header allowance on top of the inset.
+    let head = if form == Form::Phone && keyboard_height() > px(0.0) {
+        88.0
+    } else {
+        head
+    };
+    let left = height - head * unit - chrome;
+    let most = (height * 0.5)
+        .min(left - keep * unit)
+        .max((least * unit).min(left))
+        .max(0.0);
+    px(if form == Form::Terminal {
+        (most / unit).floor() * unit
+    } else {
+        most
+    })
 }
 
 /// ← and → show the tab before and after the shown one while no field has the keys.
@@ -207,9 +382,12 @@ fn tab_keys(app: AppState, tabs: Memo<Vec<AnswerTab>>) {
     });
 }
 
-/// The question tabs: each its label with `✓` or `○`, the shown one marked.
-fn tab_row(app: AppState, tabs: &[AnswerTab]) -> AnyElement {
+/// The question tabs: each its label with `✓` or `○`, the shown one marked. One row, which
+/// scrolls sideways to the shown tab when the tabs are wider than the card, as the shown tab
+/// changes (`revealed` is the one last scrolled to); a long header is cut.
+fn tab_row(app: AppState, tabs: &[AnswerTab], revealed: &Rc<Cell<Option<usize>>>) -> AnyElement {
     let form = app.form;
+    let selected = element_ref();
     let items: Vec<AnyElement> = tabs
         .iter()
         .map(|tab| {
@@ -220,7 +398,8 @@ fn tab_row(app: AppState, tabs: &[AnswerTab]) -> AnyElement {
                 color(Token::Ink3)
             };
             let label = text(tab.label.clone())
-                .number_of_lines(1u32)
+                .truncate()
+                .min_w(px(0.0))
                 .text_color(color(if tab.selected {
                     Token::Ink
                 } else {
@@ -244,7 +423,9 @@ fn tab_row(app: AppState, tabs: &[AnswerTab]) -> AnyElement {
                     selected: tab.selected,
                     ..AccessibilityState::default()
                 })
+                .when(tab.selected, |item| item.element_ref(&selected))
                 .flex_row()
+                .flex_none()
                 .items_center()
                 .gap(px(5.0))
                 .cursor_pointer()
@@ -254,9 +435,11 @@ fn tab_row(app: AppState, tabs: &[AnswerTab]) -> AnyElement {
             match form {
                 Form::Terminal => item
                     .when(tab.selected, |item| item.bg(color(Token::Sel)))
+                    .max_w(term::cells(TERM_TAB_MOST))
                     .px(term::cells(1.0))
                     .into_element(),
                 Form::Desktop | Form::Phone => item
+                    .max_w(px(TAB_MOST))
                     .px(px(8.0))
                     .h(px(if form == Form::Phone { 36.0 } else { 26.0 }))
                     .rounded(px(6.0))
@@ -271,18 +454,35 @@ fn tab_row(app: AppState, tabs: &[AnswerTab]) -> AnyElement {
             }
         })
         .collect();
-    view()
-        .role(AccessibilityRole::Toolbar)
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(if form == Form::Terminal { 8.0 } else { 6.0 }))
-        .children(items)
+    let at = tabs.iter().position(|tab| tab.selected);
+    if at.is_some() && revealed.replace(at) != at {
+        after_answer(move || {
+            selected.reveal(
+                RevealOptions::default()
+                    .vertical(ScrollAlignment::Nearest)
+                    .horizontal(ScrollAlignment::Nearest)
+                    .animated(false),
+            );
+        });
+    }
+    scroll()
+        .horizontal()
+        .test_id("answer-tabs")
+        .min_w(px(0.0))
+        .child(
+            view()
+                .role(AccessibilityRole::Toolbar)
+                .flex_row()
+                .items_center()
+                .gap(px(if form == Form::Terminal { 8.0 } else { 6.0 }))
+                .children(items),
+        )
         .into_element()
 }
 
-/// The question shown at `index`: its header, the question bold (`· choose any`), its options,
-/// and the owner's own words where it takes them, whose Enter sends the card.
+/// The question shown at `index`, in the card's body: its header, the question bold (`·
+/// choose any`) and whole, its options, none of which takes the focus as it is drawn, and,
+/// with options, the owner's own words under them.
 fn question(app: AppState, card: Memo<Option<AnswerCard>>, index: usize) -> AnyElement {
     let form = app.form;
     let view_of = move || {
@@ -292,20 +492,77 @@ fn question(app: AppState, card: Memo<Option<AnswerCard>>, index: usize) -> AnyE
                 .filter(|q| q.index == index)
         })
     };
-    let asked = untracked(view_of);
-    let header = asked
-        .as_ref()
-        .and_then(|q| q.header.clone())
-        .map(|header| quiet(form, header.to_uppercase()).font_weight(FontWeight::SEMIBOLD));
-    let asked_text = asked.as_ref().map_or_else(String::new, |q| {
-        if q.multi {
-            format!("{} · choose any", q.text)
-        } else {
-            q.text.clone()
-        }
+    let words_only = untracked(|| view_of().is_some_and(|q| q.options.is_empty()));
+    // The header and the question follow the card as it is read again, the question drawn
+    // being the one the host now asks.
+    let header = computed(move || view_of().and_then(|q| q.header).map(|h| h.to_uppercase()));
+    let header = dynamic(move || {
+        header.with(Option::is_some).then(|| {
+            untracked(|| {
+                sized(form, text(move || header.get().unwrap_or_default()))
+                    .text_color(color(Token::Ink3))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .into_element()
+            })
+        })
+    });
+    let asked_text = computed(move || {
+        view_of().map_or_else(String::new, |q| {
+            if q.multi {
+                format!("{} · choose any", q.text)
+            } else {
+                q.text
+            }
+        })
     });
     let options = computed(move || view_of().map(|q| q.options).unwrap_or_default());
-    let rows = options_list(app, options, Rc::new(Cell::new(true)), None, true, Some(0));
+    let rows = options_list(app, options, Rc::new(Cell::new(true)), None, true, None);
+    let fields = (!words_only).then(|| own_words(app, card, index, false));
+    view()
+        .min_w(px(0.0))
+        .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
+        .child(header)
+        .child(
+            sized(form, text(move || asked_text.get()))
+                .text_color(color(Token::Ink))
+                .min_w(px(0.0))
+                .font_weight(FontWeight::BOLD)
+                .test_id(&format!("question-{index}")),
+        )
+        .child(rows)
+        .children(fields)
+        .into_element()
+}
+
+/// The field of a question that takes only words, under the card's body: it takes the keys
+/// (a phone's keyboard) as the question opens, and, outside the body, is not scrolled to past
+/// the question's opening. None for a question with options, whose words are in the body.
+fn pinned_words(app: AppState, card: Memo<Option<AnswerCard>>, index: usize) -> Option<AnyElement> {
+    let words_only = untracked(|| {
+        card.with(|c| {
+            c.as_ref()
+                .and_then(|c| c.question.as_ref())
+                .is_some_and(|q| q.index == index && q.options.is_empty())
+        })
+    });
+    words_only.then(|| own_words(app, card, index, true))
+}
+
+/// The owner's own words for the question shown at `index`: the note on the picks and the
+/// words in their place, whose Enter sends the card; `focus` gives the words the keys.
+fn own_words(
+    app: AppState,
+    card: Memo<Option<AnswerCard>>,
+    index: usize,
+    focus: bool,
+) -> AnyElement {
+    let view_of = move || {
+        card.with(|c| {
+            c.as_ref()
+                .and_then(|c| c.question.clone())
+                .filter(|q| q.index == index)
+        })
+    };
     let row = computed(move || view_of().and_then(|q| q.words));
     let note_row = computed(move || view_of().and_then(|q| q.note));
     let submit = computed(move || {
@@ -314,21 +571,11 @@ fn question(app: AppState, card: Memo<Option<AnswerCard>>, index: usize) -> AnyE
                 .and_then(|c| c.send.as_ref().map(|send| send.action.clone()))
         })
     });
-    let note_field = question_field(app, note_row, submit, false);
-    // A question that takes only words gives its field the keys.
-    let words_only = asked.as_ref().is_some_and(|q| q.options.is_empty());
-    let field = question_field(app, row, submit, words_only);
     view()
-        .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
-        .children(header)
-        .child(
-            words(form, asked_text, color(Token::Ink))
-                .font_weight(FontWeight::BOLD)
-                .test_id(&format!("question-{index}")),
-        )
-        .child(rows)
-        .child(note_field)
-        .child(field)
+        .min_w(px(0.0))
+        .gap(px(if app.form == Form::Terminal { 0.0 } else { 6.0 }))
+        .child(question_field(app, note_row, submit, false))
+        .child(question_field(app, row, submit, focus))
         .into_element()
 }
 
@@ -349,3 +596,7 @@ fn question_field(
     })
     .into_element()
 }
+
+#[cfg(test)]
+#[path = "questions_tests.rs"]
+mod tests;

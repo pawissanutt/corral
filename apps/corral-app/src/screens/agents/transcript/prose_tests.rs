@@ -249,8 +249,42 @@ fn thought(text: &str, open: bool, streaming: bool) -> MessageItem {
     })
 }
 
-/// One assistant entry, written live then finished, at one transcript width: expanded
-/// thinking, two tool rows, folded thinking, a tool row and the reply.
+/// Two earlier, settled assistant entries: each is expanded thinking, a tool row and a reply.
+const EARLIER: [(&str, &str, &str); 2] = [
+    (
+        "Earlier one opens here.\nEarlier one ends here.",
+        "T-5 · earlier",
+        "First reply.",
+    ),
+    (
+        "Second earlier opens here.\nSecond earlier ends here.",
+        "T-6 · earlier",
+        "Second reply.",
+    ),
+];
+
+fn assistant(id: &str, items: Vec<MessageItem>, keys: Vec<String>, live: bool) -> Message {
+    Message {
+        id: id.into(),
+        anchor: id.into(),
+        kind: MessageKind::Agent,
+        avatar: "A",
+        hue: Hue::Held,
+        head: vec![span("assistant")],
+        author: "assistant".into(),
+        detail: String::new(),
+        tag: None,
+        tag_facts: None,
+        items,
+        keys,
+        footer: None,
+        live,
+    }
+}
+
+/// Three assistant entries at one transcript width, so two entry boundaries: two settled
+/// ones (expanded thinking, a tool row, a reply), then one written live then finished:
+/// expanded thinking, two tool rows, folded thinking, a tool row and the reply.
 #[component]
 fn ThinkingFixture() -> impl IntoElement {
     let app = AppState::install(Form::Desktop);
@@ -285,22 +319,37 @@ fn ThinkingFixture() -> impl IntoElement {
             "e|call:3",
             "e|text",
         ];
-        page.messages = vec![Message {
-            id: "entry".into(),
-            anchor: "entry".into(),
-            kind: MessageKind::Agent,
-            avatar: "A",
-            hue: Hue::Held,
-            head: vec![span("assistant")],
-            author: "assistant".into(),
-            detail: String::new(),
-            tag: None,
-            tag_facts: None,
+        // Items are numbered across entries: 0-2 and 3-5 are the settled entries, 6-11 the live one.
+        let mut messages: Vec<Message> = EARLIER
+            .iter()
+            .enumerate()
+            .map(|(n, (reasoning, summary, reply))| {
+                let id = format!("earlier{n}");
+                assistant(
+                    &id,
+                    vec![
+                        thought(&format!("\n{reasoning}\n\n"), true, false),
+                        call("task", summary),
+                        MessageItem::Prose(Prose {
+                            markdown: (*reply).into(),
+                            more: More::Whole,
+                            streaming: false,
+                        }),
+                    ],
+                    ["thinking", "call:1", "text"]
+                        .map(|key| format!("{id}|{key}"))
+                        .to_vec(),
+                    false,
+                )
+            })
+            .collect();
+        messages.push(assistant(
+            "entry",
             items,
-            keys: keys.map(str::to_owned).to_vec(),
-            footer: None,
+            keys.map(str::to_owned).to_vec(),
             live,
-        }];
+        ));
+        page.messages = messages;
         Some(page)
     });
     view()
@@ -359,19 +408,83 @@ fn expanded_thinking_hugs_its_lines_before_tool_rows() {
                 "{phase}: {expanded:?} under expanded thinking, {folded:?} under folded"
             ));
         }
-        // The streaming indicator sits in the lead, not on a separate reasoning line.
-        let caret = nodes.iter().any(|n| {
-            n.bounds.size == Size::new(px(7.0), px(14.0)) && n.bounds.bottom() <= reasoning.top()
-        });
-        assert_eq!(caret, phase == "live", "{phase}: the reasoning's caret");
+        // The earlier entries' expanded thinking hugs its lines before their tool rows too.
+        for (reasoning, summary, _) in EARLIER {
+            let first_line = reasoning.lines().next().unwrap();
+            let earlier = words(summary).top() - words(first_line).bottom();
+            let height = words(first_line).size.height;
+            let lines = reasoning.lines().count() as f32;
+            if height > px(lines * 18.0 + 1.0) || earlier > folded + px(2.0) {
+                gaps.push(format!(
+                    "{phase}: earlier {first_line:?} is {height:?} tall, {earlier:?} above its \
+                     tool row, {folded:?} under folded"
+                ));
+            }
+        }
+        // The streaming indicator sits in the lead of the thinking item itself (not the entry's
+        // header, nor another item), above the words: only the live entry's, only while live.
+        let item_bounds = |n: usize| region(&nodes, &format!("item-{n}")).bounds;
+        let carets = |n: usize, bottom| {
+            let item = item_bounds(n);
+            nodes
+                .iter()
+                .filter(|c| {
+                    c.bounds.size == Size::new(px(7.0), px(14.0))
+                        && c.bounds.top() >= item.top() - px(0.5)
+                        && c.bounds.bottom() <= item.bottom() + px(0.5)
+                        && c.bounds.bottom() <= bottom
+                })
+                .count()
+        };
+        assert_eq!(
+            carets(
+                6,
+                if phase == "live" {
+                    reasoning.top()
+                } else {
+                    item_bounds(6).bottom()
+                }
+            ),
+            usize::from(phase == "live"),
+            "{phase}: the live reasoning's caret, in its own item"
+        );
+        for n in 0..EARLIER.len() {
+            assert_eq!(
+                carets(n * 3, item_bounds(n * 3).bottom()),
+                0,
+                "{phase}: settled entry {n}'s reasoning has no caret"
+            );
+        }
+        // Rows never overlap, and entries are separated by more than rows within one entry,
+        // yet stay compact: the break between two entries holds the next one's header only.
         let mut previous = px(f32::MIN);
-        for n in 0..6 {
-            let item = region(&nodes, &format!("item-{n}")).bounds;
+        let mut within = px(0.0);
+        let mut between = Vec::new();
+        for n in 0..12 {
+            let item = item_bounds(n);
             assert!(
                 item.top() >= previous - px(0.5),
                 "{phase}: item-{n} overlaps the row before"
             );
+            if n > 0 {
+                let gap = item.top() - previous;
+                if n == 3 || n == 6 {
+                    between.push((n, gap));
+                } else {
+                    if gap > within {
+                        within = gap;
+                    }
+                }
+            }
             previous = item.bottom();
+        }
+        for (n, gap) in between {
+            if gap <= within + px(1.0) || gap > px(72.0) {
+                gaps.push(format!(
+                    "{phase}: {gap:?} before item-{n}'s entry, {within:?} at most between rows \
+                     of one entry (expected more, but under 72px)"
+                ));
+            }
         }
     }
     assert!(gaps.is_empty(), "{gaps:#?}");

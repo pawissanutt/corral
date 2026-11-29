@@ -369,8 +369,15 @@ pub fn compact(app: AppState, id: Id, page: Memo<SessionPage>, form: Compact) ->
             .into_element(),
         Compact::Sheet => view()
             .flex_col()
-            .child(latest(app, id, page))
-            .child(latest_copy(app, page))
+            // While answering, give the sheet's limited height to the question and its controls.
+            .child(when(
+                move || page.with(|p| p.dock.answer.is_none()),
+                move || {
+                    view()
+                        .child(latest(app, id.clone(), page))
+                        .child(latest_copy(app, page))
+                },
+            ))
             .child(tail)
             .into_element(),
         Compact::Composer | Compact::Card => tail.into_element(),
