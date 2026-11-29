@@ -20,6 +20,8 @@ fn artifact(task: &str, id: u32, kind: ArtifactKind, title: &str, minute: i64) -
         run: None,
         replaces: None,
         replaced_by: None,
+        description: None,
+        featured: false,
     }
 }
 
@@ -108,6 +110,7 @@ fn tokens_go_into_the_narrowing_and_words_into_the_filter() {
         DetailRef::Artifacts {
             filter: Some("coverage".into()),
             narrowing: Some(ArtifactNarrowing {
+                deliverables: true,
                 kind: Some("report".into()),
                 task: Some("T-10".into()),
                 project: None,
@@ -120,16 +123,20 @@ fn tokens_go_into_the_narrowing_and_words_into_the_filter() {
         DetailRef::Artifacts {
             filter: Some("gate log".into()),
             narrowing: Some(ArtifactNarrowing {
+                deliverables: true,
                 project: Some("si".into()),
                 ..ArtifactNarrowing::default()
             }),
         }
     );
     assert_eq!(
-        Query::parse("  ").request(false),
+        Query::parse("  ").request(true),
         DetailRef::Artifacts {
             filter: None,
-            narrowing: None,
+            narrowing: Some(ArtifactNarrowing {
+                all: true,
+                ..ArtifactNarrowing::default()
+            }),
         }
     );
 
@@ -157,8 +164,11 @@ fn tokens_go_into_the_narrowing_and_words_into_the_filter() {
 #[test]
 fn walking_to_the_last_result_asks_for_the_next_page() {
     let mut feed = Feed::default();
-    let mut state = State::default();
-    let target = Query::parse("").request(false);
+    let mut state = State {
+        all: true,
+        ..State::default()
+    };
+    let target = Query::parse("").request(true);
     served(
         &mut feed,
         &target,
@@ -613,4 +623,106 @@ fn a_titled_markdown_artifact_renders_its_diagrams_from_every_route() {
         content(&feed, &gate, Form::Desktop, true).body,
         Body::Log(_)
     ));
+}
+
+/// The owner's screenshot: a few runs' test evidence filled the default list and buried a
+/// setup guide and a report. Deliverables must lead with the guide, the report and the
+/// featured visual result even when more than a page of newer routine evidence is served (as a
+/// daemon that pages without the deliverables narrowing would), fold the task's routine
+/// evidence under the preview, keep records under All artifacts, never give a project's guide a
+/// task, and tell an evidence-only project that its evidence is under All artifacts.
+#[test]
+fn deliverables_lead_with_guides_reports_and_featured_results() {
+    let mut feed = Feed::default();
+    task(&mut feed, "T-9", "corral");
+    let mut rows: Vec<Artifact> = (1..=12)
+        .map(|n| {
+            let title = format!("test-run-{n}.txt");
+            artifact(
+                "T-9",
+                10 + n,
+                ArtifactKind::Evidence,
+                &title,
+                100 + i64::from(n),
+            )
+        })
+        .collect();
+    rows.reverse();
+    let mut visual = artifact("T-9", 3, ArtifactKind::Evidence, "layout-compare.png", 50);
+    visual.featured = true;
+    visual.description = Some("Question layouts side by side.".into());
+    let report = artifact("T-9", 2, ArtifactKind::Report, "pairing-report.md", 40);
+    let mut guide = artifact("corral", 1, ArtifactKind::Reference, "setup-guide.md", 10);
+    guide.project = Some("corral".into());
+    let gate = artifact("T-9", 4, ArtifactKind::Gate, "gate log", 60);
+    rows.extend([visual.clone(), report.clone(), gate, guide]);
+    if let Some(DetailBody::Task(detail)) = feed
+        .details
+        .get_mut(&detail_key(&DetailRef::Task { id: "T-9".into() }))
+        .and_then(|cache| cache.merged.as_mut())
+    {
+        detail.artifacts = rows
+            .iter()
+            .filter(|row| row.task == "T-9")
+            .cloned()
+            .collect();
+    }
+
+    let mut state = State::default();
+    let target = state.request(&feed);
+    assert!(
+        matches!(&target, DetailRef::Artifacts { narrowing: Some(n), .. } if n.deliverables && !n.all),
+        "the default asks corrald for deliverables before it pages"
+    );
+    served(&mut feed, &target, vec![rows.clone()], true);
+    let shown = page(&state, &feed, Form::Desktop);
+    assert_eq!(
+        titles(&shown),
+        ["layout-compare.png", "pairing-report.md", "setup-guide.md"]
+    );
+    assert_eq!(more(&state, &feed), None, "nothing to page through first");
+    let preview = shown.preview.expect("the featured result is selected");
+    assert_eq!(
+        preview.description.as_deref(),
+        Some("Question layouts side by side.")
+    );
+    let supporting = preview
+        .supporting
+        .expect("a task's deliverable has its evidence");
+    assert!(!supporting.open, "supporting evidence is folded by default");
+    let items = supporting.items.expect("the task's detail is held");
+    assert_eq!(
+        items.len(),
+        12,
+        "routine evidence only: no record, no featured result"
+    );
+    state.act(Action::OpenSupporting(items[0].reference.clone()), &feed);
+    let full = page(&state, &feed, Form::Desktop)
+        .full
+        .expect("it opens full size");
+    assert_eq!(full.reference, "T-9:22");
+    state.act(Action::Close, &feed);
+
+    state.act(Action::Press("corral:1".into()), &feed);
+    let library = page(&state, &feed, Form::Desktop)
+        .preview
+        .expect("the guide is selected");
+    assert_eq!((library.open_task, library.supporting), (None, None));
+
+    state.act(Action::All(true), &feed);
+    let target = state.request(&feed);
+    served(&mut feed, &target, vec![rows], false);
+    assert!(titles(&page(&state, &feed, Form::Desktop)).contains(&"gate log"));
+
+    let mut state = State {
+        query: "project:site".into(),
+        ..State::default()
+    };
+    let target = state.request(&feed);
+    served(&mut feed, &target, vec![Vec::new()], false);
+    let results = page(&state, &feed, Form::Desktop).results;
+    assert!(results.to_all, "an empty library routes to All artifacts");
+    assert!(results.empty.is_some_and(|empty| empty.contains("site")));
+    state.act(Action::All(true), &feed);
+    assert!(state.all);
 }

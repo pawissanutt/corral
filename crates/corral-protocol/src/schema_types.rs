@@ -108,6 +108,8 @@ impl JsonSchema for Artifact {
                     "enum": Kind::ALL.map(Kind::as_str),
                     "x-rust-type": "corral_types::ArtifactKind",
                 },
+                "description": {"type": ["string", "null"]},
+                "featured": {"type": "boolean", "default": false},
             },
             "required": ["kind"],
             "x-rust-type": "corral_types::Artifact",

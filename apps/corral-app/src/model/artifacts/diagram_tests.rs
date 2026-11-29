@@ -108,6 +108,8 @@ fn served(feed: &mut Feed, reference: &str, recipe: WorkflowRecipe) {
         run: None,
         replaces: None,
         replaced_by: None,
+        description: None,
+        featured: false,
     };
     feed.details.insert(
         detail_key(&target),

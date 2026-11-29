@@ -191,6 +191,7 @@ impl Engine {
                     run: Some(&run.id),
                     actor,
                     replaces: None,
+                    note: Default::default(),
                 },
                 blob,
                 &title,

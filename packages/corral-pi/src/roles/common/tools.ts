@@ -23,6 +23,8 @@ export const artifactTool: CorralToolSpec = {
     title: Type.Optional(Type.String({ description: "A title that names what the file contains" })),
     to: Type.Optional(Type.String({ description: "Task ID or project name; defaults to the bound task, then the session's project" })),
     replaces: Type.Optional(Type.String({ description: "Reference returned by the earlier attachment this file revises" })),
+    description: Type.Optional(Type.String({ description: "One sentence saying what the reader learns from it; shown in the Artifacts library" })),
+    featured: Type.Optional(Type.Boolean({ description: "Show this evidence among deliverables: only for a result worth reading on its own, such as a screenshot comparison, never routine logs" })),
   }, { additionalProperties: false }),
-  payload: (params: Params) => pick(params, ["path", "kind", "title", "to", "replaces"]),
+  payload: (params: Params) => pick(params, ["path", "kind", "title", "to", "replaces", "description", "featured"]),
 };

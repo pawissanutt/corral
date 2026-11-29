@@ -337,6 +337,38 @@ fn papers(feed: &Feed, record: &mut TaskDetail) {
         let paper = artifact(feed, record, *kind, title, *at);
         record.artifacts.push(paper);
     }
+    // More than a page of recent routine test evidence from one task, newer than every
+    // deliverable: Deliverables must still lead with the guides, reports and featured result.
+    if record.task.id == "T-9" {
+        for n in 1..=14u64 {
+            let title = format!("pairing-test-run-{n:02}.txt");
+            let paper = artifact(
+                feed,
+                record,
+                ArtifactKind::Evidence,
+                &title,
+                50 * MINUTE - n,
+            );
+            record.artifacts.push(paper);
+        }
+    }
+    for row in &mut record.artifacts {
+        let (description, featured) = match row.title.as_str() {
+            "paired-after-reload.png" => (
+                "Before and after a refresh: the pairing page keeps the paired device.",
+                true,
+            ),
+            "plan.md" => ("The plan's members and what each one delivers.", false),
+            "actions-menu-brief.md" => ("What the session actions menu must offer.", false),
+            "actions-menu-report.md" => ("How the actions menu was built and checked.", false),
+            "usage-coverage-report.md" => {
+                ("Which runs the usage page could not cover, and why.", false)
+            }
+            _ => continue,
+        };
+        row.description = Some(description.into());
+        row.featured = featured;
+    }
     if record.task.id == "T-2" {
         replace(
             record,
@@ -779,6 +811,8 @@ pub(super) fn artifact(
         },
         replaces: None,
         replaced_by: None,
+        description: None,
+        featured: false,
         // corrald states the project when it lists the catalog; the run is the latest one, which
         // an agent's artifact came from.
         project: None,

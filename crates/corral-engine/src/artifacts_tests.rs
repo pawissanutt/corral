@@ -1,8 +1,9 @@
 use std::fs;
 
+use super::scan::scan_globs;
 use crate::{
     ArtifactKind, Engine,
-    artifacts::{ArtifactFilter, scan_globs},
+    artifacts::{ArtifactFilter, ArtifactNote},
     as_refusal,
     events::EventKind,
     tasks::NewTask,
@@ -63,6 +64,97 @@ fn stored_artifacts_with_unclassified_kinds_decode_as_legacy() {
             .reference(),
         "T-001:3"
     );
+}
+
+#[test]
+fn artifact_deliverables_filter_before_limiting_and_accept_older_rows() {
+    let root = crate::tests::tempdir();
+    let engine = Engine::init(root.path(), None).unwrap();
+    let task = "T-001";
+    let store = &engine.store;
+    store.insert_task(&crate::tests::task(task)).unwrap();
+    for (id, kind) in [(1, "reference"), (2, "report")] {
+        let document = serde_json::json!({
+            "task": task, "id": id, "sha256": "unused", "bytes": 0, "kind": kind,
+            "title": kind, "at": "2026-01-01T00:00:00Z", "by": "owner"
+        });
+        store
+            .connection
+            .execute(
+                "INSERT INTO artifacts(task,ordinal,sha256,document) VALUES(?1,?2,'unused',?3)",
+                rusqlite::params![task, id, document.to_string()],
+            )
+            .unwrap();
+    }
+    let limit = 3;
+    for _ in 0..=limit {
+        engine
+            .add_artifact_bytes(task, b"log", ArtifactKind::Evidence, "Routine evidence")
+            .unwrap();
+    }
+    let file = root.path().join("comparison.png");
+    fs::write(&file, b"comparison").unwrap();
+    let featured = engine
+        .add_artifact_noted(
+            task,
+            &file,
+            ArtifactKind::Evidence,
+            None,
+            None,
+            ArtifactNote {
+                description: Some("  Side-by-side comparison  "),
+                featured: true,
+            },
+        )
+        .unwrap();
+
+    let filter = ArtifactFilter {
+        deliverables: true,
+        ..Default::default()
+    };
+    let page = store.artifacts_before(filter, None, limit).unwrap();
+    assert_eq!(
+        page.iter().map(|row| row.id).collect::<Vec<_>>(),
+        [featured.id, 2, 1]
+    );
+    assert!(page[0].featured);
+    assert_eq!(
+        page[0].description.as_deref(),
+        Some("Side-by-side comparison")
+    );
+    assert!(
+        page[1..]
+            .iter()
+            .all(|row| !row.featured && row.description.is_none())
+    );
+
+    let evidence = ArtifactFilter {
+        kind: Some("evidence"),
+        ..filter
+    };
+    let page = store.artifacts_before(evidence, None, limit).unwrap();
+    assert_eq!(
+        page.iter().map(|row| row.id).collect::<Vec<_>>(),
+        [featured.id]
+    );
+    let page = store
+        .artifacts_before(
+            ArtifactFilter {
+                all: true,
+                ..evidence
+            },
+            None,
+            limit,
+        )
+        .unwrap();
+    assert_eq!(page.len(), limit);
+
+    let events = store.list_events(task).unwrap();
+    assert!(events[0].detail.get("featured").is_none());
+    assert!(events[0].detail.get("description").is_none());
+    let detail = &events.last().unwrap().detail;
+    assert_eq!(detail["description"], "Side-by-side comparison");
+    assert_eq!(detail["featured"], true);
 }
 
 #[test]

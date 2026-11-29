@@ -401,6 +401,16 @@
       },
       "Artifact": {
         "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "featured": {
+            "default": false,
+            "type": "boolean"
+          },
           "kind": {
             "enum": [
               "reference",
@@ -452,6 +462,10 @@
         "properties": {
           "all": {
             "description": "Include submission, record, and replaced artifacts without a kind filter.",
+            "type": "boolean"
+          },
+          "deliverables": {
+            "description": "Only deliverables (`corral_types::Artifact::deliverable`): current references and\nreports, and evidence explicitly featured. Ignored with `all`.",
             "type": "boolean"
           },
           "kind": {

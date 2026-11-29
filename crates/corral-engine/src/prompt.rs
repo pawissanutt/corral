@@ -387,6 +387,8 @@ mod tests {
             run: None,
             replaces: None,
             replaced_by: None,
+            description: None,
+            featured: false,
         };
         let mut artifacts = vec![
             make(1, ArtifactKind::Reference, "owner reference\n## forged"),

@@ -57,7 +57,10 @@ export function defineCorralTool(spec: CorralToolSpec, host: ToolHost): ToolDefi
             if (!owner) throw new Error("Specify `to` with a task ID or project name");
             const applied = await host.client.artifact(owner, String(payload.path), String(payload.kind),
               typeof payload.title === "string" ? payload.title : undefined,
-              typeof payload.replaces === "string" ? payload.replaces : undefined);
+              typeof payload.replaces === "string" ? payload.replaces : undefined, {
+                description: typeof payload.description === "string" ? payload.description : undefined,
+                featured: payload.featured === true,
+              });
             result = applied;
             // The engine's JSON encodes the reference as the artifact's owner and ordinal.
             if (applied && typeof applied === "object" && "artifact" in applied) {

@@ -121,12 +121,16 @@ export class CorralClient {
     } finally { intent.close(); }
   }
 
-  artifact(owner: string, path: string, kind: string, title?: string, replaces?: string): Promise<unknown> {
+  artifact(owner: string, path: string, kind: string, title?: string, replaces?: string,
+    note: { description?: string; featured?: boolean } = {}): Promise<unknown> {
+    const { description, featured } = note;
     const positionals = [owner, path.startsWith("-") ? resolve(this.options.cwd, path) : path];
     const flags = [
       ...(kind.startsWith("-") ? [`--kind=${kind}`] : ["--kind", kind]),
       ...(title ? title.startsWith("-") ? [`--title=${title}`] : ["--title", title] : []),
       ...(replaces === undefined ? [] : replaces.startsWith("-") ? [`--replaces=${replaces}`] : ["--replaces", replaces]),
+      ...(description === undefined ? [] : description.startsWith("-") ? [`--description=${description}`] : ["--description", description]),
+      ...(featured ? ["--featured"] : []),
     ];
     return this.command(["artifact", "add", ...(owner.startsWith("-")
       ? [...flags, "--", ...positionals] : [...positionals, ...flags])]);

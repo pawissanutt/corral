@@ -25,6 +25,8 @@ enum Height {
     /// One line that Tab passes over: a row of a list walked from a field that keeps the
     /// keyboard focus.
     Walked,
+    /// As `Walked`, as tall as its content on desktop and phone (a title over its facts).
+    WalkedTall,
     /// As `Tall`, and in a terminal at least one line that grows when its content wraps.
     Wrap,
 }
@@ -200,6 +202,26 @@ pub fn walked_row(
     )
 }
 
+/// [`walked_row`] whose content may take several lines on desktop and phone.
+pub fn walked_row_tall(
+    app: AppState,
+    label: impl Into<SharedString>,
+    test_id: impl Into<String>,
+    selected: impl Fn() -> bool + 'static,
+    on_press: impl Fn() + 'static,
+    content: Vec<AnyElement>,
+) -> AnyElement {
+    shell(
+        app,
+        label.into(),
+        test_id.into(),
+        selected,
+        on_press,
+        content,
+        Height::WalkedTall,
+    )
+}
+
 /// The body of [`list_row`], [`list_row_tall`] and [`walked_row`].
 fn shell(
     app: AppState,
@@ -212,8 +234,8 @@ fn shell(
 ) -> AnyElement {
     let form = app.form;
     let selected = computed(selected);
-    let tall = matches!(height, Height::Tall | Height::Wrap);
-    let wrap = matches!(height, Height::Wrap);
+    let tall = matches!(height, Height::Tall | Height::Wrap | Height::WalkedTall);
+    let wrap = matches!(height, Height::Wrap | Height::WalkedTall);
     let row = view()
         .relative()
         .flex_row()
@@ -227,7 +249,10 @@ fn shell(
             ..AccessibilityState::default()
         })
         .test_id(&test_id)
-        .when(matches!(height, Height::Walked), |row| row.focusable(false))
+        .when(
+            matches!(height, Height::Walked | Height::WalkedTall),
+            |row| row.focusable(false),
+        )
         .on_press(move || on_press());
     let row = match form {
         Form::Desktop => row

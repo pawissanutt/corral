@@ -14,6 +14,7 @@ pub(crate) mod diagram;
 mod diagram_compare;
 mod save;
 mod shown;
+mod supporting;
 
 use nsh_core::element::color as for_appearance;
 use nsh_core::keymap::When;
@@ -23,8 +24,8 @@ use corral_protocol::detail::DetailRef;
 
 use crate::client::requests::{self, ClientRequest};
 use crate::model::artifacts::{
-    self, Action, FIELD_LABEL, HINT, LOAD_MORE, LOADING, LOADING_MORE, More, PLACEHOLDER, Page,
-    RETRY, Row, SHOW, SUBTITLE, Status, TITLE, Walk,
+    self, Action, FIELD_LABEL, LOAD_MORE, LOADING, LOADING_MORE, More, PLACEHOLDER, Page, RETRY,
+    Row, SHOW, Status, TITLE, Walk, library,
 };
 use crate::model::{Effect, Form, Hue};
 use crate::state::AppState;
@@ -33,7 +34,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::button::{ButtonKind, button, seg};
 use crate::ui::kit::notice::notice;
 use crate::ui::kit::page::{Width, columns, context, measure, measure_fill, measured_head, pane};
-use crate::ui::kit::rows::{list_row_tall, revealing, titled, walked_row};
+use crate::ui::kit::rows::{list_row_tall, revealing, titled, walked_row, walked_row_tall};
 use crate::ui::kit::text::{dim, mono, plain};
 use crate::ui::term;
 use crate::ui::tokens::{FONT_TEXT, MEASURE_FORM, MEASURE_PAGE, Token, color, text_size};
@@ -47,6 +48,8 @@ const LIST: Width = Width::Between {
     max: 640.0,
 };
 const TERMINAL_LIST: f32 = 680.0;
+/// The filter field's least width on desktop and phone.
+const FIELD_MIN: f32 = 220.0;
 /// Terminal Cells of a result's kind, task, run, project and date columns.
 const KIND_CELLS: f32 = 10.0;
 const TASK_CELLS: f32 = 5.0;
@@ -62,11 +65,12 @@ pub fn screen(app: AppState) -> AnyElement {
             .with(|feed| artifacts::page(&state, feed, app.form))
     });
     keep_loaded(app, page);
-    let full = computed(move || page.with(|page| page.full.is_some()));
+    // The finder is laid out again when it switches between Deliverables and All artifacts.
+    let mode = computed(move || page.with(|page| (page.full.is_some(), page.all)));
     let downloads = save::downloads();
     let opens = browser::opens();
     dynamic(move || {
-        if full.get() {
+        if mode.get().0 {
             untracked(|| shown::full(app, page, downloads, opens))
         } else {
             untracked(|| finder(app, page, downloads, opens))
@@ -91,15 +95,24 @@ fn keep_loaded(app: AppState, page: Memo<Page>) {
     });
     // A cited artifact shown full size may be outside the filter's rows: its task's detail,
     // which lists it, stays loaded while it shows.
+    // The selected deliverable's task likewise, for its supporting evidence.
     let owner = computed(move || {
-        app.artifacts.with(|state| {
+        let cited = app.artifacts.with(|state| {
             state
                 .full
                 .as_deref()
                 .and_then(corral_types::Reference::parse)
-                .map(|cited| vec![crate::model::work::task_ref(cited.task())])
-                .unwrap_or_default()
-        })
+                .map(|cited| crate::model::work::task_ref(cited.task()))
+        });
+        let supported = page.with(|page| {
+            page.preview
+                .as_ref()
+                .and_then(|preview| preview.supporting.as_ref())
+                .map(|supporting| crate::model::work::task_ref(supporting.task.as_str()))
+        });
+        let mut owners: Vec<DetailRef> = cited.into_iter().chain(supported).collect();
+        owners.dedup();
+        owners
     });
     crate::screens::task::keep::keep_details(app, owner, None);
     // A shown artifact that may be a workflow recipe is checked whole by corrald, and the
@@ -208,6 +221,7 @@ fn finder(
     if form == Form::Phone {
         let content = view()
             .child(field_bar(app, page))
+            .child(phone_head(app, page))
             .child(results(app, page))
             .child(context(
                 app,
@@ -258,7 +272,7 @@ fn finder(
             app,
             MEASURE_PAGE,
             TITLE,
-            Some(SUBTITLE.to_owned()),
+            Some(page.with_untracked(|page| page.subtitle.to_owned())),
             Vec::new(),
         ))
         .child(filter)
@@ -306,6 +320,7 @@ fn field_bar(app: AppState, page: Memo<Page>) -> AnyElement {
                 .child(
                     view()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .max_w(px(MEASURE_FORM))
                         .gap(px(10.0))
@@ -314,7 +329,7 @@ fn field_bar(app: AppState, page: Memo<Page>) -> AnyElement {
                         .child(show(app, page)),
                 )
                 .child(
-                    text(HINT)
+                    text(page.with_untracked(|page| page.hint))
                         .max_w(px(MEASURE_FORM))
                         .font_family(FONT_TEXT)
                         .text_size(px(small))
@@ -325,8 +340,17 @@ fn field_bar(app: AppState, page: Memo<Page>) -> AnyElement {
     }
 }
 
-/// The All switch: the owner's artifacts, or submissions, records and replaced ones too
-/// (test ids "seg-artifacts-0", "seg-artifacts-1").
+/// The phone's list head: what Deliverables holds, as the desktop's subtitle says it.
+fn phone_head(app: AppState, page: Memo<Page>) -> AnyElement {
+    view()
+        .px(px(18.0))
+        .pb(px(6.0))
+        .child(dim(app, page.with_untracked(|page| page.subtitle)))
+        .into_element()
+}
+
+/// The switch: the deliverables, or every artifact with routine evidence, submissions, records
+/// and replaced ones (test ids "seg-artifacts-0", "seg-artifacts-1").
 fn show(app: AppState, page: Memo<Page>) -> AnyElement {
     seg(
         app,
@@ -413,9 +437,10 @@ fn field(app: AppState) -> AnyElement {
             } else {
                 (32.0, text_size(form))
             };
+            // Wide enough to type in: a narrow page wraps the count and the switch under it.
             view()
                 .flex_1()
-                .min_w(px(0.0))
+                .min_w(px(FIELD_MIN))
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
@@ -449,9 +474,11 @@ fn results(app: AppState, page: Memo<Page>) -> AnyElement {
                 page.results.status.clone(),
                 page.results.empty.clone(),
                 page.results.more,
+                page.results.to_all,
             )
         })
     });
+    let deliverables = page.with_untracked(|page| !page.all);
     view()
         .role(AccessibilityRole::List)
         .label(TITLE)
@@ -459,19 +486,31 @@ fn results(app: AppState, page: Memo<Page>) -> AnyElement {
             let rows = rows.get();
             untracked(|| {
                 view()
-                    .children(rows.iter().map(|row| result(app, row, selected)))
+                    .children(rows.iter().map(|row| {
+                        if deliverables && app.form != Form::Terminal {
+                            deliverable(app, row, selected)
+                        } else {
+                            result(app, row, selected)
+                        }
+                    }))
                     .into_element()
             })
         }))
         .child(dynamic(move || {
-            let (status, empty, more) = state.get();
-            untracked(|| below(app, status, empty, more))
+            let (status, empty, more, to_all) = state.get();
+            untracked(|| below(app, status, empty, more, to_all))
         }))
         .into_element()
 }
 
 /// What stands under the results.
-fn below(app: AppState, status: Status, empty: Option<String>, more: More) -> AnyElement {
+fn below(
+    app: AppState,
+    status: Status,
+    empty: Option<String>,
+    more: More,
+    to_all: bool,
+) -> AnyElement {
     let pad = |part: AnyElement| match app.form {
         Form::Terminal => view()
             .flex_row()
@@ -507,7 +546,7 @@ fn below(app: AppState, status: Status, empty: Option<String>, more: More) -> An
                 Some(retry),
             ))
         }
-        Status::Ready => empty.map(|empty| dim(app, empty).into_element()),
+        Status::Ready => empty.map(|empty| dim(app, empty).flex_1().min_w(px(0.0)).into_element()),
     };
     let more = match more {
         More::Done => None,
@@ -520,9 +559,69 @@ fn below(app: AppState, status: Status, empty: Option<String>, more: More) -> An
             move || app.artifacts_act(Action::LoadMore),
         )),
     };
+    // An empty Deliverables says so and offers everything else, never an empty library alone.
+    let to_all = to_all.then(|| {
+        button(
+            app,
+            library::TO_ALL,
+            ButtonKind::Ghost,
+            "btn-show-all",
+            move || app.artifacts_act(Action::All(true)),
+        )
+    });
     view()
-        .children(line.into_iter().chain(more).map(pad))
+        .children(line.into_iter().chain(to_all).chain(more).map(pad))
         .into_element()
+}
+
+/// One deliverable on desktop and phone: its title, then its kind and whose it is, then its
+/// description when it was given one (test id "artifact-<reference>").
+fn deliverable(app: AppState, row: &Row, selected: Memo<Option<String>>) -> AnyElement {
+    let me = row.reference.clone();
+    let is = computed(move || selected.with(|selected| selected.as_deref() == Some(me.as_str())));
+    let reference = row.reference.clone();
+    let press = move || app.artifacts_act(Action::Press(reference.clone()));
+    let kind = if row.featured {
+        format!("{} · {}", row.kind, library::FEATURED)
+    } else {
+        row.kind.clone()
+    };
+    let facts = format!("{kind} · {} · {}", row.context, row.at);
+    let words = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(px(2.0))
+        .child(
+            plain(app, row.title.clone())
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate(),
+        )
+        .child(dim(app, facts).truncate())
+        .children(row.description.clone().map(|description| {
+            text(description)
+                .font_family(FONT_TEXT)
+                .text_size(px(if app.form == Form::Phone { 13.5 } else { 12.5 }))
+                .text_color(color(Token::Ink2))
+                .w_full()
+                .number_of_lines(2u32)
+        }));
+    let content = vec![
+        view()
+            .pt(px(2.0))
+            .flex_shrink_0()
+            .child(icon(Icon::Files, 16.0, color(Token::Ink3)))
+            .into_element(),
+        words.into_element(),
+    ];
+    let label = row.label.clone();
+    let test_id = format!("artifact-{}", row.reference);
+    if app.form == Form::Phone {
+        return list_row_tall(app, label, test_id, move || is.get(), press, content);
+    }
+    revealing(
+        is,
+        walked_row_tall(app, label, test_id, move || is.get(), press, content),
+    )
 }
 
 /// One result: on desktop and in a terminal its kind, title (with the project's chip), task and

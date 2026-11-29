@@ -36,6 +36,8 @@ const IMAGE_MAX: f32 = 720.0;
 /// buttons stand over them. Code and logs scroll sideways within it. Full size has no measure:
 /// it takes the whole page.
 const PREVIEW_MEASURE: f32 = 1040.0;
+/// The previewed artifact's title on desktop and phone: the document's name leads its preview.
+const TITLE_SIZE: f32 = 19.0;
 
 /// The selected artifact beside or under the results: test ids "artifact-preview",
 /// "btn-open-full", "btn-open-task".
@@ -68,10 +70,18 @@ pub(super) fn preview(
                 );
                 let shown = view()
                     .gap(px(if terminal { 0.0 } else { 8.0 }))
+                    .child(dim(app, preview.eyebrow.clone()).number_of_lines(1u32))
                     .child(
                         plain(app, preview.title.clone())
                             .font_weight(FontWeight::BOLD)
+                            .when(!terminal, |title| title.text_size(px(TITLE_SIZE)))
                             .number_of_lines(2u32),
+                    )
+                    .children(
+                        preview
+                            .description
+                            .clone()
+                            .map(|description| plain(app, description)),
                     )
                     .child(dim(app, preview.summary.clone()))
                     .when(terminal, |part| part.child(term::blank()))
@@ -79,7 +89,13 @@ pub(super) fn preview(
                     .child(save::note(app, downloads, &preview.save.reference))
                     .children(html_note(app, &preview, opens))
                     .when(terminal, |part| part.child(term::blank()))
-                    .child(body_of(app, &preview, drawn, graph));
+                    .child(body_of(app, &preview, drawn, graph))
+                    .children(
+                        preview
+                            .supporting
+                            .clone()
+                            .map(|supporting| super::supporting::fold(app, supporting)),
+                    );
                 measure(app, PREVIEW_MEASURE, shown.into_element())
             })
         }))

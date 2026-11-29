@@ -66,5 +66,8 @@ The engine runs any required gate as part of its pipeline after `corral_done`.
 
 Use `.evidence/` for gitignored worktree scratch; commit a durable report only where the
 project's own guidance keeps its records. Attach proof with `corral_artifact` before
-`corral_done`. Give `corral_done` one summary covering the outcome, what you verified
-and what remains unverified. If the engine refuses, use its reason and next steps.
+`corral_done`. Set `description` to say what the reader learns from the file; it is shown in the
+Artifacts library. Deliverables shows current references and reports, plus evidence you attach with
+`featured: true`; reserve that for results worth reading on their own, not routine logs.
+Give `corral_done` one summary covering the outcome, what you verified and what remains unverified.
+If the engine refuses, use its reason and next steps.

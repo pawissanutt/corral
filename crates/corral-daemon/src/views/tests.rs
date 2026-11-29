@@ -498,6 +498,8 @@ fn artifact_finder_orders_and_filters_before_stable_paging() {
             run: None,
             replaces: None,
             replaced_by: None,
+            description: None,
+            featured: false,
         };
         let reference = artifact.reference();
         engine

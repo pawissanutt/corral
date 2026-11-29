@@ -59,11 +59,18 @@ fn kept(target: &DetailRef, row: &Artifact) -> bool {
             value.is_some_and(|value| lower(value).starts_with(&lower(wanted)))
         })
     };
-    // corrald hides submissions, records and replaced rows unless asked for all or a kind.
-    let hidden = !shown_by_default(row)
-        && narrowing
-            .as_ref()
-            .is_none_or(|narrowing| !narrowing.all && narrowing.kind.is_none());
+    // corrald hides submissions, records and replaced rows unless asked for all or a kind, and
+    // keeps only deliverables when asked for them.
+    let (all, kind_asked, deliverables) = narrowing.as_ref().map_or((false, false, false), |n| {
+        (n.all, n.kind.is_some(), n.deliverables)
+    });
+    let hidden = if all {
+        false
+    } else if deliverables {
+        !row.deliverable()
+    } else {
+        !shown_by_default(row) && !kind_asked
+    };
     let narrowed = !hidden
         && narrowing.as_ref().is_none_or(|narrowing| {
             prefix(Some(kind), &narrowing.kind)
@@ -163,6 +170,8 @@ pub(super) fn library(feed: &Feed) -> Vec<Artifact> {
         run: None,
         replaces: None,
         replaced_by: None,
+        description: None,
+        featured: false,
     };
     vec![
         recipe,
@@ -179,6 +188,8 @@ pub(super) fn library(feed: &Feed) -> Vec<Artifact> {
             run: None,
             replaces: None,
             replaced_by: None,
+            description: Some("How the app reaches corrald, for every task of the project.".into()),
+            featured: false,
         },
     ]
 }

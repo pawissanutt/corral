@@ -123,6 +123,10 @@ Until then a title tells them apart.
 | Submission | hidden | not listed | not listed (the reviewer reads `git diff`) |
 | Record | hidden | not listed | not listed |
 
+The library's Deliverables view shows current references and reports, plus current evidence
+attached with `featured` (`--featured` in the CLI). An optional attachment `description`
+(`--description` in the CLI) is shown in the library.
+
 Hidden rows are one filter token away (`kind:gate`), never unreachable.
 
 The review screen's Diff, Summary and Gate log views use the run's diff event, summary and gate

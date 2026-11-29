@@ -46,6 +46,10 @@ pub struct ArtifactNarrowing {
     /// Include submission, record, and replaced artifacts without a kind filter.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub all: bool,
+    /// Only deliverables (`corral_types::Artifact::deliverable`): current references and
+    /// reports, and evidence explicitly featured. Ignored with `all`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deliverables: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

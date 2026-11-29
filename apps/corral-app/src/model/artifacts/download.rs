@@ -118,6 +118,8 @@ mod tests {
             run: None,
             replaces: None,
             replaced_by: None,
+            description: None,
+            featured: false,
         })
     }
 

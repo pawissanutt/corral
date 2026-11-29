@@ -362,11 +362,30 @@ pub struct Artifact {
     /// This row's direct successor, supplied by the catalog and never stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_by: Option<String>,
+    /// A short description given when it was attached; older rows have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Explicitly featured when attached: evidence worth reading beside the reports and
+    /// references (a screenshot comparison), not routine proof. Older rows read as not featured.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub featured: bool,
 }
 
 impl Artifact {
     pub fn reference(&self) -> String {
         format!("{}:{}", self.task, self.id)
+    }
+
+    /// Whether the artifact is a deliverable an owner reads first: a current reference or
+    /// report, or explicitly featured evidence. Routine proof, submissions, records and replaced
+    /// versions are not.
+    pub fn deliverable(&self) -> bool {
+        self.replaced_by.is_none()
+            && match self.kind.group() {
+                ArtifactGroup::Reference | ArtifactGroup::Deliverable => true,
+                ArtifactGroup::Proof => self.featured,
+                ArtifactGroup::Submission | ArtifactGroup::Record => false,
+            }
     }
 }
 

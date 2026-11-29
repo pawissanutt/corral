@@ -13,6 +13,7 @@ pub mod diagram_compare;
 #[cfg(test)]
 mod diagram_tests;
 pub mod download;
+pub mod library;
 pub mod mermaid;
 #[cfg(test)]
 mod tests;
@@ -31,13 +32,11 @@ use crate::model::work::{stamp_at, when_at};
 use crate::model::{Destination, Effect, Form, Id, Live};
 
 pub const TITLE: &str = "Artifacts";
-pub const SUBTITLE: &str = "Every task's artifacts, newest first";
-pub const PLACEHOLDER: &str = "Filter: words, kind:report, task:T-12, project:site";
+pub const PLACEHOLDER: &str = library::PLACEHOLDER;
 /// What a screen reader calls the filter field.
 pub const FIELD_LABEL: &str = "Filter artifacts";
-pub const HINT: &str = "Words match title, kind and reference; kind:, task: and project: narrow by that field. Every token must match. Submissions, records and replaced artifacts show under All or a kind: token.";
-/// The switch between the owner's artifacts and every artifact.
-pub const SHOW: [(bool, &str); 2] = [(false, "Default"), (true, "All")];
+/// The switch between the deliverables and every artifact.
+pub const SHOW: [(bool, &str); 2] = [(false, "Deliverables"), (true, "All artifacts")];
 pub const OPEN_FULL: &str = "Open full size";
 pub const BACK: &str = "Back to results";
 pub const LOAD_MORE: &str = "Load older artifacts";
@@ -70,8 +69,11 @@ pub struct State {
     /// The filter has the keyboard focus: letters type into it, and the terminal's key line
     /// gives the filter's keys rather than the destinations'.
     pub typing: bool,
-    /// Ask corrald for submissions, records and replaced artifacts too.
+    /// Show every artifact (routine evidence, submissions, records and replaced versions)
+    /// rather than the deliverables.
     pub all: bool,
+    /// The selected deliverable's supporting evidence is unfolded.
+    pub supporting: bool,
     /// The cited section the full view shows of a Markdown artifact (`4-fact-model`).
     pub section: Option<String>,
     /// The selected element of a workflow recipe: the artifact's reference and the element's
@@ -106,8 +108,14 @@ pub enum Action {
     Find(Id),
     /// Ask corrald for the page after the last served one.
     LoadMore,
-    /// Show every artifact, or only the owner's.
+    /// Show every artifact, or only the deliverables.
     All(bool),
+    /// Fold or unfold the selected deliverable's supporting evidence.
+    Supporting(bool),
+    /// Open one of its supporting evidence full size, keeping the selection.
+    OpenSupporting(String),
+    /// Every artifact of one task: All artifacts narrowed to it.
+    TaskAll(Id),
     /// Open a cited artifact full size, at its section when the citation names one.
     Cite {
         reference: String,
@@ -231,11 +239,13 @@ impl Query {
     /// The list request: the words as corrald's filter and one value of each field as its
     /// narrowing (the longest prefix of a kind or project, the first task); a second value of
     /// the same field narrows the served rows here. `all` asks for the rows corrald hides by
-    /// default (submissions, records, replaced rows); a kind narrowing reaches them anyway.
+    /// default (submissions, records, replaced rows); without it, only deliverables are asked
+    /// for ([`library`]).
     pub fn request(&self, all: bool) -> DetailRef {
         let longest = |values: &[String]| values.iter().max_by_key(|value| value.len()).cloned();
         let narrowing = ArtifactNarrowing {
             all,
+            deliverables: !all,
             kind: longest(&self.kinds),
             task: self.tasks.first().cloned(),
             project: longest(&self.projects),
@@ -341,12 +351,14 @@ fn served<'a>(feed: &'a Feed, target: &DetailRef) -> (Vec<&'a Artifact>, Option<
     (rows, next)
 }
 
-/// The served rows the filter keeps, and the next page's token.
+/// The served rows the filter keeps, and the next page's token. Deliverables keep their rule
+/// here too, for a daemon that pages without it.
 fn visible<'a>(state: &State, feed: &'a Feed) -> (Vec<&'a Artifact>, Option<&'a str>) {
     let query = state.query(feed);
     let (rows, next) = served(feed, &query.request(state.all));
     let rows = rows
         .into_iter()
+        .filter(|row| state.all || row.deliverable())
         .filter(|row| query.matches(row, project_of(feed, row).as_deref()))
         .collect();
     (rows, next)
@@ -477,6 +489,16 @@ impl State {
             Action::All(all) => {
                 self.all = all;
                 self.selected = None;
+                self.full = None;
+            }
+            Action::Supporting(open) => self.supporting = open,
+            Action::OpenSupporting(reference) => self.full = Some(reference),
+            Action::TaskAll(task) => {
+                self.all = true;
+                self.query = format!("task:{task} ");
+                self.selected = None;
+                self.full = None;
+                self.focus = self.focus.wrapping_add(1);
             }
             Action::Cite { reference, section } => {
                 if let Some(task) = Reference::parse(&reference).map(Reference::task) {
@@ -527,6 +549,13 @@ pub struct Row {
     pub task: Id,
     pub kind: String,
     pub title: String,
+    /// What it says it holds, as given when it was attached.
+    pub description: Option<String>,
+    /// Evidence attached as featured.
+    pub featured: bool,
+    /// Whose it is: its task (`T-12 · corral`), or a project's library (`corral library`),
+    /// which belongs to no task.
+    pub context: String,
     pub project: Option<String>,
     /// The run that recorded it, when a run did (`R2`).
     pub run: Option<String>,
@@ -569,6 +598,8 @@ pub struct Results {
     /// How many are shown and whether more exist.
     pub count: String,
     pub more: More,
+    /// The empty Deliverables offers All artifacts.
+    pub to_all: bool,
 }
 
 /// The selected artifact: its facts, its content, and its task.
@@ -578,6 +609,13 @@ pub struct Preview {
     /// What corrald is asked for to show it: its reference, or a cited section's.
     pub read: String,
     pub title: String,
+    /// Over the title: its kind and whose it is (`report · T-12 · corral`).
+    pub eyebrow: String,
+    /// What it says it holds, as given when it was attached; never made up.
+    pub description: Option<String>,
+    /// A task's deliverable's supporting evidence, folded by default; none in All artifacts
+    /// and for a library item.
+    pub supporting: Option<library::Supporting>,
     pub task: Id,
     /// Labelled facts in display order: kind, size, task, run, project, added, hash.
     pub facts: Vec<(&'static str, String)>,
@@ -614,6 +652,10 @@ pub struct Page {
     pub full: Option<Preview>,
     /// The All switch is on.
     pub all: bool,
+    /// Under the title: what the list holds.
+    pub subtitle: &'static str,
+    /// Under the filter: how it reads and what the list holds.
+    pub hint: &'static str,
 }
 
 /// The task, and the run that recorded it where one did: `T-12 R2`.
@@ -639,6 +681,17 @@ fn replaced(artifact: &Artifact) -> Option<String> {
         .map(|by| format!("replaced by {by}"))
 }
 
+/// Whose an artifact is: its task and project, or a project's library.
+fn context(artifact: &Artifact, project: Option<&str>) -> String {
+    if library(artifact) {
+        return format!("{} library", artifact.task);
+    }
+    match project {
+        Some(project) => format!("{} · {project}", artifact.task),
+        None => artifact.task.clone(),
+    }
+}
+
 fn row(feed: &Feed, artifact: &Artifact) -> Row {
     let kind = display_kind(artifact.kind);
     let project = project_of(feed, artifact);
@@ -662,6 +715,9 @@ fn row(feed: &Feed, artifact: &Artifact) -> Row {
         task: Id::from(artifact.task.as_str()),
         kind,
         title: artifact.title.clone(),
+        description: artifact.description.clone(),
+        featured: artifact.featured,
+        context: context(artifact, project.as_deref()),
         project,
         run: artifact.run.clone(),
         shown_title: match &artifact.replaced_by {
@@ -702,7 +758,19 @@ fn preview(feed: &Feed, artifact: &Artifact, form: Form, full: bool, state: &Sta
     .flatten()
     .collect::<Vec<_>>()
     .join(" · ");
+    let eyebrow = [
+        Some(kind.clone()),
+        artifact.featured.then(|| library::FEATURED.to_owned()),
+        Some(context(artifact, project.as_deref())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
     let mut facts = vec![("Kind", kind), ("Size", size)];
+    if let Some(description) = &artifact.description {
+        facts.push(("Description", description.clone()));
+    }
     if !library {
         facts.push((
             "Task",
@@ -737,6 +805,11 @@ fn preview(feed: &Feed, artifact: &Artifact, form: Form, full: bool, state: &Sta
         reference: artifact.reference(),
         read: artifact.reference(),
         title: artifact.title.clone(),
+        eyebrow,
+        description: artifact.description.clone(),
+        supporting: (!state.all && !full)
+            .then(|| library::supporting(feed, artifact, state.supporting))
+            .flatten(),
         open_task: (!library).then(|| format!("Open {task}")),
         task,
         facts,
@@ -810,10 +883,12 @@ pub fn page(state: &State, feed: &Feed, form: Form) -> Page {
         (n, _) => format!("{n} so far · older ones load as you walk down"),
     };
     let empty = (status == Status::Ready && rows.is_empty() && more == More::Done).then(|| {
-        if state.query.trim().is_empty() && state.all {
-            "No task has recorded an artifact yet.".to_owned()
+        if !state.all {
+            let query = state.query(feed);
+            let owner = query.projects.first().or(query.tasks.first());
+            library::empty(&state.query, owner.map(String::as_str))
         } else if state.query.trim().is_empty() {
-            "No reference, report or proof yet; All shows submissions and records too.".to_owned()
+            "No task has recorded an artifact yet.".to_owned()
         } else {
             format!("No artifact matches “{}”.", state.query.trim())
         }
@@ -823,6 +898,7 @@ pub fn page(state: &State, feed: &Feed, form: Form) -> Page {
             rows: rows.iter().map(|artifact| row(feed, artifact)).collect(),
             selected: shown.map(Artifact::reference),
             status,
+            to_all: !state.all && empty.is_some(),
             empty,
             count,
             more,
@@ -830,5 +906,15 @@ pub fn page(state: &State, feed: &Feed, form: Form) -> Page {
         preview: shown.map(|artifact| preview(feed, artifact, form, false, state)),
         full,
         all: state.all,
+        subtitle: if state.all {
+            library::SUBTITLE_ALL
+        } else {
+            library::SUBTITLE
+        },
+        hint: if state.all {
+            library::HINT_ALL
+        } else {
+            library::HINT
+        },
     }
 }

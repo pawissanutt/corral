@@ -397,6 +397,8 @@ mod tests {
             run: None,
             replaces: None,
             replaced_by: None,
+            description: None,
+            featured: false,
         };
         let target = citation_ref("T-7:1#goal");
         feed.details.insert(

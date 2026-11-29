@@ -1,6 +1,5 @@
 use std::{
     borrow::Cow,
-    collections::BTreeSet,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -11,6 +10,7 @@ use anyhow::{Context, Result};
 pub use corral_types::Artifact;
 
 mod gate_log;
+mod scan;
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
@@ -30,6 +30,7 @@ use crate::{
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ArtifactFilter<'a> {
     pub all: bool,
+    pub deliverables: bool,
     pub words: Option<&'a str>,
     pub kind: Option<&'a str>,
     pub task: Option<&'a str>,
@@ -266,6 +267,9 @@ impl Store {
             }
             artifact.project = project;
             artifact.replaced_by = replaced_by(&mut replacements, reference)?;
+            if filter.deliverables && !filter.all && !artifact.deliverable() {
+                continue;
+            }
             if !filter.all && filter.kind.is_none() && artifact.replaced_by.is_some() {
                 continue;
             }
@@ -365,11 +369,50 @@ impl<'a> ArtifactOwner<'a> {
     }
 }
 
+/// Optional metadata supplied when attaching an artifact.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ArtifactNote<'a> {
+    pub description: Option<&'a str>,
+    pub featured: bool,
+}
+
+impl ArtifactNote<'_> {
+    fn validate(mut self, kind: ArtifactKind) -> Result<Self> {
+        const MAX_DESCRIPTION_CHARS: usize = 280;
+        self.description = self
+            .description
+            .map(str::trim)
+            .filter(|text| !text.is_empty());
+        if self
+            .description
+            .is_some_and(|text| text.chars().count() > MAX_DESCRIPTION_CHARS)
+        {
+            return Err(refuse(
+                format!("artifact description must be at most {MAX_DESCRIPTION_CHARS} characters"),
+                vec![],
+            ));
+        }
+        if self.featured
+            && !matches!(
+                kind,
+                ArtifactKind::Reference | ArtifactKind::Report | ArtifactKind::Evidence
+            )
+        {
+            return Err(refuse(
+                "only reference, report, and evidence artifacts can be featured",
+                vec![],
+            ));
+        }
+        Ok(self)
+    }
+}
+
 pub(crate) struct ArtifactTarget<'a> {
     pub owner: ArtifactOwner<'a>,
     pub run: Option<&'a str>,
     pub actor: Actor,
     pub replaces: Option<&'a str>,
+    pub note: ArtifactNote<'a>,
 }
 
 struct ArtifactContent<'a> {
@@ -407,6 +450,19 @@ impl Engine {
         title: Option<&str>,
         replaces: Option<&str>,
     ) -> Result<Artifact> {
+        self.add_artifact_noted(owner, path, kind, title, replaces, ArtifactNote::default())
+    }
+
+    pub fn add_artifact_noted(
+        &self,
+        owner: &str,
+        path: &Path,
+        kind: ArtifactKind,
+        title: Option<&str>,
+        replaces: Option<&str>,
+        note: ArtifactNote<'_>,
+    ) -> Result<Artifact> {
+        let note = note.validate(kind)?;
         self.store.transaction(|store| {
             let owner = self.require_artifact_owner(store, owner)?;
             let replaces = replaces
@@ -423,6 +479,7 @@ impl Engine {
                     run: run.as_deref(),
                     actor: self.actor,
                     replaces: replaces.as_deref(),
+                    note,
                 },
                 path,
                 kind,
@@ -523,6 +580,7 @@ impl Engine {
             run,
             actor: self.actor,
             replaces: None,
+            note: ArtifactNote::default(),
         }
     }
 
@@ -636,11 +694,19 @@ impl Engine {
             run: None,
             replaces: target.replaces.map(str::to_owned),
             replaced_by: None,
+            description: target.note.description.map(str::to_owned),
+            featured: target.note.featured,
         };
         store.insert_owned_artifact(target.owner, &artifact, source)?;
         let mut detail = json!({"reference":artifact.reference(),"sha256":artifact.sha256,"bytes":artifact.bytes,"title":artifact.title,"kind":artifact.kind});
         if let Some(reference) = target.replaces {
             detail["replaces"] = json!(reference);
+        }
+        if let Some(description) = &artifact.description {
+            detail["description"] = json!(description);
+        }
+        if artifact.featured {
+            detail["featured"] = json!(true);
         }
         store.append_event(&NewEvent {
             task,
@@ -703,96 +769,12 @@ impl Engine {
         File::open(self.blob_path(&artifact.sha256)).context("open artifact blob")
     }
 
-    /// Select artifact candidates from the submitted change and ignored evidence scratch.
-    pub(crate) fn scan_artifacts(
-        &self,
-        worktree: &Path,
-        base: &str,
-        head: &str,
-    ) -> Result<Vec<PathBuf>> {
-        let globs = &self.config.artifacts.globs;
-        if globs.is_empty() {
-            return Ok(Vec::new());
-        }
-        let changed = corral_git::changed_path_bytes_between(worktree, base, head)
-            .context("list submitted paths for artifact collection")?;
-        let scratch = corral_git::ignored_artifact_scratch(worktree)
-            .context("list ignored evidence for artifact collection")?;
-        // Text globs cannot match non-UTF-8 names; those paths must not block submission.
-        let changed = changed
-            .into_iter()
-            .filter_map(|path| String::from_utf8(path).ok());
-        scan_globs(worktree, globs, changed.chain(scratch))
-    }
-
     fn blob_path(&self, hash: &str) -> PathBuf {
         self.state_dir
             .join("blobs/sha256")
             .join(&hash[..2])
             .join(&hash[2..])
     }
-}
-
-/// Filter repository-relative Git paths by the configured globs without walking the worktree.
-fn scan_globs(
-    worktree: &Path,
-    globs: &[String],
-    candidates: impl IntoIterator<Item = String>,
-) -> Result<Vec<PathBuf>> {
-    use std::path::Component;
-
-    let mut patterns = Vec::new();
-    for pattern in globs {
-        let path = Path::new(pattern);
-        if path.components().any(|part| {
-            matches!(
-                part,
-                Component::RootDir | Component::Prefix(_) | Component::ParentDir
-            )
-        }) {
-            return Err(refuse(
-                format!(
-                    "artifact glob must stay inside the worktree: {pattern}; correct .corral-next/corral.toml"
-                ),
-                vec![],
-            ));
-        }
-        // A trailing separator requires a directory, which cannot be an artifact.
-        if !pattern.ends_with(std::path::is_separator) {
-            let normalized = path
-                .components()
-                .filter_map(|part| match part {
-                    Component::Normal(value) => value.to_str(),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("/");
-            patterns.push(glob::Pattern::new(&normalized).context("parse artifact glob")?);
-        }
-    }
-    let options = glob::MatchOptions {
-        require_literal_separator: true,
-        ..glob::MatchOptions::new()
-    };
-    let root = worktree
-        .canonicalize()
-        .context("resolve artifact scan worktree")?;
-    let mut found = BTreeSet::new();
-    for candidate in candidates {
-        if !patterns.iter().any(|p| p.matches_with(&candidate, options)) {
-            continue;
-        }
-        let path = root.join(candidate);
-        if path.is_file()
-            && path
-                .canonicalize()
-                .context("resolve matched artifact path")?
-                .starts_with(&root)
-        {
-            found.insert(path);
-        }
-    }
-    Ok(found.into_iter().collect())
 }
 
 /// Parse a task or project artifact reference without checking catalog membership.

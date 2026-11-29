@@ -328,6 +328,12 @@ pub(crate) enum ArtifactCommand {
         /// Replace the artifact at this reference without changing its stored contents.
         #[arg(long, value_name = "REF")]
         replaces: Option<String>,
+        /// Short description shown in the Artifacts library.
+        #[arg(long, value_name = "TEXT")]
+        description: Option<String>,
+        /// Show this evidence among deliverables.
+        #[arg(long)]
+        featured: bool,
     },
     List {
         /// Task ID or configured project name (omit to list the whole catalog).

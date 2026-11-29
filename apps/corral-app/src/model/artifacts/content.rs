@@ -27,7 +27,6 @@ const HTML: &str = "An HTML page: the app shows its facts here rather than its m
 const SIGNATURE_BYTES: usize = 1024;
 /// Bytes of a text's start searched for Markdown structure.
 const MARKDOWN_SIGNATURE_BYTES: usize = 64 * 1024;
-const IMAGE: &str = "An image: open it full size to see it.";
 const TERMINAL_IMAGE: &str =
     "A terminal cannot draw images; open this artifact in the desktop or web app to see it.";
 const PARTIAL_IMAGE: &str =
@@ -413,10 +412,13 @@ pub fn content_of(
             };
         }
         Served::Image(media) => {
-            let body = match (full, form) {
-                (_, Form::Terminal) => Body::Facts(TERMINAL_IMAGE),
-                (false, _) => Body::Facts(IMAGE),
-                (true, _) => Body::Image(format!("data:{media};base64,{}", page.content)),
+            // A whole image previews itself, as a document does (a featured screenshot is read
+            // here, not opened to be seen).
+            let body = match form {
+                Form::Terminal => Body::Facts(TERMINAL_IMAGE),
+                Form::Desktop | Form::Phone => {
+                    Body::Image(format!("data:{media};base64,{}", page.content))
+                }
             };
             return Content { body, cut: None };
         }

@@ -124,7 +124,7 @@ test("worker todo and resume notes stay local; artifact and completion use bound
     call("corral_todo", { op: "done", step: "fix" }, "todo-done"),
     call("corral_todo", { op: "drop", step: "extra", reason: "Covered by the focused test" }, "todo-drop"),
     call("corral_checkpoint", { note }),
-    call("corral_artifact", { path: ".evidence/test output.log", kind: "evidence" }),
+    call("corral_artifact", { path: ".evidence/comparison.png", kind: "evidence", description: "Before and after the parser fix", featured: true }),
     call("corral_done", { summary }),
   ]);
   const ended = nextEvent(events, (event) => event.kind === "turn_ended" && event.turn === 1);
@@ -135,7 +135,8 @@ test("worker todo and resume notes stay local; artifact and completion use bound
   expect(host.state().last_error).toBeNull();
   const calls = corral.calls().filter((argv) => ["artifact", "done"].includes(argv[3] ?? ""));
   expect(calls).toEqual([
-    ["--root", work, "--json", "artifact", "add", identity.task, ".evidence/test output.log", "--kind", "evidence"],
+    ["--root", work, "--json", "artifact", "add", identity.task, ".evidence/comparison.png", "--kind", "evidence",
+      "--description", "Before and after the parser fix", "--featured"],
     ["--root", work, "--json", "done", identity.task, "--summary", summary],
   ]);
   const todo = host.session.messages.findLast((message) => message.role === "toolResult" && message.toolName === "corral_todo");

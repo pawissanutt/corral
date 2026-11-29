@@ -69,6 +69,7 @@ impl Engine {
                     run: Some(&run.id),
                     actor: self.actor,
                     replaces: None,
+                    note: Default::default(),
                 };
                 self.add_artifact_in(store, target(), diff.as_bytes(), ArtifactKind::Diff, "diff.patch")?;
                 self.add_artifact_in(

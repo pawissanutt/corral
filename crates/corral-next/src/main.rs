@@ -1,4 +1,5 @@
 mod args;
+mod artifact;
 mod board_plan;
 mod cli;
 mod diagram;
@@ -26,8 +27,8 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, error::ErrorKind};
 use corral_engine::{
-    Actor, Applied, ArtifactKind, Config, Engine, NewTask, Op, Role, Status, Task, Usage,
-    UsageToken, config::ExtensionTool, events::EventFilter, extension, refuse, store::TaskFilter,
+    Applied, Config, Engine, NewTask, Op, Role, Status, Task, Usage, UsageToken,
+    config::ExtensionTool, events::EventFilter, extension, store::TaskFilter,
 };
 use jiff::Timestamp;
 use serde::Serialize;
@@ -384,7 +385,7 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
             };
             out.value(&event, output::event)?;
         }
-        Command::Artifact(command) => artifact(&engine, out, command)?,
+        Command::Artifact(command) => artifact::artifact(&engine, out, command)?,
         Command::Usage { by, command: None } => {
             out.value(&engine.usage_summary(by)?, output::usage)?
         }
@@ -774,63 +775,5 @@ fn watch_sync(engine: &Engine, out: &mut Output<'_>) -> Result<()> {
             }
         }
         thread::sleep(Duration::from_secs(interval));
-    }
-}
-
-fn artifact(engine: &Engine, out: &mut Output<'_>, command: ArtifactCommand) -> Result<()> {
-    match command {
-        ArtifactCommand::Add {
-            owner,
-            path,
-            kind,
-            title,
-            replaces,
-        } => {
-            let kind = match kind {
-                Some(kind) => kind,
-                None if engine.actor == Actor::Owner => ArtifactKind::Reference,
-                None => {
-                    let allowed = args::artifact_kinds()
-                        .map(ArtifactKind::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    return Err(refuse(
-                        format!("--kind is required; allowed values: {allowed}"),
-                        vec![],
-                    ));
-                }
-            };
-            let artifact = engine.add_artifact_with_replacement(
-                &owner,
-                &path,
-                kind,
-                title.as_deref(),
-                replaces.as_deref(),
-            )?;
-            out.applied(&Applied {
-                task: engine.store.get_task(&owner)?,
-                artifact: Some(artifact),
-                seq: engine.store.latest_seq()?,
-                ..Applied::default()
-            })
-        }
-        ArtifactCommand::List { owner, all } => {
-            let artifacts = engine.list_artifacts(owner.as_deref())?;
-            out.value(&artifacts, |out, artifacts| {
-                artifacts
-                    .iter()
-                    .filter(|artifact| all || artifact.replaced_by.is_none())
-                    .try_for_each(|artifact| output::artifact_line(out, artifact))
-            })
-        }
-        ArtifactCommand::Show { reference } if out.json => {
-            let artifact = engine.require_artifact_citation(&reference)?;
-            out.value(&artifact, output::artifact_line)
-        }
-        ArtifactCommand::Show { reference } => out
-            .stdout
-            .write_all(&engine.show_artifact(&reference)?)
-            .context("write artifact contents"),
-        ArtifactCommand::ValidateDiagram { .. } => unreachable!("handled offline"),
     }
 }
