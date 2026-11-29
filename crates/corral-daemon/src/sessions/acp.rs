@@ -3,10 +3,7 @@ use std::{
     collections::HashSet,
     fs::Metadata,
     io::{Read, Seek, SeekFrom},
-    os::{
-        fd::{AsFd, OwnedFd},
-        unix::{fs::MetadataExt, net::UnixStream},
-    },
+    os::unix::{fs::MetadataExt, net::UnixStream},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -18,22 +15,22 @@ use corral_engine::{
 };
 use corral_protocol::{
     acp::{AcpPermissionReceipt, AcpSessionSettings},
-    assistant::SendAttachment,
-    attachment::AttachmentKind,
     detail::CardKind,
-    session_host::SessionSend,
     session_state::{Capability, HostNotice, SessionMode, SessionState, UsageBrief},
 };
 use corral_types::SessionRef;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::{Session, forward, open_session_file, valid_input_id};
-use crate::{assistant, state::Shared};
+use super::{forward, open_session_file, valid_input_id};
 
 #[cfg(test)]
 #[path = "acp_tests.rs"]
 mod tests;
+
+#[path = "acp_images.rs"]
+mod images;
+pub(crate) use images::{attachments_allowed, submit};
 
 pub(crate) const RECORD: &str = "acp-host.json";
 pub(crate) const TRANSCRIPT: &str = "acp-transcript.jsonl";
@@ -499,114 +496,6 @@ impl Retained {
         receipts.drain(..receipts.len().saturating_sub(8));
         Ok(receipts)
     }
-}
-
-/// What can be refused about an ACP send's attachments before touching any file.
-pub(crate) fn attachments_allowed(request: &SessionSend, worker: bool) -> Result<()> {
-    if request.attachments.is_empty() {
-        return Ok(());
-    }
-    if worker {
-        return Err(refuse("ACP task workers accept text only", vec![]));
-    }
-    if request
-        .attachments
-        .iter()
-        .any(|entry| !matches!(entry, SendAttachment::Upload { .. }))
-    {
-        return Err(refuse("ACP sessions accept image attachments only", vec![]));
-    }
-    Ok(())
-}
-
-/// Room for at most four image records (escaped names included) in the input frame.
-const ATTACHMENT_FRAME_BYTES: usize = 8 * 1024;
-const INPUT_FRAME_BYTES: usize = 60 * 1024;
-
-/// Retain the send's images in the session's store and name them in `args`. Called once the
-/// host is connected and only for a frame that fits, so a definite refusal retains nothing.
-pub(crate) fn attach(
-    shared: &Shared,
-    device: &str,
-    session: &Session,
-    request: &SessionSend,
-    args: &mut Value,
-) -> Result<()> {
-    if request.attachments.is_empty() {
-        return Ok(());
-    }
-    ensure!(
-        crate::views::json_len(args)? + ATTACHMENT_FRAME_BYTES <= INPUT_FRAME_BYTES,
-        "invalid: ACP input exceeds v2 framing bound"
-    );
-    let dir = session
-        .dir
-        .as_ref()
-        .ok_or_else(|| refuse(HOST_UNAVAILABLE, vec![]))?;
-    // Each directory is opened without following links and used only through its descriptor.
-    let session = private_dir(rustix::fs::CWD, dir.as_path())?;
-    let runtime = private_dir(&session, Path::new("runtime"))?;
-    let store = private_dir(&runtime, Path::new("attachments"))?;
-    // The whole batch is checked under the upload lock before anything is retained.
-    let files = assistant::attachments::retain_checked(
-        shared,
-        device,
-        &request.attachments,
-        store.as_fd(),
-        |uploads| {
-            if uploads
-                .iter()
-                .any(|upload| upload.kind != AttachmentKind::Image)
-            {
-                return Err(refuse("ACP sessions accept image attachments only", vec![]));
-            }
-            if uploads.len() > IMAGE_MAX_COUNT
-                || uploads.iter().map(|upload| upload.bytes).sum::<u64>() > IMAGE_TOTAL_BYTES
-            {
-                return Err(refuse(
-                    "ACP accepts at most 4 images, 6 MiB in total",
-                    vec![],
-                ));
-            }
-            Ok(())
-        },
-    )?;
-    args["attachments"] = json!(files);
-    ensure!(
-        crate::views::json_len(args)? <= INPUT_FRAME_BYTES,
-        "invalid: ACP input exceeds v2 framing bound"
-    );
-    Ok(())
-}
-
-const IMAGE_MAX_COUNT: usize = 4;
-const IMAGE_TOTAL_BYTES: u64 = 6 * 1024 * 1024;
-
-/// Open `name` under `parent` as this user's directory, mode 0700, creating it when missing.
-/// A symlink is refused, never followed.
-fn private_dir(parent: impl AsFd, name: &Path) -> Result<OwnedFd> {
-    use rustix::{fs, io::Errno};
-    match fs::mkdirat(&parent, name, fs::Mode::from_raw_mode(0o700)) {
-        Ok(()) | Err(Errno::EXIST) => {}
-        Err(error) => return Err(error).context("create ACP attachment directory"),
-    }
-    let fd = fs::openat(
-        &parent,
-        name,
-        fs::OFlags::RDONLY | fs::OFlags::DIRECTORY | fs::OFlags::NOFOLLOW | fs::OFlags::CLOEXEC,
-        fs::Mode::empty(),
-    )
-    .context("open ACP attachment directory without following links")?;
-    let stat = fs::fstat(&fd).context("inspect ACP attachment directory")?;
-    ensure!(
-        stat.st_uid == rustix::process::geteuid().as_raw(),
-        "invalid: ACP attachment directory is not this user's"
-    );
-    if stat.st_mode & 0o777 != 0o700 {
-        fs::fchmod(&fd, fs::Mode::from_raw_mode(0o700))
-            .context("secure ACP attachment directory")?;
-    }
-    Ok(fd)
 }
 
 pub(crate) fn option_id(value: &str) -> bool {

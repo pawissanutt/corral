@@ -129,9 +129,42 @@ fn a_refused_batch_retains_nothing_and_an_accepted_one_retains_by_digest() {
         Ok(())
     };
     let batch = [image.clone(), file];
-    assert!(retain_checked(shared, "owner", &batch, fd.as_fd(), images_only).is_err());
+    let mut created = Vec::new();
+    assert!(
+        retain_checked(
+            shared,
+            "owner",
+            &batch,
+            fd.as_fd(),
+            &mut created,
+            images_only
+        )
+        .is_err()
+    );
+    assert!(created.is_empty());
     assert_eq!(fs::read_dir(store.path()).unwrap().count(), 0);
-    let kept = retain_checked(shared, "owner", &[image], fd.as_fd(), images_only).unwrap();
+    let kept = retain_checked(
+        shared,
+        "owner",
+        std::slice::from_ref(&image),
+        fd.as_fd(),
+        &mut created,
+        images_only,
+    )
+    .unwrap();
+    assert_eq!(created, std::slice::from_ref(&image_sha));
+    // Retaining the same digest again creates nothing new.
+    created.clear();
+    retain_checked(
+        shared,
+        "owner",
+        &[image],
+        fd.as_fd(),
+        &mut created,
+        images_only,
+    )
+    .unwrap();
+    assert!(created.is_empty());
     assert_eq!(kept[0]["kind"], "image");
     assert_eq!(
         fs::read(store.path().join(image_sha)).unwrap(),

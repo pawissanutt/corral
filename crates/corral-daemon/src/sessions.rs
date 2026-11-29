@@ -411,21 +411,7 @@ fn send_acp(
                 },
             )?
     } else {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        let stream = session.connect_host(deadline).map_err(|error| {
-            if builds::disconnected(&error) {
-                refuse(acp::HOST_UNAVAILABLE, vec![])
-            } else {
-                error
-            }
-        })?;
-        acp::attach(shared, device, session, request, &mut args)?;
-        Client::request_on(stream, "submit_input", args, deadline).map_err(|error| {
-            match error.downcast_ref::<PiRefusal>() {
-                Some(refusal) if refusal.code == "bad_input" => refuse(&refusal.reason, vec![]),
-                _ => unknown(),
-            }
-        })?
+        acp::submit(shared, device, session, request, args)?
     };
     if reply.input.as_deref() != Some(&request.cmd_id) {
         return Err(refuse(

@@ -102,6 +102,7 @@ harness = "missing"
     );
     enroll(&mut owner);
     enroll(&mut old);
+    enroll(&mut images);
     for (method, req) in [(BUILD_START, &build_req), (CODE_START, &code_req)] {
         let error = old.call(method, req).unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidParams);
@@ -216,6 +217,35 @@ harness = "missing"
         );
         assert_eq!(send.disposition, InputDisposition::Started);
         assert_eq!(send.entry, format!("{id}/input/launch:fixture"));
+        // The host refuses the image outright, so its new copy leaves the session store.
+        let png = b"\x89PNG\r\n\x1a\nfixture";
+        let sha256 = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(png));
+        let upload = format!("image-{id}");
+        let _: Value = images.ok(
+            corral_protocol::attachment::ATTACHMENT_BEGIN,
+            json!({"upload":upload, "kind":"image", "name":"dot.png", "media_type":"image/png",
+                   "bytes":png.len(), "sha256":sha256}),
+        );
+        let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png);
+        let _: Value = images.ok(
+            corral_protocol::attachment::ATTACHMENT_PUT,
+            json!({"upload":upload, "offset":0, "data":data}),
+        );
+        let refused = images
+            .call(
+                SESSION_SEND,
+                json!({"id":id, "cmd_id":"image:fixture", "text":"look", "policy":"steer",
+                       "attachments":[{"kind":"upload", "upload":upload, "sha256":sha256}]}),
+            )
+            .unwrap_err();
+        assert!(
+            refused.message.contains("does not accept image input"),
+            "{}",
+            refused.message
+        );
+        let store = build_root.join(&id).join("runtime/attachments");
+        assert!(store.is_dir());
+        assert!(!store.join(&sha256).exists());
         let live = detail(&mut owner, &id);
         assert_eq!(live.host, HostPresence::Running);
         assert!(live.replyable);

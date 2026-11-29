@@ -210,12 +210,14 @@ pub(super) fn discard(shared: &Shared, device: &str, request: AttachmentDiscard)
 
 /// Uploads only: under the upload lock, read every upload's record, let `check` accept the
 /// whole batch, then retain those same uploads into the open directory `dest` by digest.
-/// Nothing is retained unless the batch passes. Links are refused.
+/// Nothing is retained unless the batch passes. Links are refused. Each digest this call
+/// newly placed in `dest` is pushed to `created`, even if a later one fails.
 pub(crate) fn retain_checked(
     shared: &Shared,
     device: &str,
     attachments: &[SendAttachment],
     dest: BorrowedFd<'_>,
+    created: &mut Vec<String>,
     check: impl FnOnce(&[AttachmentBegin]) -> Result<()>,
 ) -> Result<Vec<Value>> {
     let _lock = shared
@@ -257,7 +259,9 @@ pub(crate) fn retain_checked(
         .into_iter()
         .enumerate()
         .map(|(index, (bytes, metadata))| {
-            retain_at(&bytes, dest, &metadata.sha256)?;
+            if retain_at(&bytes, dest, &metadata.sha256)? {
+                created.push(metadata.sha256.clone());
+            }
             Ok(json!({"id": format!("a{}", index + 1), "kind": metadata.kind, "name": metadata.name,
                 "media_type": metadata.media_type, "bytes": metadata.bytes, "sha256": metadata.sha256}))
         })
@@ -265,11 +269,12 @@ pub(crate) fn retain_checked(
 }
 
 /// Link (or, across filesystems, copy) `bytes` to `dir`/`digest` without following any link
-/// in `dir`. An existing digest is the same bytes.
-fn retain_at(bytes: &Path, dir: BorrowedFd<'_>, digest: &str) -> Result<()> {
+/// in `dir`. An existing digest is the same bytes. True when this call created it.
+fn retain_at(bytes: &Path, dir: BorrowedFd<'_>, digest: &str) -> Result<bool> {
     use rustix::{fs, io::Errno};
     match fs::linkat(fs::CWD, bytes, dir, digest, fs::AtFlags::empty()) {
-        Ok(()) | Err(Errno::EXIST) => return Ok(()),
+        Ok(()) => return Ok(true),
+        Err(Errno::EXIST) => return Ok(false),
         Err(Errno::XDEV) => {}
         Err(error) => return Err(error).context("retain ACP attachment bytes"),
     }
@@ -292,13 +297,15 @@ fn retain_at(bytes: &Path, dir: BorrowedFd<'_>, digest: &str) -> Result<()> {
         })
         .and_then(
             |_| match fs::linkat(dir, staged.as_str(), dir, digest, fs::AtFlags::empty()) {
-                Ok(()) | Err(Errno::EXIST) => Ok(()),
+                Ok(()) => Ok(true),
+                Err(Errno::EXIST) => Ok(false),
                 Err(error) => Err(error).context("retain copied ACP attachment"),
             },
         );
     let removed = fs::unlinkat(dir, staged.as_str(), fs::AtFlags::empty())
         .context("remove staged ACP attachment");
-    copied.and(removed)
+    let created = copied?;
+    removed.map(|()| created)
 }
 
 pub(crate) fn prepare(

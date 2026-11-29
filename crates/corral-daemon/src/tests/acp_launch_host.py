@@ -89,6 +89,12 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
                     result = state
                 elif command in {"events_since", "live_since"}:
                     result = dict(last=0, next=0, events=[], more=False, state=state)
+                elif command == "submit_input" and args.get("attachments"):
+                    # The bytes must be in place when the host reads them.
+                    store = dir / "runtime" / "attachments"
+                    assert all((store / item["sha256"]).is_file() for item in args["attachments"])
+                    result = dict(request_id=req["id"], input=args["input_id"], disposition="rejected",
+                                  reason="This ACP agent does not accept image input")
                 elif command == "submit_input":
                     with transcript.open("a") as output:
                         for mid, parent, message in [

@@ -34,6 +34,8 @@ pub(crate) struct Shared {
     pub(crate) session_live: crate::topics::SessionLive,
     pub(crate) chat: crate::assistant::Service,
     pub(crate) build_ops: Mutex<()>,
+    /// In-flight ACP sends per retained image copy (`sessions::acp::Sidecars`).
+    pub(crate) acp_sidecars: Mutex<std::collections::HashMap<PathBuf, usize>>,
     #[cfg(test)]
     pub(crate) acp_host_override: std::sync::OnceLock<PathBuf>,
     pub(crate) late_ops: crate::ops::Late,
@@ -90,6 +92,7 @@ impl Shared {
             session_live: Default::default(),
             chat: Default::default(),
             build_ops: Mutex::default(),
+            acp_sidecars: Mutex::default(),
             #[cfg(test)]
             acp_host_override: Default::default(),
             late_ops: Default::default(),
