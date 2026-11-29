@@ -53,7 +53,6 @@ pub fn act(feed: &mut Feed, act: &Act) -> Result<(), String> {
         Ok(task) => {
             super::inbox::settle(feed);
             rebuild(feed);
-            super::inbox::again(feed);
             super::pi::sync(feed);
             operation.value = serde_json::to_value(OpReply::Done {
                 seq: feed.changes_head,

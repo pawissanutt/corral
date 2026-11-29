@@ -327,3 +327,26 @@ pub(super) fn again(feed: &mut Feed) {
         let _ = serve(feed, &target);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rebuild of the sample's details must not wipe the items To review serves.
+    #[test]
+    fn the_sample_to_review_holds_a_handoff_and_a_question() {
+        let mut feed = super::super::feed(1_800_000_000, "2027-01-15".into(), "08:00".into(), None);
+        let target = DetailRef::Inbox {
+            history: false,
+            project: None,
+            filter: None,
+        };
+        super::super::detail(&mut feed, &target, None).unwrap();
+        let Some(DetailBody::Inbox(page)) = feed.detail(&target).and_then(|c| c.body()) else {
+            panic!("no inbox page");
+        };
+        let kinds: Vec<_> = page.rows.iter().map(|item| item.kind).collect();
+        assert!(kinds.contains(&InboxKind::Handoff), "{kinds:?}");
+        assert!(kinds.contains(&InboxKind::Question), "{kinds:?}");
+    }
+}

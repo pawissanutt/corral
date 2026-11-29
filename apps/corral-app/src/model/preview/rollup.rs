@@ -513,9 +513,12 @@ fn refresh_details(feed: &mut Feed) {
                     // Project files are the sample's fixed repository (`versioned_files.rs`).
                     | DetailRef::FileVersion { .. }
                     | DetailRef::VersionedFile { .. }
+                    // The Inbox keeps its items in a detail of its own and serves its lists.
+                    | DetailRef::Inbox { .. }
             )
         })
         .collect();
+    super::inbox::again(feed);
     for target in targets {
         if let DetailRef::Artifacts { .. } = &target {
             super::artifacts::again(feed, &target);
