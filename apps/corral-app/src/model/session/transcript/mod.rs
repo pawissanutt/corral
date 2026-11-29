@@ -32,6 +32,7 @@ mod replay;
 mod reply;
 mod seams;
 mod tool;
+mod tool_acp;
 mod tool_corral;
 mod tool_files;
 mod tool_jobs;
@@ -47,6 +48,8 @@ mod code_cell_tests;
 mod group_tests;
 #[cfg(test)]
 mod replay_tests;
+#[cfg(test)]
+mod tool_acp_tests;
 #[cfg(test)]
 mod tool_tests;
 

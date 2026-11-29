@@ -574,7 +574,8 @@ pub(super) fn conversation_view(name: &str, scope: &Id, id: &str) -> Option<Tool
 
 /// The row for `call`, by its family's presenter. A call of a stopped turn reads `not run`.
 pub(super) fn present(call: &Call<'_>) -> Row {
-    let mut row = tool_files::present(call)
+    let mut row = super::tool_acp::present(call)
+        .or_else(|| tool_files::present(call))
         .or_else(|| tool_jobs::present(call))
         .or_else(|| tool_corral::present(call))
         .or_else(|| tool_local::present(call))
