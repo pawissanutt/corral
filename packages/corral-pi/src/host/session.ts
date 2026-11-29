@@ -408,6 +408,7 @@ export class HostSession {
   private readonly closeWaiters: (() => void)[] = [];
   /** Inputs handed to Pi whose admission is not answered yet, by queue tag, with how to refuse each. */
   private readonly admissions = new Map<unknown, (reason: string) => void>();
+  private compactionEpoch = 0;
   private readonly remotePrompts: RemotePrompts;
   private readonly local: LocalControlPlane;
   private questionUi: OwnerQuestionUi | undefined;
@@ -1739,15 +1740,18 @@ export class HostSession {
           this.admissions.get(event.tag)?.(event.reason ?? "rejected");
         }
       },
-      // Pi asks in the tick the run starts. What an answer to a plan review was given for was checked before
-      // Pi's preflight, and a whole other run can have come and gone since.
-      admit: tag => {
+      // Pi asks after asynchronous preflight, in the same tick as either native admission.
+      admit: (tag, boundary) => {
         const facts = this.queue.inputFacts(tag);
+        const compaction = facts?.compaction;
+        // A compaction can begin and end while an input hook is still running.
+        const defer = compaction && (this.liveEvents.compacting || compaction.epoch !== this.compactionEpoch)
+          ? "compaction_in_progress" : undefined;
+        if (boundary === "enqueue") return defer;
         if (this.automationRetired) return "retired";
         if (this.switchingCode) return "code_handoff_in_progress";
         return (facts && this.pendingAutomation.has(facts) ? this.automationRefusal() : undefined)
-          ?? this.planAnswerRefused(facts?.planAnswer)
-          ?? (facts?.compaction && this.liveEvents.compacting ? "compaction_in_progress" : undefined);
+          ?? this.planAnswerRefused(facts?.planAnswer) ?? defer;
       },
       queue: change => {
         this.queue.observer.queue(change);
@@ -1836,6 +1840,8 @@ export class HostSession {
         this.remoteBuild.refreshExit();
         if (event.aborted || this.turnError) this.buildControls?.supersedeFinishOffer();
         else this.scheduleFinishOffer();
+      } else if (event.type === "compaction_start") {
+        this.compactionEpoch++;
       } else if (event.type === "compaction_end") {
         this.scheduleFinishOffer();
       } else if (event.type === "session_info_changed") {
@@ -2287,7 +2293,7 @@ export class HostSession {
     requestId?: string; queueKey?: string; text?: string; pane?: boolean; planKickoff?: string; planAnswer?: PlanAnswer;
     permit?: string;
     /** Whether this ordinary owner message can defer, or has already been acknowledged as queued. */
-    compaction?: InputFacts["compaction"];
+    compaction?: "defer" | "queued";
     /** Told once whether this very input reached the transcript. */
     delivered?: (delivered: boolean) => void;
   }): Promise<SubmitResult> {
@@ -2305,8 +2311,9 @@ export class HostSession {
         return { disposition: "handled" };
       }, error => ({ disposition: "rejected", reason: utf8Prefix(error instanceof Error ? error.message : String(error), 256) }));
     }
-    const { delivered, permit, ...tagged } = source ?? {};
-    const tag = this.queue.bridgeInput(input, { ...tagged, socketId, transcriptId });
+    const { delivered, permit, compaction, ...tagged } = source ?? {};
+    const tag = this.queue.bridgeInput(input, { ...tagged, socketId, transcriptId,
+      ...(compaction ? { compaction: { mode: compaction, epoch: this.compactionEpoch } } : {}) });
     const facts = this.queue.inputFacts(tag);
     if (permit && facts) this.pendingAutomation.add(facts);
     return this.promptInput(input, tag, images, delivered, permit ? () => {
@@ -2318,7 +2325,7 @@ export class HostSession {
       try { unlinkSync(permit); } catch { throw new Error("automation_permit_missing"); }
       this.automationInputs.add(facts);
     } : undefined).then(result => {
-      if (tagged.compaction !== "queued" && input.origin === "owner" && (result.disposition === "started" || result.disposition === "queued")) {
+      if (compaction !== "queued" && input.origin === "owner" && (result.disposition === "started" || result.disposition === "queued")) {
         this.buildControls?.noteOwnerInput(source?.text ?? input.text);
       }
       return result;

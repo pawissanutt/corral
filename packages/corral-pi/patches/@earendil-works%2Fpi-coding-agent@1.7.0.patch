@@ -1,5 +1,5 @@
 diff --git a/dist/core/agent-session.d.ts b/dist/core/agent-session.d.ts
-index f61225f..84311c4 100644
+index f61225f..c035ac5 100644
 --- a/dist/core/agent-session.d.ts
 +++ b/dist/core/agent-session.d.ts
 @@ -12,7 +12,7 @@
@@ -18,8 +18,8 @@ index f61225f..84311c4 100644
 +export interface HostQueueObserver {
 +    input(input: { text: string; images?: ImageContent[]; source: InputSource; mode: "prompt" | "steer" | "follow_up" }): unknown;
 +    lifecycle(event: { tag: unknown; event: PromptDisposition | "rejected"; reason?: string }): void;
-+    /** Asked once a prompt's preflight is over, in the tick its run starts; a returned reason refuses it. */
-+    admit?(tag: unknown): string | undefined;
++    /** Called synchronously after preflight, before starting a run or mutating the native queue. */
++    admit?(tag: unknown, boundary: "start" | "enqueue"): string | undefined;
 +    queue(change: AgentQueueChange & { entries: { message: AgentMessage; tag: unknown }[] }): void;
 +    /** Original pane text when native restoration is allowed; undefined keeps the item queued. */
 +    restoreInput?(tag: unknown): string | undefined;
@@ -69,10 +69,10 @@ index f61225f..84311c4 100644
          followUp: string[];
      };
 diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
-index fc41fb4..287e265 100644
+index fc41fb4..231ce8a 100644
 --- a/dist/core/agent-session.js
 +++ b/dist/core/agent-session.js
-@@ -117,6 +117,21 @@ export class AgentSession {
+@@ -117,6 +117,26 @@ export class AgentSession {
      _idleWaitPromise;
      _resolveIdleWait;
      /** Tracks pending steering messages for UI display. Removed when delivered. */
@@ -91,10 +91,15 @@ index fc41fb4..287e265 100644
 +    _inputTag(text, images, source, mode, tag) {
 +        return tag ?? this._queueObserver?.input({ text, images, source, mode });
 +    }
++    _assertInputAdmission(tag, boundary) {
++        const refused = this._queueObserver?.admit?.(tag, boundary);
++        if (refused)
++            throw new Error(refused);
++    }
      _steeringMessages = [];
      /** Tracks pending follow-up messages for UI display. Removed when delivered. */
      _followUpMessages = [];
-@@ -205,6 +220,18 @@ export class AgentSession {
+@@ -205,6 +225,18 @@ export class AgentSession {
      _runSystemPromptOptions;
      constructor(config) {
          this.agent = config.agent;
@@ -113,7 +118,7 @@ index fc41fb4..287e265 100644
          this.sessionManager = config.sessionManager;
          this.settingsManager = config.settingsManager;
          this._scopedModels = config.scopedModels ?? [];
-@@ -789,21 +816,7 @@ export class AgentSession {
+@@ -789,21 +821,7 @@ export class AgentSession {
          // This ensures the UI sees the updated queue state
          if (event.type === "message_start" && event.message.role === "user") {
              this._overflowRecoveryAttempted = false;
@@ -136,7 +141,7 @@ index fc41fb4..287e265 100644
              // Normalize queued images at delivery, before events and persistence see the message,
              // so they get the same resize as idle prompts with the current model's limits (#11738).
              if (this._queuedMessagesWithImages.has(event.message)) {
-@@ -1494,6 +1507,9 @@ export class AgentSession {
+@@ -1494,6 +1512,9 @@ export class AgentSession {
       * @param onStarted Called once the run's messages are prepared, before the first request.
       */
      async _startRun(trigger, onStarted) {
@@ -146,7 +151,7 @@ index fc41fb4..287e265 100644
          this._isAgentRunActive = true;
          this._agentRunAbortRequested = false;
          let messages;
-@@ -1511,7 +1527,6 @@ export class AgentSession {
+@@ -1511,7 +1532,6 @@ export class AgentSession {
          // have while idle. No run exists yet, so they cannot split a tool call from its result.
          this._flushPendingBashMessages();
          this._flushPendingCustomMessages();
@@ -154,7 +159,7 @@ index fc41fb4..287e265 100644
          // Compaction before the prompt may have scheduled a retry; the new prompt replaces it.
          this._failedResponse = undefined;
          this._recordSelection();
-@@ -1519,6 +1534,7 @@ export class AgentSession {
+@@ -1519,6 +1539,7 @@ export class AgentSession {
          // are dropped, so a tool that never registers does not stay pending.
          this._pendingToolNames.clear();
          try {
@@ -162,7 +167,7 @@ index fc41fb4..287e265 100644
              await this.agent.prompt(messages);
              while (!this._agentRunAbortRequested) {
                  if (await this._handlePostAgentRun()) {
-@@ -1702,8 +1718,28 @@ export class AgentSession {
+@@ -1702,8 +1723,28 @@ export class AgentSession {
       * @throws Error if no model selected or no API key available (when not streaming)
       */
      async prompt(text, options) {
@@ -192,7 +197,7 @@ index fc41fb4..287e265 100644
              return;
          }
          const expandPromptTemplates = options?.expandPromptTemplates ?? true;
-@@ -1731,8 +1767,13 @@ export class AgentSession {
+@@ -1731,8 +1772,11 @@ export class AgentSession {
          finally {
              this._promptPreflightCount--;
          }
@@ -200,15 +205,13 @@ index fc41fb4..287e265 100644
 -            await this._startRun(trigger, () => preflightResult?.("started"));
 +        if (!trigger)
 +            return;
-+        // The host's last word after the async preflight: what the input answers may be gone by now.
-+        const refused = this._queueObserver?.admit?.(options?.queueTag);
-+        if (refused)
-+            throw new Error(refused);
++        // What the prompt answers may be gone by the end of asynchronous preflight.
++        this._assertInputAdmission(options?.queueTag, "start");
 +        await this._startRun(trigger, () => preflightResult?.("started"));
      }
      /**
       * Run input hooks, expand templates, queue while streaming, and validate model and auth.
-@@ -1760,10 +1801,10 @@ export class AgentSession {
+@@ -1760,10 +1804,10 @@ export class AgentSession {
                  throw new Error("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
              }
              if (options.streamingBehavior === "followUp") {
@@ -221,7 +224,7 @@ index fc41fb4..287e265 100644
              }
              preflightResult?.("queued");
              return undefined;
-@@ -1842,7 +1883,18 @@ export class AgentSession {
+@@ -1842,7 +1886,18 @@ export class AgentSession {
              return text; // Return original on error
          }
      }
@@ -241,7 +244,7 @@ index fc41fb4..287e265 100644
          if (text.startsWith("/")) {
              this._throwIfExtensionCommand(text);
          }
-@@ -1852,10 +1904,10 @@ export class AgentSession {
+@@ -1852,10 +1907,10 @@ export class AgentSession {
          let expandedText = this._expandSkillCommand(processedInput.text);
          expandedText = expandPromptTemplate(expandedText, [...this.promptTemplates]);
          if (behavior === "steer") {
@@ -254,7 +257,7 @@ index fc41fb4..287e265 100644
          }
          return "queued";
      }
-@@ -1869,7 +1921,7 @@ export class AgentSession {
+@@ -1869,7 +1924,7 @@ export class AgentSession {
       * @throws Error if text is an extension command
       */
      async steer(text, images, options) {
@@ -263,7 +266,7 @@ index fc41fb4..287e265 100644
      }
      /**
       * Queue a follow-up message to be processed after the agent finishes.
-@@ -1880,14 +1932,12 @@ export class AgentSession {
+@@ -1880,14 +1935,13 @@ export class AgentSession {
       * @throws Error if text is an extension command
       */
      async followUp(text, images, options) {
@@ -277,10 +280,11 @@ index fc41fb4..287e265 100644
 -        this._steeringMessages.push(text);
 -        this._emitQueueUpdate();
 +    async _queueSteer(text, images, tag) {
++        this._assertInputAdmission(tag, "enqueue");
          const content = [{ type: "text", text }];
          if (images) {
              content.push(...images);
-@@ -1895,14 +1945,13 @@ export class AgentSession {
+@@ -1895,14 +1949,14 @@ export class AgentSession {
          const message = { role: "user", content, timestamp: Date.now() };
          if (images?.length)
              this._queuedMessagesWithImages.add(message);
@@ -294,10 +298,11 @@ index fc41fb4..287e265 100644
 -        this._followUpMessages.push(text);
 -        this._emitQueueUpdate();
 +    async _queueFollowUp(text, images, tag) {
++        this._assertInputAdmission(tag, "enqueue");
          const content = [{ type: "text", text }];
          if (images) {
              content.push(...images);
-@@ -1910,6 +1959,7 @@ export class AgentSession {
+@@ -1910,6 +1964,7 @@ export class AgentSession {
          const message = { role: "user", content, timestamp: Date.now() };
          if (images?.length)
              this._queuedMessagesWithImages.add(message);
@@ -305,7 +310,7 @@ index fc41fb4..287e265 100644
          this.agent.followUp(message);
      }
      /** Replace a queued user message's images in place with normalized ones, appending hints to its text. */
-@@ -2052,13 +2102,16 @@ export class AgentSession {
+@@ -2052,13 +2107,16 @@ export class AgentSession {
       * Useful for restoring to editor when user aborts.
       * @returns Object with steering and followUp arrays
       */

@@ -166,3 +166,85 @@ for (const mode of ["manual", "automatic after run", "interrupted typed", "autom
     }
   });
 }
+
+test("a steer crossing automatic compaction does not overtake an older acknowledged input", () => assertRacingSteerOrder(false));
+test("a steer still waiting after automatic compaction cannot overtake an older input", () => assertRacingSteerOrder(true));
+
+async function assertRacingSteerOrder(releaseAfterCompaction: boolean) {
+  const manual = Promise.withResolvers<void>();
+  const manualAt = Promise.withResolvers<void>();
+  const automatic = Promise.withResolvers<void>();
+  const automaticAt = Promise.withResolvers<void>();
+  const inputAt = Promise.withResolvers<void>();
+  const releaseInput = Promise.withResolvers<void>();
+  const fx = await codeHost("assistant", { catalog: 10, extend(pi) {
+    pi.on("input", async event => {
+      if (event.text === "racer") {
+        inputAt.resolve();
+        await releaseInput.promise;
+      }
+      return { action: "continue" };
+    });
+    pi.on("session_before_compact", async event => {
+      const manualSummary = event.reason === "manual";
+      (manualSummary ? manualAt : automaticAt).resolve();
+      await (manualSummary ? manual : automatic).promise;
+      return { compaction: { summary: "fixture summary", firstKeptEntryId: event.preparation.firstKeptEntryId,
+        tokensBefore: event.preparation.tokensBefore } };
+    });
+  } });
+  const { host, events } = fx;
+  const session = host.session;
+  const file = session.sessionFile!;
+  const dir = dirname(file);
+  const owner = new RemoteOwner(host, events, new SessionRecord(dir, "A-compact", "assistant", fx.cwd), file, dir);
+  installRemote(host, owner, dir);
+  const submit = (text: string, busyPolicy: "steer" | "follow_up" = "follow_up") =>
+    owner.submit({ origin: "owner", busyPolicy, inputId: text, text });
+  const transcriptIds = () => session.sessionManager.getEntries().flatMap(entry => entry.type === "message"
+    && entry.message.role === "user" && "corralRequestId" in entry.message ? [entry.message.corralRequestId] : []);
+  try {
+    session.settingsManager.applyOverrides({ compaction: { enabled: false, keepRecentTokens: 1 } });
+    await fx.turn([{ text: "retained reply" }], "retained prompt");
+    const compaction = session.compact();
+    void compaction.catch(() => {});
+    await manualAt.promise;
+    expect(await submit("first")).toEqual({ disposition: "queued" });
+    expect(await submit("older")).toEqual({ disposition: "queued" });
+    fx.transport.script([
+      { toolCalls: [{ callId: "hold", name: "fixture_hold", arguments: { name: "race" } }] },
+      { text: "over threshold", usage: { input: session.model!.contextWindow - 10_000, output: 3 } },
+      { text: "older answer" }, { text: "racer answer" }, { text: "last answer" },
+    ]);
+    manual.resolve();
+    await compaction;
+    const gate = fx.holds.get("race");
+    await gate.started;
+    session.settingsManager.applyOverrides({ compaction: { enabled: true, reserveTokens: 100_000 } });
+    const racing = submit("racer", "steer");
+    await inputAt.promise;
+    gate.release("done");
+    await automaticAt.promise;
+    expect(await submit("last")).toEqual({ disposition: "queued" });
+    if (releaseAfterCompaction) {
+      automatic.resolve();
+      await session.waitForIdle();
+    }
+    releaseInput.resolve();
+    expect(await racing).toEqual({ disposition: "queued" });
+    const queued = owner.queueState(10);
+    const last = nextEvent(host.liveEvents.events, event => event.kind === "live_input"
+      && event.input === "last" && event.state === "started");
+    automatic.resolve();
+    await last;
+    await session.waitForIdle();
+    expect(transcriptIds()).toEqual(["first", "older", "racer", "last"]);
+    expect(queued).toMatchObject({ items: ["older", "racer", "last"].map(item => ({ item, mode: "follow_up" })) });
+    expect(owner.queueState(10)).toMatchObject({ items: [] });
+  } finally {
+    releaseInput.resolve();
+    manual.resolve();
+    automatic.resolve();
+    await fx.close();
+  }
+}

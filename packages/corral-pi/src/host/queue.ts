@@ -22,7 +22,7 @@ interface Input {
   readonly facts: TranscriptInput;
   readonly transcriptId?: string;
   readonly inputId?: string;
-  readonly compaction?: "defer" | "queued";
+  readonly compaction?: { readonly mode: "defer" | "queued"; readonly epoch: number };
   /** Set only by the host, for the one input it admits as an approved plan's kickoff: the review card's id. */
   readonly planKickoff?: string;
   /**
@@ -83,7 +83,7 @@ export class HostQueue {
       if (!item || event === "queued" || this.queued.has(item.key)) return;
       if (event === "started") {
         // A previously acknowledged deferred item stays queued until it is recorded.
-        if (item.compaction !== "queued") this.start(item, true);
+        if (item.compaction?.mode !== "queued") this.start(item, true);
       } else this.emit(item, event, { reason });
     },
     queue: change => {
