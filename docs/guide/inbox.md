@@ -54,8 +54,8 @@ is treated as an approval. Attachment content and tool arguments are never copie
 corrald brings chats' and builds' cards to the Inbox whenever it reads their rows for a client
 that follows builds (the app does): every card a host holds is its own item, not only the one
 its row shows. A host lists at most eight; from a full list corrald infers nothing about the
-cards missing from it, and otherwise and a card the session no longer holds moves to History as answered in the
-session (`resumed`). A host it cannot read leaves the items open rather than calling the cards
+cards missing from it; otherwise a card the session no longer holds moves to History as
+answered in the session (`resumed`). A host it cannot read leaves the items open rather than calling the cards
 gone. A build's waiting card (a question, a plan review or its exit) becomes an item titled by
 the build; its card title stays on the card, since corrald cannot tell an approval's from it.
 
