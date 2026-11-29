@@ -319,13 +319,13 @@ const ACP_IMAGES_ONLY: &str = "ACP takes images only";
 const ACP_LIMITS: &str = "ACP takes at most 4 images, 6 MiB in total";
 
 /// The bytes of what is staged: the client's count of each upload, else its picked size in
-/// `picked` while the client has not counted it yet. A local image still being read reserves
-/// [`ATTACHMENT_IMAGE_MAX`], the most its read can admit, so no read can take the set past ACP's
-/// total.
+/// `picked` while the client has not counted it yet. A local image still being read, recorded
+/// by the client or not yet, reserves [`ATTACHMENT_IMAGE_MAX`], the most its read can admit, so
+/// no read can take the set past ACP's total.
 fn staged_bytes(staged: &[Staged], feed: &Feed, picked: &BTreeMap<Id, u64>) -> u64 {
     staged
         .iter()
-        .filter_map(|item| match item {
+        .map(|item| match item {
             Staged::Upload { upload, .. } => feed
                 .uploads
                 .get(upload)
@@ -333,8 +333,9 @@ fn staged_bytes(staged: &[Staged], feed: &Feed, picked: &BTreeMap<Id, u64>) -> u
                     UploadStatus::Uploading if state.bytes == 0 => ATTACHMENT_IMAGE_MAX,
                     _ => state.bytes,
                 })
-                .or_else(|| picked.get(upload).copied()),
-            Staged::Link { .. } => None,
+                .or_else(|| picked.get(upload).copied())
+                .unwrap_or(ATTACHMENT_IMAGE_MAX),
+            Staged::Link { .. } => 0,
         })
         .sum()
 }

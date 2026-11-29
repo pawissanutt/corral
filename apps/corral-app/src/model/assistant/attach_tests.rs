@@ -149,10 +149,11 @@ fn staging_for_an_acp_session_takes_only_images_within_its_limits() {
     let check = |staged: &[Staged], picked: &BTreeMap<Id, u64>, kind: &AttachmentKind, bytes| {
         stage_check(&feed, "B-acp", staged, picked, kind, bytes)
     };
-    assert_eq!(check(&staged[..3], &none, &image, 1024), Ok(()));
+    let small: BTreeMap<Id, u64> = (0..4).map(|n| (Id::from(format!("u{n}")), 1024)).collect();
+    assert_eq!(check(&staged[..3], &small, &image, 1024), Ok(()));
     assert!(check(&[], &none, &AttachmentKind::File, 12).is_err());
     assert!(check(&[], &none, &AttachmentKind::Link, 0).is_err());
-    assert!(check(&staged, &none, &image, 1024).is_err());
+    assert!(check(&staged, &small, &image, 1024).is_err());
     // A picked image the client has not counted yet still counts toward 6 MiB.
     let picked = BTreeMap::from([(Id::from("u0"), 5 * 1024 * 1024)]);
     assert!(check(&staged[..1], &picked, &image, 2 * 1024 * 1024).is_err());
@@ -164,6 +165,15 @@ fn staging_for_an_acp_session_takes_only_images_within_its_limits() {
     );
     assert!(check(&reading, &none, &image, ATTACHMENT_IMAGE_MAX).is_err());
     assert!(check(&reading, &none, &image, 1).is_err());
+    // A pasted path the client has not recorded yet (its request still queued) reserves as much.
+    let queued: Vec<Staged> = (0..3)
+        .map(|n| Staged::Upload {
+            upload: Id::from(format!("q{n}")),
+            kind: AttachmentKind::Image,
+            name: format!("{n}.png"),
+        })
+        .collect();
+    assert!(check(&queued, &none, &image, ATTACHMENT_IMAGE_MAX).is_err());
     assert_eq!(
         stage_check(&feed, "B-pi", &staged, &none, &AttachmentKind::File, 12),
         Ok(())
