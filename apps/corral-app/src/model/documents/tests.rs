@@ -136,6 +136,71 @@ fn an_open_document_never_reads_a_source_from_the_tree_or_a_withheld_revision() 
     ));
 }
 
+/// A held document detail kept opening a revision's source and links after a task change: an
+/// older revision never opened before could fetch bytes that had since left the project.
+#[test]
+fn a_held_document_opens_no_source_or_link_until_corrald_reads_it_again() {
+    use corral_protocol::detail::DetailBody;
+    let mut feed = crate::model::preview::feed(0, String::new(), String::new(), None);
+    feed.details.retain(|_, cache| {
+        !matches!(
+            cache.target,
+            DetailRef::Documents { .. } | DetailRef::Document { .. }
+        )
+    });
+    let tree = library();
+    serve(&mut feed, DetailBody::Documents(tree.clone()));
+    let mut document = tree.documents[1].clone();
+    document.revision = 2;
+    let revision = |number: u32| corral_types::DocumentRevision {
+        document: "D-2".into(),
+        number,
+        artifact: format!("T-1:{number}"),
+        withheld: false,
+        note: None,
+        at: Timestamp::UNIX_EPOCH,
+        by: corral_types::Actor::Owner,
+        links: corral_types::DocumentLinks {
+            evidence: vec![format!("T-1:{number}")],
+            ..Default::default()
+        },
+        withheld_links: 0,
+    };
+    serve(
+        &mut feed,
+        DetailBody::Document(corral_types::DocumentDetail {
+            document,
+            path: Vec::new(),
+            revisions: vec![revision(2), revision(1)],
+        }),
+    );
+    let mut state = State::at_document("corral", "D-2");
+    state.act(Action::Revision(Some(1)));
+    let scope = crate::model::projects::Scope::Project(Id::from("corral"));
+    let open = |feed: &crate::model::daemon::Feed| {
+        page::page(&state, feed, &scope, crate::model::Form::Desktop)
+            .document
+            .expect("the document is open")
+    };
+    let shown = open(&feed);
+    assert_eq!(
+        (shown.artifact.as_str(), shown.evidence.len()),
+        ("T-1:1", 1)
+    );
+    // A task changed: the held detail is invalidated and read again before anything opens.
+    let target = document_target("corral", "D-2");
+    let invalidated = crate::model::daemon::detail_key(&target);
+    for (stale, loading) in [(true, false), (true, true)] {
+        if let Some(cache) = feed.details.get_mut(&invalidated) {
+            cache.stale = stale;
+            cache.loading = loading;
+        }
+        let shown = open(&feed);
+        assert_eq!(shown.artifact, "");
+        assert!(shown.evidence.is_empty() && shown.tasks.is_empty());
+    }
+}
+
 /// Breadcrumbs named only the folder in view: a document two folders down lost the way back
 /// to the folders above it.
 #[test]

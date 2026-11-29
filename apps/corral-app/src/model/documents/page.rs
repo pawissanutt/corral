@@ -359,6 +359,12 @@ fn document(
     let target = document_target(project, id);
     let detail = served_document(feed, project, id);
     let status = status_of(feed, &target, detail.is_some());
+    // A held detail authorizes nothing by itself: corrald checks a revision's source and links
+    // against the project when it serves the detail, so they open only from a reply that is
+    // current (not invalidated by a task change, not being read again, not failed).
+    let fresh = feed
+        .detail(&target)
+        .is_some_and(|cache| !cache.loading && !cache.stale && cache.error.is_none());
     let held = detail
         .map(|detail| &detail.document)
         .or_else(|| tree::document(tree, id));
@@ -384,7 +390,7 @@ fn document(
     let artifact = shown
         .map(|revision| revision.artifact.clone())
         .or_else(|| detail.map(|detail| detail.document.artifact.clone()))
-        .filter(|_| !withheld)
+        .filter(|_| fresh && !withheld)
         .unwrap_or_default();
     let folder = held
         .and_then(|held| held.folder.clone())
@@ -434,6 +440,7 @@ fn document(
         })
         .collect();
     let links = shown
+        .filter(|_| fresh)
         .map(|revision| revision.links.clone())
         .unwrap_or_default();
     if let Some(left) = shown
@@ -448,7 +455,7 @@ fn document(
     let at = held.map_or(jiff::Timestamp::UNIX_EPOCH, |held| held.updated);
     let row = artifact_of(feed, &artifact, &title, at);
     let content_target = content::target(&artifact);
-    let content = if withheld {
+    let content = if withheld && fresh {
         Content {
             body: content::Body::Facts(WITHHELD_SOURCE),
             cut: None,

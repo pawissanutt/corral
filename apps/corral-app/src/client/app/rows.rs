@@ -391,6 +391,9 @@ pub(super) fn quick_host_started(row: &AssistantRow, page: &wire::detail::Sessio
 fn affected(target: &DetailRef, topic: Topic, changed: &BTreeSet<String>) -> bool {
     match target {
         DetailRef::Closed { .. } | DetailRef::Artifacts { .. } => topic == Topic::Tasks,
+        // A task moving to another project takes its artifacts out of a library: a held tree or
+        // document must be read again before its sources open.
+        DetailRef::Documents { .. } | DetailRef::Document { .. } => topic == Topic::Tasks,
         DetailRef::Task { id } => topic == Topic::Tasks && changed.contains(id),
         DetailRef::Plan { id } => {
             matches!(topic, Topic::Plans | Topic::Tasks) && changed.contains(id)
@@ -424,6 +427,9 @@ fn affected(target: &DetailRef, topic: Topic, changed: &BTreeSet<String>) -> boo
 pub(super) fn topic_affects(target: &DetailRef, topic: Topic) -> bool {
     match target {
         DetailRef::Closed { .. } | DetailRef::Artifacts { .. } => topic == Topic::Tasks,
+        // A task moving to another project takes its artifacts out of a library: a held tree or
+        // document must be read again before its sources open.
+        DetailRef::Documents { .. } | DetailRef::Document { .. } => topic == Topic::Tasks,
         DetailRef::Task { .. } | DetailRef::Review { .. } | DetailRef::ReviewFile { .. } => {
             topic == Topic::Tasks
         }
@@ -460,6 +466,25 @@ mod usage_invalidation_tests {
         };
         assert!(topic_affects(&target, Topic::Settings));
         assert!(affected(&target, Topic::Settings, &BTreeSet::new()));
+    }
+
+    /// A held Documents tree or document stayed current across task changes, so a source whose
+    /// task moved to another project kept opening from it.
+    #[test]
+    fn a_task_change_rereads_held_documents() {
+        let changed = BTreeSet::from(["T-1".to_owned()]);
+        for target in [
+            DetailRef::Documents {
+                project: "corral".into(),
+            },
+            DetailRef::Document {
+                project: "corral".into(),
+                id: "D-1".into(),
+            },
+        ] {
+            assert!(affected(&target, Topic::Tasks, &changed));
+            assert!(topic_affects(&target, Topic::Tasks));
+        }
     }
 
     /// A Runtime view first read while its project's facts were building kept that answer:

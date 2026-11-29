@@ -103,6 +103,23 @@ fn keep_loaded(app: AppState, data: Memo<Page>) {
         let targets = wanted.get();
         untracked(|| targets.into_iter().for_each(|target| app.load(target)));
     });
+    // Opening a document or choosing a revision reads the document again: a held copy may name
+    // a source that has left the project since, and the page opens none until corrald answers.
+    let opening = computed(move || {
+        let revision = app.documents.with(|state| state.revision);
+        data.with(|page| {
+            page.document
+                .as_ref()
+                .map(|document| (document.target.clone(), revision))
+        })
+    });
+    effect(move || {
+        if let Some((target, _)) = opening.get()
+            && app.daemon()
+        {
+            untracked(|| app.refresh(target));
+        }
+    });
 }
 
 /// The loaded reads, for Refresh and after an operation corrald applied.
