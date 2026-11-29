@@ -142,21 +142,36 @@ pub struct Document {
     pub created: Timestamp,
     pub updated: Timestamp,
     pub revision: u32,
+    /// Empty when `withheld`.
     pub artifact: String,
+    /// The current source no longer belongs to this project (its task moved to another one),
+    /// so it is neither served nor opened here. The stored revision keeps its reference.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withheld: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentRevision {
     pub document: String,
     pub number: u32,
-    /// The exact artifact reference this revision publishes.
+    /// The exact artifact reference this revision publishes; empty when `withheld`.
     pub artifact: String,
+    /// The source no longer belongs to this project; see `Document::withheld`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withheld: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     pub at: Timestamp,
     pub by: Actor,
     #[serde(default, skip_serializing_if = "DocumentLinks::is_empty")]
     pub links: DocumentLinks,
+    /// Linked tasks and evidence left out of `links` because they now belong elsewhere.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub withheld_links: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// One project's whole tree, folders and documents each ordered by name then ID.

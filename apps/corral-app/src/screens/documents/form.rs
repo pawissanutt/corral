@@ -25,7 +25,11 @@ use crate::ui::tokens::{Token, color};
 
 /// Sends the open form's operation for the page's project and keeps its key, so the form
 /// closes when corrald applies it.
-fn send(app: AppState, data: Memo<Page>) {
+fn send(app: AppState, data: Memo<Page>, opened: u64) {
+    // Only the draft this form was drawn for: never one opened since.
+    if app.documents.with_untracked(|state| state.opened) != opened {
+        return;
+    }
     let Some(project) = data.with_untracked(|page| page.project.clone()) else {
         return;
     };
@@ -80,7 +84,7 @@ fn value(app: AppState, field: Field) -> String {
     })
 }
 
-fn input(app: AppState, data: Memo<Page>, field: Field) -> AnyElement {
+fn input(app: AppState, data: Memo<Page>, field: Field, opened: u64) -> AnyElement {
     let form = app.form;
     let multiline = matches!(field, Field::Description | Field::Note);
     let entry = copyable_input(app, None, move || value(app, field))
@@ -92,7 +96,7 @@ fn input(app: AppState, data: Memo<Page>, field: Field) -> AnyElement {
     let entry = if multiline {
         entry
     } else {
-        entry.on_submit(move |_: &str| send(app, data))
+        entry.on_submit(move |_: &str| send(app, data, opened))
     };
     view()
         .gap(px(if form == Form::Terminal { 0.0 } else { 4.0 }))
@@ -163,8 +167,12 @@ fn places(app: AppState, data: Memo<Page>) -> AnyElement {
 }
 
 /// The form for the draft open when it was built; the detail rebuilds it for another one.
-pub(super) fn form(app: AppState, data: Memo<Page>) -> AnyElement {
-    let Some(draft) = app.documents.with_untracked(|state| state.draft.clone()) else {
+pub(super) fn form(app: AppState, data: Memo<Page>, opened: u64) -> AnyElement {
+    let Some(draft) = app.documents.with_untracked(|state| {
+        (state.opened == opened)
+            .then(|| state.draft.clone())
+            .flatten()
+    }) else {
         return view().into_element();
     };
     let form = app.form;
@@ -173,7 +181,7 @@ pub(super) fn form(app: AppState, data: Memo<Page>) -> AnyElement {
         quiet(app, draft.lead()).into_element(),
     ];
     for field in draft.fields() {
-        parts.push(input(app, data, *field));
+        parts.push(input(app, data, *field, opened));
         if *field == Field::Type {
             parts.push(types(app, data));
         }
@@ -202,7 +210,7 @@ pub(super) fn form(app: AppState, data: Memo<Page>) -> AnyElement {
                 submit,
                 ButtonKind::Primary,
                 "btn-documents-send",
-                move || send(app, data),
+                move || send(app, data, opened),
             ))
             .child(button(
                 app,

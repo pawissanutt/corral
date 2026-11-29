@@ -310,6 +310,10 @@ impl Engine {
             .context("read documents")?
             .into_iter()
             .collect::<Result<Vec<_>>>()?;
+        let documents = documents
+            .into_iter()
+            .map(|document| self.withhold_source(store, document))
+            .collect::<Result<Vec<_>>>()?;
         Ok(DocumentTree {
             project: project.to_owned(),
             folders,
@@ -340,6 +344,7 @@ impl Engine {
         else {
             return Ok(None);
         };
+        let document = self.withhold_source(store, document)?;
         let mut path = Vec::new();
         let mut folder = document.folder.as_deref().and_then(|id| parse_id(id, 'F'));
         while let Some(current) = folder {
@@ -377,14 +382,20 @@ impl Engine {
             .map(|row| {
                 let (number, artifact, note, at, actor, links) =
                     row.context("read document revision")?;
+                let links: DocumentLinks =
+                    serde_json::from_str(&links).context("decode revision links")?;
+                let (links, withheld_links) = self.served_links(store, project, links)?;
+                let withheld = !self.serves(store, project, &artifact)?;
                 Ok(DocumentRevision {
                     document: document.id.clone(),
                     number,
-                    artifact,
+                    artifact: if withheld { String::new() } else { artifact },
+                    withheld,
                     note,
                     at: at.parse().context("parse document revision time")?,
                     by: serde_json::from_str(&actor).context("decode revision actor")?,
-                    links: serde_json::from_str(&links).context("decode revision links")?,
+                    links,
+                    withheld_links,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -408,6 +419,62 @@ impl Engine {
         Ok(())
     }
 
+    /// Whether `reference` exists and belongs to `project` or one of its tasks, as every write
+    /// requires. A task moved to another project takes its artifacts with it, so reads serve
+    /// only what this check still allows.
+    fn serves(&self, store: &Store, project: &str, reference: &str) -> Result<bool> {
+        let Some(artifact) = store.get_artifact(reference)? else {
+            return Ok(false);
+        };
+        Ok(artifact.task == project
+            || store
+                .get_task(&artifact.task)?
+                .is_some_and(|task| task.project.as_deref() == Some(project)))
+    }
+
+    fn withhold_source(&self, store: &Store, mut document: Document) -> Result<Document> {
+        if !self.serves(store, &document.project, &document.artifact)? {
+            document.artifact.clear();
+            document.withheld = true;
+        }
+        Ok(document)
+    }
+
+    /// The links still in `project`, and how many were left out.
+    fn served_links(
+        &self,
+        store: &Store,
+        project: &str,
+        links: DocumentLinks,
+    ) -> Result<(DocumentLinks, u32)> {
+        let mut withheld = 0;
+        let mut tasks = Vec::new();
+        for task in links.tasks {
+            if store
+                .get_task(&task)?
+                .is_some_and(|found| found.project.as_deref() == Some(project))
+            {
+                tasks.push(task);
+            } else {
+                withheld += 1;
+            }
+        }
+        let mut evidence = Vec::new();
+        for reference in links.evidence {
+            if self.serves(store, project, &reference)? {
+                evidence.push(reference);
+            } else {
+                withheld += 1;
+            }
+        }
+        let links = DocumentLinks {
+            tasks,
+            evidence,
+            lenses: links.lenses,
+        };
+        Ok((links, withheld))
+    }
+
     /// The artifact must exist and be owned by the project or one of its tasks. Returns its
     /// canonical reference, which every stored revision and link uses.
     fn require_project_artifact(
@@ -422,11 +489,7 @@ impl Engine {
                 vec![],
             ));
         };
-        let owned = artifact.task == project
-            || store
-                .get_task(&artifact.task)?
-                .is_some_and(|task| task.project.as_deref() == Some(project));
-        if !owned {
+        if !self.serves(store, project, reference)? {
             return Err(refuse(
                 format!("artifact {reference} does not belong to project {project}"),
                 vec![],
@@ -645,6 +708,7 @@ fn document_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Document>> {
         updated,
         revision: row.get(8)?,
         artifact: row.get(9)?,
+        withheld: false,
     }))
 }
 

@@ -97,7 +97,7 @@ pub fn key_legend_live(
             ("↑ ↓", "move"),
             ("Enter", "open"),
             ("⌫ ←", "up a folder"),
-            ("/ F3", "search"),
+            ("F3", "search"),
         ],
         _ => Vec::new(),
     }

@@ -177,7 +177,11 @@ pub(crate) fn run(root: &Path, command: DocCommand, out: &mut Output<'_>) -> Res
                         out,
                         "  r{} {} {}",
                         revision.number,
-                        revision.artifact,
+                        if revision.withheld {
+                            "(source moved to another project)"
+                        } else {
+                            revision.artifact.as_str()
+                        },
                         terminal(revision.note.as_deref().unwrap_or(""))
                     )?;
                 }

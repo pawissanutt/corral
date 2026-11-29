@@ -13,6 +13,9 @@ use crate::model::projects::{Scope, known_projects};
 use crate::model::work as when;
 use crate::model::{Form, Id};
 
+/// A source whose task moved to another project: kept on the revision, not shown here.
+pub const WITHHELD_SOURCE: &str = "source moved to another project";
+
 /// Where a read stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
@@ -371,9 +374,17 @@ fn document(
     let shown = revisions
         .iter()
         .find(|revision| revision.number == shown_number);
+    // The source comes only from the document's own detail, which corrald checks against the
+    // project when it is read: a tree row (perhaps older) never opens one. A source whose
+    // task moved to another project is withheld there and never read or opened from here.
+    let withheld = match shown {
+        Some(revision) => revision.withheld,
+        None => detail.is_some_and(|detail| detail.document.withheld),
+    };
     let artifact = shown
         .map(|revision| revision.artifact.clone())
-        .or_else(|| held.map(|held| held.artifact.clone()))
+        .or_else(|| detail.map(|detail| detail.document.artifact.clone()))
+        .filter(|_| !withheld)
         .unwrap_or_default();
     let folder = held
         .and_then(|held| held.folder.clone())
@@ -409,7 +420,11 @@ fn document(
             words: format!(
                 "Revision {} · {} · {} by {}",
                 revision.number,
-                revision.artifact,
+                if revision.withheld {
+                    WITHHELD_SOURCE
+                } else {
+                    revision.artifact.as_str()
+                },
                 when::when_at(revision.at, feed),
                 crate::model::review::actor(revision.by)
             ),
@@ -421,10 +436,24 @@ fn document(
     let links = shown
         .map(|revision| revision.links.clone())
         .unwrap_or_default();
+    if let Some(left) = shown
+        .map(|revision| revision.withheld_links)
+        .filter(|n| *n > 0)
+    {
+        facts.push((
+            "Links elsewhere",
+            format!("{left} moved to another project"),
+        ));
+    }
     let at = held.map_or(jiff::Timestamp::UNIX_EPOCH, |held| held.updated);
     let row = artifact_of(feed, &artifact, &title, at);
     let content_target = content::target(&artifact);
-    let content = if artifact.is_empty() {
+    let content = if withheld {
+        Content {
+            body: content::Body::Facts(WITHHELD_SOURCE),
+            cut: None,
+        }
+    } else if artifact.is_empty() {
         Content {
             body: content::Body::Loading,
             cut: None,

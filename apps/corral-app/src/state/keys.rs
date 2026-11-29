@@ -423,12 +423,6 @@ impl AppState {
                     .set(Some(crate::model::assistant::COMPOSER_FIELD));
                 return;
             }
-            // Documents' search takes `/` as the page's own search key.
-            "/" if self.on_documents() => {
-                self.focus_to
-                    .set(Some(crate::model::documents::SEARCH_FIELD));
-                return;
-            }
             "/" => {
                 self.open_ask();
                 return;

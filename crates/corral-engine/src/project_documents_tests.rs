@@ -226,6 +226,49 @@ fn documents_never_cross_project_boundaries() {
 }
 
 #[test]
+fn a_task_moved_to_another_project_takes_its_sources_and_links_out_of_documents() {
+    let (_root, engine) = engine();
+    let source = attach(&engine, "T-001", "moving");
+    let kept = attach(&engine, "project", "kept");
+    let mut op = publish("project", None, &source);
+    if let DocumentOp::Publish { links, .. } = &mut op {
+        links.evidence = vec![source.clone(), kept.clone()];
+    }
+    let id = apply(&engine, op);
+    engine
+        .edit_task(
+            "T-001",
+            crate::TaskEdit {
+                project: Some(Some("other".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let tree = engine.document_tree("project").unwrap();
+    assert!(tree.documents[0].withheld && tree.documents[0].artifact.is_empty());
+    let detail = engine.document_detail("project", &id).unwrap().unwrap();
+    assert!(detail.document.withheld && detail.document.artifact.is_empty());
+    let revision = &detail.revisions[0];
+    assert!(revision.withheld && revision.artifact.is_empty());
+    assert!(revision.links.tasks.is_empty());
+    assert_eq!(revision.links.evidence, [kept]);
+    assert_eq!(revision.withheld_links, 2);
+    // The stored revision keeps its exact reference: moving the task back restores it.
+    engine
+        .edit_task(
+            "T-001",
+            crate::TaskEdit {
+                project: Some(Some("project".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let detail = engine.document_detail("project", &id).unwrap().unwrap();
+    assert_eq!(detail.revisions[0].artifact, source);
+    assert_eq!(detail.revisions[0].withheld_links, 0);
+}
+
+#[test]
 fn only_the_owner_curates_documents() {
     let (_root, mut engine) = engine();
     engine.actor = Actor::Agent;

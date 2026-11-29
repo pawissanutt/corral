@@ -69,6 +69,8 @@ pub(super) fn populate(feed: &mut Feed) {
         document: document.into(),
         number,
         artifact: artifact.into(),
+        withheld: false,
+        withheld_links: 0,
         note: None,
         at: ago(feed, at),
         by: Actor::Owner,
@@ -97,6 +99,7 @@ pub(super) fn populate(feed: &mut Feed) {
         updated: ago(feed, 0),
         revision: 0,
         artifact: String::new(),
+        withheld: false,
     };
     let mut store = Store {
         tree: DocumentTree {
@@ -228,6 +231,8 @@ pub fn apply(feed: &mut Feed, op: &DocumentOp) -> Result<(), String> {
                     document: id.clone(),
                     number: 1,
                     artifact: artifact.clone(),
+                    withheld: false,
+                    withheld_links: 0,
                     note: None,
                     at,
                     by: Actor::Owner,
@@ -245,6 +250,7 @@ pub fn apply(feed: &mut Feed, op: &DocumentOp) -> Result<(), String> {
                 updated: at,
                 revision: 1,
                 artifact,
+                withheld: false,
             });
         }
         DocumentOp::Revise {
@@ -277,6 +283,8 @@ pub fn apply(feed: &mut Feed, op: &DocumentOp) -> Result<(), String> {
                     document: document.clone(),
                     number: number + 1,
                     artifact,
+                    withheld: false,
+                    withheld_links: 0,
                     note: note.filter(|text| !text.trim().is_empty()),
                     at,
                     by: Actor::Owner,

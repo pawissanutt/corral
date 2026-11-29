@@ -636,6 +636,7 @@ mod tests {
             updated: at,
             revision: 2,
             artifact: "T-1:2".into(),
+            withheld: false,
         };
         let tree = |folders: Vec<DocumentFolder>, documents: Vec<Document>| {
             reply(DetailBody::Documents(DocumentTree {
@@ -658,6 +659,8 @@ mod tests {
             document: "D-1".into(),
             number,
             artifact: format!("T-1:{number}"),
+            withheld: false,
+            withheld_links: 0,
             note: None,
             at,
             by: Actor::Owner,

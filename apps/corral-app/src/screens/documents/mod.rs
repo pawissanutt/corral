@@ -589,19 +589,23 @@ fn list(app: AppState, data: Memo<Page>) -> AnyElement {
 
 /// The open form, else the open document or folder, else a hint.
 fn detail(app: AppState, data: Memo<Page>) -> AnyElement {
+    // A form is rebuilt for every draft opened, not only when the first one opens: another
+    // action pressed while a form shows must show (and send) its own fields.
     let which = computed(move || {
-        let drafting = app.documents.with(|state| state.draft.is_some());
-        data.with(|page| match () {
-            _ if drafting => 1,
-            _ if page.document.is_some() => 2,
-            _ if page.folder.is_some() => 3,
-            _ => 0,
+        let drafting = app
+            .documents
+            .with(|state| state.draft.is_some().then_some(state.opened));
+        data.with(|page| match drafting {
+            Some(opened) => (1, opened),
+            None if page.document.is_some() => (2, 0),
+            None if page.folder.is_some() => (3, 0),
+            None => (0, 0),
         })
     });
     dynamic(move || {
-        let which = which.get();
+        let (which, opened) = which.get();
         untracked(|| match which {
-            1 => form::form(app, data),
+            1 => form::form(app, data, opened),
             2 => doc::document(app, data),
             3 => doc::folder(app, data),
             _ => quiet(app, HINT).into_element(),

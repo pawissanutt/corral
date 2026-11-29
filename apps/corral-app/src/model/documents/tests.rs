@@ -25,6 +25,7 @@ fn document(id: &str, folder: Option<&str>, title: &str, kind: &str, about: &str
         updated: Timestamp::UNIX_EPOCH,
         revision: 1,
         artifact: "corral:1".into(),
+        withheld: false,
     }
 }
 
@@ -59,6 +60,80 @@ fn search_finds_documents_by_type_description_and_folder() {
     assert!(tree::search(&tree, "architecture socket").contains(&doc("D-1")));
     assert_eq!(tree::search(&tree, "owners"), vec![doc("D-2")]);
     assert!(tree::search(&tree, "nothing-like-this").is_empty());
+}
+
+fn serve(feed: &mut crate::model::daemon::Feed, body: corral_protocol::detail::DetailBody) {
+    let target = match &body {
+        corral_protocol::detail::DetailBody::Document(detail) => {
+            document_target("corral", &detail.document.id)
+        }
+        _ => tree_target("corral"),
+    };
+    feed.details.insert(
+        crate::model::daemon::detail_key(&target),
+        crate::model::daemon::DetailCache {
+            transcript_seams: Default::default(),
+            target,
+            pages: Vec::new(),
+            loading: false,
+            stale: false,
+            error: None,
+            merged: Some(body),
+        },
+    );
+}
+
+/// An open document read its source from the tree row, and from a revision whose task moved to
+/// another project: the page loaded and opened an artifact Documents may no longer show.
+#[test]
+fn an_open_document_never_reads_a_source_from_the_tree_or_a_withheld_revision() {
+    use corral_protocol::detail::DetailBody;
+    let mut feed = crate::model::preview::feed(0, String::new(), String::new(), None);
+    feed.details.retain(|_, cache| {
+        !matches!(
+            cache.target,
+            DetailRef::Documents { .. } | DetailRef::Document { .. }
+        )
+    });
+    let tree = library();
+    serve(&mut feed, DetailBody::Documents(tree.clone()));
+    let state = State::at_document("corral", "D-2");
+    let scope = crate::model::projects::Scope::Project(Id::from("corral"));
+    let open = |feed: &crate::model::daemon::Feed| {
+        page::page(&state, feed, &scope, crate::model::Form::Desktop)
+            .document
+            .expect("the document is open")
+    };
+    // Only the tree is served: its row names `corral:1`, which is not opened.
+    assert_eq!(open(&feed).artifact, "");
+    let mut document = tree.documents[1].clone();
+    document.artifact.clear();
+    document.withheld = true;
+    let revision = corral_types::DocumentRevision {
+        document: "D-2".into(),
+        number: 1,
+        artifact: String::new(),
+        withheld: true,
+        note: None,
+        at: Timestamp::UNIX_EPOCH,
+        by: corral_types::Actor::Owner,
+        links: Default::default(),
+        withheld_links: 1,
+    };
+    serve(
+        &mut feed,
+        DetailBody::Document(corral_types::DocumentDetail {
+            document,
+            path: Vec::new(),
+            revisions: vec![revision],
+        }),
+    );
+    let shown = open(&feed);
+    assert_eq!(shown.artifact, "");
+    assert!(matches!(
+        shown.content.body,
+        crate::model::artifacts::content::Body::Facts(_)
+    ));
 }
 
 /// Breadcrumbs named only the folder in view: a document two folders down lost the way back

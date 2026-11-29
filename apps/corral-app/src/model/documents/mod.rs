@@ -22,7 +22,7 @@ pub const TITLE: &str = "Documents";
 pub const ROOT: &str = "Documents";
 /// The types a document's type field offers before any is typed; any other word is accepted.
 pub const TYPES: [&str; 5] = ["report", "guide", "decision", "design", "reference"];
-/// The search field's test id, which F3 (and `/` in a terminal) brings the keyboard to.
+/// The search field's test id, which F3 brings the keyboard to (`/` stays Ask's).
 pub const SEARCH_FIELD: &str = "field-documents-search";
 pub const SEARCH_LABEL: &str = "Search documents";
 pub const SEARCH_PLACEHOLDER: &str = "Search titles, types, descriptions, folders";
@@ -99,6 +99,9 @@ pub struct State {
     /// The row the keyboard stands on.
     pub cursor: Option<Item>,
     pub draft: Option<Draft>,
+    /// Counts the forms opened: each draft's identity, so a form drawn for one draft is rebuilt
+    /// (and never sends) once another replaces it.
+    pub opened: u64,
     /// The key of the operation the open form sent.
     pub sent: Option<Id>,
     /// After a create or a publish: what it made and the highest number the tree held before,
@@ -194,6 +197,9 @@ impl State {
             }
             Action::Cursor(item) => self.cursor = item,
             Action::Form(draft) => {
+                if draft.is_some() {
+                    self.opened = self.opened.wrapping_add(1);
+                }
                 self.draft = draft;
                 self.sent = None;
             }
