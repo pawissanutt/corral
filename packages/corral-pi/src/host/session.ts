@@ -2026,6 +2026,7 @@ export class HostSession {
       this.modelFavorites), this.modelFavorites);
     if (build) registerBoard(registry, {
       board: build.board, record: build.liveRecord, ready: () => this.remoteActionsReady,
+      cardText: card => this.remoteBuild.boardCardText(card),
       unavailable: build.board && this.options.build?.session.workspaceRoot ? undefined : "This build has no board connection",
     });
     registerCommands(registry, {

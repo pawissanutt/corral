@@ -122,7 +122,10 @@ pub(super) fn card(
     } else {
         inert
     };
-    let enabled = !sending && inert.is_none();
+    // A board plan's choices wait for its whole text without hiding where its read stands
+    // (`read`, with Retry after a failure), which `inert` would take the place of.
+    let waiting = brief.kind == CardKind::BoardPlan && super::plan_card::unread(cx, &brief.id);
+    let enabled = !sending && inert.is_none() && !waiting;
     let question = card.and_then(|card| card.questions.first());
     let options = if permission {
         card.map_or_else(Vec::new, |card| {
@@ -176,11 +179,18 @@ pub(super) fn card(
             .flatten(),
         body: if permission {
             card.map(super::acp_permission::details)
+        } else if let Some(whole) = (brief.kind == CardKind::BoardPlan)
+            .then(|| super::plan_card::whole(cx.feed, cx.id.as_str(), &brief.id))
+            .flatten()
+        {
+            Some(whole.to_owned())
         } else {
             card.filter(|_| brief.kind != CardKind::Exit)
                 .and_then(|card| card.body.clone())
         },
-        more: card.is_some_and(|card| card.body_more),
+        more: card.is_some_and(|card| card.body_more)
+            && (brief.kind != CardKind::BoardPlan
+                || super::plan_card::whole(cx.feed, cx.id.as_str(), &brief.id).is_none()),
         options,
         own,
         not_now: Action::Dock(DockAction::Dismiss {
@@ -193,7 +203,8 @@ pub(super) fn card(
         read: permission
             .then(|| super::acp_permission::stale_details(cx))
             .flatten()
-            .or_else(|| card.is_none().then(|| dock::card_read(cx))),
+            .or_else(|| card.is_none().then(|| dock::card_read(cx)))
+            .or_else(|| super::plan_card::read(cx, &brief.id)),
     }
 }
 
@@ -249,6 +260,15 @@ pub(super) fn choose(
         return Vec::new();
     };
     let now = feed.now;
+    // File and File and start wait for the whole confirmation, routing included.
+    if found.id != "dismiss" && super::plan_card::waits(feed, session.as_str(), card) {
+        state.ui_mut(session).notices.push(
+            Hue::Held,
+            format!("{}: {}", found.label, super::plan_card::WAITING),
+            now,
+        );
+        return Vec::new();
+    }
     if let Some(why) = &found.unavailable {
         state.ui_mut(session).notices.push(
             Hue::Held,

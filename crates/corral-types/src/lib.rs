@@ -27,7 +27,10 @@ pub use op::{ConfigProblem, Next, Op, Refusal};
 pub use references::{Reference, references_in, section_slug};
 pub use system::*;
 pub use task_metadata::{BUILTIN_TAGS, TASK_SIZES, TaskDifficulty, normalize_tags, validate_tag};
-pub use worker_route::WorkerRoutePreview;
+pub use worker_route::{
+    PROFILE_NAME_BYTES, ROUTING_ENTRY_BYTES, RouteDraft, RouteReadback, RoutingMenuEntry,
+    WorkerRoutePreview,
+};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

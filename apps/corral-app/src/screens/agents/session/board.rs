@@ -340,6 +340,16 @@ fn plan_card(app: AppState, plan: &PlanCard) -> AnyElement {
     provide_styles(app);
     let why = (!plan.why.is_empty()).then(|| markdown(app, &plan.why, false));
     let tasks: Vec<AnyElement> = plan.tasks.iter().map(|task| plan_task(app, task)).collect();
+    let labels = plan.labels.clone().map(|labels| {
+        view()
+            .test_id("board-plan-labels")
+            .child(quiet(form, "Routing labels".to_owned()))
+            .children(
+                labels
+                    .into_iter()
+                    .map(|label| quiet(form, format!("· {label}"))),
+            )
+    });
     let block = view()
         .test_id("board-plan")
         .role(AccessibilityRole::Group)
@@ -349,6 +359,8 @@ fn plan_card(app: AppState, plan: &PlanCard) -> AnyElement {
         .child(quiet(form, plan.facts.clone()))
         .children(why)
         .children(reason(app, &plan.review))
+        .children(labels)
+        .children(plan.routing_omitted.clone().map(|note| quiet(form, note)))
         .child(h3(app, "Proposed tasks", None))
         .child(
             view()
@@ -436,6 +448,11 @@ fn plan_task(app: AppState, task: &PlanTask) -> AnyElement {
         .gap(px(if form == Form::Terminal { 0.0 } else { 3.0 }))
         .child(head)
         .children(task.depends.clone().map(|depends| quiet(form, depends)))
+        .children(task.route.clone().map(|route| {
+            words(form, route.words, tint(route.hue))
+                .test_id(&format!("plan-route-{}", task.key))
+                .min_w(px(0.0))
+        }))
         .children(task.preview.clone().map(|preview| {
             quiet(form, preview)
                 .number_of_lines(1u32)

@@ -219,6 +219,8 @@ pub(crate) enum Command {
     /// Check the workspace configuration.
     #[command(subcommand)]
     Config(ConfigCommand),
+    /// Show the workspace routing-label menu; with draft flags, predict a fresh worker's route.
+    Routing(crate::routing::RoutingArgs),
     /// Work with configured extensions.
     #[command(subcommand)]
     Ext(ExtCommand),

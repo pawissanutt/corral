@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use corral_types::{
-    TASK_SIZES,
+    RouteDraft, RoutingMenuEntry, TASK_SIZES, WorkerRoutePreview,
     board_plan::{BoardPlan, BoardPlanFiledTask, BoardPlanParent, BoardPlanReceipt, BoardPlanTask},
     normalize_tags,
 };
@@ -35,6 +35,21 @@ const MAX_PROJECT_BYTES: usize = 128;
 const MAX_KEY_BYTES: usize = 64;
 const MAX_TITLE_BYTES: usize = 240;
 const MAX_LABEL_BYTES: usize = 512;
+
+/// The engine's readback for a proposed plan, before any task is filed.
+#[derive(Debug, Serialize)]
+pub struct BoardPlanCheck {
+    /// The workspace routing-label menu; `None` when routing labels are disabled.
+    pub routing_labels: Option<Vec<RoutingMenuEntry>>,
+    /// Predicted fresh-worker route per task, in plan order; not a launch record.
+    pub routes: Vec<BoardTaskRoute>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BoardTaskRoute {
+    pub key: String,
+    pub route: WorkerRoutePreview,
+}
 
 /// Only expected rejections prior to writing the plan use this error. In
 /// particular, a caller must not infer rollback from an I/O or commit error.
@@ -119,11 +134,32 @@ fn invalid(reason: impl Into<String>) -> anyhow::Error {
 impl Engine {
     /// Validate on a coherent read-only snapshot. Filing revalidates on a writer
     /// snapshot unless the exact request already has a receipt.
-    pub fn check_board_plan(root: &Path, payload: &[u8]) -> Result<()> {
+    /// A valid plan reads back the workspace routing menu and each task's predicted
+    /// route if it were started; a blocked route doesn't invalidate a Backlog filing.
+    pub fn check_board_plan(root: &Path, payload: &[u8]) -> Result<BoardPlanCheck> {
         let state_dir = root.join(".corral-next");
         let config = Config::load(&state_dir.join("corral.toml"))?;
         let store = Store::open_read_only(&state_dir.join("corral.db"))?;
-        store.read_snapshot(|| validate(&store, &config, payload).map(|_| ()))
+        let plan = store.read_snapshot(|| validate(&store, &config, payload))?;
+        Ok(BoardPlanCheck {
+            routing_labels: config.routing_menu(),
+            routes: plan
+                .tasks
+                .iter()
+                .map(|task| BoardTaskRoute {
+                    key: task.key.clone(),
+                    route: config.draft_route_preview(&RouteDraft {
+                        title: task.title.clone(),
+                        project: Some(task.project.clone().unwrap_or_else(|| plan.project.clone())),
+                        kind: task.kind.clone(),
+                        size: task.size.clone(),
+                        difficulty: task.difficulty,
+                        tags: task.tags.clone(),
+                        profile: task.profile.clone(),
+                    }),
+                })
+                .collect(),
+        })
     }
 
     /// The exact stdin bytes and start flag identify the request bound to `id`.
@@ -563,7 +599,21 @@ profile = 'pi'
             ]
         });
         let original = serde_json::to_vec(&plan)?;
-        Engine::check_board_plan(root.path(), &original)?;
+        let check = Engine::check_board_plan(root.path(), &original)?;
+        let labels = check.routing_labels.expect("enabled menu");
+        assert_eq!(
+            labels.iter().map(|entry| &*entry.label).collect::<Vec<_>>(),
+            ["general", "ui"]
+        );
+        assert_eq!(labels[1].aliases, ["frontend"]);
+        assert!(matches!(
+            &check.routes[0].route,
+            WorkerRoutePreview::Resolved { label: Some(label), .. } if label == "general"
+        ));
+        assert!(matches!(
+            &check.routes[1].route,
+            WorkerRoutePreview::Blocked { reason } if reason.contains("\"ui\"")
+        ));
 
         let error = Engine::file_board_plan(root.path(), id, true, &original).unwrap_err();
         let refusal = error

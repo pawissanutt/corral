@@ -405,6 +405,8 @@ pub(super) fn sample(feed: &Feed, id: &str, place: &Place) -> Parts {
         ],
         proposed: Some(proposal(place.project.clone())),
         unavailable: None,
+        routing_labels: None,
+        routing_omitted: false,
     };
     record(&mut parts, &at, (&first, &second));
     parts.events.clear();

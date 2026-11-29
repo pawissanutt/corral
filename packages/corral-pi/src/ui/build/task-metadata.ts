@@ -13,6 +13,12 @@ export function taskMetadataLabel({ size, difficulty, tags }: BoardTaskMetadata)
 }
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Engine prose (a routing description or reason) one terminal row per element: its own line
+ * breaks first, then the width, so a row budget counts every row drawn. */
+export function wrapProse(text: string, width: number): string[] {
+  return text.split(/\r?\n/).flatMap(line => wrapMetadata(line, width));
+}
 /** Unlike prose wrapping, cutting at the frame edge does not trim spaces inside quoted labels. */
 export function wrapMetadata(text: string, width: number): string[] {
   if (!text || width < 1) return [];

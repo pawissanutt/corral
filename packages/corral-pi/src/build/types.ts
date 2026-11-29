@@ -520,6 +520,14 @@ export interface BoardPreview {
   readonly tasks: readonly (BoardTaskMetadata & { readonly key: string; readonly id: string; readonly title: string; readonly project?: string; readonly depends: readonly string[] })[];
 }
 
+/** `corral-next board-plan check`: the workspace routing menu (`null` when disabled) and each
+ * task's predicted route if it were started; a prediction, never a launch record. */
+export interface BoardPlanCheck {
+  routing_labels: { label: string; description: string; aliases?: string[] }[] | null;
+  routes: { key: string; route: { state: "resolved"; profile: string; label: string | null; reason: string }
+    | { state: "blocked"; reason: string } }[];
+}
+
 export interface BoardControl {
   /** Tasks this session filed, as last read. */
   tasks(): readonly BoardTaskStatus[];
@@ -527,6 +535,8 @@ export interface BoardControl {
   proposed(): BoardPlan | undefined;
   /** If set, only retrying this exact owner choice is safe. */
   pendingChoice?(): boolean | undefined;
+  /** The engine's routing readback for the open proposal, when the engine returned one. */
+  routing?(): BoardPlanCheck | undefined;
   preview(plan: BoardPlan): Promise<BoardPreview>;
   /** Files the plan; with `start`, queues every filed task. Only the owner's dialog calls this. */
   file(plan: BoardPlan, start: boolean): Promise<readonly BoardTaskStatus[]>;

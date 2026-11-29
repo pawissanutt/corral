@@ -16,7 +16,7 @@ function context(workspaceRoot?: string): BuildContext {
 }
 
 const plan: BoardPlan = { title: "Parser follow-ons", why: "Separate remaining work.", tasks: [
-  { key: "test", title: "Add tests", depends: ["parser", "T-100"], body: "Test multiline input\nDo not change parser", profile: "pi-test" },
+  { key: "test", title: "Add tests", depends: ["parser", "T-100"], body: "Test multiline input\nDo not change parser", kind: null, profile: "pi-test" },
   { key: "parser", title: "Extract parser", depends: [], body: "Extract syntax", kind: "feature", size: "s" },
 ] };
 
@@ -26,7 +26,8 @@ test("an unacknowledged filing retries the same ID, bytes and owner choice after
   let attempts = 0;
   const run: Run = async (args, { input }) => {
     calls.push({ args, input });
-    if (args[4] === "check") return { code: 0, stdout: "null", stderr: "" };
+    if (args[4] === "check") return { code: 0, stdout: JSON.stringify({ routing_labels: null, routes: plan.tasks.map(({ key }) =>
+      ({ key, route: { state: "resolved", label: null, profile: "pi-test", reason: "Legacy routing" } })) }), stderr: "" };
     expect(args[4]).toBe("file");
     if (++attempts === 1) return { code: 1, stdout: "", stderr: "lost reply" };
     const tasks = [
@@ -103,6 +104,24 @@ test("board keys remain distinct on surfaces that collapse whitespace or interpr
   const preview = { tracker: proposal.title, tasks: proposal.tasks.map(task => ({ ...task, id: task.key })) };
   const shown = previewLines(proposal, preview, 120, 22).join("\n");
   for (const label of labels) expect(shown).toContain(label);
+});
+
+test("the local plan confirmation shows the engine's predicted worker and menu at narrow width", () => {
+  const proposal = { ...plan, project: "app", tasks: [{ key: "wrap", title: "Wrap a long question", depends: [], body: "" }] };
+  const preview = { tracker: proposal.title, tasks: proposal.tasks.map(task => ({ ...task, id: task.key })) };
+  const routing = { routing_labels: [{ label: "general", description: "Ordinary work" }, { label: "ui", description: "Interface work", aliases: ["UI"] }],
+    routes: [{ key: "wrap", route: { state: "resolved" as const, profile: "pi-opus", label: "ui", reason: "matched routing[1]" } }] };
+  const plain = (lines: string[]) => lines.map(line => line.replace(/\x1b\[[0-9;]*m/g, "").replace(/^ {2}/, "")).join("");
+  const shown = plain(previewLines(proposal, preview, 40, 40, routing));
+  for (const text of ["Predicted worker: pi-opus (routing label: ui) — matched routing[1]", "general — Ordinary work",
+    "ui — Interface work (aliases: UI)"]) expect(shown).toContain(text);
+  expect(plain(previewLines(proposal, preview, 20, 3, routing))).toContain("in Chat:");
+  // A multiline description is one terminal row per element, so the row budget holds.
+  const multiline = { ...routing, routing_labels: [{ label: "ui", description: "Interface route.\nUse only when needed" }] };
+  const rows = previewLines(proposal, preview, 24, 40, multiline);
+  expect(rows.every(row => !row.includes("\n"))).toBeTrue();
+  expect(plain(rows)).toContain("Use only when needed");
+  expect(previewLines(proposal, preview, 24, 4, multiline).length).toBeLessThanOrEqual(4);
 });
 
 test("plan tag validation rejects malformed labels and plans whose tags cannot fit the preview", () => {

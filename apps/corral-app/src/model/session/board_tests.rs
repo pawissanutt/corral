@@ -32,6 +32,8 @@ fn feed(brief: Option<BoardBrief>, tasks: Vec<BoardTask>) -> Feed {
         tasks,
         proposed: None,
         unavailable: None,
+        routing_labels: None,
+        routing_omitted: false,
     });
     feed.details.insert(
         detail_key(&target),
@@ -80,9 +82,12 @@ fn brief_tab(brief: Result<&str, &str>) -> super::PlanTask {
                 depends: Vec::new(),
                 body: CLIPPED.into(),
                 body_bytes: WHOLE.len() as u64,
+                route: None,
             }],
         }),
         unavailable: None,
+        routing_labels: None,
+        routing_omitted: false,
     });
     if let Some(cache) = feed.details.get_mut(&detail_key(&board)) {
         cache.merged = Some(proposed);
@@ -166,6 +171,7 @@ fn proposed_task(key: &str, project: Option<&str>, depends: &[&str]) -> BoardTas
         depends: depends.iter().map(|key| (*key).to_owned()).collect(),
         body: String::new(),
         body_bytes: 0,
+        route: None,
     }
 }
 
@@ -204,6 +210,8 @@ fn a_plan_names_each_tasks_effective_project_and_a_filed_task_its_confirmed_iden
             ],
         }),
         unavailable: None,
+        routing_labels: None,
+        routing_omitted: false,
     });
     if let Some(cache) = feed.details.get_mut(&detail_key(&target)) {
         cache.merged = Some(body);
@@ -234,4 +242,66 @@ fn a_plan_names_each_tasks_effective_project_and_a_filed_task_its_confirmed_iden
     assert_eq!(plan.tasks[1].depends.as_deref(), Some("after a"));
     assert!(tab.rows[0].meta.starts_with("publish → site → T-7 · "));
     assert!(tab.rows[1].meta.starts_with("size "));
+}
+
+/// The plan card dropped the engine's route: each proposed task shows the prediction corrald
+/// attached (resolved or blocked, its reason as served), the menu shows once on the card, and an
+/// older daemon's task without a route shows none.
+#[test]
+fn a_served_route_and_routing_menu_reach_the_plan_card_and_an_absent_route_shows_none() {
+    use corral_types::{RoutingMenuEntry, WorkerRoutePreview};
+    let mut feed = feed(None, Vec::new());
+    let target = DetailRef::BuildBoard { id: SESSION.into() };
+    let mut resolved = proposed_task("docs", None, &[]);
+    resolved.route = Some(WorkerRoutePreview::Resolved {
+        profile: "omp".into(),
+        label: Some("writing".into()),
+        reason: "routing[2] matched label writing".into(),
+    });
+    let mut blocked = proposed_task("ui", None, &[]);
+    blocked.route = Some(WorkerRoutePreview::Blocked {
+        reason: "no routing rule matches and no default profile is set".into(),
+    });
+    let body = DetailBody::BuildBoard(BuildBoard {
+        tasks: Vec::new(),
+        proposed: Some(BoardPlan {
+            title: "Split".into(),
+            project: None,
+            why: String::new(),
+            tasks: vec![resolved, blocked, proposed_task("old", None, &[])],
+        }),
+        unavailable: None,
+        routing_labels: Some(vec![RoutingMenuEntry {
+            label: "writing".into(),
+            description: "The deliverable is prose".into(),
+            aliases: vec!["docs".into()],
+        }]),
+        routing_omitted: true,
+    });
+    if let Some(cache) = feed.details.get_mut(&detail_key(&target)) {
+        cache.merged = Some(body);
+    }
+    let id = Id::from(SESSION);
+    let facts = Facts {
+        role: SessionRole::Build,
+        task: None,
+    };
+    let ui = Ui::default();
+    let cx = Cx::new(&feed, &ui, &id, daemon_env(&feed, Form::Desktop), &facts);
+    let plan = board_tab(&cx).plan.expect("the plan is shown");
+
+    let resolved = plan.tasks[0].route.as_ref().expect("the resolved route");
+    assert!(resolved.words.contains("omp"));
+    assert!(resolved.words.contains("routing[2] matched label writing"));
+    let blocked = plan.tasks[1].route.as_ref().expect("the blocked route");
+    assert!(
+        blocked
+            .words
+            .contains("no routing rule matches and no default profile is set")
+    );
+    assert_ne!(blocked.hue, resolved.hue);
+    assert_eq!(plan.tasks[2].route, None);
+    let labels = plan.labels.expect("the menu");
+    assert_eq!(labels.len(), 1);
+    assert!(labels[0].contains("writing") && labels[0].contains("The deliverable is prose"));
 }

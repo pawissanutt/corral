@@ -286,6 +286,7 @@ fn scope_of(target: &DetailRef) -> Option<&str> {
         | DetailRef::SessionCommands { id }
         | DetailRef::BuildBoard { id }
         | DetailRef::BuildPlanTask { id, .. }
+        | DetailRef::BuildPlanCard { id, .. }
         | DetailRef::BuildRecord { id } => Some(id),
         _ => None,
     }

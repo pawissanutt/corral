@@ -1,5 +1,5 @@
 import { BridgeRefusal } from "../../bridge/protocol.ts";
-import { planIdentityLines } from "../../build/board.ts";
+import { planIdentityLines, routingLines } from "../../build/board.ts";
 import type { BuildControls } from "../../build/host-controls.ts";
 import { LIVE_CHILD_STATES, type BoardPlan, type ChildSnapshot, type ExitOption, type ExitState, type FleetControl } from "../../build/types.ts";
 import { boardEntry, exitEntry, finishEntry, type BuildEntry } from "../../ui/build/build-entries.ts";
@@ -174,6 +174,12 @@ export class RemoteBuild {
     } };
   }
 
+  /** The whole body of the pending board-plan confirmation `card`; its card is clipped to a frame. */
+  boardCardText(card: string): string | undefined {
+    const entry = this.boardCard();
+    return entry?.card.id === card ? entry.card.body : undefined;
+  }
+
   private boardCard(): CardEntry | undefined {
     const board = this.build?.board, plan = board?.proposed();
     if (!board || !plan) { this.planEpisode = undefined; return; }
@@ -190,10 +196,14 @@ export class RemoteBuild {
       return label ? [`${JSON.stringify(task.key)}: ${label}`] : [];
     });
     const tasks = plan.tasks.map(task => `${task.key}: ${task.title}`);
+    // The engine's own readback; the card never matches labels itself.
+    const { routes, menu } = routingLines(board.routing?.());
     const projectCount = new Set(plan.tasks.map(task => task.project ?? plan.project)).size;
     const meta = `${plan.tasks.length} ${plan.tasks.length === 1 ? "task" : "tasks"} · ${projectCount} ${projectCount === 1 ? "project" : "projects"}`;
     const body = [meta, "Corral files one Backlog parent in each project.", planIdentityLines(plan).join("\n"), pending.error?.slice(0, 300),
-      metadata.length && `Task metadata\n${metadata.join("\n")}`, tasks.join("\n"), plan.why,
+      metadata.length && `Task metadata\n${metadata.join("\n")}`,
+      routes.length && `Predicted workers if started\n${routes.join("\n")}`,
+      menu.length && `Routing labels\n${menu.join("\n")}`, tasks.join("\n"), plan.why,
       ...plan.tasks.map(task => task.body && `${task.key}\n${task.body}`)].filter(Boolean).join("\n\n");
     return { card: { id: pending.id, opened_at: pending.opened_at, kind: "board_plan", title, meta, body, tool: "board_plan",
       questions: [cardQuestion(retry === undefined ? "File this plan on the board?" : "Recover the original filing?", options)] }, answer: (answers, dismiss) => {

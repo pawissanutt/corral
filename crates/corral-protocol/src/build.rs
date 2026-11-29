@@ -117,6 +117,15 @@ pub struct BuildBoard {
     pub proposed: Option<BoardPlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
+    /// The workspace routing-label menu, added by the daemon while a plan is proposed;
+    /// absent when routing labels are disabled or from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Vec<crate::schema_types::RoutingMenuEntry>>")]
+    pub routing_labels: Option<Vec<corral_types::RoutingMenuEntry>>,
+    /// The daemon left out some of the menu, reasons or routes to keep this reply bounded; the
+    /// confirmation's whole text (`DetailRef::BuildPlanCard`) still carries all of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub routing_omitted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -181,6 +190,11 @@ pub struct BoardTaskPlan {
     /// At most 2 KiB. `body_bytes` counts the original body.
     pub body: String,
     pub body_bytes: u64,
+    /// The daemon's engine prediction if this task were started now; a preview, never a
+    /// launch record. Absent from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<crate::schema_types::WorkerRoutePreview>")]
+    pub route: Option<corral_types::WorkerRoutePreview>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -7,6 +7,10 @@ import { clipText, cursorOffset, fingerprintPart, fitRows, isoTime, jsonBytes, o
 const KiB = 1024;
 const BOARD_KEY_BYTES = 160;
 const BOARD_PROJECT_BYTES = 256;
+/** corrald predicts each task's route from these, so they carry what the engine accepts whole:
+ * 240 raw title bytes and 512-byte profiles, at most doubled by JSON escapes (no control characters). */
+const ROUTED_TITLE_BYTES = 2 * 240 + 2;
+const ROUTED_PROFILE_BYTES = 2 * 512 + 2;
 /** What the proposal as a whole may take once the briefs are in; the filed tasks keep the rest of the part. */
 const BOARD_PLAN_BYTES = 37 * KiB;
 /** What the board part keeps for its own fields (`unavailable`, the filed tasks' list) whatever the proposal holds. */
@@ -30,8 +34,8 @@ function boardPlan(plan: BoardPlan) {
   const keys = boardKeys(plan);
   // Identities (key, project, every accepted dependency) are never clipped; only the reasons and the briefs give way.
   const tasks = plan.tasks.slice(0, 20).map(({ key, project, title, kind, size, difficulty, tags, profile, depends, body }) => ({
-    key: keys.get(key)!, project: optionalText(project ?? plan.project, BOARD_PROJECT_BYTES), title: clipText(title, 240),
-    kind: kind ?? undefined, size: optionalText(size, 64), difficulty, tags, profile: optionalText(profile, 160),
+    key: keys.get(key)!, project: optionalText(project ?? plan.project, BOARD_PROJECT_BYTES), title: clipText(title, ROUTED_TITLE_BYTES),
+    kind: kind ?? undefined, size: optionalText(size, 64), difficulty, tags, profile: optionalText(profile, ROUTED_PROFILE_BYTES),
     depends: depends.map(key => keys.get(key) ?? key), body: "", body_bytes: Buffer.byteLength(body),
   }));
   const head = { title: clipText(plan.title, 512), project: optionalText(plan.project, BOARD_PROJECT_BYTES) };
@@ -60,8 +64,21 @@ function boardPlanTask(plan: BoardPlan | undefined, key: string, after?: string)
     fingerprint = fingerprintPart(plan);
     proposalFingerprints.set(plan, fingerprint);
   }
-  const token = fingerprintPart(["board_plan_task", fingerprint, key]);
-  const full = Buffer.from(task.body, "utf8"), bytes = full.length;
+  return textPage(fingerprintPart(["board_plan_task", fingerprint, key]), key, task.body, after);
+}
+
+/** The whole text of the board-plan confirmation `card`, whose card body is clipped to a
+ * bounded frame: every routing menu entry and task prediction included, paged like a brief. */
+function boardPlanCard(text: string | undefined, card: string, after?: string) {
+  if (text === undefined) {
+    if (after !== undefined) throw new BridgeRefusal("stale_page", "the board plan confirmation changed or was resolved");
+    throw new BridgeRefusal("board_plan_card_missing", "no board plan awaits confirmation with this card");
+  }
+  return textPage(fingerprintPart(["board_plan_card", card, text]), card, text, after);
+}
+
+function textPage(token: string, key: string, text: string, after?: string) {
+  const full = Buffer.from(text, "utf8"), bytes = full.length;
   const offset = after === undefined ? 0 : cursorOffset(after, token);
   if (offset > bytes || ((full[offset] ?? 0) & 0xc0) === 0x80) {
     throw new BridgeRefusal("bad_input", "board brief cursor is not on a UTF-8 character boundary");
@@ -115,6 +132,8 @@ export function recordPart(record: BuildRecord) {
 
 export function registerBoard(registry: RemoteRegistry, source: {
   board?: Pick<BoardControl, "tasks" | "proposed" | "refresh">; unavailable?: string; record(): Promise<BuildRecord>; ready(): boolean;
+  /** The unclipped body of the board-plan confirmation with this card id, while it awaits the owner. */
+  cardText?(card: string): string | undefined;
 }): void {
   const { board, unavailable } = source;
   registry.register({ name: "record", parse: () => undefined, run: async () => recordPart(await source.record()) });
@@ -125,6 +144,13 @@ export function registerBoard(registry: RemoteRegistry, source: {
     }
     return { key, after: parseCursor(after) };
   }, run: ({ key, after }) => boardPlanTask(board?.proposed(), key, after) });
+  if (source.cardText) {
+    const cardText = source.cardText;
+    registry.register({ name: "board_plan_card", parse: ({ card, after }) => {
+      if (typeof card !== "string" || !/^[A-Za-z0-9._:-]{1,160}$/.test(card)) throw new BridgeRefusal("bad_input", "invalid board plan card");
+      return { card, after: parseCursor(after) };
+    }, run: ({ card, after }) => boardPlanCard(cardText(card), card, after) });
+  }
   if (board && !unavailable) registry.register({ name: "board_refresh", parse: () => undefined, run: async () => {
     if (!source.ready()) throw new BridgeRefusal("host_not_ready", "Session is not accepting board actions");
     await board.refresh();

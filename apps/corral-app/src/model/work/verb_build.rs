@@ -1,6 +1,6 @@
 //! A composer's values become one engine operation here, field by field as `verb_forms` lists
 //! them. Nothing here checks whether the engine will accept it.
-use corral_types::{NewTask, Op, Priority, TaskDifficulty, TaskEdit, normalize_tags};
+use corral_types::{NewTask, Op, Priority, RouteDraft, TaskDifficulty, TaskEdit, normalize_tags};
 
 use super::verb_forms::status;
 use super::{Record, Verb};
@@ -93,6 +93,84 @@ pub(super) fn op(
     })
 }
 
+/// The draft `route.preview` predicts a worker for, read as Save would file it; `None` for a
+/// form that files no task. A new task reads each value as its operation does. An edit applies
+/// the very patch Save sends to the task's `saved` routing metadata, so an untouched field keeps
+/// its stored value exactly (a title's leading spaces included), not the form's trimmed one.
+pub fn route_draft(
+    verb: Verb,
+    values: &[String],
+    initial: &[String],
+    saved: Option<&RouteDraft>,
+) -> Option<Result<RouteDraft, String>> {
+    match verb {
+        Verb::Edit => Some(match saved {
+            Some(saved) => patch(values, initial).map(|edit| patched(saved, edit)),
+            None => {
+                Err("the task's saved fields are not loaded; Save still checks its route".into())
+            }
+        }),
+        Verb::NewTask => {
+            let value = |index: usize| values.get(index).map_or("", |value| value.trim());
+            let optional =
+                |index: usize| (!value(index).is_empty()).then(|| value(index).to_owned());
+            // Field indices as `verb_forms::fields` lists them; a new task has no profile field.
+            Some(difficulty(value(7)).and_then(|difficulty| {
+                Ok(RouteDraft {
+                    title: value(0).to_owned(),
+                    project: optional(3),
+                    kind: optional(5),
+                    size: optional(6),
+                    difficulty,
+                    tags: tags(value(8))?,
+                    profile: None,
+                })
+            }))
+        }
+        _ => None,
+    }
+}
+
+/// A task's stored routing metadata, exactly as saved.
+pub fn saved_route(task: &corral_types::Task) -> RouteDraft {
+    RouteDraft {
+        title: task.title.clone(),
+        project: task.project.clone(),
+        kind: task.kind.clone(),
+        size: task.size.clone(),
+        difficulty: task.difficulty,
+        tags: task.tags.clone(),
+        profile: task.profile.clone(),
+    }
+}
+
+/// `saved` as the engine stores it after applying `edit`.
+fn patched(saved: &RouteDraft, edit: TaskEdit) -> RouteDraft {
+    let mut draft = saved.clone();
+    if let Some(title) = edit.title {
+        draft.title = title;
+    }
+    if let Some(project) = edit.project {
+        draft.project = project;
+    }
+    if let Some(kind) = edit.kind {
+        draft.kind = kind;
+    }
+    if let Some(size) = edit.size {
+        draft.size = size;
+    }
+    if let Some(difficulty) = edit.difficulty {
+        draft.difficulty = difficulty;
+    }
+    if let Some(tags) = edit.tags {
+        draft.tags = tags;
+    }
+    if let Some(profile) = edit.profile {
+        draft.profile = profile;
+    }
+    draft
+}
+
 fn priority(value: &str) -> Result<Priority, String> {
     match value {
         "P0" => Ok(Priority::P0),
@@ -125,14 +203,22 @@ fn ids(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// Only the fields the owner changed; an emptied optional field clears it.
 fn edit(values: &[String], initial: &[String]) -> Result<TaskEdit, String> {
+    let edit = patch(values, initial)?;
+    if edit == TaskEdit::default() {
+        return Err("Nothing changed.".into());
+    }
+    Ok(edit)
+}
+
+/// Only the fields the owner changed; an emptied optional field clears it.
+fn patch(values: &[String], initial: &[String]) -> Result<TaskEdit, String> {
     let changed = |index: usize| {
         let now = values.get(index).map_or("", |value| value.trim());
         (initial.get(index).map_or("", |value| value.trim()) != now).then_some(now)
     };
     let cleared = |index| changed(index).map(|now: &str| (!now.is_empty()).then(|| now.to_owned()));
-    let edit = TaskEdit {
+    Ok(TaskEdit {
         title: changed(0).map(str::to_owned),
         body: changed(1).map(|_| values.get(1).cloned().unwrap_or_default()),
         project: cleared(2),
@@ -146,17 +232,52 @@ fn edit(values: &[String], initial: &[String]) -> Result<TaskEdit, String> {
         parent: cleared(10),
         depends_on: changed(11).map(ids),
         ..TaskEdit::default()
-    };
-    if edit == TaskEdit::default() {
-        return Err("Nothing changed.".into());
-    }
-    Ok(edit)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::Id;
+
+    /// An Edit predicted a task the engine would not store: the form trimmed an untouched
+    /// title the engine keeps, so a `^  Wrap` title rule matched only the saved task.
+    #[test]
+    fn an_edit_predicts_the_task_its_save_stores() {
+        use super::super::{FormContext, verb_forms::fields};
+        let task = corral_types::Task {
+            title: "  Wrap a long question".into(),
+            body: "Before".into(),
+            tags: vec!["general".into()],
+            ..corral_types::Task::default()
+        };
+        let initial: Vec<String> = fields(Verb::Edit, Some(&task), &FormContext::default())
+            .into_iter()
+            .map(|field| field.value)
+            .collect();
+        let saved = saved_route(&task);
+        let mut values = initial.clone();
+        values[1] = "After".into();
+        let Ok(Op::Edit { edit, .. }) =
+            op(&Record::Task(Id::new("T-1")), Verb::Edit, &values, &initial)
+        else {
+            panic!("an edit");
+        };
+        let draft = route_draft(Verb::Edit, &values, &initial, Some(&saved))
+            .expect("an edit routes")
+            .expect("a valid draft");
+        assert_eq!(draft, patched(&saved, edit));
+        assert_eq!(draft.title, "  Wrap a long question");
+
+        values[7] = "ui".into();
+        let draft = route_draft(Verb::Edit, &values, &initial, Some(&saved))
+            .expect("an edit routes")
+            .expect("a valid draft");
+        assert_eq!(
+            (draft.title.as_str(), draft.tags),
+            ("  Wrap a long question", vec!["ui".into()])
+        );
+    }
 
     #[test]
     fn an_edit_sends_only_changed_fields_and_an_emptied_field_clears() {

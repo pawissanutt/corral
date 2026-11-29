@@ -54,6 +54,80 @@ struct Events {
     more: bool,
 }
 
+/// What the engine's annotations may add to a host's bounded board part, keeping the whole
+/// detail reply inside the CONTROL budget.
+const ROUTE_ANNOTATION_BYTES: usize = 6 * 1024;
+const ROUTE_REASON_CHARS: usize = 240;
+
+/// Add the engine's route prediction to each proposed task and the menu it offers, so the
+/// owner's confirmation shows the same decision a start would use. Within the budget, the menu
+/// gives way first, then long reasons, then the routes; filing still checks every route.
+fn annotate_routes(config: &corral_engine::Config, board: &mut BuildBoard) {
+    let Some(plan) = &board.proposed else {
+        return;
+    };
+    let budget = serde_json::to_vec(plan).map_or(0, |bytes| bytes.len()) + ROUTE_ANNOTATION_BYTES;
+    let fits = |board: &BuildBoard| {
+        board
+            .proposed
+            .as_ref()
+            .and_then(|plan| serde_json::to_vec(plan).ok())
+            .is_some_and(|plan| {
+                plan.len()
+                    + serde_json::to_vec(&board.routing_labels).map_or(usize::MAX, |m| m.len())
+                    <= budget
+            })
+    };
+    annotate(config, board);
+    if fits(board) {
+        return;
+    }
+    board.routing_labels = None;
+    board.routing_omitted = true;
+    let Some(plan) = &mut board.proposed else {
+        return;
+    };
+    for task in &mut plan.tasks {
+        if let Some(
+            corral_types::WorkerRoutePreview::Blocked { reason }
+            | corral_types::WorkerRoutePreview::Resolved { reason, .. },
+        ) = &mut task.route
+            && reason.chars().count() > ROUTE_REASON_CHARS
+        {
+            *reason = reason
+                .chars()
+                .take(ROUTE_REASON_CHARS)
+                .chain(['…'])
+                .collect();
+        }
+    }
+    if !fits(board)
+        && let Some(plan) = &mut board.proposed
+    {
+        for task in &mut plan.tasks {
+            task.route = None;
+        }
+    }
+}
+
+fn annotate(config: &corral_engine::Config, board: &mut BuildBoard) {
+    let Some(plan) = &mut board.proposed else {
+        return;
+    };
+    board.routing_labels = config.routing_menu();
+    for task in &mut plan.tasks {
+        task.route = Some(config.draft_route_preview(&corral_engine::RouteDraft {
+            title: task.title.clone(),
+            project: task.project.clone().or_else(|| plan.project.clone()),
+            kind: task.kind.clone(),
+            size: task.size.clone(),
+            difficulty: task.difficulty,
+            tags: task.tags.clone(),
+            profile: task.profile.clone(),
+        }));
+    }
+}
+
 pub(super) fn read(
     shared: &Shared,
     engine: &Engine,
@@ -182,10 +256,44 @@ pub(super) fn read(
         DetailRef::SessionCommands { id } => {
             unpaged!(id, "commands", Map::new(), DetailBody::SessionCommands)
         }
-        DetailRef::BuildBoard { id } => unpaged!(id, "board", Map::new(), DetailBody::BuildBoard),
+        DetailRef::BuildBoard { id } => {
+            ensure!(
+                after.is_none(),
+                "invalid: this session part does not paginate"
+            );
+            let mut board: BuildBoard = host_call(shared, id, "board", Map::new(), HostCall::Read)?;
+            annotate_routes(&engine.config, &mut board);
+            (DetailBody::BuildBoard(board), None)
+        }
         DetailRef::BuildPlanTask { id, key } => {
             check_after()?;
-            let (page, next, etag) = board_plan_task(shared, &query.target, id, key, after)?;
+            let (page, next, etag) = board_plan_page(
+                shared,
+                &query.target,
+                id,
+                "board_plan_task",
+                ("key", key),
+                after,
+            )?;
+            return details::reply(
+                query,
+                engine.store.latest_seq()?,
+                etag,
+                DetailBody::BuildPlanTask(page),
+                next,
+            )
+            .map(Some);
+        }
+        DetailRef::BuildPlanCard { id, card } => {
+            check_after()?;
+            let (page, next, etag) = board_plan_page(
+                shared,
+                &query.target,
+                id,
+                "board_plan_card",
+                ("card", card),
+                after,
+            )?;
             return details::reply(
                 query,
                 engine.store.latest_seq()?,
@@ -221,29 +329,26 @@ pub(super) fn read(
     details::reply(query, engine.store.latest_seq()?, etag, body, next).map(Some)
 }
 
-fn board_plan_task(
+/// One byte range of a host text a board part pages: a proposed task's brief (`key`) or a
+/// board-plan confirmation's whole text (`card`), each page's `key` naming it.
+fn board_plan_page(
     shared: &Shared,
     target: &DetailRef,
     id: &str,
-    key: &str,
+    method: &'static str,
+    (field, key): (&'static str, &str),
     after: Option<&str>,
 ) -> Result<(BuildPlanTaskPage, Option<String>, String)> {
-    #[derive(Serialize)]
-    struct Task<'a> {
-        key: &'a str,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        after: Option<&'a str>,
+    let mut task = Map::new();
+    task.insert(field.into(), key.into());
+    if let Some(after) = after {
+        task.insert("after".into(), after.into());
     }
     let previous = after
         .map(|token| brief_cursor(token).context("invalid: malformed board task brief cursor"))
         .transpose()?;
-    let Page { body, next }: Page<BuildPlanTaskPage> = host_call(
-        shared,
-        id,
-        "board_plan_task",
-        Task { key, after },
-        HostCall::Read,
-    )?;
+    let Page { body, next }: Page<BuildPlanTaskPage> =
+        host_call(shared, id, method, task, HostCall::Read)?;
     ensure!(body.key == key, "invalid Pi board task brief range");
     let range = (body.body.len(), body.bytes, body.offset);
     // A cursor binds to the host's fingerprint of the whole brief. Only a complete
@@ -360,4 +465,106 @@ fn events(shared: &Shared, id: &str, after: Option<&str>) -> Result<(DetailBody,
         DetailBody::SessionEvents(body),
         more.then(|| next.to_string()),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use corral_types::{TaskDifficulty, WorkerRoutePreview};
+
+    use super::*;
+
+    #[test]
+    fn proposed_tasks_carry_the_engine_route_and_menu() {
+        let config = corral_engine::Config::parse(
+            r#"
+[profiles.pi-opus]
+harness = 'pi'
+[profiles.pi-sonnet]
+harness = 'pi'
+[routing_labels.general]
+description = 'General work'
+[routing_labels.ui]
+description = 'Interface work'
+[[routing]]
+label = 'ui'
+difficulty = ['routine']
+profile = 'pi-sonnet'
+[[routing]]
+label = 'ui'
+profile = 'pi-opus'
+"#,
+        )
+        .unwrap();
+        let task = |key: &str, difficulty, tags: &[&str]| BoardTaskPlan {
+            key: key.into(),
+            project: None,
+            title: "Wrap long owner questions".into(),
+            kind: None,
+            size: Some("s".into()),
+            difficulty,
+            tags: tags.iter().map(|tag| (*tag).into()).collect(),
+            profile: None,
+            depends: vec![],
+            body: String::new(),
+            body_bytes: 0,
+            route: None,
+        };
+        let mut board = BuildBoard {
+            tasks: vec![],
+            proposed: Some(BoardPlan {
+                title: "Plan".into(),
+                project: None,
+                why: String::new(),
+                tasks: vec![
+                    task("standard", Some(TaskDifficulty::Standard), &["ui", "bug"]),
+                    task("routine", Some(TaskDifficulty::Routine), &["ui"]),
+                    task("bug", None, &["bug"]),
+                ],
+            }),
+            unavailable: None,
+            routing_labels: None,
+            routing_omitted: false,
+        };
+        let fresh = board.clone();
+        annotate_routes(&config, &mut board);
+        assert!(!board.routing_omitted);
+        let routes = board
+            .proposed
+            .unwrap()
+            .tasks
+            .into_iter()
+            .map(|task| task.route.unwrap())
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(&routes[0], WorkerRoutePreview::Resolved { profile, .. } if profile == "pi-opus")
+        );
+        assert!(
+            matches!(&routes[1], WorkerRoutePreview::Resolved { profile, .. } if profile == "pi-sonnet")
+        );
+        assert!(
+            matches!(&routes[2], WorkerRoutePreview::Blocked { reason } if reason.contains("missing routing label"))
+        );
+        assert_eq!(board.routing_labels.unwrap().len(), 2);
+
+        // A valid menu too large for the reply is left out, and the reply says so: the owner
+        // reads it whole from the confirmation's text instead.
+        let menu: String = (0..8)
+            .map(|n| {
+                format!(
+                    "[routing_labels.l{n}]\ndescription = '{}'\n",
+                    "d".repeat(1200)
+                )
+            })
+            .collect();
+        let large = corral_engine::Config::parse(&format!(
+            "[profiles.pi-opus]\nharness = 'pi'\n[routing_labels.general]\ndescription = 'General'\n{menu}"
+        ))
+        .unwrap();
+        let mut bounded = fresh.clone();
+        annotate_routes(&large, &mut bounded);
+        assert!(bounded.routing_omitted && bounded.routing_labels.is_none());
+        let added =
+            serde_json::to_vec(&bounded).unwrap().len() - serde_json::to_vec(&fresh).unwrap().len();
+        assert!(added <= ROUTE_ANNOTATION_BYTES, "{added}");
+    }
 }

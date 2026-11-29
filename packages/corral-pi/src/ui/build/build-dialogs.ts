@@ -1,12 +1,12 @@
 // The three docked dialogs of a build session: the exit choice, a child's question and the board plan.
 import { basename } from "node:path";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { boardLabel } from "../../build/board.ts";
-import type { BoardPlan, BoardPreview, BuildPanelState, ChildSnapshot, ExitOption, LandCandidate } from "../../build/types.ts";
+import { boardLabel, routeLine, routingLines } from "../../build/board.ts";
+import type { BoardPlan, BoardPlanCheck, BoardPreview, BuildPanelState, ChildSnapshot, ExitOption, LandCandidate } from "../../build/types.ts";
 import { plainLabel, PANEL_ERROR, PANEL_MUTED, PANEL_TEXT } from "../panels-view.ts";
 import type { ChoiceDialog } from "./choice-dock.ts";
 import { candidateLines, fastForward } from "./land-steps.ts";
-import { taskMetadataLabel, wrapMetadata } from "./task-metadata.ts";
+import { taskMetadataLabel, wrapMetadata, wrapProse } from "./task-metadata.ts";
 
 export type PreviewState = { readonly state: "loading" } | { readonly state: "ready"; readonly value: BoardPreview }
   | { readonly state: "failed"; readonly error: string };
@@ -95,14 +95,14 @@ export function planEdges(plan: BoardPlan): number {
 }
 
 /** `error` is a failed filing: it heads the body and the options stay available for another try. */
-export function planDialog(plan: BoardPlan, preview: PreviewState, episode: number, error?: string, retry?: boolean): ChoiceDialog {
+export function planDialog(plan: BoardPlan, preview: PreviewState, episode: number, error?: string, retry?: boolean, routing?: BoardPlanCheck): ChoiceDialog {
   const count = plan.tasks.length, edges = planEdges(plan);
   const projects = new Set(plan.tasks.map(task => task.project ?? plan.project).filter(Boolean));
   const waiting = preview.state === "loading" ? "the preview is still being read" : preview.state === "failed" ? "the preview failed" : undefined;
   const meta = [`${count} ${count === 1 ? "task" : "tasks"}`, projects.size && `${projects.size} ${projects.size === 1 ? "project" : "projects"}`,
     `${edges} dependency ${edges === 1 ? "edge" : "edges"}`, retry === undefined ? "preview only" : "recover original choice"];
   const locked = retry === undefined ? undefined : "the original filing may already have succeeded";
-  const table = (width: number, rows: number) => preview.state === "ready" ? previewLines(plan, preview.value, width, rows)
+  const table = (width: number, rows: number) => preview.state === "ready" ? previewLines(plan, preview.value, width, rows, routing)
     : preview.state === "failed" ? wrapped(preview.error, PANEL_ERROR, width, rows)
     : wrapped("Preparing the board preview…", PANEL_MUTED, width, rows);
   return {
@@ -137,7 +137,7 @@ function cell(text: string, width: number): string {
  * The preview table fits kind/profile/dependencies by width. Metadata has its own rows, not the title's
  * truncation budget. When rows run out, point to the complete proposal in the Chat tool result.
  */
-export function previewLines(plan: BoardPlan, preview: BoardPreview, width: number, rows: number): string[] {
+export function previewLines(plan: BoardPlan, preview: BoardPreview, width: number, rows: number, routing?: BoardPlanCheck): string[] {
   if (rows < 1 || width < 1) return [];
   const tasks = new Map(preview.tasks.map(task => [task.key, task]));
   const id = (key: string) => boardLabel(tasks.get(key)?.id ?? key);
@@ -145,6 +145,9 @@ export function previewLines(plan: BoardPlan, preview: BoardPreview, width: numb
   if (rows === 1) {
     return [PANEL_MUTED + truncateToWidth(`${plan.tasks.length} ${plan.tasks.length === 1 ? "task" : "tasks"} · details in Chat`, width, "…")];
   }
+  // The engine's readback, as returned: each task's prediction under it, the menu after them.
+  const { menu } = routingLines(routing);
+  const routes = new Map((routing?.routes ?? []).map(({ key, route }) => [key, routeLine(route)]));
   const tier = width >= PREVIEW_FULL ? "full" : width >= PREVIEW_MED ? "med" : "min";
   const gap = "  ", task = 6;
   const starts = (depends: readonly string[]) => depends.length ? `after ${depends.map(id).join(", ")}` : "no dependencies";
@@ -175,8 +178,13 @@ export function previewLines(plan: BoardPlan, preview: BoardPreview, width: numb
     const identity = [visibleWidth(key) > task ? key : undefined, project(value), `kind: ${kind(value)}`, starts(value.depends)].filter(Boolean).join(" · ");
     return [layout(value),
       ...wrapMetadata(identity, width - 2).map(line => PANEL_MUTED + "  " + line),
-      ...wrapMetadata(metadata(value), width - 2).map(line => PANEL_TEXT + "  " + line)];
+      ...wrapMetadata(metadata(value), width - 2).map(line => PANEL_TEXT + "  " + line),
+      ...wrapProse(routes.get(value.key) ?? "", width - 2).map(line => PANEL_TEXT + "  " + line)];
   });
+  if (menu.length) {
+    lines.push(PANEL_MUTED + "Routing labels");
+    for (const entry of menu) lines.push(...wrapProse(entry, width - 2).map(line => PANEL_MUTED + "  " + line));
+  }
   if (header && lines.length < rows) lines.unshift(header);
   if (lines.length > rows) {
     const omitted = lines.length - (rows - 1);
@@ -186,7 +194,8 @@ export function previewLines(plan: BoardPlan, preview: BoardPreview, width: numb
       // With just one content row before the omission notice, prefer identified metadata to a clipped title.
       lines[0] = taskId(first) + gap + truncateToWidth([project(first), metadata(first)].filter(Boolean).join(" · "), width - task - gap.length, "…");
     }
-    lines.push(PANEL_MUTED + `… ${omitted} more ${omitted === 1 ? "row" : "rows"} · see plan in Chat`);
+    // The locator leads, so a narrow dialog still says where the rest is.
+    lines.push(PANEL_MUTED + `in Chat: ${omitted} more ${omitted === 1 ? "row" : "rows"}${routing ? ", routing" : ""}`);
   }
   return lines.map(line => truncateToWidth(line, width, "…"));
 }

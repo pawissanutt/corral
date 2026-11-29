@@ -16,7 +16,9 @@ import type { ChildHandle, ChildHooks, ChildRunner } from "../src/extensions/fle
 import { loadModules } from "../src/host/modules.ts";
 import { guardedFetch } from "../src/host/restrict.ts";
 import { HostSession, authContext } from "../src/host/session.ts";
-import { boardPart } from "../src/host/remote/board.ts";
+import { SESSION_PART_MAX } from "../src/bridge/protocol.ts";
+import { boardPart, registerBoard } from "../src/host/remote/board.ts";
+import { RemoteRegistry } from "../src/host/remote/registry.ts";
 import { RemoteBuild } from "../src/host/remote/build.ts";
 import { cardDetail } from "../src/host/remote/cards.ts";
 import { RemoteDialogs } from "../src/host/remote/dialogs.ts";
@@ -264,7 +266,7 @@ function terminalDecisions(controls: BuildControls) {
     async post(entry) { entries.push(entry); appended.resolve(); },
   });
   const dialogs = new RemoteDialogs(() => {}, { entries: () => build.entries(), absent: () => "missing", shared: () => true });
-  return { dialogs, entries, appended: appended.promise };
+  return { build, dialogs, entries, appended: appended.promise };
 }
 
 test("owner-confirmed board_plan keeps agent metadata from the previews to CLI creation and posts once", async () => {
@@ -274,7 +276,9 @@ test("owner-confirmed board_plan keeps agent metadata from the previews to CLI c
   const { controls, calls } = fixture(root, undefined, true, false, async (argv, { input }) => {
     expect(argv[3]).toBe("board-plan");
     expect(JSON.parse(input!)).toMatchObject({ title: "Plan", project: "app", tasks: [{ key: "slice", project: "app", kind: "ui", ...metadata }] });
-    if (argv[4] === "check") return { code: 0, stderr: "", stdout: "null" };
+    if (argv[4] === "check") return { code: 0, stderr: "", stdout: JSON.stringify({ routing_labels: null, routes: [
+      { key: "slice", route: { state: "resolved", label: null, profile: "ui", reason: "Legacy kind" } },
+    ] }) };
     expect(argv[4]).toBe("file");
     expect(argv).not.toContain("--start");
     return { code: 0, stderr: "", stdout: JSON.stringify({ tasks: [{ key: "slice", project: "app", id: "T-002", status: "backlog", depends_on: [] }] }) };
@@ -291,6 +295,7 @@ test("owner-confirmed board_plan keeps agent metadata from the previews to CLI c
     expect(boardPart(board).proposed?.tasks[0]).toMatchObject(metadata);
     const card = cardDetail(dialogs.entries().find(entry => entry.card.kind === "board_plan")!.card);
     expect(card.body).toContain('kind: "ui"');
+    expect(card.body).toContain('"slice": Predicted worker: ui — Legacy kind');
     expect(card.body).toContain(`"slice": size: s · difficulty: hard · ${label}`);
     expect(card.body_more).toBeFalse();
     expect(calls.map(argv => argv.slice(3))).toEqual([["board-plan", "check"]]);
@@ -312,23 +317,98 @@ test("owner-confirmed board_plan keeps agent metadata from the previews to CLI c
   } finally { dialogs.close(); await controls.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
-test("board_plan rejects silent kind omission even with a ui tag", async () => {
-  const root = mkdtempSync(join(tmpdir(), "board-kind-"));
-  const { controls, calls } = fixture(root, undefined, true);
+test("board_plan uses engine routing when enabled and still requires explicit kind in legacy workspaces", async () => {
+  const root = mkdtempSync(join(tmpdir(), "board-routing-"));
+  const tasks = [
+    { key: "wrap", title: "Wrap a long question", body: "", depends: [], tags: ["frontend"] },
+    { key: "deliver", title: "Deliver a submitted answer exactly once", body: "", depends: [], tags: ["general"] },
+  ];
+  const menu = [{ label: "ui", description: "Interface work", aliases: ["frontend"] }, { label: "general", description: "Ordinary work" }];
+  let mode: "legacy" | "blocked" | "resolved" = "legacy";
+  const { context, controls, calls } = fixture(root, undefined, true, false, async (argv, { input }) => {
+    expect(argv.slice(3)).toEqual(["board-plan", "check"]);
+    expect(JSON.parse(input!).tasks).toEqual(tasks.map(task => ({ ...task, project: "app" })));
+    // An older corral-next answers a valid check with null: legacy routing.
+    if (mode === "legacy") return { code: 0, stderr: "", stdout: "null" };
+    return { code: 0, stderr: "", stdout: JSON.stringify({
+      routing_labels: menu,
+      routes: tasks.map(({ key }, i) => ({ key, route: mode === "blocked"
+        ? { state: "blocked", reason: i === 0 ? "No worker matches this UI route" : "General route has no default profile" }
+        : { state: "resolved", label: menu[i]!.label, profile: "pi-test", reason: "Matched" } })),
+    }) };
+  });
   try {
     const tool = controls.tools.find(tool => tool.name === "board_plan")!;
-    const plan = { title: "Plan", why: "", tasks: [{ key: "ui", title: "Make session Details summary-first", body: "", depends: [], tags: ["ui"] }] };
-    for (const kind of [undefined, "", "  ", false, 42]) {
-      expect(() => tool.prepareArguments!({ ...plan, tasks: [{ ...plan.tasks[0], kind }] })).toThrow("explicit routing kind");
-    }
-    expect(() => tool.prepareArguments!({ ...plan, tasks: { ...plan.tasks[0], kind: false } })).toThrow("tasks must be an array");
-    expect(tool.prepareArguments!({ ...plan, tasks: [{ ...plan.tasks[0], kind: null }] })).toBeDefined();
-    const result = await tool.execute("plan", plan, undefined, undefined, {} as never);
-    expect(result.isError).toBeTrue();
-    expect(JSON.stringify(result.content)).toContain("explicit routing kind");
+    const plan = validateToolArguments(tool, { type: "toolCall", id: "plan", name: tool.name,
+      arguments: { title: "Plan", why: "", tasks } });
+    const propose = () => tool.execute("plan", plan, undefined, undefined, {} as never);
+    const filing = join(context.dir, "board", "filing.json");
+    const legacy = await propose();
+    expect(legacy.isError).toBeTrue();
+    expect(legacy.content).toEqual([{ type: "text", text: "Task wrap needs an explicit routing kind or null for intentionally unset; tags do not classify it." }]);
     expect(controls.board!.proposed()).toBeUndefined();
-    expect(calls).toHaveLength(0);
+    expect(existsSync(filing)).toBeFalse();
+
+    mode = "blocked";
+    const blocked = await propose();
+    expect(blocked.isError).toBeTrue();
+    const text = blocked.content[0];
+    expect(text?.type).toBe("text");
+    if (text?.type !== "text") throw new Error("Expected a routing refusal");
+    for (const line of ["wrap: No worker matches this UI route", "deliver: General route has no default profile",
+      "ui — Interface work (aliases: frontend)", "general — Ordinary work", "exactly one routing label", "primary acceptance criterion"]) {
+      expect(text.text).toContain(line);
+    }
+    expect(controls.board!.proposed()).toBeUndefined();
+    expect(existsSync(filing)).toBeFalse();
+
+    mode = "resolved";
+    expect((await propose()).isError).not.toBeTrue();
+    expect(controls.board!.proposed()!.tasks).toEqual(tasks.map(task => ({ ...task, project: "app" })));
+    expect(existsSync(filing)).toBeTrue();
+    expect(calls).toHaveLength(3);
   } finally { await controls.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a board plan confirmation clipped to its frame still serves every routing label and prediction", async () => {
+  const root = mkdtempSync(join(tmpdir(), "board-menu-"));
+  // Eight valid labels with long descriptions; ui comes last, past the card's 8 KiB frame and a 40 KiB page.
+  const menu = [...["general", "a", "b", "c", "d", "e", "f"].map(label => ({ label, description: `${label} ${"d".repeat(6000)}` })),
+    { label: "ui", description: "Interface work" }];
+  const { controls } = fixture(root, undefined, true, false, async () => ({ code: 0, stderr: "", stdout: JSON.stringify({
+    routing_labels: menu, routes: [{ key: "wrap", route: { state: "resolved", label: "ui", profile: "pi-opus", reason: "matched routing[1]" } }],
+  }) }));
+  const { build, dialogs } = terminalDecisions(controls);
+  try {
+    const tool = controls.tools.find(tool => tool.name === "board_plan")!;
+    const args = validateToolArguments(tool, { type: "toolCall", id: "plan", name: tool.name, arguments: {
+      title: "Plan", why: "", tasks: [{ key: "wrap", title: "Wrap a long question", body: "", depends: [], tags: ["ui"] }] } });
+    const proposed = await tool.execute("plan", args, undefined, undefined, {} as never);
+    expect(proposed.isError).not.toBe(true);
+    // The conversation keeps the whole readback for a terminal too narrow or short to show it.
+    const said = proposed.content[0];
+    expect(said?.type === "text" && said.text.includes("ui — Interface work") && said.text.includes("Predicted worker: pi-opus")).toBeTrue();
+    const card = cardDetail(dialogs.entries().find(entry => entry.card.kind === "board_plan")!.card);
+    expect(card.body_more).toBeTrue();
+    expect(card.body).not.toContain("ui — Interface work");
+
+    const registry = new RemoteRegistry();
+    registerBoard(registry, { board: controls.board, record: async () => controls.ui.record(), ready: () => true,
+      cardText: id => build.boardCardText(id) });
+    const read = registry.get("board_plan_card")!;
+    let text = "", pages = 0, after: string | undefined;
+    do {
+      const page = await read({ card: card.id, after }) as { key: string; body: string; bytes: number; next?: string };
+      expect(page.key).toBe(card.id);
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(SESSION_PART_MAX);
+      text += page.body; pages++;
+      after = page.next;
+    } while (after);
+    expect(pages).toBeGreaterThan(1);
+    for (const line of ["\"wrap\": Predicted worker: pi-opus (routing label: ui) — matched routing[1]", "ui — Interface work",
+      ...menu.map(({ label, description }) => `${label} — ${description}`)]) expect(text).toContain(line);
+    await expect(Promise.resolve().then(() => read({ card: "stale-card" }))).rejects.toMatchObject({ code: "board_plan_card_missing" });
+  } finally { dialogs.close(); await controls.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
 test("Iterate answered remotely posts its terminal conversation outcome once", async () => {

@@ -19,7 +19,9 @@ use crate::model::daemon::Feed;
 use crate::model::effect::Effect;
 use crate::model::hue::Hue;
 use crate::model::tasks::meta;
+use crate::model::work::{self, RouteLine};
 use crate::model::{Id, Live};
+use corral_types::RoutingMenuEntry;
 
 use super::actions::{ActionGroup, row};
 use super::dock::{DockAction, Pending};
@@ -135,6 +137,11 @@ pub struct PlanCard {
     /// `for corral, site · 4 tasks · 3 dependencies`: the projects the tasks are filed in.
     pub facts: String,
     pub why: String,
+    /// The workspace's routing-label menu as corrald served it beside the plan, one
+    /// `label — description` line each; absent when the workspace has none or the daemon is older.
+    pub labels: Option<Vec<String>>,
+    /// Said when corrald left part of the menu or the routes out to keep the board bounded.
+    pub routing_omitted: Option<String>,
     pub tasks: Vec<PlanTask>,
     /// Docks the plan's choice (File, File and start, Revise).
     pub review: BoardControl,
@@ -151,6 +158,9 @@ pub struct PlanTask {
     pub facts: Option<String>,
     /// `after T1, T2`.
     pub depends: Option<String>,
+    /// The engine's predicted worker were the task started now, or why routing is blocked;
+    /// absent from an older daemon.
+    pub route: Option<RouteLine>,
     /// The brief's first line while folded.
     pub preview: Option<String>,
     /// The brief while open: the whole one once read, else what the board reply carried.
@@ -434,7 +444,12 @@ fn read(target: DetailRef) -> Effect {
     })
 }
 
-fn plan(cx: &Cx<'_>, plan: &BoardPlan) -> PlanCard {
+fn plan(
+    cx: &Cx<'_>,
+    plan: &BoardPlan,
+    labels: Option<&[RoutingMenuEntry]>,
+    omitted: bool,
+) -> PlanCard {
     let edges: usize = plan.tasks.iter().map(|task| task.depends.len()).sum();
     let default = plan.project.as_deref();
     // Each task's own project, else the plan's, each named once in the order proposed.
@@ -480,6 +495,7 @@ fn plan(cx: &Cx<'_>, plan: &BoardPlan) -> PlanCard {
                         .collect();
                     format!("after {}", depends.join(", "))
                 }),
+                route: task.route.as_ref().map(work::route_line),
                 preview: (!open)
                     .then(|| body.lines().map(str::trim).find(|line| !line.is_empty()))
                     .flatten()
@@ -501,6 +517,16 @@ fn plan(cx: &Cx<'_>, plan: &BoardPlan) -> PlanCard {
         title: plan.title.clone(),
         facts: facts.join(" · "),
         why: plan.why.trim().to_owned(),
+        labels: labels.map(|labels| labels.iter().map(work::menu_entry).collect()),
+        routing_omitted: omitted.then(|| {
+            if super::plan_card::servable(cx) {
+                "Some routing details are left out here to fit; the plan's confirmation in the \
+                 conversation lists every label and prediction."
+            } else {
+                "Some routing details are left out here to fit."
+            }
+            .to_owned()
+        }),
         tasks,
         review: review(cx),
     }
@@ -579,9 +605,13 @@ pub fn board_tab(cx: &Cx<'_>) -> BoardTab {
         part: part(cx, Ok(target(cx)), Some(CAPABILITY), summary, hue),
         counts: board.filter(|board| !board.tasks.is_empty()).map(counts),
         unavailable: board.and_then(|board| board.unavailable.clone()),
-        plan: board
-            .and_then(|board| board.proposed.as_ref())
-            .map(|proposed| plan(cx, proposed)),
+        plan: board.and_then(|board| {
+            let labels = board.routing_labels.as_deref();
+            board
+                .proposed
+                .as_ref()
+                .map(|proposed| plan(cx, proposed, labels, board.routing_omitted))
+        }),
         rows: board.map_or_else(Vec::new, |board| rows(cx, board)),
         empty: board
             .filter(|board| {

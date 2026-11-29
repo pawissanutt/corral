@@ -50,25 +50,33 @@ impl Output<'_> {
         self.value(applied, applied_lines)
     }
 
-    pub fn filed(&mut self, applied: &Applied, attachments: &[String]) -> Result<()> {
+    pub fn filed(
+        &mut self,
+        applied: &Applied,
+        attachments: &[String],
+        worker_route: &WorkerRoutePreview,
+    ) -> Result<()> {
         #[derive(Serialize)]
         struct FiledTask<'a> {
             #[serde(flatten)]
             applied: &'a Applied,
             attachments: &'a [String],
+            /// Predicted route for a fresh worker; no worker has started.
+            worker_route: &'a WorkerRoutePreview,
         }
 
         self.value(
             &FiledTask {
                 applied,
                 attachments,
+                worker_route,
             },
             |out, filed| {
                 applied_lines(out, filed.applied)?;
                 for reference in filed.attachments {
                     writeln!(out, "  {reference}")?;
                 }
-                Ok(())
+                crate::routing::write_route(out, filed.worker_route)
             },
         )
     }
@@ -113,22 +121,7 @@ impl Output<'_> {
                     writeln!(out, "{label}: {value}")?;
                 }
             }
-            match worker_route {
-                WorkerRoutePreview::Resolved {
-                    profile,
-                    label,
-                    reason,
-                } => {
-                    write!(out, "Predicted worker: {profile}")?;
-                    if let Some(label) = label {
-                        write!(out, " (routing label: {label})")?;
-                    }
-                    writeln!(out, " — {reason}")?;
-                }
-                WorkerRoutePreview::Blocked { reason } => {
-                    writeln!(out, "Worker routing blocked: {reason}")?;
-                }
-            }
+            crate::routing::write_route(out, worker_route)?;
             writeln!(out, "Size: {}", task.size.as_deref().unwrap_or("unset"))?;
             writeln!(out, "Difficulty: {}", difficulty(task))?;
             writeln!(out, "Tags: {}", tags(task))?;

@@ -278,6 +278,10 @@ impl AppState {
                 request_id,
                 request,
             } => self.operation(feed, request_id, SEEN_ADVANCE, value(request)),
+            ClientRequest::RoutePreview {
+                request_id,
+                request,
+            } => self.operation(feed, request_id, ROUTE_PREVIEW, value(request)),
             _ => vec![],
         }
     }

@@ -50,12 +50,19 @@ Markdown file outside the worktree: Problem/Goal, Observed vs Expected, Repro st
 Acceptance criteria, Relevant files/starting points, and Open questions or unknowns. Cite the
 source task, mark guesses as guesses, and do not invent evidence.
 
+Before filing, run `"$CORRAL" routing`. If it lists labels, pass exactly one menu label or
+alias as `--tag`, chosen by the primary acceptance criterion: wrapping and displaying a long
+question in the app is UI work; delivering a submitted answer exactly once is not UI just
+because it mentions a dialog. Never default to `general` for unclear work or set a worker
+profile to force routing. If no menu is enabled, use the applicable workspace `--kind`, if any.
+
 Use `"$CORRAL" new "<title>" -p <project> --body-file <spec.md>` (add `--idea` if scope is
 unsettled), with `--size <xs|s|m|l|xl>` for work volume and separately assessed
 `--difficulty <routine|standard|hard>` for complexity or uncertainty. Repeat `--tag='<label>'`
-for relevant built-ins (`accessibility`, `bug`, `dependencies`, `documentation`, `performance`,
-`testing`) or exact existing custom labels. Omit a field only if explicitly requested or it cannot
-be assessed; explain why in the body. Verify with `show <id> --json` and cite the ID in your notes.
+for other relevant built-ins (`accessibility`, `bug`, `dependencies`, `documentation`,
+`performance`, `testing`) or exact existing custom labels. Explain uncertain omissions in the
+body. Check the predicted worker printed by `new`, verify with `"$CORRAL" show <id> --json`
+(which includes `worker_route`), and cite the ID in your notes.
 
 If the deliverable is a plan document, use the `corral-plan` skill to judge the plan
 and the child tasks, not implementation code.

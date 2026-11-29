@@ -109,6 +109,7 @@ test("model shells cannot file board work or choose an exit through any corral i
     "echo '$(corral new example)'",
     "# corral import plan.md\ncorral list",
     '"${CORRAL}" --root /workspace --json show T-1',
+    '"$CORRAL" routing',
     "corral-next artifact list T-1; corral-next artifact show T-1:1",
   ]) {
     expect([command, buildShellRefusal(command)]).toEqual([command, undefined]);

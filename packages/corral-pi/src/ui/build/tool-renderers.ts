@@ -4,7 +4,7 @@
 // Each tool draws its own frame (`renderShell: "self"`): Pi puts one blank row above it and no box around it, and the
 // card keeps the output padding free on both sides itself, so it starts in the column of the conversation entries.
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { boardLabel } from "../../build/board.ts";
+import { boardLabel, routeLine, routingLines } from "../../build/board.ts";
 import type { BoardPlan, BoardTaskPlan, ChildSnapshot, ChildSpec } from "../../build/types.ts";
 import { spinner } from "../frame.ts";
 import { plainLabel, PANEL_BLUE, PANEL_ERROR, PANEL_MUTED, PANEL_SUCCESS, PANEL_TEXT, PANEL_WARNING } from "../panels-view.ts";
@@ -13,7 +13,7 @@ import { BuildCard, finishLive, resultCard } from "./build-entries.ts";
 import type { BuildCardSource } from "./contract.ts";
 import { callChildren, cardLine, cardWrap, finishedLines, firstLine, taskCardLines, taskCardRows, taskRowsSettled } from "./task-card.ts";
 import type { TaskCardHit } from "./task-card.ts";
-import { taskMetadataLabel, wrapMetadata } from "./task-metadata.ts";
+import { taskMetadataLabel, wrapMetadata, wrapProse } from "./task-metadata.ts";
 
 type Renderers = Pick<ToolDefinition, "renderShell" | "renderCall" | "renderResult">;
 type RenderContext = Parameters<NonNullable<ToolDefinition["renderCall"]>>[2];
@@ -160,8 +160,16 @@ function planRenderers(source: Source): Renderers {
       track(source, context, pendingPlan(source(), plan) !== undefined);
       return new BuildCard<true>(width => {
         const pending = pendingPlan(source(), plan);
+        // The engine's readback whole, here in the conversation, whatever the dialog has room for.
+        const routing = source()?.routing?.();
+        const { menu } = routingLines(routing);
+        const routes = new Map((routing?.routes ?? []).map(({ key, route }) => [key, routeLine(route)]));
         return pending ? {
-          lines: [cardLine(PANEL_WARNING + "◆ waiting for your confirmation", width), ...pending.tasks.flatMap(task => planTaskLines(task, width))],
+          lines: [cardLine(PANEL_WARNING + "◆ waiting for your confirmation", width), ...pending.tasks.flatMap(task => [
+            ...planTaskLines(task, width),
+            ...wrapProse(routes.get(task.key) ?? "", width - 2).map(line => cardLine(PANEL_TEXT + "  " + line, width)),
+          ]), ...(menu.length ? [cardLine(PANEL_MUTED + "Routing labels", width),
+            ...menu.flatMap(entry => wrapProse(entry, width - 2).map(line => cardLine(PANEL_MUTED + "  " + line, width)))] : [])],
           hits: new Map([[0, true as const]]),
         } : { lines: text ? cardWrap(text, PANEL_MUTED, width) : [] };
       }, () => source()?.plan(), context.outputPad);

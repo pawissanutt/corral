@@ -48,6 +48,7 @@ mod log;
 mod mention;
 mod notices;
 mod plan;
+mod plan_card;
 mod plan_review;
 mod prompt_history;
 mod proof;
@@ -808,6 +809,7 @@ pub fn page(feed: &Feed, state: &State, id: &Id, env: Env) -> SessionPage {
     fetches.extend(actions::fetches(&cx));
     fetches.extend(mention::fetch(&cx));
     fetches.extend(board::record_fetches(&cx));
+    fetches.extend(plan_card::fetches(&cx));
     if *cx.role == SessionRole::Child
         && let Some((parent, child)) = id.as_str().split_once("/child/")
         && !parent.is_empty()

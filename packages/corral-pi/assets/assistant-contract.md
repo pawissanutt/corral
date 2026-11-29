@@ -58,15 +58,21 @@ Repro steps (bugs only), Acceptance criteria, Relevant files/starting points, an
 or unknowns. Make acceptance checkable. Mark guesses as guesses; don't invent observations,
 repro steps or paths if you don't know them.
 
-File the body in the same command: `"$CORRAL" new "<title>" -p <project> --body-file <spec.md>`.
-Add `--idea` for an idea; otherwise it is Backlog. Also pass `--size <xs|s|m|l|xl>` for work
-volume and `--difficulty <routine|standard|hard>` for technical complexity or uncertainty,
-independent of size and priority. Repeat `--tag='<label>'` for relevant built-ins (`accessibility`,
-`bug`, `dependencies`, `documentation`, `performance`, `testing`) or existing custom labels,
-preserving their exact case and spaces. Honor explicit owner values. Omit a field only if the
-owner explicitly asks or you genuinely cannot estimate or label it, and say why in the body.
-Verify the body and fields with `show <id> --json` before reporting the ID. Never rewrite
-existing task metadata unless asked.
+Before filing, run `"$CORRAL" routing`. If it lists labels, pass exactly one menu label or
+alias as `--tag`, chosen by the primary acceptance criterion: wrapping and displaying a long
+question in the app is UI work; delivering a submitted answer exactly once is not UI just
+because it mentions a dialog. Never default to `general` for unclear work or set a worker
+profile to force routing. If no menu is enabled, use the applicable workspace `--kind`, if any.
+
+File the body with `"$CORRAL" new "<title>" -p <project> --body-file <spec.md>`. Add `--idea`
+for an idea; otherwise it is Backlog. Pass `--size <xs|s|m|l|xl>` for work volume and
+`--difficulty <routine|standard|hard>` for complexity or uncertainty, independently of size
+and priority. Repeat `--tag='<label>'` for other relevant built-ins (`accessibility`, `bug`,
+`dependencies`, `documentation`, `performance`, `testing`) or existing custom labels with
+exact case and spaces. Honor explicit owner values; explain any uncertain omissions in the body.
+Check the predicted worker printed by `new` and verify the body and fields with
+`"$CORRAL" show <id> --json`, which includes `worker_route`, before reporting the ID. Never
+rewrite existing task metadata unless asked.
 
 Use `"$CORRAL" comment <id> "<text>"` to leave a note without sending it, and
 `"$CORRAL" reply <id> "<text>"` to reply to a run.

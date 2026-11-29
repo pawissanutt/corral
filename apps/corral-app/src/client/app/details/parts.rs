@@ -38,6 +38,8 @@ fn part_of(target: &DetailRef, scope: &str, parts: &BTreeSet<String>) -> bool {
         DetailRef::BuildBoard { id } | DetailRef::BuildPlanTask { id, .. } => {
             id == scope && named("board")
         }
+        // A confirmation's whole text changes with its card and with the proposal.
+        DetailRef::BuildPlanCard { id, .. } => id == scope && (named("cards") || named("board")),
         DetailRef::BuildRecord { id } => id == scope && named("record"),
         _ => false,
     }

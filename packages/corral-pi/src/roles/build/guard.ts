@@ -10,7 +10,7 @@ import type { RoleContext } from "../types.ts";
 // fixed accident guards are deliberately conservative, not a shell security boundary.
 const GIT = /(?:^|[\s/;&|()`'"])git\s+(?:(?:-C|-c|--git-dir|--work-tree|--namespace)\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s+|--(?:git-dir|work-tree|namespace)=[^\s;&|]+\s+|--(?:no-pager|paginate|bare)\s+)*/g;
 
-const READ_ONLY_ENGINE: readonly string[] = ["show", "list", "log", "help", "--help", "-h", "--version", "-V"];
+const READ_ONLY_ENGINE: readonly string[] = ["show", "list", "log", "routing", "help", "--help", "-h", "--version", "-V"];
 const CORRAL_REFUSAL = "build rule: model shell calls may only read corral state; nothing ran. "
   + "Use build_verify for gates, /board for the owner's confirmed board plan, or /finish for the owner's exit choice and landing.";
 const SHELLS: readonly string[] = ["sh", "bash", "zsh", "dash", "ksh"];

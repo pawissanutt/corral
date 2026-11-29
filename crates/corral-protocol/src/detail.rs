@@ -199,6 +199,13 @@ pub enum DetailRef {
         id: String,
         key: String,
     },
+    /// The whole text of the board-plan confirmation `card`, which its card clips to a bounded
+    /// frame: every routing menu entry and task prediction. Served as `BuildPlanTask` pages
+    /// whose `key` is the card id.
+    BuildPlanCard {
+        id: String,
+        card: String,
+    },
     BuildRecord {
         id: String,
     },

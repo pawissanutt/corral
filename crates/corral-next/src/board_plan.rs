@@ -31,8 +31,19 @@ pub(crate) fn run(root: &Path, command: Command, out: &mut Output<'_>) -> Result
         .read_to_end(&mut payload)
         .context("read board plan from stdin")?;
     let result = match command {
-        Command::Check => Engine::check_board_plan(root, &payload)
-            .and_then(|()| out.value(&(), |out, _| writeln!(out, "Board plan is valid"))),
+        Command::Check => Engine::check_board_plan(root, &payload).and_then(|check| {
+            out.value(&check, |out, check| {
+                writeln!(out, "Board plan is valid")?;
+                if let Some(labels) = &check.routing_labels {
+                    crate::routing::write_menu(out, labels)?;
+                }
+                for task in &check.routes {
+                    write!(out, "{}: ", task.key)?;
+                    crate::routing::write_route(out, &task.route)?;
+                }
+                Ok(())
+            })
+        }),
         Command::File { id, start } => Engine::file_board_plan(root, &id, start, &payload)
             .and_then(|receipt| {
                 out.value(&receipt, |out, receipt| {

@@ -354,6 +354,12 @@ fn document() -> Value {
             false,
             &[InvalidParams, Unavailable, Internal],
         ),
+        method::<app::RoutePreviewQuery, app::RoutePreview>(
+            &mut generator,
+            app::ROUTE_PREVIEW,
+            false,
+            &[InvalidParams, Unavailable, Internal],
+        ),
         method::<app::SeenAdvance, app::SeenCursor>(
             &mut generator,
             app::SEEN_ADVANCE,

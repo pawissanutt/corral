@@ -1,7 +1,7 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { json, type Run, type TaskReadback } from "./corral-cli.ts";
-import { TASK_DIFFICULTIES, TASK_SIZES, type BoardControl, type BoardPhase, type BoardPlan, type BoardPreview,
+import { TASK_DIFFICULTIES, TASK_SIZES, type BoardControl, type BoardPlanCheck, type BoardPhase, type BoardPlan, type BoardPreview,
   type BoardTaskPlan, type BoardTaskStatus, type BuildContext } from "./types.ts";
 
 // Leave room for all task keys and tags in the bounded remote preview. Brief text can be clipped; labels cannot.
@@ -89,6 +89,8 @@ interface Pending {
   // Keep the actual bytes the CLI hashes, even across host upgrades and restarts.
   request: string;
   start?: boolean;
+  /** The engine's routing readback for this request at proposal time: a prediction, not a launch. */
+  check?: BoardPlanCheck;
 }
 interface SavedBoard {
   pending?: Pending;
@@ -128,6 +130,55 @@ function saveBoard(dir: string, path: string, saved: SavedBoard): void {
 
 class InvalidPlan extends Error {}
 
+/** The engine's routing readback in words: one prediction per task, then the menu. It is the
+ * engine's decision as returned, never matched here, and a prediction, not a launch record. */
+export function routingLines(check: BoardPlanCheck | undefined): { routes: string[]; menu: string[] } {
+  const routes = check?.routes.map(({ key, route }) => `${JSON.stringify(key)}: ${routeLine(route)}`) ?? [];
+  const menu = check?.routing_labels?.map(({ label, description, aliases }) =>
+    `${label} — ${description}${aliases?.length ? ` (aliases: ${aliases.join(", ")})` : ""}`) ?? [];
+  return { routes, menu };
+}
+
+export function routeLine(route: BoardPlanCheck["routes"][number]["route"]): string {
+  return route.state === "resolved"
+    ? `Predicted worker: ${route.profile}${route.label ? ` (routing label: ${route.label})` : ""} — ${route.reason}`
+    : `Routing blocked: ${route.reason}`;
+}
+
+/** The readback as one text for a transcript, with the menu after the predictions. */
+export function routingText(check: BoardPlanCheck | undefined): string | undefined {
+  const { routes, menu } = routingLines(check);
+  const parts = [routes.length && `Predicted workers if started\n${routes.join("\n")}`,
+    menu.length && `Routing labels\n${menu.join("\n")}`].filter(Boolean);
+  return parts.length ? parts.join("\n\n") : undefined;
+}
+
+function checkRouting(plan: BoardPlan, check: BoardPlanCheck | null): void {
+  // An older corral-next replies null and has no routing menu: keep the legacy rule.
+  if (check === null || check.routing_labels === null) {
+    for (const { key, kind } of plan.tasks) {
+      if (kind !== null && (typeof kind !== "string" || !kind.trim())) {
+        throw new InvalidPlan(`Task ${key} needs an explicit routing kind or null for intentionally unset; tags do not classify it.`);
+      }
+    }
+    return;
+  }
+  if (!Array.isArray(check?.routing_labels) || !Array.isArray(check.routes)) {
+    throw new Error("No valid routing reply from corral-next board-plan check.");
+  }
+  const blocked = check.routes.filter(({ route }) => route.state === "blocked");
+  if (blocked.length) {
+    const menu = check.routing_labels.map(({ label, description, aliases }) =>
+      `- ${label} — ${description}${aliases?.length ? ` (aliases: ${aliases.join(", ")})` : ""}`);
+    throw new InvalidPlan([
+      "Worker routing is blocked for these board tasks:",
+      ...blocked.map(({ key, route }) => `- ${key}: ${route.reason}`),
+      "Put exactly one routing label in each task's tags, chosen by its primary acceptance criterion. Routing menu:",
+      ...menu,
+    ].join("\n"));
+  }
+}
+
 /** Keep exact identifiers distinct even on surfaces that collapse spaces or interpret bidi text. */
 export function boardLabel(value: string, quoted = false): string {
   return !quoted && /^[\w./:@-]+$/.test(value) ? value : JSON.stringify(value)
@@ -149,7 +200,7 @@ function effectivePlan(plan: BoardPlan, fallback?: string): BoardPlan {
 
 export function createBoard(options: {
   context: BuildContext; run: Run; tmpDir: string; changed: () => void; now?: () => number; pollMs?: number;
-}): BoardControl & { propose(plan: BoardPlan): Promise<void>; close(): void } {
+}): BoardControl & { propose(plan: BoardPlan): Promise<BoardPlanCheck | undefined>; close(): void } {
   const root = options.context.session.workspaceRoot;
   const path = join(options.tmpDir, "filing.json");
   const saved = root ? loadBoard(path) : {};
@@ -247,7 +298,7 @@ export function createBoard(options: {
     } catch (error) {
       // The engine only issues invalid_plan after checking that this ID did not already commit.
       if (error instanceof InvalidPlan) {
-        persist({ id: saved.id, request: saved.request });
+        persist({ id: saved.id, request: saved.request, ...(saved.check ? { check: saved.check } : {}) });
         changed();
         throw error;
       }
@@ -259,6 +310,7 @@ export function createBoard(options: {
     tasks() { return statuses; },
     proposed() { return proposed; },
     pendingChoice() { return pending?.start; },
+    routing() { return pending?.check; },
     async propose(plan) {
       available();
       if (pending || proposing) throw new Error("Another board plan is already pending. Resolve it before proposing a new plan.");
@@ -270,11 +322,13 @@ export function createBoard(options: {
       if (Buffer.byteLength(request) > 128 * 1024) throw new Error("Board plans may contain at most 128 KiB of text and metadata.");
       proposing = true;
       try {
-        await submit<null>(["check"], request);
+        const check = await submit<BoardPlanCheck>(["check"], request);
+        checkRouting(effective, check);
         if (closed) throw new Error("The board session closed during validation.");
-        persist({ id: crypto.randomUUID(), request });
+        persist({ id: crypto.randomUUID(), request, ...(check ? { check } : {}) });
         proposed = JSON.parse(request) as BoardPlan;
         changed();
+        return check ?? undefined;
       } finally { proposing = false; }
     },
     async preview(plan): Promise<BoardPreview> {

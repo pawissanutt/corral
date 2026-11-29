@@ -72,6 +72,10 @@ acceptance criterion, not the title or files touched. Use the existing task tags
 `--tag ui --tag bug`). Canonical labels and aliases match exactly and case-sensitively;
 `ui` and `UI` together count as one choice, while `ui` and `general` conflict. A tag cannot
 belong to two choices. Tags outside the menu remain searchable and never affect the route.
+Readback always carries labels, aliases and profile names exactly, so the workspace config
+limits their size: a profile name is at most 256 bytes, and one label's name, description and
+aliases together take at most 24 KiB as JSON. `corral-next config check` reports any entry over
+those limits.
 
 Rule `label` values must use canonical names, not aliases. A specialist can only match rules
 for its label, in order, with all other rule conditions still applying. If none matches,
@@ -79,6 +83,27 @@ fresh dispatch refuses instead of falling back to an ordinary profile. An explic
 choice uses ordered rules with no `label` or with `label = "general"`, then the project and
 workspace defaults. With the menu enabled and no override, missing or conflicting choices
 block fresh dispatch; tasks can still be filed without a routing choice.
+
+### Reading the menu and the predicted route
+
+Every filing surface offers the same engine-provided menu and prediction:
+
+- **CLI:** `corral-next routing` lists each label with its description and aliases.
+  Add draft flags (`--title`, `-p`, `--kind`, `--size`, `--difficulty`, repeated `--tag`,
+  `--profile`) to see the route the engine would choose. `--json` returns `labels`
+  (`null` when the menu is disabled) and `route`. `new` and `show` print the
+  `Predicted worker` or `Worker routing blocked` line (`worker_route` in JSON).
+- **Corral App:** **New task** and **More → Edit** list the menu under the form. The
+  daemon's prediction (`route.preview`) updates as you edit. A board-plan confirmation shows
+  each proposed task's route and the menu.
+- **Board proposals:** `board-plan check` returns the menu and one route per task. In an
+  enabled workspace, the `board_plan` tool rejects a proposal with a blocked route and
+  lists the menu. The proposal-only `kind` requirement applies only while the menu is
+  disabled.
+
+A preview predicts a fresh worker under the current config. It is not a record of a launch;
+a run's actual profile is shown on the run. Clients display the engine's decision and never
+match labels themselves.
 
 For a per-task external harness trial, [choose an ACP profile at dispatch](external-harnesses.md#dispatch-a-task-worker)
 without changing routing. To inspect a task or attach an approved artifact from an agent you
@@ -114,7 +139,13 @@ What still needs confirmation. Label guesses and explain any omitted fields.
 
 Pass the body with `new --body-file <spec.md>` so it is present from creation, not a later
 comment. Include a best-effort size from actual scope, a separate difficulty, and relevant tags.
-Use applicable built-ins or exact existing custom labels. Omit a field only if the owner asks
+Use applicable built-ins or exact existing custom labels. If `corral-next routing` lists a
+menu, add exactly one routing label. Choose it by the primary acceptance criterion, not
+by keywords in the title or the files touched. For example, wrapping a long question so it
+reads in full in the app is UI work. Delivering a submitted answer exactly once is not UI
+work just because the task mentions a dialog. Don't pick `general` by default for unclear
+work, and don't set a worker profile to force a route. Check the `Predicted worker` line
+that `new` prints; a clear choice needs no extra owner confirmation. Omit a field only if the owner asks
 or it genuinely cannot be assessed; say why in the body. Verify the result with `show <id> --json`.
 Previewed plan fields carry into confirmed filing; filing follow-on work does not authorize
 rewriting metadata on existing tasks.

@@ -24,7 +24,7 @@ use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::overlay::{Modal, counted, counted_context, modal};
 use crate::ui::kit::suggest::suggestions;
 use crate::ui::kit::walk::walk;
-use crate::ui::kit::{choice, entry, tags};
+use crate::ui::kit::{choice, entry, route, tags};
 use crate::ui::term;
 use crate::ui::tokens::{FONT_TEXT, Token, color};
 
@@ -500,9 +500,19 @@ fn command_row(
 
 fn composer(app: AppState) -> Modal {
     let form = app.form;
-    let (title, fields, submit, verb, notice) = app.work.with_untracked(|state| {
+    let (title, fields, submit, verb, notice, initial, record) = app.work.with_untracked(|state| {
         state.composer.as_ref().map_or_else(
-            || (String::new(), Vec::new(), String::new(), None, None),
+            || {
+                (
+                    String::new(),
+                    Vec::new(),
+                    String::new(),
+                    None,
+                    None,
+                    Vec::new(),
+                    None,
+                )
+            },
             |composer| {
                 (
                     composer.title.clone(),
@@ -510,6 +520,8 @@ fn composer(app: AppState) -> Modal {
                     composer.submit_label.clone(),
                     Some(composer.verb),
                     composer.notice.clone(),
+                    composer.initial.clone(),
+                    Some(composer.record.clone()),
                 )
             },
         )
@@ -553,7 +565,26 @@ fn composer(app: AppState) -> Modal {
                 return choice::choice_field(app, field, index, values, caption, offered);
             }
             if field.tags {
-                return tags::tag_row(app, field, index, values, tag_draft, send);
+                let row = tags::tag_row(app, field, index, values, tag_draft, send);
+                // Predict for what Save would file, a label still being typed included.
+                let filed = computed(move || {
+                    let mut filed = values.get();
+                    if let Some(held) = filed.get_mut(index) {
+                        *held = tag_draft.pending(held);
+                    }
+                    filed
+                });
+                let note = verb.and_then(|verb| {
+                    route::note(app, verb, filed, initial.clone(), record.clone())
+                });
+                return match note {
+                    Some(note) => view()
+                        .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
+                        .child(row)
+                        .child(note)
+                        .into_element(),
+                    None => row,
+                };
             }
             // A prose field keeps its line breaks: Return breaks the line there, and Tab reaches
             // Send; a one-line field sends on Return.

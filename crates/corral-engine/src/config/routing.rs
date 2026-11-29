@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
-use corral_types::{ConfigProblem, TaskDifficulty, WorkerRoutePreview, validate_tag};
+use corral_types::{
+    ConfigProblem, PROFILE_NAME_BYTES, ROUTING_ENTRY_BYTES, RouteDraft, RouteReadback,
+    RoutingMenuEntry, TaskDifficulty, WorkerRoutePreview, validate_tag,
+};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -142,6 +145,43 @@ impl Config {
         }
     }
 
+    /// The opt-in routing-label menu every filing client offers; `None` when disabled.
+    pub fn routing_menu(&self) -> Option<Vec<RoutingMenuEntry>> {
+        self.routing_labels.as_ref().map(|menu| {
+            menu.iter()
+                .map(|(label, entry)| RoutingMenuEntry {
+                    label: label.clone(),
+                    description: entry.description.clone(),
+                    aliases: entry.aliases.clone(),
+                })
+                .collect()
+        })
+    }
+
+    /// Predict a fresh worker's route for an unfiled or edited task, with the same
+    /// decision dispatch uses. The draft has no ID, so refusals carry only a reason.
+    pub fn draft_route_preview(&self, draft: &RouteDraft) -> WorkerRoutePreview {
+        let task = Task {
+            title: draft.title.clone(),
+            project: draft.project.clone(),
+            kind: draft.kind.clone(),
+            size: draft.size.clone(),
+            difficulty: draft.difficulty,
+            tags: draft.tags.clone(),
+            profile: draft.profile.clone(),
+            ..Task::default()
+        };
+        self.worker_route_preview(&task)
+    }
+
+    /// The menu with an optional draft prediction, as CLI and daemon read it back.
+    pub fn route_readback(&self, draft: Option<&RouteDraft>) -> RouteReadback {
+        RouteReadback {
+            labels: self.routing_menu(),
+            route: draft.map(|draft| self.draft_route_preview(draft)),
+        }
+    }
+
     /// Profile-only compatibility API for callers that don't display the reason.
     pub fn resolve_profile(&self, task: &Task, flag: Option<&str>) -> Result<String> {
         self.resolve_worker_route(task, flag)
@@ -227,6 +267,19 @@ fn matches_values(values: &[String], value: Option<&str>) -> bool {
 }
 
 pub(super) fn validate_labels(config: &Config, problems: &mut Vec<ConfigProblem>) {
+    // Route readback carries profile names and menu entries whole: an exact identifier is
+    // never shortened to fit, so sizes a bounded reply cannot carry are refused here.
+    for name in config.profiles.keys() {
+        if name.len() > PROFILE_NAME_BYTES {
+            problems.push(problem(
+                format!("profiles.{}", clipped(name)),
+                format!(
+                    "a profile name takes {} bytes; rename it to at most {PROFILE_NAME_BYTES}",
+                    name.len()
+                ),
+            ));
+        }
+    }
     let menu = config.routing_labels.as_ref();
     if let Some(menu) = menu {
         if !menu.contains_key(GENERAL) {
@@ -237,6 +290,22 @@ pub(super) fn validate_labels(config: &Config, problems: &mut Vec<ConfigProblem>
         }
         let mut seen = BTreeMap::new();
         for (name, entry) in menu {
+            let bytes = serde_json::to_vec(&RoutingMenuEntry {
+                label: name.clone(),
+                description: entry.description.clone(),
+                aliases: entry.aliases.clone(),
+            })
+            .map_or(usize::MAX, |json| json.len());
+            if bytes > ROUTING_ENTRY_BYTES {
+                problems.push(problem(
+                    format!("routing_labels.{}", clipped(name)),
+                    format!(
+                        "this label, its description and aliases take {bytes} bytes as read back; \
+                         keep them within {ROUTING_ENTRY_BYTES} by shortening the description \
+                         or dropping aliases"
+                    ),
+                ));
+            }
             if entry.description.trim().is_empty() {
                 problems.push(problem(
                     format!("routing_labels.{name}.description"),
@@ -270,6 +339,14 @@ pub(super) fn validate_labels(config: &Config, problems: &mut Vec<ConfigProblem>
                 format!("{label:?} is not a canonical label in [routing_labels]"),
             ));
         }
+    }
+}
+
+/// A config key short enough to quote in a problem.
+fn clipped(name: &str) -> String {
+    match name.char_indices().nth(64) {
+        Some((end, _)) => format!("{}…", &name[..end]),
+        None => name.to_owned(),
     }
 }
 

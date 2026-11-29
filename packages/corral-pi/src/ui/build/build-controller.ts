@@ -2,7 +2,7 @@
 // reaches. Views stay pure; this keeps the episodes. With the session's dialog registry, every docked decision goes
 // through the registry's card for it, which the app answers too; the host records the outcome in the conversation.
 import type {
-  BoardPlan, BuildPanelState, BuildSummary, BuildUi, ChildSnapshot, ExitControl, ExitOption, ExitPhase, FleetSnapshot,
+  BoardPlan, BoardPlanCheck, BuildPanelState, BuildSummary, BuildUi, ChildSnapshot, ExitControl, ExitOption, ExitPhase, FleetSnapshot,
 } from "../../build/types.ts";
 import { LIVE_CHILD_STATES } from "../../build/types.ts";
 import { BridgeRefusal } from "../../bridge/protocol.ts";
@@ -224,7 +224,7 @@ export class BuildController implements BuildCardSource {
       return questionDialog(child, this.host.color(childHue(fleet, child.id)));
     }
     return this.tracked && ui.board?.proposed() === this.tracked
-      ? planDialog(this.tracked, this.preview, this.planEpisode, this.fileError, ui.board.pendingChoice?.()) : undefined;
+      ? planDialog(this.tracked, this.preview, this.planEpisode, this.fileError, ui.board.pendingChoice?.(), ui.board.routing?.()) : undefined;
   }
 
   /** Docks a dialog the owner asked for; false plus a notice when there is nothing to open. */
@@ -456,6 +456,7 @@ export class BuildController implements BuildCardSource {
   now(): number { return this.host.now(); }
   exitSince(): number | undefined { return this.phaseAt; }
   proposed(): BoardPlan | undefined { return this.host.ui.board?.proposed(); }
+  routing(): BoardPlanCheck | undefined { return this.host.ui.board?.routing?.(); }
   watch(_id: string, invalidate: () => void): () => void {
     const watcher = { invalidate };
     this.watchers.add(watcher);

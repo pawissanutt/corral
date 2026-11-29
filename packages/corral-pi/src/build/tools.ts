@@ -11,7 +11,8 @@ import { buildProject, checkGateSource, gateInputFingerprint, verifyBuild } from
 import { checkSource, commit, sourceBranch } from "./prepare.ts";
 import { reviewCoversCandidate } from "./review-evidence.ts";
 import type { FleetRuntime } from "../extensions/fleet/runtime.ts";
-import { TASK_DIFFICULTIES, TASK_SIZES, type BoardPlan, type BuildContext, type PreparedLanding as Candidate } from "./types.ts";
+import { routingText } from "./board.ts";
+import { TASK_DIFFICULTIES, TASK_SIZES, type BoardPlan, type BoardPlanCheck, type BuildContext, type PreparedLanding as Candidate } from "./types.ts";
 type FinishReadiness = { candidate?: Candidate | null; nextAction?: string; deferred?: true };
 export type FinishSource = "agent" | "owner";
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -385,52 +386,43 @@ export function createBuildEvidence(options: { context: BuildContext; git: Run; 
   };
 }
 
-function requireRoutingKinds(input: unknown): void {
-  if (!input || typeof input !== "object" || !Array.isArray((input as { tasks?: unknown }).tasks)) {
-    throw new Error("Board plan tasks must be an array with an explicit routing-kind decision for each task.");
-  }
-  for (const task of (input as { tasks: unknown[] }).tasks) {
-    if (!task || typeof task !== "object") continue; // The schema reports malformed tasks.
-    const { key, kind } = task as { key?: unknown; kind?: unknown };
-    if (kind !== null && (typeof kind !== "string" || !kind.trim())) {
-      throw new Error(`Task ${String(key)} needs an explicit routing kind or null for intentionally unset; tags do not classify it.`);
-    }
-  }
-}
-
-export function boardPlanTool(propose: (plan: BoardPlan) => Promise<void>, available: () => string | undefined): ToolDefinition {
+export function boardPlanTool(propose: (plan: BoardPlan) => Promise<BoardPlanCheck | undefined>, available: () => string | undefined): ToolDefinition {
   return {
     name: "board_plan", label: "Propose board tasks",
     description: "Propose a bounded plan of at most 20 follow-on tasks for the owner to confirm. "
       + "Each task may set its own configured project or inherit the plan project (by default, the session project). "
       + "Give each task a unique key, a concrete title and body, and dependencies naming local keys across projects or existing T-<n> tasks. "
-      + "Classify each task by its primary deliverable using the workspace's kinds: set kind to a nonempty kind or null for an intentional unset, including owner overrides. "
+      + "If the workspace defines routing labels, put exactly one menu label or alias in each task's tags; kind is not required. "
+      + 'A routing refusal lists the menu, or run "$CORRAL" routing in a shell-capable session. '
+      + "Choose by the primary acceptance criterion, not title keywords or files touched: wrapping and displaying a long question in the app is UI work; delivering a submitted answer exactly once is not UI just because it mentions a dialog. "
+      + "Do not default to general for unclear work or set a worker profile to force routing. "
+      + "Without routing labels, use the workspace's kinds: set a nonempty kind or null for an intentional unset, honoring owner overrides. "
       + "Use kind: ui for UI-led app layouts, charts, controls, navigation or panels, including mixed work primarily delivering an app experience; a backend service change may use the workspace's backend kind or be intentionally unset. "
-      + "Kind affects worker routing; tags are board labels, not classification. Size and difficulty are independent. Title matching is only a fallback, not a substitute for kind. "
+      + "In legacy routing, tags do not classify work and title matching is only a fallback, not a substitute for kind. Size and difficulty are independent. "
       + "The owner confirms the whole plan once. Wait for that plan to resolve before proposing another.",
     parameters: Type.Object({
       title: Type.String({ minLength: 1 }), project: Type.Optional(Type.String()), why: Type.String(),
       tasks: Type.Array(Type.Object({
         key: Type.String({ minLength: 1 }), title: Type.String({ minLength: 1 }),
         project: Type.Optional(Type.String({ minLength: 1, description: "Configured task project; defaults to the plan project." })),
-        kind: Type.Union([Type.String({ minLength: 1 }), Type.Null()], { description: "Required routing-kind decision: a workspace kind, or null for intentionally unset. A ui tag is not a kind." }), profile: Type.Optional(Type.String()),
+        kind: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()], { description: "When routing labels are disabled, required: a workspace kind or null for intentionally unset. Otherwise may be omitted." })),
+        profile: Type.Optional(Type.String({ description: "Saved worker profile override; do not set it to force routing." })),
         size: Type.Optional(StringEnum(TASK_SIZES, { description: "Estimate work scope, from xs (smallest) to xl (largest). Omit if unknown." })),
         difficulty: Type.Optional(StringEnum(TASK_DIFFICULTIES, { description: "Estimate uncertainty or technical complexity, independently of scope and priority. Omit if unknown." })),
-        tags: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { description: "Relevant built-in or existing custom labels. Exact, case-sensitive, no surrounding whitespace or control characters." })),
+        tags: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { description: "If routing labels are enabled, include exactly one menu label or alias chosen by the primary acceptance criterion. Other tags can be relevant built-in or existing custom labels. Exact, case-sensitive, no surrounding whitespace or control characters." })),
         depends: Type.Array(Type.String()), body: Type.String(),
       }, { additionalProperties: false }), { minItems: 1, maxItems: 20 }),
     }, { additionalProperties: false }),
-    prepareArguments(args) {
-      requireRoutingKinds(args);
-      return args as Record<string, unknown>;
-    },
     async execute(_id, plan: BoardPlan) {
       const unavailable = available();
       if (unavailable) return { content: [{ type: "text", text: unavailable }], details: {}, isError: true };
       try {
-        requireRoutingKinds(plan);
-        await propose(plan);
-        return { content: [{ type: "text", text: "The owner will confirm this board plan before any task is filed or queued." }], details: {} };
+        // The engine's readback goes into the conversation too, where every prediction and label
+        // stays readable whatever the confirmation dialog has room for.
+        const routing = routingText(await propose(plan));
+        const text = "The owner will confirm this board plan before any task is filed or queued."
+          + (routing ? `\n\nEngine routing readback (a prediction, not a launch):\n\n${routing}` : "");
+        return { content: [{ type: "text", text }], details: {} };
       } catch (error) {
         return { content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], details: {}, isError: true };
       }

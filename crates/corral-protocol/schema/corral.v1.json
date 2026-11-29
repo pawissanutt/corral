@@ -1153,6 +1153,17 @@
               "null"
             ]
           },
+          "route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerRoutePreview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The daemon's engine prediction if this task were started now; a preview, never a\nlaunch record. Absent from an older daemon."
+          },
           "size": {
             "type": [
               "string",
@@ -1188,6 +1199,20 @@
                 "type": "null"
               }
             ]
+          },
+          "routing_labels": {
+            "description": "The workspace routing-label menu, added by the daemon while a plan is proposed;\nabsent when routing labels are disabled or from an older daemon.",
+            "items": {
+              "$ref": "#/components/schemas/RoutingMenuEntry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "routing_omitted": {
+            "description": "The daemon left out some of the menu, reasons or routes to keep this reply bounded; the\nconfirmation's whole text (`DetailRef::BuildPlanCard`) still carries all of them.",
+            "type": "boolean"
           },
           "tasks": {
             "description": "At most 100 tasks.",
@@ -4211,6 +4236,27 @@
               "kind",
               "id",
               "key"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The whole text of the board-plan confirmation `card`, which its card clips to a bounded\nframe: every routing menu entry and task prediction. Served as `BuildPlanTask` pages\nwhose `key` is the card id.",
+            "properties": {
+              "card": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "build_plan_card",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "card"
             ],
             "type": "object"
           },
@@ -8989,6 +9035,73 @@
           "checkpoint"
         ],
         "type": "object"
+      },
+      "RouteDraft": {
+        "type": "object",
+        "x-rust-type": "corral_types::RouteDraft"
+      },
+      "RoutePreview": {
+        "description": "The engine's decision for the draft under the current workspace config. A prediction,\nnever a record of a launch.",
+        "properties": {
+          "labels": {
+            "description": "The workspace routing-label menu; absent when the workspace has not opted in.",
+            "items": {
+              "$ref": "#/components/schemas/RoutingMenuEntry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "labels_next": {
+            "description": "More of the menu follows from this entry; ask again with `labels_from`. Every reply\ncarries the whole route.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "menu_revision": {
+            "description": "Identifies the whole menu this page belongs to; pages join only while it is the same.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "route": {
+            "$ref": "#/components/schemas/WorkerRoutePreview"
+          }
+        },
+        "required": [
+          "route"
+        ],
+        "type": "object"
+      },
+      "RoutePreviewQuery": {
+        "description": "A draft's routing metadata; the app sends what its New or Edit form currently holds.",
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/RouteDraft"
+          },
+          "labels_from": {
+            "description": "Read the menu from this entry on: a previous reply's `labels_next`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "draft"
+        ],
+        "type": "object"
+      },
+      "RoutingMenuEntry": {
+        "type": "object",
+        "x-rust-type": "corral_types::RoutingMenuEntry"
       },
       "Run": {
         "type": "object",
@@ -16390,7 +16503,7 @@
             ]
           },
           "x-required-in": [
-            34
+            35
           ]
         },
         {
@@ -16400,7 +16513,8 @@
             "type": "string"
           },
           "x-required-in": [
-            27
+            27,
+            32
           ]
         },
         {
@@ -16441,7 +16555,7 @@
             ]
           },
           "x-required-in": [
-            39
+            40
           ]
         },
         {
@@ -16451,7 +16565,7 @@
             "type": "string"
           },
           "x-required-in": [
-            43
+            44
           ]
         },
         {
@@ -16491,8 +16605,8 @@
             ]
           },
           "x-required-in": [
-            34,
-            36
+            35,
+            37
           ]
         },
         {
@@ -16536,7 +16650,8 @@
             31,
             32,
             33,
-            43
+            34,
+            44
           ]
         },
         {
@@ -16693,6 +16808,10 @@
                 "type": "string"
               },
               {
+                "const": "build_plan_card",
+                "type": "string"
+              },
+              {
                 "const": "build_record",
                 "type": "string"
               },
@@ -16826,8 +16945,8 @@
             7,
             8,
             9,
-            45,
-            46
+            46,
+            47
           ]
         },
         {
@@ -16848,11 +16967,11 @@
             "type": "string"
           },
           "x-required-in": [
-            37,
             38,
             39,
             40,
-            41
+            41,
+            42
           ]
         },
         {
@@ -16883,7 +17002,7 @@
             ]
           },
           "x-required-in": [
-            35
+            36
           ]
         },
         {
@@ -16893,8 +17012,8 @@
             "type": "string"
           },
           "x-required-in": [
-            39,
-            40
+            40,
+            41
           ]
         },
         {
@@ -16904,7 +17023,7 @@
             "$ref": "#/components/schemas/CompareTarget"
           },
           "x-required-in": [
-            40
+            41
           ]
         },
         {
@@ -16946,8 +17065,8 @@
             ]
           },
           "x-required-in": [
-            34,
-            36
+            35,
+            37
           ]
         },
         {
@@ -16971,7 +17090,7 @@
             "type": "integer"
           },
           "x-required-in": [
-            36
+            37
           ]
         }
       ],
@@ -17075,6 +17194,55 @@
       "x-notification": false,
       "x-params-schema": {
         "$ref": "#/components/schemas/ChangesQuery"
+      },
+      "x-wire-errors": [
+        {
+          "code": "invalid_params",
+          "message": "invalid_params"
+        },
+        {
+          "code": "unavailable",
+          "message": "unavailable"
+        },
+        {
+          "code": "internal",
+          "message": "internal"
+        }
+      ]
+    },
+    {
+      "name": "route.preview",
+      "params": [
+        {
+          "name": "draft",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/RouteDraft"
+          }
+        },
+        {
+          "name": "labels_from",
+          "required": false,
+          "schema": {
+            "description": "Read the menu from this entry on: a previous reply's `labels_next`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RoutePreview"
+        }
+      },
+      "x-notification": false,
+      "x-params-schema": {
+        "$ref": "#/components/schemas/RoutePreviewQuery"
       },
       "x-wire-errors": [
         {

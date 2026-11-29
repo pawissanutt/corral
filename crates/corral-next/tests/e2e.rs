@@ -222,30 +222,35 @@ profile = 'pi-opus'
             .is_empty()
     );
 
-    let task = ws
-        .new_task(
-            "Tighten Corral App transcript spacing and wrap long owner questions",
-            &[
-                "--size",
-                "s",
-                "--difficulty",
-                "standard",
-                "--tag",
-                "ui",
-                "--tag",
-                "bug",
-                "--tag",
-                "accessibility",
-            ],
-        )
-        .task
-        .unwrap();
+    let fixture = [
+        "--size",
+        "s",
+        "--difficulty",
+        "standard",
+        "--tag",
+        "ui",
+        "--tag",
+        "bug",
+        "--tag",
+        "accessibility",
+    ];
+    let title = "Tighten Corral App transcript spacing and wrap long owner questions";
+    let mut argv = vec!["routing", "--title", title, "-p", "project"];
+    argv.extend(fixture);
+    let draft_preview: serde_json::Value = ws.json(&argv);
+    assert_eq!(draft_preview["labels"][1]["label"], "ui");
+    assert_eq!(draft_preview["labels"][1]["description"], "Interface work");
+    let menu = ws.ok(&["routing"]);
+    assert!(menu.contains("ui — Interface work"), "{menu}");
+
+    let task = ws.new_task(title, &fixture).task.unwrap();
     assert_eq!(task.kind, None);
     let view: serde_json::Value = ws.json(&["show", &task.id]);
     let predicted = &view["worker_route"];
     assert_eq!(predicted["state"], "resolved");
     assert_eq!(predicted["profile"], "pi-opus");
     assert_eq!(predicted["label"], "ui");
+    assert_eq!(predicted, &draft_preview["route"]);
     let human = ws.ok(&["show", &task.id]);
     assert!(human.contains("Predicted worker: pi-opus"), "{human}");
     let reason = predicted["reason"].as_str().unwrap();

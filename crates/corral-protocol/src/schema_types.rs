@@ -36,6 +36,8 @@ shared! {
     ReadStatus: "string",
     ReferenceBasis: "string",
     ReferenceKind: "string",
+    RouteDraft: "object",
+    RoutingMenuEntry: "object",
     #[cfg(test)]
     Refusal: "object",
     Run: "object",

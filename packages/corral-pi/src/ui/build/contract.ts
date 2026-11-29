@@ -1,4 +1,4 @@
-import type { BoardPlan, BuildPanelState, BuildSummary, FleetSnapshot } from "../../build/types.ts";
+import type { BoardPlan, BoardPlanCheck, BuildPanelState, BuildSummary, FleetSnapshot } from "../../build/types.ts";
 
 export type BuildTone = "text" | "muted" | "accent" | "success" | "warning" | "error";
 
@@ -35,4 +35,6 @@ export interface BuildCardSource {
   openChild(id: string): void;
   /** The board plan waiting for the owner's confirmation, if any. */
   proposed?(): BoardPlan | undefined;
+  /** The engine's routing readback for that plan, when the engine returned one. */
+  routing?(): BoardPlanCheck | undefined;
 }

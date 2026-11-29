@@ -1,5 +1,5 @@
 //! Device-bound app sessions and bounded CONTROL-only operations.
-use corral_types::Event;
+use corral_types::{Event, RouteDraft, RoutingMenuEntry, WorkerRoutePreview};
 
 use crate::device::DeviceInfo;
 use schemars::JsonSchema;
@@ -9,6 +9,10 @@ pub const APP_SESSION: &str = "app.session";
 pub const DETAIL_GET: &str = "detail.get";
 pub const CHANGES_PAGE: &str = "changes.page";
 pub const SEEN_ADVANCE: &str = "seen.advance";
+/// Predict a draft task's fresh-worker route and read back the routing-label menu.
+pub const ROUTE_PREVIEW: &str = "route.preview";
+/// The daemon answers `route.preview` and annotates board-plan tasks with their routes.
+pub const ROUTE_PREVIEW_V1: &str = "route.preview.v1";
 pub const CHANGES_V1: &str = "changes.v1";
 pub const PLANS_V1: &str = "plans.v1";
 pub const PROJECTS_V1: &str = "projects.v1";
@@ -116,4 +120,168 @@ pub struct SeenAdvance {
 pub struct SeenCursor {
     pub through: u64,
     pub at: Option<String>,
+}
+
+/// A draft's routing metadata; the app sends what its New or Edit form currently holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RoutePreviewQuery {
+    #[schemars(with = "crate::schema_types::RouteDraft")]
+    pub draft: RouteDraft,
+    /// Read the menu from this entry on: a previous reply's `labels_next`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels_from: Option<u32>,
+}
+
+/// What one `route.preview` reply's menu entries may take, leaving the CONTROL frame room for
+/// the route and the envelope.
+pub const ROUTE_PREVIEW_LABEL_BYTES: usize = 40 * 1024;
+/// What a route's reason may take in one reply; a blocked route can name every label.
+pub const ROUTE_PREVIEW_REASON_BYTES: usize = 8 * 1024;
+
+/// The engine's decision for the draft under the current workspace config. A prediction,
+/// never a record of a launch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RoutePreview {
+    /// The workspace routing-label menu; absent when the workspace has not opted in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Vec<crate::schema_types::RoutingMenuEntry>>")]
+    pub labels: Option<Vec<RoutingMenuEntry>>,
+    #[schemars(with = "crate::schema_types::WorkerRoutePreview")]
+    pub route: WorkerRoutePreview,
+    /// More of the menu follows from this entry; ask again with `labels_from`. Every reply
+    /// carries the whole route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels_next: Option<u32>,
+    /// Identifies the whole menu this page belongs to; pages join only while it is the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu_revision: Option<String>,
+}
+
+impl RoutePreview {
+    /// The route with one bounded page of `menu`, from entry `from`. A page always holds at
+    /// least one entry; one too large alone keeps its label and a shortened description.
+    pub fn page(menu: Option<Vec<RoutingMenuEntry>>, route: WorkerRoutePreview, from: u32) -> Self {
+        let mut route = route;
+        match &mut route {
+            WorkerRoutePreview::Resolved { reason, .. }
+            | WorkerRoutePreview::Blocked { reason } => {
+                shorten(reason, ROUTE_PREVIEW_REASON_BYTES);
+            }
+        }
+        let Some(menu) = menu else {
+            return Self {
+                labels: None,
+                route,
+                labels_next: None,
+                menu_revision: None,
+            };
+        };
+        let menu_revision = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            serde_json::to_vec(&menu)
+                .unwrap_or_default()
+                .hash(&mut hasher);
+            Some(format!("{:016x}", hasher.finish()))
+        };
+        let budget = ROUTE_PREVIEW_LABEL_BYTES.saturating_sub(json_bytes(&route));
+        let (mut used, mut labels, mut labels_next) = (0, Vec::new(), None);
+        for (index, mut entry) in menu.into_iter().enumerate().skip(from as usize) {
+            let mut bytes = json_bytes(&entry) + 1;
+            if labels.is_empty() && bytes > budget {
+                // Workspace config keeps each entry within `ROUTING_ENTRY_BYTES`, which fits a
+                // page; only an unvalidated one reaches here. Its label and aliases are exact
+                // tags and are never shortened; only its prose is.
+                shorten(&mut entry.description, budget / 4);
+                bytes = json_bytes(&entry) + 1;
+            }
+            if !labels.is_empty() && used + bytes > budget {
+                labels_next = u32::try_from(index).ok();
+                break;
+            }
+            used += bytes;
+            labels.push(entry);
+        }
+        Self {
+            labels: Some(labels),
+            route,
+            labels_next,
+            menu_revision,
+        }
+    }
+}
+
+/// Cut `text` to at most `bytes` bytes, at most doubled by JSON escapes, marking the cut.
+fn shorten(text: &mut String, bytes: usize) {
+    let room = bytes / 2;
+    if text.len() <= room {
+        return;
+    }
+    let mut end = room.saturating_sub('…'.len_utf8());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text.push('…');
+}
+
+fn json_bytes<T: Serialize>(value: &T) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX / 2, |bytes| bytes.len())
+}
+
+#[cfg(test)]
+mod route_preview_tests {
+    use super::*;
+
+    /// A valid menu larger than one CONTROL frame lost the form's menu and prediction to a
+    /// transport error; it must page within the frame, each page with the route.
+    #[test]
+    fn a_menu_larger_than_a_frame_pages_with_the_route_on_every_page() {
+        let menu: Vec<_> = (0..11)
+            .map(|n| RoutingMenuEntry {
+                label: format!("l{n}"),
+                description: "d".repeat(5994),
+                aliases: vec![],
+            })
+            .collect();
+        let route = WorkerRoutePreview::Resolved {
+            profile: "pi-opus".into(),
+            label: Some("l3".into()),
+            reason: "matched routing[0]".into(),
+        };
+        let (mut read, mut from, mut pages) = (Vec::new(), Some(0), 0);
+        while let Some(at) = from {
+            let page = RoutePreview::page(Some(menu.clone()), route.clone(), at);
+            assert_eq!(page.route, route);
+            let reply = serde_json::to_vec(&page).unwrap().len();
+            assert!(reply + 1024 <= APP_CONTROL_MAX, "{reply}");
+            read.extend(page.labels.unwrap());
+            from = page.labels_next;
+            pages += 1;
+        }
+        assert!(pages > 1);
+        assert_eq!(read, menu);
+
+        // The largest entry workspace config accepts, beside a blocked reason naming every
+        // label, still fits one frame with its label and aliases exact.
+        let largest = RoutingMenuEntry {
+            label: "ui".into(),
+            description: String::new(),
+            aliases: vec!["UI".into()],
+        };
+        let room = corral_types::ROUTING_ENTRY_BYTES - serde_json::to_vec(&largest).unwrap().len();
+        let largest = RoutingMenuEntry {
+            description: "\"".repeat(room / 2),
+            ..largest
+        };
+        let blocked = WorkerRoutePreview::Resolved {
+            profile: "p".repeat(corral_types::PROFILE_NAME_BYTES),
+            label: Some("ui".into()),
+            reason: "\"".repeat(200_000),
+        };
+        let page = RoutePreview::page(Some(vec![largest.clone()]), blocked, 0);
+        let reply = serde_json::to_vec(&page).unwrap().len();
+        assert!(reply + 1024 <= APP_CONTROL_MAX, "{reply}");
+        assert_eq!(page.labels, Some(vec![largest]));
+    }
 }

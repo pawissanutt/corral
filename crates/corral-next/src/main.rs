@@ -11,6 +11,7 @@ mod output;
 #[cfg(unix)]
 mod pi_startup_cmd;
 mod project;
+mod routing;
 
 use std::{
     collections::BTreeMap,
@@ -108,6 +109,9 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
     let root = Engine::discover_root(&cwd, out.root)?;
     if let Command::BoardPlan(command) = command {
         return board_plan::run(&root, command, out);
+    }
+    if let Command::Routing(args) = command {
+        return routing::run(&root, args, out);
     }
     if let Command::Config(ConfigCommand::Check) = command {
         let config = checked_config(&root)?;
@@ -442,6 +446,7 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
         | Command::Project(_)
         | Command::BoardPlan(_)
         | Command::Config(_)
+        | Command::Routing(_)
         | Command::Ext(_)
         | Command::Tool { .. }
         | Command::Lens(_)
@@ -479,7 +484,8 @@ fn file_task(
     // Resolve after attachment, since the supplied text can cite the new artifacts.
     let task = applied.task.as_ref().context("new did not return a task")?;
     warn_task_text(engine, &task.title, &task.body);
-    out.filed(&applied, &attachments)
+    let route = engine.config.worker_route_preview(task);
+    out.filed(&applied, &attachments, &route)
 }
 
 fn write_message(

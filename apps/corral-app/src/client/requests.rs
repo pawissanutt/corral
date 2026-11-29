@@ -165,6 +165,11 @@ pub enum ClientRequest {
         request_id: String,
         request: SeenAdvance,
     },
+    /// The engine's predicted worker for a New or Edit form's draft (`route.preview`).
+    RoutePreview {
+        request_id: String,
+        request: RoutePreviewQuery,
+    },
     DeviceRevoke {
         request_id: String,
         request: DeviceRevoke,
@@ -280,6 +285,7 @@ operation!(assistant_warm, AssistantWarm, AssistantWarm);
 operation!(assistant_session, AssistantSessionOp, AssistantSession);
 operation!(changes_page, ChangesQuery, ChangesPage);
 operation!(seen_advance, SeenAdvance, SeenAdvance);
+operation!(route_preview, RoutePreviewQuery, RoutePreview);
 pub fn device_revoke(device: String) -> String {
     let request_id = new_id();
     send(ClientRequest::DeviceRevoke {

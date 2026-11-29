@@ -2,6 +2,7 @@ mod feed_filter;
 mod live_changes;
 mod live_context;
 mod live_task;
+mod route;
 mod served_facts;
 mod task_page;
 mod verb_build;
@@ -11,6 +12,8 @@ mod verbs;
 mod views;
 mod when;
 
+pub use route::{MENU_HINT, RouteLine, RouteNote, RouteWatch, menu_entry, route_line};
+pub use verb_build::{route_draft, saved_route};
 pub(crate) use verb_context::is_acp_profile;
 pub use verb_context::{FormContext, dispatch_mode, dispatch_needs_acp};
 pub use verb_forms::{STATUSES, VerbComposer, base_choices};

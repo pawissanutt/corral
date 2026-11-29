@@ -83,6 +83,7 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                         | settings::PI_HOSTED_TOOL_MODELS_V1
                         | wire::CLOSED_V1
                         | app::CITATIONS_V1
+                        | app::ROUTE_PREVIEW_V1
                         | app::ARTIFACT_DIAGRAM_V1
                         | app::ARTIFACT_DIAGRAM_COMPARE_V1
                         | device::DEVICE_V1
@@ -445,6 +446,15 @@ pub(crate) fn serve(
                 },
             )?)
         }),
+        app::ROUTE_PREVIEW => answer!({
+            let query: app::RoutePreviewQuery = decode(params)?;
+            let engine = shared.engine()?;
+            Ok(app::RoutePreview::page(
+                engine.config.routing_menu(),
+                engine.config.draft_route_preview(&query.draft),
+                query.labels_from.unwrap_or(0),
+            ))
+        }),
         app::SEEN_ADVANCE => answer!({
             let request: app::SeenAdvance = decode(params)?;
             if request.through > shared.engine()?.store.latest_seq()? {
@@ -646,7 +656,7 @@ impl From<anyhow::Error> for Failure {
         if let Some(refused) = error.downcast_ref::<corral_engine::runner::pi::PiRefusal>() {
             return match refused.code.as_str() {
                 "stale_page" => Self::new(ErrorCode::Conflict, refused.reason.as_str()),
-                "board_plan_task_missing" | "plan_mode_doc_missing" => {
+                "board_plan_task_missing" | "board_plan_card_missing" | "plan_mode_doc_missing" => {
                     Self::new(ErrorCode::NotFound, refused.reason.as_str())
                 }
                 _ => Self::from(refuse(refused.to_string(), Vec::new())),

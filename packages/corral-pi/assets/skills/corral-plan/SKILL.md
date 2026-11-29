@@ -20,6 +20,12 @@ Use the existing planning task as the parent. Before filing a parent or children
 `"$CORRAL" list --all --json` and `show <id> --json` for likely duplicates, including completed
 work. Use existing work instead of filing it again. Keep unrelated problems out of the plan.
 
+Before filing, run `"$CORRAL" routing`. If it lists labels, pass exactly one menu label or
+alias as `--tag` per task, chosen by the primary acceptance criterion: wrapping and displaying
+a long question in the app is UI work; delivering a submitted answer exactly once is not UI
+just because it mentions a dialog. Never default to `general` for unclear work or set a worker
+profile to force routing. If no menu is enabled, use the applicable workspace `--kind`, if any.
+
 When asked to file a plan without a parent task, use
 `"$CORRAL" new "<plan title>" -p <project> --body-file <parent.md>`. For each independently
 verifiable child use `"$CORRAL" new "<child title>" -p <project> --parent <parent-id> --body-file <child.md>`;
@@ -29,11 +35,12 @@ points, and Open questions or unknowns. Make each child runnable without this co
 mark guesses and do not invent facts.
 
 Pass `--size <xs|s|m|l|xl>` for work volume and independently assess
-`--difficulty <routine|standard|hard>` for technical complexity or uncertainty. Repeat `--tag='<label>'`
-for relevant built-ins (`accessibility`, `bug`, `dependencies`, `documentation`, `performance`,
-`testing`) or exact existing custom labels. Honor explicit owner values. Omit a field only if
-explicitly requested or it cannot be assessed; explain why in the body. Verify each new task's
-body and fields with `show <id> --json`. Do not rewrite metadata on existing tasks unless asked.
+`--difficulty <routine|standard|hard>` for complexity or uncertainty. Repeat `--tag='<label>'`
+for other relevant built-ins (`accessibility`, `bug`, `dependencies`, `documentation`,
+`performance`, `testing`) or exact existing custom labels. Honor explicit owner values and
+explain uncertain omissions in the body. Check the predicted worker printed by `new` and
+verify each task with `"$CORRAL" show <id> --json`, which includes `worker_route`. Do not
+rewrite metadata on existing tasks unless asked.
 
 Report the document and task IDs. A worker finishes the planning task with its normal
 `corral_done`.

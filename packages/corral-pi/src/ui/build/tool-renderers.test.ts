@@ -140,3 +140,20 @@ test("the task card frames itself, starts in the entries' column and keeps its c
     expect(fake.opened).toEqual(["alpha", "beta"]);
   }
 });
+
+test("a pending board plan's Chat card shows the engine's predicted worker and menu", () => {
+  const fake = fakeSource(() => ({ children: [], mail: [], maxParallel: 3, startedAt: NOW }));
+  const plan = { title: "Plan", why: "", tasks: [{ key: "wrap", title: "Wrap a long question", depends: [], body: "" }] };
+  const source: BuildCardSource = { ...fake.source, proposed: () => plan,
+    routing: () => ({ routing_labels: [{ label: "general", description: "Ordinary work" }, { label: "ui", description: "Interface work\nUse only when needed" }],
+      routes: [{ key: "wrap", route: { state: "resolved", profile: "pi-opus", label: "ui", reason: "matched routing[1]" } }] }) };
+  const result = { content: [{ type: "text", text: "The owner will confirm this board plan." }], details: {} };
+  const card = buildToolRenderers("board_plan", () => source)!.renderResult!(result as never, {} as never, undefined as never, context(plan));
+  const rendered = card.render(100);
+  expect(rendered.every(row => !row.includes("\n"))).toBeTrue();
+  const shown = stripTerminalSequences(rendered.join("\n"));
+  for (const text of ["Predicted worker: pi-opus (routing label: ui) — matched routing[1]", "general — Ordinary work", "ui — Interface work",
+    "Use only when needed"]) {
+    expect(shown).toContain(text);
+  }
+});

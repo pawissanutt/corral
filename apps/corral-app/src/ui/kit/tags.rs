@@ -49,6 +49,16 @@ impl TagDraft {
         }
     }
 
+    /// The tags Save would file: `held` plus any label still typed, tracked; `held` unchanged
+    /// when the typed label would be refused (Save then says why instead of filing).
+    pub(super) fn pending(self, held: &str) -> String {
+        let tag = self.typed.get();
+        if tag.is_empty() {
+            return held.to_owned();
+        }
+        meta::add_tag(held, &tag).unwrap_or_else(|_| held.to_owned())
+    }
+
     pub(super) fn finish(self, held: &mut String) -> bool {
         let tag = self.typed.get_untracked();
         if tag.is_empty() {

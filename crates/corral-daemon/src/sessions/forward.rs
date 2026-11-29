@@ -465,6 +465,7 @@ fn host_error(command: &str, error: anyhow::Error) -> anyhow::Error {
             if matches!(
                 (command, error.code.as_str()),
                 ("board_plan_task", "stale_page" | "board_plan_task_missing")
+                    | ("board_plan_card", "stale_page" | "board_plan_card_missing")
                     | ("plan_mode_doc", "stale_page" | "plan_mode_doc_missing")
             ) =>
         {

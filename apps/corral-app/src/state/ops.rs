@@ -37,6 +37,16 @@ fn same(sent: &Act, act: &Act) -> bool {
 }
 
 impl AppState {
+    /// Asks corrald to predict the worker for a form's draft; the key its reply is read under,
+    /// or `None` when this connection does not predict (an older daemon, the sample preview,
+    /// which has no engine to route with).
+    pub fn route_preview(&self, query: corral_protocol::app::RoutePreviewQuery) -> Option<Id> {
+        let capable = self
+            .feed
+            .with_untracked(|feed| feed.capable(corral_protocol::app::ROUTE_PREVIEW_V1));
+        (capable && !self.fixture()).then(|| Id::from(requests::route_preview(query)))
+    }
+
     /// A second press while corrald has not answered the first would send the operation
     /// twice; the first one's outcome is still to come, so this one is dropped with a toast.
     fn already_sent(&self, act: &Act) -> bool {

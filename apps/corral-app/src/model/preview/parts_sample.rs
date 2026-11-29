@@ -229,6 +229,8 @@ pub(super) fn fresh(feed: &Feed, id: &str) -> Parts {
             tasks: Vec::new(),
             proposed: None,
             unavailable: None,
+            routing_labels: None,
+            routing_omitted: false,
         },
         record: BuildRecord {
             title: name,
@@ -289,6 +291,7 @@ pub(super) fn proposal(project: Option<String>) -> BoardPlan {
                 depends: Vec::new(),
                 body: body.into(),
                 body_bytes: 3312,
+                route: None,
             },
             BoardTaskPlan {
                 key: "audit".into(),
@@ -302,6 +305,7 @@ pub(super) fn proposal(project: Option<String>) -> BoardPlan {
                 depends: vec!["publish".into()],
                 body: "Audit links to the guide.".into(),
                 body_bytes: 25,
+                route: None,
             },
         ],
     }

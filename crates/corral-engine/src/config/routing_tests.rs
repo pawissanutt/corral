@@ -303,3 +303,55 @@ fn invalid_menus_and_noncanonical_selectors_fail_check_and_load() {
         assert!(Config::load(&path).is_err(), "{text}");
     }
 }
+
+#[test]
+fn draft_preview_matches_the_filed_task_and_reads_back_the_menu() {
+    let config = build_config(REPRO_RULES, MENU);
+    let mut filed = task(&["UI", "bug"]);
+    filed.difficulty = Some(TaskDifficulty::Standard);
+    let draft = RouteDraft {
+        title: filed.title.clone(),
+        size: filed.size.clone(),
+        difficulty: filed.difficulty,
+        tags: filed.tags.clone(),
+        ..RouteDraft::default()
+    };
+    let readback = config.route_readback(Some(&draft));
+    assert_eq!(readback.route, Some(config.worker_route_preview(&filed)));
+    assert!(matches!(
+        readback.route,
+        Some(WorkerRoutePreview::Resolved { ref profile, label: Some(ref label), .. })
+            if profile == "pi-opus" && label == "ui"
+    ));
+    let labels = readback.labels.unwrap();
+    assert_eq!(labels[1].label, "ui");
+    assert_eq!(labels[1].aliases, ["UI", "frontend"]);
+    assert!(build_config(REPRO_RULES, "").routing_menu().is_none());
+}
+
+/// Readback carries profile names and menu entries whole; sizes no bounded reply can carry were
+/// accepted and then broke the preview or were shown shortened, so config refuses them.
+#[test]
+fn config_refuses_identifiers_too_large_to_read_back_whole() {
+    let long = "p".repeat(PROFILE_NAME_BYTES + 1);
+    let problems = Config::parse(&format!(
+        "[profiles.{long}]\nharness = 'pi'\n{MENU}\n[routing_labels.big]\ndescription = '{}'\n",
+        "d".repeat(ROUTING_ENTRY_BYTES)
+    ))
+    .unwrap()
+    .validate(std::path::Path::new("."));
+    let said = |key: &str| {
+        problems
+            .iter()
+            .any(|problem| format!("{problem}").contains(key))
+    };
+    assert!(
+        said("profiles.p") && said("routing_labels.big"),
+        "{problems:?}"
+    );
+    let fits = build_config(REPRO_RULES, MENU).validate(std::path::Path::new("."));
+    assert!(
+        fits.iter()
+            .all(|problem| !format!("{problem}").contains("bytes"))
+    );
+}
