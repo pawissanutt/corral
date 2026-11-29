@@ -445,6 +445,53 @@ fn a_long_question_opens_at_its_opening_and_scrolls_in_its_card() {
     }
 }
 
+/// The full prompt and controls must remain reachable when tabs, card controls and the
+/// software keyboard leave no room for the normal inner viewport.
+#[test]
+fn a_tall_phone_keyboard_leaves_the_whole_answer_surface_scrollable() {
+    let _one = one_at_a_time();
+    let mut app = start_long(PHONE);
+    let keyboard = 320.0;
+    app.set_environment("the tall keyboard rises", |e| {
+        e.keyboard_height = px(keyboard)
+    })
+    .unwrap();
+    let nodes = app.screen().layout_nodes();
+    let surface = region(&nodes, "answer-surface").bounds;
+    assert!(surface.size.height >= px(20.0));
+    assert!(surface.bottom() <= px(PHONE.height - keyboard + 0.5));
+    let close = region(&nodes, "btn-answer-close").bounds;
+    assert!(close.top() >= surface.top() && close.bottom() <= surface.bottom());
+
+    let prompt = region(&nodes, "question-0");
+    assert_eq!(prompt.text.as_ref().unwrap().text.text, question_text(0));
+    assert!(prompt.bounds.bottom() > surface.bottom());
+    app.scroll(
+        "id:answer-surface",
+        prompt.bounds.bottom() - surface.bottom() + px(1.0),
+    )
+    .unwrap();
+    let nodes = app.screen().layout_nodes();
+    let end = region(&nodes, "question-0").bounds.bottom();
+    assert!(end >= surface.top() + px(20.0) && end <= surface.bottom());
+
+    let choice = format!("opt-q-long-{}", OPTIONS - 1);
+    for id in [choice.as_str(), "btn-send-answers"] {
+        let nodes = app.screen().layout_nodes();
+        let delta = region(&nodes, id).bounds.bottom() - surface.bottom() + px(1.0);
+        app.scroll("id:answer-surface", delta).unwrap();
+        let nodes = app.screen().layout_nodes();
+        let bounds = region(&nodes, id).bounds;
+        assert!(
+            bounds.top() >= surface.top() && bounds.bottom() <= surface.bottom() + px(0.5),
+            "{id} not reachable: {bounds:?} in {surface:?}"
+        );
+    }
+    app.press("id:btn-send-answers").unwrap();
+    app.scroll("id:answer-surface", px(-100_000.0)).unwrap();
+    app.press("id:btn-answer-close").unwrap();
+}
+
 /// The tabs wrapped onto rows of their long headers, and the card's title, the first
 /// question's cut, was drawn over every question: going on to the next question left its
 /// opening under them, or the body where the last one was scrolled to. The tabs keep to one
@@ -698,26 +745,40 @@ fn a_long_ask_user_question_is_answered_in_a_short_pane() {
         app.scroll("id:answer-body", px(100_000.0)).unwrap();
     }
     let nodes = app.screen().layout_nodes();
-    let body = region(&nodes, "answer-body").bounds;
-    let words = region(&nodes, &format!("field-answer-{ASKED}-0")).bounds;
-    assert!(
-        words.bottom() <= body.bottom() + px(0.5),
-        "{what}: the owner's own words are reached by scrolling the body"
-    );
+    let body = region(&nodes, "answer-body");
+    let words = region(&nodes, &format!("field-answer-{ASKED}-0"));
+    assert!(!inside(&nodes, words, body));
     controls_in_view(&nodes, shape, shape.height, what);
 
     app.press_key("1").unwrap();
     app.wait_for("text:Send answers").unwrap();
     if shape.keyboard > 0.0 {
-        let note = format!("id:field-answer-{ASKED}-0-note");
+        let note_id = format!("field-answer-{ASKED}-0-note");
+        let note = format!("id:{note_id}");
         app.wait_for_within(&note, Duration::from_secs(5)).unwrap();
         app.type_text(&note, "keep the week preset").unwrap();
+        let before = region(&app.screen().layout_nodes(), &note_id).id;
         app.set_environment("the keyboard rises", |e| {
             e.keyboard_height = px(shape.keyboard);
         })
         .unwrap();
         let nodes = app.screen().layout_nodes();
-        controls_in_view(&nodes, shape, floor, what);
+        let note = region(&nodes, &note_id);
+        assert_eq!(
+            note.id, before,
+            "resizing must not remount the editing field"
+        );
+        let body = region(&nodes, "answer-body");
+        let surface = region(&nodes, "answer-surface");
+        assert!(!inside(&nodes, note, body));
+        if body.bounds.size.height > surface.bounds.size.height {
+            app.scroll("id:answer-surface", px(100_000.0)).unwrap();
+        } else {
+            controls_in_view(&nodes, shape, floor, what);
+        }
+        let nodes = app.screen().layout_nodes();
+        assert!(region(&nodes, &note_id).bounds.bottom() <= px(floor + 0.5));
+        assert!(region(&nodes, "btn-send-answers").bounds.bottom() <= px(floor + 0.5));
     }
     app.press("id:btn-send-answers").unwrap();
     app.wait_for_gone("id:btn-send-answers", Duration::from_secs(10))
@@ -755,21 +816,36 @@ fn a_long_ask_user_question_is_answered_in_a_short_pane() {
         .unwrap();
     }
     let nodes = app.screen().layout_nodes();
-    opens_at_its_opening(&nodes, "question-0", what);
     let question = region(&nodes, "question-0");
     let body = region(&nodes, "answer-body").bounds;
+    let surface = region(&nodes, "answer-surface").bounds;
+    let viewport = if body.size.height > surface.size.height {
+        "answer-surface"
+    } else {
+        "answer-body"
+    };
+    let visible = region(&nodes, viewport).bounds;
+    assert!(question.bounds.top() < visible.bottom());
     assert_eq!(question.text.as_ref().unwrap().text.text, long);
-    assert!(question.bounds.size.height > body.size.height);
-    app.scroll("id:answer-body", px(100_000.0)).unwrap();
+    assert!(question.bounds.bottom() > visible.bottom());
+    let scroller = format!("id:{viewport}");
+    app.scroll(
+        &scroller,
+        question.bounds.bottom() - visible.bottom() + px(1.0),
+    )
+    .unwrap();
     let nodes = app.screen().layout_nodes();
-    assert!(
-        region(&nodes, "question-0").bounds.bottom()
-            <= region(&nodes, "answer-body").bounds.bottom() + px(0.5)
-    );
+    assert!(region(&nodes, "question-0").bounds.bottom() <= visible.bottom() + px(0.5));
+    if viewport == "answer-surface" {
+        app.scroll(&scroller, px(100_000.0)).unwrap();
+    }
     app.type_text(&format!("id:{field}"), "Mention the week preset")
         .unwrap();
     let nodes = app.screen().layout_nodes();
-    controls_in_view(&nodes, shape, floor, what);
+    if viewport == "answer-body" {
+        controls_in_view(&nodes, shape, floor, what);
+    }
+    assert!(region(&nodes, "btn-send-answers").bounds.bottom() <= px(floor + 0.5));
     let typed = region(&nodes, &field).bounds;
     assert!(
         typed.bottom() <= px(floor + 0.5),

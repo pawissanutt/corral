@@ -9,11 +9,12 @@
 //! A question can be paragraphs long, and corral-pi titles an `ask_user` card with its first
 //! question cut to 160 bytes. The card keeps what answers it in view however short its window:
 //! its head (the title, cut to two lines, one in a terminal), the tabs (one row, scrolling
-//! sideways), the field of a question that takes only words, where it stands and Send stay
-//! put, and the context, the question whole, its options and the words beside them, or
+//! sideways), the phone's answer fields (else the field of a words-only question), where it
+//! stands and Send stay put, and the context, full question, options and remaining fields, or
 //! Review, scroll between them (`answer-body`). The body
 //! takes what the window leaves of the page's head, the rest of the card and, while there is
-//! room, some of the conversation: half the window at most, less a phone's keyboard. Each
+//! room, some of the conversation: half the window at most, less a phone's keyboard. If the
+//! controls leave too little room for a line of text, the whole card scrolls instead. Each
 //! question and Review opens at the body's top. A question that takes only words gives its
 //! field the keys, as it is outside the body; otherwise the body has them (PgDn / PgUp, Tab
 //! in), and the first Down reaches option 1. No option takes the focus as it is drawn: a
@@ -242,15 +243,38 @@ fn answer_card(app: AppState, card: Memo<Option<AnswerCard>>) -> AnyElement {
     // What the card takes besides its body, as last laid out: the body takes what the window
     // leaves of it.
     let (whole, shown_body) = (signal(0.0f32), signal(0.0f32));
-    let chrome = move || (whole.get() - shown_body.get()).max(0.0);
+    let space = computed(move || answer_space(form, (whole.get() - shown_body.get()).max(0.0)));
+    let compact = computed(move || space.get().1);
+    let surface = element_ref();
     let scroller = element_ref();
-    opening(card, scroller);
+    opening(card, scroller, surface, compact);
+    let surface_offset = Rc::new(Cell::new(px(0.0)));
+    if form == Form::Terminal {
+        compact_page_keys(
+            app,
+            surface,
+            compact,
+            computed(move || space.get().2),
+            surface_offset.clone(),
+        );
+    }
+    // Keep both containers mounted through a resize so an editing field keeps its identity.
+    // Only one container scrolls vertically at a time.
     let body = scroll()
         .test_id("answer-body")
         .element_ref(&scroller)
-        .focusable(true)
+        .focusable(move || !compact.get())
+        .scrollable(move || !compact.get())
+        .keyboard_taps(KeyboardTaps::Handled)
         .min_w(px(0.0))
-        .max_h(move || body_most(form, chrome()))
+        .max_h(move || {
+            let (body, compact, _) = space.get();
+            if compact {
+                nsh_core::geometry::auto()
+            } else {
+                body.into()
+            }
+        })
         .style_when(move || !filled.get(), |s| s.hidden())
         .on_layout(move |frame: &Bounds<Points>| settle(shown_body, frame.size.height.0))
         .child(
@@ -273,11 +297,63 @@ fn answer_card(app: AppState, card: Memo<Option<AnswerCard>>) -> AnyElement {
             true,
         ),
     );
-    view()
+    scroll()
+        .test_id("answer-surface")
+        .element_ref(&surface)
+        .focusable(move || compact.get())
+        .scrollable(move || compact.get())
+        .keyboard_taps(KeyboardTaps::Handled)
+        .on_scroll(move |event: &ScrollEvent| surface_offset.set(event.offset.y))
+        .min_w(px(0.0))
         .flex_none()
-        .on_layout(move |frame: &Bounds<Points>| settle(whole, frame.size.height.0))
-        .child(framed)
+        .max_h(move || {
+            let (_, compact, available) = space.get();
+            if compact {
+                available.into()
+            } else {
+                nsh_core::geometry::auto()
+            }
+        })
+        .child(
+            view()
+                .on_layout(move |frame: &Bounds<Points>| settle(whole, frame.size.height.0))
+                .child(framed),
+        )
         .into_element()
+}
+
+/// In compact mode the terminal's default Page keys target the closest scroll view, even
+/// when it is disabled. Route them to the outer viewport while an option has focus too.
+fn compact_page_keys(
+    app: AppState,
+    surface: ElementRef,
+    compact: Memo<bool>,
+    viewport: Memo<Points>,
+    offset: Rc<Cell<Points>>,
+) {
+    effect(move || {
+        if !compact.get() {
+            return;
+        }
+        let offset = offset.clone();
+        app.bind_while_shown(move || {
+            for (key, step) in [("pageup", -1.0), ("pagedown", 1.0)] {
+                let offset = offset.clone();
+                on_key_with(
+                    key,
+                    KeyOptions {
+                        when: When::NotEditing,
+                        ..KeyOptions::default()
+                    },
+                    move |_| {
+                        let top = offset.get().0;
+                        let size = viewport.get_untracked().0;
+                        surface.scroll_to(point(px(0.0), px((top + step * size).max(0.0))), false);
+                    },
+                );
+            }
+        });
+    });
 }
 
 /// Keeps `height` in `at` once it moves by half a point or more, so a layout that only repeats
@@ -291,7 +367,12 @@ fn settle(at: Signal<f32>, height: f32) {
 /// Each question and Review opens at the body's top, the body holding the keys unless the
 /// question takes only words, whose field takes them itself. A change within what is shown (a
 /// pick, a word typed, the answer sending) keeps the scroll and the focus.
-fn opening(card: Memo<Option<AnswerCard>>, scroller: ElementRef) {
+fn opening(
+    card: Memo<Option<AnswerCard>>,
+    scroller: ElementRef,
+    surface: ElementRef,
+    compact: Memo<bool>,
+) {
     let place = computed(move || {
         card.with(|c| {
             let c = c.as_ref()?;
@@ -312,8 +393,13 @@ fn opening(card: Memo<Option<AnswerCard>>, scroller: ElementRef) {
         if let Some((_, _, words_only)) = place.get() {
             after_answer(move || {
                 scroller.scroll_to(point(px(0.0), px(0.0)), false);
+                surface.scroll_to(point(px(0.0), px(0.0)), false);
                 if !words_only {
-                    scroller.focus();
+                    if compact.get_untracked() {
+                        surface.focus()
+                    } else {
+                        scroller.focus()
+                    }
                 }
             });
         }
@@ -327,7 +413,7 @@ fn opening(card: Memo<Option<AnswerCard>>, scroller: ElementRef) {
 /// Send stays on screen. On a phone the window is what the software keyboard, or else the home
 /// indicator, and the notch leave of it: the page lifts its foot over the keyboard. A
 /// terminal's in whole rows.
-fn body_most(form: Form, chrome: f32) -> Points {
+fn answer_space(form: Form, chrome: f32) -> (Points, bool, Points) {
     let unit = if form == Form::Terminal {
         term::rows(1.0).0
     } else {
@@ -352,11 +438,16 @@ fn body_most(form: Form, chrome: f32) -> Points {
         .min(left - keep * unit)
         .max((least * unit).min(left))
         .max(0.0);
-    px(if form == Form::Terminal {
-        (most / unit).floor() * unit
-    } else {
-        most
-    })
+    let whole_rows = |height: f32| {
+        if form == Form::Terminal {
+            (height / unit).floor() * unit
+        } else {
+            height
+        }
+    };
+    let line = least * unit / 3.0;
+    let available = whole_rows((height - head * unit).max(line).min(height.max(0.0)));
+    (px(whole_rows(most)), most < line, px(available))
 }
 
 /// ← and → show the tab before and after the shown one while no field has the keys.
@@ -468,6 +559,7 @@ fn tab_row(app: AppState, tabs: &[AnswerTab], revealed: &Rc<Cell<Option<usize>>>
     scroll()
         .horizontal()
         .test_id("answer-tabs")
+        .keyboard_taps(KeyboardTaps::Handled)
         .min_w(px(0.0))
         .child(
             view()
@@ -482,7 +574,7 @@ fn tab_row(app: AppState, tabs: &[AnswerTab], revealed: &Rc<Cell<Option<usize>>>
 
 /// The question shown at `index`, in the card's body: its header, the question bold (`·
 /// choose any`) and whole, its options, none of which takes the focus as it is drawn, and,
-/// with options, the owner's own words under them.
+/// outside a phone, the owner's own words under the options.
 fn question(app: AppState, card: Memo<Option<AnswerCard>>, index: usize) -> AnyElement {
     let form = app.form;
     let view_of = move || {
@@ -517,7 +609,7 @@ fn question(app: AppState, card: Memo<Option<AnswerCard>>, index: usize) -> AnyE
     });
     let options = computed(move || view_of().map(|q| q.options).unwrap_or_default());
     let rows = options_list(app, options, Rc::new(Cell::new(true)), None, true, None);
-    let fields = (!words_only).then(|| own_words(app, card, index, false));
+    let fields = (!words_only && form != Form::Phone).then(|| own_words(app, card, index, false));
     view()
         .min_w(px(0.0))
         .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
@@ -534,9 +626,9 @@ fn question(app: AppState, card: Memo<Option<AnswerCard>>, index: usize) -> AnyE
         .into_element()
 }
 
-/// The field of a question that takes only words, under the card's body: it takes the keys
-/// (a phone's keyboard) as the question opens, and, outside the body, is not scrolled to past
-/// the question's opening. None for a question with options, whose words are in the body.
+/// Pin words-only fields so autofocus doesn't skip the prompt. Pin option notes and words on
+/// phones too: native keyboard avoidance can scroll the nearest inner scroll view even when
+/// disabled, leaving part of the compact card stuck out of reach.
 fn pinned_words(app: AppState, card: Memo<Option<AnswerCard>>, index: usize) -> Option<AnyElement> {
     let words_only = untracked(|| {
         card.with(|c| {
@@ -545,7 +637,7 @@ fn pinned_words(app: AppState, card: Memo<Option<AnswerCard>>, index: usize) -> 
                 .is_some_and(|q| q.index == index && q.options.is_empty())
         })
     });
-    words_only.then(|| own_words(app, card, index, true))
+    (words_only || app.form == Form::Phone).then(|| own_words(app, card, index, words_only))
 }
 
 /// The owner's own words for the question shown at `index`: the note on the picks and the
@@ -573,6 +665,10 @@ fn own_words(
     });
     view()
         .min_w(px(0.0))
+        .style_when(
+            move || row.with(Option::is_none) && note_row.with(Option::is_none),
+            |s| s.hidden(),
+        )
         .gap(px(if app.form == Form::Terminal { 0.0 } else { 6.0 }))
         .child(question_field(app, note_row, submit, false))
         .child(question_field(app, row, submit, focus))
