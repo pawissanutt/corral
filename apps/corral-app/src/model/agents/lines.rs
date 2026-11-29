@@ -2,7 +2,7 @@
 //! status could not be read. Home mixes these
 //! with tasks; Sessions groups them by state.
 
-use super::source::{Source, scoped};
+use super::source::{Source, find, scoped};
 use crate::model::session::Asked;
 use crate::model::status::SessionState;
 use crate::model::{Id, ProjectFilter, daemon};
@@ -56,20 +56,15 @@ pub fn session_lines(feed: &daemon::Feed, filter: &ProjectFilter) -> Vec<Session
 }
 
 /// One session's line, whatever the scope; none when the daemon lists no such session.
+/// A keyed lookup: callers loop over sessions, so this must not walk them all.
 pub fn session_line(feed: &daemon::Feed, session: &str) -> Option<SessionLine> {
-    scoped(feed, &ProjectFilter::All)
-        .into_iter()
-        .find(|source| source.id == session)
-        .map(|source| line(source, feed))
+    find(feed, session).map(|source| line(source, feed))
 }
 
 /// Whether session `id` is a build stopped here, whose worktree, branch and record Remove…
 /// deletes after prune's dry run.
 pub fn removable(feed: &daemon::Feed, session: &str) -> bool {
-    scoped(feed, &ProjectFilter::All)
-        .into_iter()
-        .find(|source| source.id == session)
-        .is_some_and(|source| source.removable())
+    find(feed, session).is_some_and(|source| source.removable())
 }
 
 #[cfg(test)]

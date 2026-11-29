@@ -422,23 +422,26 @@ pub fn switcher(feed: &Feed, saved: Option<&StoreAgents>, ask: &str) -> Switcher
         .filter_map(|id| feed.assistants.get(id.as_str()))
         .map(|row| entry(feed, row, true, ask.as_deref()))
         .collect();
-    let mut others: Vec<&AssistantRow> = feed
+    // Each row's state once, not once per comparison.
+    let mut others: Vec<(SessionState, &AssistantRow)> = feed
         .assistants
         .values()
         .filter(|row| !pins.contains(&row.id))
+        .map(|row| {
+            let state = session_line(feed, &row.id).map_or(SessionState::Gone, |line| line.state);
+            (state, row)
+        })
         .collect();
-    others.sort_by(|a, b| {
-        let a_state = session_line(feed, &a.id).map_or(SessionState::Gone, |line| line.state);
-        let b_state = session_line(feed, &b.id).map_or(SessionState::Gone, |line| line.state);
+    others.sort_by(|(a_state, a), (b_state, b)| {
         a_state
-            .cmp(&b_state)
+            .cmp(b_state)
             .then_with(|| activity(b).cmp(&activity(a)))
             .then_with(|| number(&b.id).cmp(&number(&a.id)))
             .then_with(|| a.id.cmp(&b.id))
     });
     let recent: Vec<Entry> = others
         .into_iter()
-        .map(|row| entry(feed, row, false, ask.as_deref()))
+        .map(|(_, row)| entry(feed, row, false, ask.as_deref()))
         .collect();
     let mut shown = Switcher {
         pinned,

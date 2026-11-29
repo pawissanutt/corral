@@ -262,6 +262,24 @@ fn sources<'a>(feed: &'a daemon::Feed) -> impl Iterator<Item = Source<'a>> {
         }))
 }
 
+/// Session `id` by key, as `scoped` with `ProjectFilter::All` would find it (that scope keeps
+/// every source), without building and sorting every session. Run and chat keys are disjoint
+/// (`<task>_<run>`, `A-…`/`B-…`); a run is listed first, as `sources` lists them.
+pub(super) fn find<'a>(feed: &'a daemon::Feed, id: &str) -> Option<Source<'a>> {
+    if let Some((key, row)) = feed.agents.get_key_value(id) {
+        return Some(Source {
+            id: key.as_str(),
+            run: Some(row),
+            chat: None,
+        });
+    }
+    feed.assistants.get_key_value(id).map(|(key, row)| Source {
+        id: key.as_str(),
+        run: None,
+        chat: Some(row),
+    })
+}
+
 /// The sessions the project scope keeps, in list order.
 pub(super) fn scoped<'a>(feed: &'a daemon::Feed, filter: &ProjectFilter) -> Vec<Source<'a>> {
     let filter = filter.resolved(feed);
