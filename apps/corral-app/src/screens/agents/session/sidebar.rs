@@ -14,18 +14,20 @@ use nsh_core::prelude::*;
 
 use crate::model::hue::Hue;
 use crate::model::session::{
-    AcpOptions, Cx, DetailSection, Details, Facts, ReadState, SectionContent, SessionPage,
+    AcpOption, AcpOptions, Cx, DetailSection, Details, Facts, ReadState, SectionContent,
+    SessionPage,
 };
 use crate::model::text::span;
 use crate::model::{Form, Id};
 use crate::state::AppState;
-use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
+use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with, menu_trigger};
 use crate::ui::kit::hint::hinted;
 use crate::ui::kit::notice::notice;
-use crate::ui::kit::overlay::{self, Modal};
+use crate::ui::kit::overlay::{self, Modal, counted};
 use crate::ui::kit::text::dim;
 use crate::ui::term;
 use crate::ui::tokens::{FONT_TEXT, Token, color};
+use nsh_base::{menu, menu_item};
 
 use super::super::run;
 use super::{events, hue_words, plan};
@@ -345,49 +347,19 @@ fn acp_settings(app: AppState, settings: AcpOptions) -> AnyElement {
         .options
         .into_iter()
         .enumerate()
-        .map(|(i, option)| {
-            let values = option
-                .values
-                .into_iter()
-                .enumerate()
-                .map(|(j, value)| {
-                    let action = value.action;
-                    let disabled = action.is_none();
-                    view()
-                        .min_w(px(0.0))
-                        .child(button_with(
-                            app,
-                            value.label,
-                            ButtonKind::Quiet,
-                            ButtonOptions {
-                                disabled,
-                                ..Default::default()
-                            },
-                            format!("acp-option-{i}-{j}"),
-                            move || {
-                                if let Some(action) = &action {
-                                    run(app, action.clone());
-                                }
-                            },
-                        ))
-                        .children(
-                            value
-                                .description
-                                .map(|description| super::cards::quiet(form, description)),
-                        )
-                        .children(value.unavailable.map(|why| super::cards::quiet(form, why)))
-                        .into_element()
-                })
-                .collect::<Vec<_>>();
-            view()
-                .child(super::cards::quiet(
-                    form,
-                    format!("{} · current: {}", option.label, option.current),
-                ))
-                .children(values)
-                .into_element()
-        })
+        .map(|(i, option)| acp_option(app, i, option))
         .collect::<Vec<_>>();
+    let receipts = (!settings.receipts.is_empty()).then(|| {
+        view()
+            .child(super::cards::quiet(form, "Permission receipts"))
+            .children(
+                settings
+                    .receipts
+                    .into_iter()
+                    .map(|receipt| super::cards::quiet(form, receipt)),
+            )
+            .into_element()
+    });
     inset(
         app,
         view()
@@ -397,22 +369,76 @@ fn acp_settings(app: AppState, settings: AcpOptions) -> AnyElement {
                     .role(AccessibilityRole::Header)
                     .font_weight(FontWeight::BOLD),
             )
-            .child(super::cards::quiet(form, settings.mode))
             .child(super::cards::quiet(form, settings.status))
+            .child(super::cards::quiet(form, settings.mode))
+            .children(rows)
             .children(
                 settings
                     .requested
                     .into_iter()
                     .map(|line| super::cards::quiet(form, line)),
             )
-            .children(rows)
-            .children(
-                settings
-                    .receipts
-                    .into_iter()
-                    .map(|receipt| super::cards::quiet(form, receipt)),
-            ),
+            .children(receipts),
     )
+}
+
+/// One option: a menu of its values when one can be chosen, else its current value and why not.
+fn acp_option(app: AppState, i: usize, option: AcpOption) -> AnyElement {
+    let form = app.form;
+    if !option.values.iter().any(|value| value.action.is_some()) {
+        return view()
+            .child(super::cards::quiet(
+                form,
+                format!("{}: {}", option.label, option.current),
+            ))
+            .children(option.unavailable.map(|why| super::cards::quiet(form, why)))
+            .into_element();
+    }
+    let mut picker = menu()
+        .popup_style(|s| {
+            s.bg(color(Token::Surface))
+                .border_1()
+                .border_color(color(Token::Rule2))
+        })
+        .on_open_change(counted(app))
+        .trigger(menu_trigger(
+            app,
+            format!("{}: {}", option.label, option.current),
+            format!("Change {}", option.label),
+            &format!("acp-option-{i}"),
+        ));
+    for (j, value) in option.values.into_iter().enumerate() {
+        let current = value.current;
+        if value.action.is_none() && !current {
+            continue;
+        }
+        let action = value.action;
+        picker = picker.child(
+            menu_item()
+                .checked(Some(current))
+                .accessibility_label(value.label.clone())
+                .on_select(move || {
+                    if let Some(action) = &action {
+                        run(app, action.clone());
+                    }
+                })
+                .cursor_pointer()
+                .hover(|s| s.bg(color(Token::Hover)))
+                .focus(|s| s.bg(color(Token::Hover)))
+                .child(
+                    view()
+                        .test_id(&format!("acp-option-{i}-{j}"))
+                        .min_w(px(0.0))
+                        .child(super::cards::words(form, value.label, color(Token::Ink)))
+                        .children(
+                            value
+                                .description
+                                .map(|description| super::cards::quiet(form, description)),
+                        ),
+                ),
+        );
+    }
+    view().min_w(px(0.0)).child(picker).into_element()
 }
 
 /// One section: its header, and unfolded its frame and rows.

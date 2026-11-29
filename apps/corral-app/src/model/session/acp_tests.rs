@@ -215,13 +215,12 @@ fn acp_option_requires_idle_unique_catalog_and_exact_expected_value() {
             .is_empty()
     );
     let page = shown(&feed, &state);
-    let mode = page.header.acp_mode.unwrap();
-    assert!(mode.contains("chosen: \"Default\" (\"default-id\")"));
-    assert!(mode.contains("effective: \"Default\" (\"default-id\")"));
-    let action = page.details.unwrap().acp.unwrap().options[0].values[1]
-        .action
-        .clone()
-        .unwrap();
+    let summary = page.header.acp_mode.clone().unwrap();
+    assert!(summary.contains("Mode Default"), "{summary}");
+    let acp = page.details.unwrap().acp.unwrap();
+    assert!(acp.mode.contains("chosen: \"Default\" (\"default-id\")"));
+    assert!(acp.mode.contains("effective: \"Default\" (\"default-id\")"));
+    let action = acp.options[0].values[1].action.clone().unwrap();
     assert!(
         matches!(state.act(action.clone(), &feed).as_slice(), [Effect::SessionAcpOption { request: sent, .. }] if sent == &request)
     );

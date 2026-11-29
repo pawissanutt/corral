@@ -639,7 +639,7 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
             cx.feed,
             cx.id,
             "attachments",
-            "send text only to this ACP host",
+            "this ACP host does not accept attachments",
         )
         .map(Some),
     };

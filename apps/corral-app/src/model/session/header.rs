@@ -409,7 +409,7 @@ pub fn header(cx: &Cx<'_>) -> Header {
         name: cx.title(),
         role: role_word(cx.role),
         meta: meta(cx),
-        acp_mode: super::acp_options::mode(cx),
+        acp_mode: super::acp_options::summary(cx),
         notice: notices::current(&cx.ui.notices, cx.state, cx.feed.now),
         decisions: decisions(cx),
         needs_you,

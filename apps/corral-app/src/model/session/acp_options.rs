@@ -27,11 +27,15 @@ pub struct AcpOption {
     pub label: String,
     pub current: String,
     pub values: Vec<AcpValue>,
+    /// Why no value can be chosen, when none can.
+    pub unavailable: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpValue {
     pub label: String,
+    /// The agent's current value for this option.
+    pub current: bool,
     pub description: Option<String>,
     pub unavailable: Option<String>,
     pub action: Option<Action>,
@@ -89,10 +93,7 @@ pub(super) fn mode(cx: &Cx<'_>) -> Option<String> {
         || "not reported (no unique mode setting)".into(),
         |option| value_label(option, &option.current_value),
     );
-    let effective_label = if cx.feed.link == Link::Up
-        && cx.host == Host::Running
-        && cx.live.is_some_and(|live| live.acp_fresh)
-    {
+    let effective_label = if fresh(cx) {
         "effective"
     } else {
         "last reported effective"
@@ -100,6 +101,78 @@ pub(super) fn mode(cx: &Cx<'_>) -> Option<String> {
     Some(format!(
         "ACP mode · chosen: {chosen} · {effective_label}: {effective}"
     ))
+}
+
+/// The host is reachable and its option state is current.
+fn fresh(cx: &Cx<'_>) -> bool {
+    cx.feed.link == Link::Up
+        && cx.host == Host::Running
+        && cx.live.is_some_and(|live| live.acp_fresh)
+}
+
+/// A name or ID as one short plain line: control characters replaced, trimmed, cut to 48
+/// characters, the ID standing in for a blank name. No quotes.
+fn plain(name: &str, id: &str) -> String {
+    fn clean(text: &str) -> String {
+        let text: String = text
+            .chars()
+            .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
+            .collect();
+        let text = text.trim();
+        let mut shown: String = text.chars().take(48).collect();
+        if text.chars().nth(48).is_some() {
+            shown.push('…');
+        }
+        shown
+    }
+    let shown = clean(name);
+    if shown.is_empty() { clean(id) } else { shown }
+}
+
+/// One short line of the current mode, model and effort, and where a startup choice differs.
+pub(super) fn summary(cx: &Cx<'_>) -> Option<String> {
+    if !crate::model::agents::is_acp(cx.feed, cx.id.as_str()) {
+        return None;
+    }
+    let Some(settings) = catalog(cx) else {
+        return Some("ACP settings not reported".into());
+    };
+    let parts = [
+        ("Mode", "mode", &settings.requested.mode),
+        ("Model", "model", &settings.requested.model),
+        ("Effort", "thought_level", &settings.requested.effort),
+    ]
+    .into_iter()
+    .filter_map(|(label, category, requested)| {
+        let option = unique(
+            settings
+                .options
+                .iter()
+                .filter(|option| option.category.as_deref() == Some(category)),
+        )?;
+        let name = unique(
+            option
+                .values
+                .iter()
+                .filter(|value| value.id == option.current_value),
+        )
+        .map_or("", |value| value.name.as_str());
+        let mut part = format!("{label} {}", plain(name, &option.current_value));
+        if let Some(id) = requested
+            .as_deref()
+            .filter(|id| *id != option.current_value)
+        {
+            part.push_str(&format!(" (requested {})", plain(id, id)));
+        }
+        Some(part)
+    })
+    .collect::<Vec<_>>()
+    .join(" · ");
+    Some(if fresh(cx) {
+        parts
+    } else {
+        format!("Last reported · {parts}")
+    })
 }
 
 fn unavailable(cx: &Cx<'_>) -> Option<String> {
@@ -188,16 +261,23 @@ pub(super) fn options(cx: &Cx<'_>) -> Option<AcpOptions> {
                             } else {
                                 name
                             },
+                            current,
                             description: value.description.as_deref().map(literal),
                             unavailable,
                             action,
                         }
                     })
-                    .collect();
+                    .collect::<Vec<AcpValue>>();
+                let unavailable = if values.iter().any(|value| value.action.is_some()) {
+                    None
+                } else {
+                    why.clone()
+                };
                 AcpOption {
                     label: label(&option.name, &option.id),
                     current: value_label(option, &option.current_value),
                     values,
+                    unavailable,
                 }
             })
             .collect::<Vec<_>>()
