@@ -97,14 +97,11 @@ fn send(
         }
     };
     let text = super::dock_message(app, id, text, giving);
-    let carried = !attachments.is_empty();
     let action = super::send_action(id, text, policy, attachments, restore);
-    let sent = app.session_input(action, ask.is_some());
-    if sent {
+    // The send takes its attachments out of the tray as it goes (`Effect::SessionSend`) and
+    // keeps them, so a definite refusal puts them back.
+    if app.session_input(action, ask.is_some()) {
         app.clear_pastes(id);
-        if carried {
-            app.clear_staged(id);
-        }
     }
 }
 

@@ -3,6 +3,8 @@
 //! canonical readback. The typed text stays the only owner input. Nothing here fetches a link
 //! or holds a host path; bytes stay with the client, and readback comes from corrald.
 
+use std::collections::BTreeMap;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use corral_protocol::assistant::SendAttachment;
 use corral_protocol::attachment::{
@@ -310,29 +312,73 @@ pub fn send_refs(staged: &[Staged], feed: &Feed) -> Result<Vec<SendAttachment>, 
         .collect()
 }
 
-/// What an ACP Build/Code host takes with a prompt: at most four images, 6 MiB in total. A
-/// set it would refuse is held back here, so the tray keeps it for the owner to trim.
+/// What an ACP Build/Code host takes with a prompt: images only, at most four, 6 MiB in total.
+const ACP_MAX_IMAGES: usize = 4;
+const ACP_MAX_BYTES: u64 = 6 * 1024 * 1024;
+const ACP_IMAGES_ONLY: &str = "ACP takes images only";
+const ACP_LIMITS: &str = "ACP takes at most 4 images, 6 MiB in total";
+
+/// The bytes of what is staged: the client's count of each upload, else its picked size in
+/// `picked` while the client has not counted it yet.
+fn staged_bytes(staged: &[Staged], feed: &Feed, picked: &BTreeMap<Id, u64>) -> u64 {
+    staged
+        .iter()
+        .filter_map(|item| match item {
+            Staged::Upload { upload, .. } => feed
+                .uploads
+                .get(upload)
+                .map(|state| state.bytes)
+                .or_else(|| picked.get(upload).copied()),
+            Staged::Link { .. } => None,
+        })
+        .sum()
+}
+
+/// Whether session `session`'s tray takes one more item of `kind`, `bytes` long, beside what is
+/// staged: anything while it is not an ACP Build/Code session, and while it is, an image that
+/// keeps the set within ACP's limits. The refusal is why, for the caller to name the item.
+pub fn stage_check(
+    feed: &Feed,
+    session: &str,
+    staged: &[Staged],
+    picked: &BTreeMap<Id, u64>,
+    kind: &AttachmentKind,
+    bytes: u64,
+) -> Result<(), &'static str> {
+    if !crate::model::agents::is_acp(feed, session) {
+        return Ok(());
+    }
+    if *kind != AttachmentKind::Image {
+        return Err(ACP_IMAGES_ONLY);
+    }
+    if staged.len() >= ACP_MAX_IMAGES
+        || staged_bytes(staged, feed, picked).saturating_add(bytes) > ACP_MAX_BYTES
+    {
+        return Err(ACP_LIMITS);
+    }
+    Ok(())
+}
+
+/// The same limits at Send, for a set staged before they applied. A set the host would refuse
+/// is held back here, so the tray keeps it for the owner to trim.
 pub fn acp_check(staged: &[Staged], feed: &Feed) -> Result<(), String> {
-    const MAX_IMAGES: usize = 4;
-    const MAX_BYTES: u64 = 6 * 1024 * 1024;
-    let mut bytes = 0;
     for item in staged {
         match item {
             Staged::Upload {
                 kind: AttachmentKind::Image,
-                upload,
                 ..
-            } => bytes += feed.uploads.get(upload).map_or(0, |state| state.bytes),
+            } => {}
             Staged::Upload { name, .. } => {
-                return Err(format!("Not sent: ACP takes images only; remove {name}."));
+                return Err(format!("Not sent: {ACP_IMAGES_ONLY}; remove {name}."));
             }
             Staged::Link { .. } => {
-                return Err("Not sent: ACP takes images only; remove the link.".into());
+                return Err(format!("Not sent: {ACP_IMAGES_ONLY}; remove the link."));
             }
         }
     }
-    if staged.len() > MAX_IMAGES || bytes > MAX_BYTES {
-        return Err("Not sent: ACP takes at most 4 images, 6 MiB in total.".into());
+    if staged.len() > ACP_MAX_IMAGES || staged_bytes(staged, feed, &BTreeMap::new()) > ACP_MAX_BYTES
+    {
+        return Err(format!("Not sent: {ACP_LIMITS}."));
     }
     Ok(())
 }
@@ -676,113 +722,5 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn links_are_kept_as_typed_and_only_web_links_without_userinfo_pass() {
-        assert_eq!(
-            check_link("  https://nsh.dev/elements/diff-view?x=1#y ").as_deref(),
-            Ok("https://nsh.dev/elements/diff-view?x=1#y")
-        );
-        assert!(check_link("HTTP://example.com").is_ok());
-        for refused in [
-            "",
-            "file:///etc/passwd",
-            "data:text/plain,hi",
-            "javascript:alert(1)",
-            "https://user:pw@example.com/",
-            "https://exa mple.com",
-            "https://",
-            "https://a.example/\u{7}",
-        ] {
-            assert!(check_link(refused).is_err(), "{refused:?} was accepted");
-        }
-        let long = format!("https://example.com/{}", "a".repeat(ATTACHMENT_URL_MAX));
-        assert!(check_link(&long).is_err());
-    }
-
-    #[test]
-    fn picked_files_are_checked_at_the_byte_bounds_before_upload() {
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-        png.resize(ATTACHMENT_IMAGE_MAX as usize, 0);
-        let at_cap = classify(PickKind::Image, "shot.png", "image/png", &png).unwrap();
-        assert_eq!(at_cap.kind, AttachmentKind::Image);
-        assert_eq!(at_cap.media_type, "image/png");
-        png.push(0);
-        assert!(classify(PickKind::Image, "shot.png", "image/png", &png).is_err());
-        // An image picked as a file goes by the image rules.
-        assert_eq!(
-            classify(PickKind::File, "a.gif", "", b"GIF89a....")
-                .unwrap()
-                .kind,
-            AttachmentKind::Image
-        );
-        let text = vec![b'a'; ATTACHMENT_TEXT_MAX as usize];
-        assert_eq!(
-            classify(PickKind::File, "log.txt", "", &text)
-                .unwrap()
-                .media_type,
-            "text/plain"
-        );
-        let over = vec![b'a'; ATTACHMENT_TEXT_MAX as usize + 1];
-        assert!(classify(PickKind::File, "log.txt", "", &over).is_err());
-        assert!(classify(PickKind::File, "x.bin", "", b"a\0b").is_err());
-        assert!(classify(PickKind::File, "x.pdf", "", &[0xff, 0xfe, 0x00]).is_err());
-        assert!(classify(PickKind::Image, "notes.txt", "", b"hello").is_err());
-        assert!(classify(PickKind::File, "empty.txt", "", b"").is_err());
-    }
-
-    #[test]
-    fn an_acp_send_holds_back_files_links_and_sets_over_its_limits() {
-        let mut feed = Feed::default();
-        let upload = |name: &str, kind| Staged::Upload {
-            upload: Id::from(name),
-            kind,
-            name: name.into(),
-        };
-        for (name, bytes) in [("a.png", 2 * 1024 * 1024), ("b.png", 5 * 1024 * 1024)] {
-            feed.uploads.insert(
-                Id::from(name),
-                crate::model::daemon::UploadState {
-                    kind: AttachmentKind::Image,
-                    name: name.into(),
-                    media_type: "image/png".into(),
-                    bytes,
-                    sent: bytes,
-                    sha256: String::new(),
-                    status: UploadStatus::Ready,
-                },
-            );
-        }
-        let image = upload("a.png", AttachmentKind::Image);
-        assert_eq!(acp_check(std::slice::from_ref(&image), &feed), Ok(()));
-        let note = upload("notes.txt", AttachmentKind::File);
-        assert!(
-            acp_check(&[image.clone(), note], &feed)
-                .unwrap_err()
-                .contains("notes.txt")
-        );
-        let link = Staged::Link {
-            url: "https://example.com".into(),
-        };
-        assert!(acp_check(&[link], &feed).is_err());
-        assert!(
-            acp_check(
-                &[image.clone(), upload("b.png", AttachmentKind::Image)],
-                &feed
-            )
-            .is_err()
-        );
-        assert!(acp_check(&vec![image; 5], &feed).is_err());
-    }
-
-    #[test]
-    fn names_are_bounded_on_a_character_boundary() {
-        let name = "é".repeat(ATTACHMENT_NAME_MAX);
-        let bounded = bounded_name(&name);
-        assert!(bounded.len() <= ATTACHMENT_NAME_MAX);
-        assert!(bounded.chars().all(|c| c == 'é'));
-        assert_eq!(bounded_name("\u{1b}[2Jshot.png"), "[2Jshot.png");
-    }
-}
+#[path = "attach_tests.rs"]
+mod tests;

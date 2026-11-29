@@ -334,8 +334,9 @@ fn send_ask(
     };
     let (context, project) = untracked(|| (app.composer_record_context(), app.composer_project()));
     let text = assistant::with_context(&text, context.as_ref(), project.as_ref());
+    // The send takes its attachments out of the tray as it goes and keeps them until its
+    // outcome is known.
     if app.session_input(send_action(id, text, policy, attachments, restore), true) {
-        app.clear_staged(id);
         app.clear_pastes(id);
     }
 }

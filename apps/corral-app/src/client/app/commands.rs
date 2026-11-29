@@ -424,7 +424,7 @@ impl AppState {
                 );
             }
         });
-        self.release_upload_bytes(feed, &request);
+        self.release_upload_bytes(&request);
         if attempted {
             vec![out(SESSION_SEND, params, Some(id))]
         } else {
@@ -514,6 +514,54 @@ mod tests {
         );
         let saved = Outbox::load("many-attachments", "device").unwrap();
         assert_eq!(saved.saved.messages[&request.cmd_id].request, request);
+    }
+
+    /// Taking a message dropped its uploads' ready state with their bytes, before corrald
+    /// answered, so a refused send had nothing left to put back in the tray.
+    #[test]
+    fn a_taken_message_keeps_its_uploads_ready_until_its_outcome() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let feed = signal(Feed {
+            link: Link::Up,
+            capabilities: [ASSISTANT_ATTACH_V1.to_owned()].into(),
+            ..Feed::default()
+        });
+        let state = crate::model::daemon::UploadState {
+            kind: corral_protocol::attachment::AttachmentKind::Image,
+            name: "shot.png".into(),
+            media_type: "image/png".into(),
+            bytes: 10,
+            sent: 10,
+            sha256: "a".repeat(64),
+            status: UploadStatus::Ready,
+        };
+        feed.update(|feed| {
+            feed.uploads.insert(Id::from("up-1"), state.clone());
+        });
+        let mut app = AppState::new();
+        app.ready = true;
+        app.outbox = Some(Outbox::load("kept-uploads", "device").unwrap());
+        let request = SessionSend {
+            id: "B-1".into(),
+            cmd_id: "kept-uploads".into(),
+            text: "look".into(),
+            policy: corral_protocol::session_state::SendPolicy::FollowUp,
+            to: None,
+            typed_at: None,
+            attachments: vec![SendAttachment::Upload {
+                upload: "up-1".into(),
+                sha256: state.sha256.clone(),
+            }],
+        };
+        assert_eq!(
+            app.request(feed, ClientRequest::SessionSend(request)).len(),
+            1
+        );
+        assert_eq!(
+            feed.with_untracked(|feed| feed.uploads.get("up-1").cloned()),
+            Some(state)
+        );
     }
 
     /// A full outbox refuses the message before anything is retired: the saved draft stays,

@@ -288,15 +288,15 @@ impl AppState {
             })
         })
     }
-    pub(super) fn release_upload_bytes(&mut self, feed: Signal<Feed>, request: &SessionSend) {
-        feed.update(|feed| {
-            for item in &request.attachments {
-                if let SendAttachment::Upload { upload, .. } = item {
-                    self.uploads.remove(upload);
-                    feed.uploads.remove(upload.as_str());
-                }
+    /// Drops the bytes of a message's uploads once it is taken: corrald holds them. Their ready
+    /// state and sha256 stay in `feed.uploads` until the send's outcome is known, so a definite
+    /// refusal can put them back in the tray, ready; the app lets them go otherwise.
+    pub(super) fn release_upload_bytes(&mut self, request: &SessionSend) {
+        for item in &request.attachments {
+            if let SendAttachment::Upload { upload, .. } = item {
+                self.uploads.remove(upload);
             }
-        });
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn attach_path(

@@ -8,6 +8,9 @@
 //! Each session keeps its own staged items, so what is staged on one session page never goes
 //! with another session's message.
 
+use std::collections::BTreeMap;
+
+use corral_protocol::assistant::SendAttachment;
 use corral_protocol::attachment::{ATTACHMENT_IMAGE_MAX, AttachmentKind};
 use nsh_core::file_dialog::FileFilter;
 use nsh_core::image::ImageData;
@@ -17,7 +20,8 @@ use nsh_core::prelude::*;
 use super::AppState;
 use crate::client::requests;
 use crate::model::assistant::{self, AttachField, PickKind, Staged};
-use crate::model::daemon::Link;
+use crate::model::daemon::{Feed, Link, UploadStatus};
+use crate::model::session::{self, Sent};
 use crate::model::{Form, Id};
 
 fn is_image(item: &Staged) -> bool {
@@ -53,11 +57,42 @@ impl AppState {
             .with(|staged| staged.get(session).cloned().unwrap_or_default())
     }
 
-    /// Forgets what is staged for `session` once its message carries it.
-    pub fn clear_staged(&self, session: &Id) {
+    /// Takes what a message to `session` carries out of its tray as the message goes; the send
+    /// keeps it (`Sent.attachments`) until its outcome is known.
+    pub(crate) fn retire_staged(&self, session: &Id, sent: &[SendAttachment]) {
+        if sent.is_empty() {
+            return;
+        }
         self.ask_staged.update(|staged| {
-            staged.remove(session);
+            if let Some(items) = staged.get_mut(session) {
+                items.retain(|item| !sent.iter().any(|sent| names(sent, item.key())));
+                if items.is_empty() {
+                    staged.remove(session);
+                }
+            }
         });
+    }
+
+    /// Applies what [`settle_batches`] found: each definitely refused batch back in its
+    /// session's tray, ready, and the client's kept state of every other settled upload gone.
+    pub(super) fn apply_batches(&self, Batches { refused, released }: Batches) {
+        if !refused.is_empty() {
+            self.feed.with_untracked(|feed| {
+                self.ask_staged.update(|staged| {
+                    for (session, sent) in &refused {
+                        restore(staged.entry(session.clone()).or_default(), sent, feed);
+                    }
+                    staged.retain(|_, items| !items.is_empty());
+                });
+            });
+        }
+        if !released.is_empty() {
+            self.feed.update(|feed| {
+                for upload in &released {
+                    feed.uploads.remove(upload);
+                }
+            });
+        }
     }
 
     fn stage(&self, session: &Id, item: Staged) {
@@ -85,14 +120,25 @@ impl AppState {
                 request.max_dimension = Some(DevicePixels(IMAGE_EDGE));
                 pick_images(request)
             }
-            PickKind::File => pick_files(
-                FilePickRequest::new(true, 0)
-                    .max_size(ATTACHMENT_IMAGE_MAX)
-                    .filter(FileFilter::new(
+            PickKind::File => {
+                // An ACP session takes images only; staging refuses anything else picked.
+                let filter = if self
+                    .feed
+                    .with_untracked(|feed| crate::model::agents::is_acp(feed, session.as_str()))
+                {
+                    FileFilter::new("Images", IMAGE_EXTENSIONS)
+                } else {
+                    FileFilter::new(
                         "Images and text files",
                         IMAGE_EXTENSIONS.into_iter().chain(TEXT_EXTENSIONS),
-                    )),
-            ),
+                    )
+                };
+                pick_files(
+                    FilePickRequest::new(true, 0)
+                        .max_size(ATTACHMENT_IMAGE_MAX)
+                        .filter(filter),
+                )
+            }
         };
         let app = *self;
         let session = session.clone();
@@ -332,6 +378,7 @@ impl AppState {
         files: impl IntoIterator<Item = (String, String, ImageData)>,
     ) -> Vec<String> {
         let mut refusals = Vec::new();
+        let mut picked = BTreeMap::new();
         for (name, mime, data) in files {
             let classified = match assistant::classify(pick, &name, &mime, data.bytes()) {
                 Ok(classified) => classified,
@@ -340,6 +387,11 @@ impl AppState {
                     continue;
                 }
             };
+            let bytes = data.bytes().len() as u64;
+            if let Err(why) = self.stage_check(session, &picked, &classified.kind, bytes) {
+                refusals.push(format!("{} not attached: {why}", classified.name));
+                continue;
+            }
             // A system picker can return after the user selected the isolated preview.
             if let Some(why) = self.upload_refusal() {
                 refusals.push(why);
@@ -357,6 +409,7 @@ impl AppState {
                 refusals.push(NOT_RUNNING.into());
                 break;
             }
+            picked.insert(Id::from(upload.as_str()), bytes);
             self.stage(
                 session,
                 Staged::Upload {
@@ -369,7 +422,26 @@ impl AppState {
         refusals
     }
 
+    /// Why `session`'s tray takes no more of `kind` now: an ACP Build/Code session takes images
+    /// only, within its limits, counting `picked` (what this pick or paste staged so far).
+    fn stage_check(
+        &self,
+        session: &Id,
+        picked: &BTreeMap<Id, u64>,
+        kind: &AttachmentKind,
+        bytes: u64,
+    ) -> Result<(), &'static str> {
+        let staged = self
+            .ask_staged
+            .with_untracked(|staged| staged.get(session).cloned().unwrap_or_default());
+        self.feed.with_untracked(|feed| {
+            assistant::stage_check(feed, session.as_str(), &staged, picked, kind, bytes)
+        })
+    }
+
     fn stage_link(&self, session: &Id, text: &str) -> Result<(), String> {
+        self.stage_check(session, &BTreeMap::new(), &AttachmentKind::Link, 0)
+            .map_err(|why| format!("not attached: {why}"))?;
         let mut url =
             assistant::check_link(text).map_err(|why| format!("not a web link: {why}"))?;
         // Only the scheme is case-insensitive; preserve the opaque URL remainder.
@@ -406,6 +478,8 @@ impl AppState {
             .rsplit_once('.')
             .is_some_and(|(_, ext)| IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()));
         let pick = if image { PickKind::Image } else { pick };
+        // Its size is the client's to read; Send checks the set's total once it has.
+        self.stage_check(session, &BTreeMap::new(), &pick.kind(), 0)?;
         let upload = requests::new_id();
         let handed = requests::attach_path(requests::AttachPath {
             upload: upload.clone(),
@@ -431,6 +505,117 @@ impl AppState {
     #[cfg(target_arch = "wasm32")]
     fn attach_path(&self, _session: &Id, _pick: PickKind, _text: &str) -> Result<(), String> {
         Err("a browser reads no paths; use File to pick one".into())
+    }
+}
+
+/// The error code of a send this device refused before it left (the client's `refuse_send`).
+const REFUSED_HERE: &str = "local_storage";
+
+/// What the batches this device's sends kept came to: each definitely refused send's batch with
+/// the session whose tray it goes back to, and the uploads of every other settled send.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Batches {
+    pub refused: Vec<(Id, Vec<SendAttachment>)>,
+    pub released: Vec<Id>,
+}
+
+/// Whether the batch send `sent` carried goes back to the tray: yes on a definite refusal
+/// (corrald's or the host's, or this device's before it left), no once it went or while its
+/// delivery is unknown (a transport error, or a refusal corrald words `delivery unknown`), as
+/// restoring then would invite a duplicate send; none while its outcome is pending.
+fn refused(sent: &Sent, feed: &Feed) -> Option<bool> {
+    if sent.unsent.is_some() {
+        return Some(true);
+    }
+    let operation = feed
+        .operations
+        .get(sent.key.as_str())
+        .filter(|operation| !operation.loading)?;
+    Some(match (&operation.refusal, &operation.error) {
+        (Some(refusal), _) => !refusal.reason.contains("delivery unknown"),
+        (None, Some(error)) => error.code == REFUSED_HERE,
+        (None, None) => false,
+    })
+}
+
+fn uploads(sent: Vec<SendAttachment>) -> impl Iterator<Item = Id> {
+    sent.into_iter().filter_map(|item| match item {
+        SendAttachment::Upload { upload, .. } => Some(Id::from(upload)),
+        _ => None,
+    })
+}
+
+/// Runs `settle` (the session model's) over `sessions` and settles every batch a send kept whose
+/// outcome is now known, emptying it there so it is settled once. A send `settle` retires (the
+/// transcript serves it, or the host handled it) went, so its batch is let go too.
+pub(crate) fn settle_batches(
+    sessions: &mut session::State,
+    feed: &Feed,
+    settle: impl FnOnce(&mut session::State),
+) -> Batches {
+    let mut batches = Batches::default();
+    let mut waiting = Vec::new();
+    for (scope, ui) in &mut sessions.sessions {
+        for sent in ui
+            .echoes
+            .iter_mut()
+            .filter(|sent| !sent.attachments.is_empty())
+        {
+            match refused(sent, feed) {
+                Some(true) => batches
+                    .refused
+                    .push((scope.clone(), std::mem::take(&mut sent.attachments))),
+                Some(false) => batches
+                    .released
+                    .extend(uploads(std::mem::take(&mut sent.attachments))),
+                None => waiting.push((sent.key.clone(), sent.attachments.clone())),
+            }
+        }
+    }
+    settle(sessions);
+    for (key, sent) in waiting {
+        let kept = sessions
+            .sessions
+            .values()
+            .any(|ui| ui.echoes.iter().any(|sent| sent.key == key));
+        if !kept {
+            batches.released.extend(uploads(sent));
+        }
+    }
+    batches
+}
+
+/// Puts a refused send's batch back at the end of `tray`, in the order it went: an upload only
+/// while the client still holds it ready under the sha256 the send named, and nothing already
+/// in the tray.
+pub(crate) fn restore(tray: &mut Vec<Staged>, sent: &[SendAttachment], feed: &Feed) {
+    for item in sent {
+        let staged = match item {
+            SendAttachment::Upload { upload, sha256 } => match feed.uploads.get(upload.as_str()) {
+                Some(state) if state.status == UploadStatus::Ready && state.sha256 == *sha256 => {
+                    Staged::Upload {
+                        upload: Id::from(upload.as_str()),
+                        kind: state.kind,
+                        name: state.name.clone(),
+                    }
+                }
+                _ => continue,
+            },
+            SendAttachment::Link { url, .. } => Staged::Link { url: url.clone() },
+            SendAttachment::Other => continue,
+        };
+        if !tray.iter().any(|kept| kept.key() == staged.key()) {
+            tray.push(staged);
+        }
+    }
+}
+
+/// Whether `sent` is the ref of the staged item keyed `key`.
+fn names(sent: &SendAttachment, key: &str) -> bool {
+    match sent {
+        SendAttachment::Upload { upload, .. } => upload == key,
+        SendAttachment::Link { url, .. } => url == key,
+        SendAttachment::Other => false,
     }
 }
 
@@ -466,6 +651,10 @@ fn local_path(uri: &str) -> Option<String> {
         path
     })
 }
+
+#[cfg(test)]
+#[path = "attach_tests.rs"]
+mod batch_tests;
 
 #[cfg(test)]
 mod tests {

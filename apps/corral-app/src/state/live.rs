@@ -299,6 +299,11 @@ impl AppState {
 
     /// Applies one live effect.
     pub(super) fn run_live(&self, effect: Effect) {
+        // What a send carries leaves the tray before any reply can be read, the sample's too,
+        // so a refusal's restore (`follow_sessions`) always lands after it.
+        if let Effect::SessionSend { send, .. } = &effect {
+            self.retire_staged(&Id::from(send.id.as_str()), &send.attachments);
+        }
         if self.fixture()
             && !matches!(
                 &effect,
@@ -640,16 +645,19 @@ impl AppState {
     }
 
     /// Follows the feed, through the selected source: retires each session's sends the
-    /// transcript now holds and tells each refused one once, tells each session control's
+    /// transcript now holds and tells each refused one once, puts a definitely refused send's
+    /// attachments back in its tray (`attach::settle_batches`), tells each session control's
     /// outcome once its reply arrives, and opens a started build's page. A state is written only
     /// when it changed, so the pages reading it redraw only then.
     pub(super) fn follow_sessions(self) {
         effect(move || {
             self.feed.with(|_| ());
             untracked(|| {
-                let (sessions, agents, effects) = self.feed.with_untracked(|feed| {
+                let (sessions, batches, agents, effects) = self.feed.with_untracked(|feed| {
                     let mut sessions = self.session.with_untracked(Clone::clone);
-                    sessions.settle(feed);
+                    let batches = super::attach::settle_batches(&mut sessions, feed, |sessions| {
+                        sessions.settle(feed)
+                    });
                     let sessions = self
                         .session
                         .with_untracked(|now| *now != sessions)
@@ -660,11 +668,12 @@ impl AppState {
                         .agents
                         .with_untracked(|now| *now != agents)
                         .then_some(agents);
-                    (sessions, agents, effects)
+                    (sessions, batches, agents, effects)
                 });
                 if let Some(sessions) = sessions {
                     self.session.update(|state| *state = sessions);
                 }
+                self.apply_batches(batches);
                 if let Some(agents) = agents {
                     self.agents.update(|state| *state = agents);
                 }
