@@ -169,6 +169,19 @@ impl AppState {
             }
             let top = self.nav.with_untracked(|nav| nav.live().cloned());
             let ask_open = self.nav.with_untracked(|nav| nav.is_open(Overlay::Ask));
+            let quick =
+                !matches!(&top, Some(Live::Session(id)) if !ask_open && id.starts_with("A-"));
+            self.reduce(self.session, move |state, feed, _, _| {
+                let ask = crate::model::assistant::QUICK;
+                if !quick || !session::start_offered(feed, ask) {
+                    return Vec::new();
+                }
+                let next = session::PickerAction::NextModel {
+                    session: crate::model::Id::from(ask),
+                    delta: 1,
+                };
+                state.act(session::Action::Picker(next), feed)
+            });
             self.reduce(self.assistant, |state, feed, _, env| {
                 state.cycle_model_live(top.as_ref(), ask_open, feed, env)
             });

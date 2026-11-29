@@ -37,8 +37,10 @@ pub use picker::{
 };
 pub(super) use picker::{change_pending as model_change_pending, changing as model_changing};
 pub use slash::{SlashMenu, SlashRow, slash};
+pub use start_pick::offered as start_offered;
 pub(super) use start_pick::{
-    chosen as start_chosen, for_send as start_profile, offered as start_offered,
+    chosen as start_chosen, for_send as start_profile, send_blocked as start_blocked,
+    settle_refused as start_settle_refused,
 };
 
 /// Each part's rows, in catalog order.

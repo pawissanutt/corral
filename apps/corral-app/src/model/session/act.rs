@@ -625,7 +625,12 @@ impl State {
         let typed_at = stamp(feed.now);
         let ui = self.ui_mut(&session);
         let to = ui.to.clone();
-        let profile = super::actions::start_profile(feed, session.as_str(), &ui.picker);
+        let profile = super::actions::start_profile(session.as_str(), &ui.picker);
+        if let Some(why) = super::actions::start_blocked(feed, profile.as_deref()) {
+            ui.picker.start = None;
+            ui.notices.push(Hue::Held, why, feed.now);
+            return Vec::new();
+        }
         // A child takes a steer only; follow-ups queue for the session's own agent.
         let policy = if to.is_some() {
             SendPolicy::Steer
@@ -721,6 +726,9 @@ impl State {
                     EchoState::Withdrawn => sent.told = true,
                     _ => {}
                 }
+            }
+            if !refused.is_empty() {
+                super::actions::start_settle_refused(feed, scope.as_str(), &mut ui.picker);
             }
             for (text, why) in refused {
                 ui.draft = if ui.draft.is_empty() {

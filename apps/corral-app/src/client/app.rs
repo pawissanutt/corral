@@ -508,6 +508,29 @@ impl AppState {
         let (Ok(()), Some(request)) = (marked, request) else {
             return vec![];
         };
+        // A daemon without the capability ignores the field and would start on its default.
+        if request.profile.is_some()
+            && !feed.with_untracked(|feed| {
+                feed.capable(corral_protocol::assistant::ASSISTANT_START_PROFILE_V1)
+            })
+        {
+            feed.update(|feed| {
+                feed.operations.insert(
+                    Id::from(id),
+                    Operation {
+                        method: SESSION_SEND.into(),
+                        loading: false,
+                        value: None,
+                        error: Some(ClientError {
+                            code: "unsupported".into(),
+                            message: START_PROFILE_UNSUPPORTED.into(),
+                        }),
+                        refusal: None,
+                    },
+                );
+            });
+            return vec![];
+        }
         let params = value(&request);
         feed.update(|feed| {
             if let Some(state) = feed.commands.get_mut(id) {
@@ -619,6 +642,9 @@ fn local_error(message: String) -> ClientError {
     }
 }
 /// A send whose connection dropped before corrald answered it.
+/// Why a message naming a new thread's model is not sent to a daemon that cannot apply it.
+pub(crate) const START_PROFILE_UNSUPPORTED: &str = "this corrald cannot start a new thread on a chosen model; choose it again or send on the default";
+
 fn send_lost() -> ClientError {
     ClientError {
         code: "disconnected".into(),

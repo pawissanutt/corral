@@ -142,6 +142,11 @@ impl State {
             }
             _ => QUICK.to_owned(),
         };
+        // A new quick thread's choice stays in its composer until the first message
+        // (`model::session::start_offered`), so no thread starts here.
+        if crate::model::session::start_offered(feed, &scope) {
+            return Vec::new();
+        }
         let models = live::models(feed);
         if models.is_empty() || !live::pickable(feed, &scope) {
             return Vec::new();

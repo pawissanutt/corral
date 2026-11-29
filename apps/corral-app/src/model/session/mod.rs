@@ -106,7 +106,7 @@ pub use acp_permission::DETAILS_INCOMPLETE;
 pub use act::Action;
 pub use actions::{
     ActionGroup, ActionRow, CommandAction, PickRow, Picker, PickerAction, PickerKind, PickerUi,
-    ScopeSwitch, SessionActions, SlashMenu, SlashRow, actions, model_picker, slash,
+    ScopeSwitch, SessionActions, SlashMenu, SlashRow, actions, model_picker, slash, start_offered,
 };
 pub use activity::{ActivityLine, duration};
 pub use board::{

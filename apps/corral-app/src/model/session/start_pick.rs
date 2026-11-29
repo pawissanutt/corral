@@ -18,7 +18,7 @@ use crate::model::hue::Hue;
 use crate::model::session::{Action, Cx, ReadState, State};
 
 /// Whether `session` is a new quick thread whose daemon takes a start profile.
-pub(crate) fn offered(feed: &Feed, session: &str) -> bool {
+pub fn offered(feed: &Feed, session: &str) -> bool {
     session == QUICK
         && assistant::row(feed, QUICK).is_none()
         && feed.capable(ASSISTANT_START_PROFILE_V1)
@@ -32,10 +32,27 @@ pub(crate) fn chosen(feed: &Feed, ui: &PickerUi) -> Option<ModelChoice> {
         .find(|model| model.name == name)
 }
 
-/// The profile the first send names: the owner's choice, kept even when the configuration no
-/// longer lists it, so corrald refuses it rather than starting on the default.
-pub(crate) fn for_send(feed: &Feed, session: &str, ui: &PickerUi) -> Option<String> {
-    offered(feed, session).then(|| ui.start.clone()).flatten()
+/// The profile a send to `quick` names: the owner's choice until Ask is keyed to the thread it
+/// started, kept even when the configuration no longer lists it or a thread appeared meanwhile,
+/// so corrald applies it or refuses the send rather than answering on another profile.
+pub(crate) fn for_send(session: &str, ui: &PickerUi) -> Option<String> {
+    (session == QUICK).then(|| ui.start.clone()).flatten()
+}
+
+/// Why a send naming a choice cannot go out: the daemon would ignore it.
+pub(crate) fn send_blocked(feed: &Feed, profile: Option<&str>) -> Option<&'static str> {
+    (profile.is_some() && !feed.capable(ASSISTANT_START_PROFILE_V1)).then_some(
+        "This corrald cannot start a new thread on a chosen model; the choice is cleared, send again for the default",
+    )
+}
+
+/// After a refused send to `quick` while corrald serves a thread there, or with a choice the
+/// configuration no longer lists, the choice no longer applies: the composer shows what the next
+/// send starts on (that thread's model, or the default).
+pub(crate) fn settle_refused(feed: &Feed, session: &str, ui: &mut PickerUi) {
+    if session == QUICK && (assistant::row(feed, QUICK).is_some() || chosen(feed, ui).is_none()) {
+        ui.start = None;
+    }
 }
 
 /// The profile the new thread starts on: the choice, else the configured default.
@@ -91,14 +108,11 @@ pub(crate) fn row(
         meta: format!("profile · {effort}"),
         marks,
         current,
-        action: Some(if current {
-            Action::Picker(PickerAction::Close(session.clone()))
-        } else {
-            Action::Picker(PickerAction::Pick {
-                session: session.clone(),
-                model: model.name.clone(),
-            })
-        }),
+        // Choosing the current row also replaces a choice the configuration no longer lists.
+        action: Some(Action::Picker(PickerAction::Pick {
+            session: session.clone(),
+            model: model.name.clone(),
+        })),
         favorite: None,
         star: None,
     }

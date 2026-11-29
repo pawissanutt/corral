@@ -112,13 +112,14 @@ fn a_profile_chosen_before_any_session_starts_nothing_and_rides_the_first_send()
 }
 
 #[test]
-fn without_a_choice_or_once_the_thread_exists_the_send_names_no_profile() {
+fn without_a_choice_the_default_applies_and_a_choice_is_never_dropped() {
     let feed = new_thread(true);
     let mut state = State::default();
     assert_eq!(composer(&state, &feed).1.as_deref(), Some("medium"));
     assert_eq!(send(&mut state, &feed, "first"), None);
 
-    // Once corrald serves the thread, its host's picker applies and no start profile is sent.
+    // A thread another device started meanwhile: the choice still rides the send, so corrald
+    // refuses it rather than answering on that thread's profile.
     let sample = crate::model::preview::feed(0, String::new(), String::new(), None);
     let chat = Id::from(quick_id(&sample).expect("the sample has a quick chat"));
     let mut started = new_thread(true);
@@ -129,12 +130,25 @@ fn without_a_choice_or_once_the_thread_exists_the_send_names_no_profile() {
     started.assistants.insert(chat, row);
     let mut state = State::default();
     state.ui_mut(&quick()).picker.start = Some("pi-sol-high".into());
-    assert_eq!(send(&mut state, &started, "next"), None);
+    assert_eq!(
+        send(&mut state, &started, "next"),
+        Some("pi-sol-high".into())
+    );
 
-    // A daemon that cannot start a thread on a choice takes none: the send names no profile.
+    // A daemon that would ignore the choice gets no send: the draft stays and the choice clears.
     let old = new_thread(false);
     let mut state = State::default();
+    state.ui_mut(&quick()).draft = "kept".into();
     state.ui_mut(&quick()).picker.start = Some("pi-sol-high".into());
     assert_eq!(composer(&state, &old).1.as_deref(), Some("medium"));
-    assert_eq!(send(&mut state, &old, "first"), None);
+    let refused = Action::Send {
+        session: quick(),
+        text: "kept".into(),
+        policy: SendPolicy::Steer,
+        attachments: Vec::new(),
+        restore: None,
+    };
+    assert_eq!(state.act(refused, &old), Vec::new());
+    assert_eq!(state.ui(QUICK).draft, "kept");
+    assert_eq!(send(&mut state, &old, "then"), None);
 }
