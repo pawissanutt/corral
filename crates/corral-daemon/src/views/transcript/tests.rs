@@ -289,7 +289,8 @@ fn paired_tool_continuation_preserves_result_and_authenticates_scope_and_content
 fn acp_tool_entries_with_the_deepest_recorded_raw_input_still_page() -> Result<()> {
     // The ACP host keeps raw tool data up to 64 levels deep; the entry around it must
     // stay inside serde_json's recursion limit.
-    let mut input = json!("leaf");
+    // The host replaced a lone surrogate in this leaf with U+FFFD.
+    let mut input = json!("le\u{FFFD}af");
     for _ in 0..64 {
         input = json!([input]);
     }
@@ -301,27 +302,42 @@ fn acp_tool_entries_with_the_deepest_recorded_raw_input_still_page() -> Result<(
             ]}}),
             json!({"type": "message", "message": {"role": "toolResult", "toolCallId": "acp:1",
                 "toolName": "acp_execute", "isError": false, "content": [],
-                // The host replaced a lone surrogate in this input with U+FFFD.
-                "details": {"kind": "execute", "input": "le\u{FFFD}af", "output": {"omitted": "too_deep"}}}}),
+                "details": {"kind": "execute", "output": {"omitted": "too_deep"}}}}),
         ],
         "",
     )?;
     let messages = page(ID, &path, None, None)?.messages;
+    let items: Vec<_> = messages.iter().flat_map(|message| &message.items).collect();
+    // The page carries a bounded preview; read the whole item through its continuation.
+    let whole = match items.as_slice() {
+        [_, SessionItem::Continuation { token, .. }, ..] => {
+            let mut assembled = String::new();
+            let mut next = Some(token.clone());
+            while let Some(fragment) = next {
+                let response = item(ID, &path, None, &fragment)?;
+                assembled.push_str(&response.json);
+                next = response.next;
+            }
+            serde_json::from_str(&assembled)?
+        }
+        [preview, ..] => (*preview).clone(),
+        [] => panic!("expected the ACP tool call"),
+    };
     let SessionItem::ToolCall {
         state: SessionToolState::Done,
         name,
         call: Some(call),
         result: Some(result),
         ..
-    } = &messages[0].items[0]
+    } = whole
     else {
-        panic!("expected a paired ACP tool call: {:?}", messages[0].items);
+        panic!("expected a paired ACP tool call: {items:?}");
     };
     assert_eq!(name, "acp_execute");
-    assert!(call.contains("\"input\""), "{call}");
-    // The result's details keep the normalized input and the omission marker.
-    assert!(result.contains("le\u{FFFD}af"), "{result}");
-    assert!(result.contains("too_deep"), "{result}");
+    let call: Value = serde_json::from_str(&call)?;
+    assert_eq!(call["arguments"]["input"], input);
+    let result: Value = serde_json::from_str(&result)?;
+    assert_eq!(result["details"]["output"]["omitted"], "too_deep");
     Ok(())
 }
 
