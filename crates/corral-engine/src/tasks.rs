@@ -505,15 +505,15 @@ impl Engine {
                 detail["interrupted_submission"] = json!(sha);
             }
         }
-        self.event(
-            store,
-            Some(&task.id),
-            run,
-            EventKind::Blocked,
+        let event = store.append_event(&NewEvent {
+            task: Some(task.id.clone()),
+            run: run.map(str::to_owned),
+            kind: EventKind::Blocked,
             actor,
             detail,
-        )?;
+        })?;
         set_lifecycle(task, Status::Blocked);
+        store.open_question(task, run, event.seq, &blocked, actor)?;
         task.blocked = Some(blocked);
         store.update_task(task)
     }

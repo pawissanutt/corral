@@ -1,0 +1,115 @@
+use super::*;
+use crate::model::inbox::{InboxKind, InboxResolution, InboxView, NewHandoff};
+
+fn list(cx: &Fixture, view: InboxView, words: Option<&str>) -> Vec<crate::model::inbox::InboxItem> {
+    cx.engine
+        .store
+        .inbox_items(view, Some("project"), words, 50)
+        .unwrap()
+}
+
+/// Needs Me and Inbox share one action: acknowledging or reading the question cannot
+/// satisfy it, and answering it leaves one searchable outcome and nothing open.
+#[test]
+fn a_blocking_question_is_answered_once_and_kept_in_history() {
+    let cx = Fixture::new(&[]);
+    let id = cx.backlog("pick an option");
+    let worker = cx.dispatch(&id);
+    cx.runner.set_status(
+        worker.session.as_ref().unwrap(),
+        SessionStatus::Blocked {
+            excerpt: "Which option?".into(),
+        },
+    );
+    cx.apply(Op::Sync, false);
+    cx.apply(Op::Sync, false);
+    let open = list(&cx, InboxView::ToReview, None);
+    assert_eq!(open.len(), 1, "one block opens one item: {open:?}");
+    let item = &open[0];
+    assert_eq!(item.kind, InboxKind::Question);
+    assert_eq!(item.summary.as_deref(), Some("Which option?"));
+
+    let refusal = cx
+        .engine
+        .apply(
+            Op::InboxAcknowledge {
+                id: item.id.clone(),
+            },
+            false,
+        )
+        .unwrap_err();
+    assert!(as_refusal(&refusal).is_some());
+    cx.apply(
+        Op::InboxRead {
+            id: item.id.clone(),
+            read: true,
+        },
+        false,
+    );
+    assert_eq!(cx.task(&id).status, Status::Blocked);
+    assert!(list(&cx, InboxView::ToReview, None)[0].read.is_some());
+
+    cx.apply(
+        Op::Reply {
+            id: id.clone(),
+            text: "option one".into(),
+        },
+        false,
+    );
+    assert!(list(&cx, InboxView::ToReview, None).is_empty());
+    let history = list(&cx, InboxView::History, Some("OPTION one"));
+    assert_eq!(history.len(), 1);
+    let outcome = history[0].outcome.as_ref().unwrap();
+    assert_eq!(outcome.resolution, InboxResolution::Answered);
+    assert_eq!(outcome.note.as_deref(), Some("option one"));
+}
+
+/// A retried handoff is one item; acknowledging it moves it to History.
+#[test]
+fn a_handoff_is_idempotent_by_key_and_acknowledged() {
+    let cx = Fixture::new(&[]);
+    let id = cx.backlog("audit");
+    let handoff = NewHandoff {
+        task: Some(id.clone()),
+        title: "Routing audit ready".into(),
+        key: Some("audit-1".into()),
+        ..NewHandoff::default()
+    };
+    let first = cx.apply(
+        Op::InboxHandoff {
+            handoff: handoff.clone(),
+        },
+        false,
+    );
+    let again = cx.apply(
+        Op::InboxHandoff {
+            handoff: handoff.clone(),
+        },
+        false,
+    );
+    let item = first.inbox.unwrap();
+    assert_eq!(again.inbox.unwrap().id, item.id);
+    assert_eq!(item.project.as_deref(), Some("project"));
+    let conflict = NewHandoff {
+        title: "something else".into(),
+        ..handoff
+    };
+    assert!(
+        cx.engine
+            .apply(Op::InboxHandoff { handoff: conflict }, false)
+            .is_err()
+    );
+
+    cx.apply(
+        Op::InboxAcknowledge {
+            id: item.id.clone(),
+        },
+        false,
+    );
+    assert!(list(&cx, InboxView::ToReview, None).is_empty());
+    let history = list(&cx, InboxView::History, Some("routing"));
+    assert_eq!(
+        history[0].outcome.as_ref().unwrap().resolution,
+        InboxResolution::Acknowledged
+    );
+}

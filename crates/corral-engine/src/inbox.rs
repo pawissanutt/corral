@@ -1,0 +1,518 @@
+//! The owner's Inbox (`corral_types::inbox`): a thin durable index over explicit handoffs
+//! and the engine's own required actions (task blocks), keeping their outcomes after the
+//! live item is gone. Questions open and close with the task's block in the same
+//! transaction, so Needs Me and Inbox read one underlying action.
+use std::collections::BTreeMap;
+
+use anyhow::{Context, Result};
+use corral_types::{
+    Actor, Blocked, EventKind, Next, Status,
+    inbox::{
+        INBOX_ARTIFACTS_MAX, INBOX_KEY_MAX, INBOX_SUMMARY_MAX, INBOX_TITLE_MAX, InboxItem,
+        InboxKind, InboxOutcome, InboxResolution, InboxView, NewHandoff, bounded,
+    },
+};
+use jiff::Timestamp;
+use rusqlite::{OptionalExtension, params};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    Engine,
+    error::refuse,
+    store::{Store, documents, encode},
+};
+
+pub(crate) const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS inbox (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL,
+        project TEXT,
+        task TEXT,
+        open INTEGER NOT NULL,
+        unread INTEGER NOT NULL,
+        resolved TEXT,
+        hash TEXT,
+        document TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS inbox_task_open ON inbox(task, open);
+    CREATE INDEX IF NOT EXISTS inbox_project ON inbox(project, open, unread);";
+
+/// The most rows one Inbox read returns.
+pub const INBOX_LIST_MAX: usize = 200;
+
+/// Per project: (items in To review, unread items).
+pub type InboxCounts = BTreeMap<String, (u64, u64)>;
+
+impl Store {
+    fn has_inbox(&self) -> Result<bool> {
+        self.connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='inbox')",
+                [],
+                |row| row.get(0),
+            )
+            .context("check for inbox table")
+    }
+
+    fn insert_inbox(&self, item: &mut InboxItem, hash: Option<&str>) -> Result<()> {
+        self.connection
+            .execute(
+                "INSERT INTO inbox(source,kind,project,task,open,unread,hash,document) VALUES(?1,?2,?3,?4,1,1,?5,'{}')",
+                params![item.source, item.kind.as_str(), item.project, item.task, hash],
+            )
+            .context("insert inbox item")?;
+        item.id = format!("I-{}", self.connection.last_insert_rowid());
+        self.write_inbox(item)
+    }
+
+    fn write_inbox(&self, item: &InboxItem) -> Result<()> {
+        let seq = seq_of(&item.id)?;
+        self.connection
+            .execute(
+                "UPDATE inbox SET open=?2,unread=?3,resolved=?4,document=?5 WHERE seq=?1",
+                params![
+                    seq,
+                    item.open(),
+                    item.read.is_none(),
+                    item.outcome.as_ref().map(|outcome| outcome.at.to_string()),
+                    encode(item)?
+                ],
+            )
+            .context("update inbox item")?;
+        Ok(())
+    }
+
+    pub fn inbox_item(&self, id: &str) -> Result<Option<InboxItem>> {
+        if !self.has_inbox()? {
+            return Ok(None);
+        }
+        let Ok(seq) = seq_of(id) else {
+            return Ok(None);
+        };
+        self.connection
+            .query_row("SELECT document FROM inbox WHERE seq=?1", [seq], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()
+            .context("read inbox item")?
+            .map(|document| serde_json::from_str(&document).context("decode inbox item"))
+            .transpose()
+    }
+
+    fn require_inbox(&self, id: &str) -> Result<InboxItem> {
+        self.inbox_item(id)?.ok_or_else(|| {
+            refuse(
+                format!("inbox item {id} does not exist; use corral inbox list"),
+                vec![],
+            )
+        })
+    }
+
+    /// One Inbox list, newest first (History by resolution time), every word matching
+    /// case-insensitively somewhere in the item.
+    pub fn inbox_items(
+        &self,
+        view: InboxView,
+        project: Option<&str>,
+        words: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<InboxItem>> {
+        if !self.has_inbox()? {
+            return Ok(Vec::new());
+        }
+        let words: Vec<String> = words
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(|word| {
+                let escaped = word
+                    .replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_");
+                format!("%{escaped}%")
+            })
+            .collect();
+        let order = match view {
+            InboxView::ToReview => "open=1 ORDER BY seq DESC",
+            InboxView::History => "open=0 ORDER BY resolved DESC, seq DESC",
+        };
+        let sql = format!(
+            "SELECT document FROM inbox WHERE (?1 IS NULL OR project=?1)
+               AND NOT EXISTS (SELECT 1 FROM json_each(?2) AS word
+                               WHERE document NOT LIKE word.value ESCAPE '\\')
+               AND {order} LIMIT ?3"
+        );
+        let mut statement = self
+            .connection
+            .prepare(&sql)
+            .context("prepare inbox list")?;
+        documents(
+            &mut statement,
+            params![project, encode(&words)?, limit.min(INBOX_LIST_MAX) as i64],
+        )
+    }
+
+    pub fn inbox_counts(&self) -> Result<InboxCounts> {
+        if !self.has_inbox()? {
+            return Ok(InboxCounts::new());
+        }
+        let mut statement = self
+            .connection
+            .prepare_cached(
+                "SELECT project, SUM(open), SUM(unread) FROM inbox WHERE project IS NOT NULL GROUP BY project",
+            )
+            .context("prepare inbox counts")?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    (row.get::<_, i64>(1)? as u64, row.get::<_, i64>(2)? as u64),
+                ))
+            })
+            .context("count inbox items")?;
+        rows.collect::<rusqlite::Result<_>>()
+            .context("read inbox counts")
+    }
+
+    fn open_questions(&self, task: &str) -> Result<Vec<InboxItem>> {
+        if !self.has_inbox()? {
+            return Ok(Vec::new());
+        }
+        let mut statement = self
+            .connection
+            .prepare_cached(
+                "SELECT document FROM inbox WHERE task=?1 AND open=1 AND kind='question' ORDER BY seq",
+            )
+            .context("prepare open inbox questions")?;
+        documents(&mut statement, [task])
+    }
+
+    /// Open the question for a block just recorded as event `seq`; any earlier open
+    /// question on the task is superseded by it.
+    pub(crate) fn open_question(
+        &self,
+        task: &corral_types::Task,
+        run: Option<&str>,
+        seq: u64,
+        blocked: &Blocked,
+        actor: Actor,
+    ) -> Result<()> {
+        let now = Timestamp::now();
+        self.resolve_questions(
+            &task.id,
+            InboxResolution::Superseded,
+            actor,
+            Some(seq),
+            None,
+        )?;
+        let mut item = InboxItem {
+            id: String::new(),
+            kind: InboxKind::Question,
+            source: format!("blocked:{seq}"),
+            project: task.project.clone(),
+            task: Some(task.id.clone()),
+            run: run.map(str::to_owned),
+            title: bounded(
+                &format!("{}: {}", task.title, blocked.reason),
+                INBOX_TITLE_MAX,
+            ),
+            // The block's own words (a worker's question, a gate line); its next steps and
+            // any payload they carry stay on the task.
+            summary: blocked
+                .detail
+                .as_deref()
+                .map(|detail| bounded(detail, INBOX_SUMMARY_MAX))
+                .filter(|detail| !detail.is_empty()),
+            artifacts: Vec::new(),
+            from: actor,
+            created: now,
+            read: None,
+            outcome: None,
+        };
+        self.insert_inbox(&mut item, None)
+    }
+
+    /// Close every open question on `task` with one outcome.
+    pub(crate) fn resolve_questions(
+        &self,
+        task: &str,
+        resolution: InboxResolution,
+        by: Actor,
+        seq: Option<u64>,
+        note: Option<&str>,
+    ) -> Result<()> {
+        for mut item in self.open_questions(task)? {
+            item.outcome = Some(InboxOutcome {
+                resolution,
+                at: Timestamp::now(),
+                by,
+                seq,
+                note: note
+                    .map(|note| bounded(note, INBOX_SUMMARY_MAX))
+                    .filter(|note| !note.is_empty()),
+            });
+            self.write_inbox(&item)?;
+        }
+        Ok(())
+    }
+
+    /// A task left Blocked: close its open question by what the task's events say
+    /// happened since the block. Called from every task write, so no lifecycle path can
+    /// leave a stale required action behind.
+    pub(crate) fn settle_questions(&self, task: &corral_types::Task) -> Result<()> {
+        if task.status == Status::Blocked {
+            return Ok(());
+        }
+        let open = self.open_questions(&task.id)?;
+        let Some(first) = open.first() else {
+            return Ok(());
+        };
+        let since = first
+            .source
+            .strip_prefix("blocked:")
+            .and_then(|seq| seq.parse::<i64>().ok())
+            .unwrap_or(0);
+        let latest: Option<(i64, String, String)> = self
+            .connection
+            .query_row(
+                "SELECT seq, kind, actor FROM events WHERE task=?1 AND seq>?2
+                   AND kind IN ('replied','resumed','dispatched','stopped','dropped','moved','landed','reopened','done')
+                 ORDER BY seq DESC LIMIT 1",
+                params![task.id, since],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .context("read the event that settled a block")?;
+        let (seq, resolution, by) = match latest {
+            Some((seq, kind, actor)) => (
+                Some(seq as u64),
+                match kind.as_str() {
+                    k if k == EventKind::Replied.as_str() => InboxResolution::Answered,
+                    k if k == EventKind::Resumed.as_str() => InboxResolution::Resumed,
+                    k if k == EventKind::Dispatched.as_str() => InboxResolution::Retried,
+                    k if k == EventKind::Stopped.as_str() => InboxResolution::Stopped,
+                    k if k == EventKind::Dropped.as_str() => InboxResolution::Dropped,
+                    _ => InboxResolution::Cleared,
+                },
+                serde_json::from_str(&actor).unwrap_or(Actor::Auto),
+            ),
+            None => (None, InboxResolution::Cleared, Actor::Auto),
+        };
+        self.resolve_questions(&task.id, resolution, by, seq, None)
+    }
+
+    /// Blocked tasks recorded before the Inbox existed get their open question once.
+    pub(crate) fn backfill_questions(&self) -> Result<()> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT t.document, (SELECT MAX(e.seq) FROM events e WHERE e.task=t.id AND e.kind='blocked')
+                 FROM tasks t WHERE t.status='blocked'
+                   AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.task=t.id AND i.open=1 AND i.kind='question')",
+            )
+            .context("prepare inbox backfill")?;
+        let rows: Vec<(String, Option<i64>)> = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .context("find blocked tasks without an inbox question")?
+            .collect::<rusqlite::Result<_>>()
+            .context("read blocked tasks without an inbox question")?;
+        for (document, seq) in rows {
+            let task: corral_types::Task =
+                serde_json::from_str(&document).context("decode blocked task")?;
+            let (Some(blocked), Some(seq)) = (task.blocked.as_ref(), seq) else {
+                continue;
+            };
+            // Another process may backfill the same block at once; the source is unique.
+            let exists: bool = self
+                .connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM inbox WHERE source=?1)",
+                    [format!("blocked:{seq}")],
+                    |row| row.get(0),
+                )
+                .context("check backfilled block")?;
+            if !exists {
+                self.open_question(&task, None, seq as u64, blocked, Actor::Auto)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Engine {
+    pub fn inbox_handoff(&self, handoff: NewHandoff) -> Result<InboxItem> {
+        let title = bounded(&handoff.title, INBOX_TITLE_MAX);
+        if title.is_empty() {
+            return Err(refuse("a handoff needs a title", vec![]));
+        }
+        if handoff.artifacts.len() > INBOX_ARTIFACTS_MAX {
+            return Err(refuse(
+                format!("a handoff links at most {INBOX_ARTIFACTS_MAX} artifacts"),
+                vec![],
+            ));
+        }
+        if let Some(key) = &handoff.key
+            && (key.is_empty()
+                || key.len() > INBOX_KEY_MAX
+                || !key
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+        {
+            return Err(refuse(
+                format!("a handoff key is 1-{INBOX_KEY_MAX} letters, digits, '-', '_' or '.'"),
+                vec![],
+            ));
+        }
+        self.store.transaction(|store| {
+            let task = handoff
+                .task
+                .as_deref()
+                .map(|id| store.require_task(id))
+                .transpose()?;
+            let project = handoff
+                .project
+                .clone()
+                .or_else(|| task.as_ref().and_then(|task| task.project.clone()))
+                .ok_or_else(|| {
+                    refuse("a handoff needs a project (-p) or a task with one", vec![])
+                })?;
+            if !self.config.projects.contains_key(&project) {
+                return Err(refuse(format!("unknown project {project:?}"), vec![]));
+            }
+            if let Some(task) = &task
+                && task.project.as_deref().is_some_and(|own| own != project)
+            {
+                return Err(refuse(
+                    format!("task {} belongs to another project", task.id),
+                    vec![],
+                ));
+            }
+            let mut artifacts = Vec::with_capacity(handoff.artifacts.len());
+            for reference in &handoff.artifacts {
+                let Some(artifact) = store.get_artifact(reference)? else {
+                    return Err(refuse(
+                        format!("artifact {reference} does not exist; use corral artifact list"),
+                        vec![],
+                    ));
+                };
+                let canonical = artifact.reference();
+                if !artifacts.contains(&canonical) {
+                    artifacts.push(canonical);
+                }
+            }
+            let summary = handoff
+                .summary
+                .as_deref()
+                .map(|summary| bounded(summary, INBOX_SUMMARY_MAX))
+                .filter(|summary| !summary.is_empty());
+            let hash = {
+                let mut digest = Sha256::new();
+                digest.update(encode(&(
+                    &project,
+                    &task.as_ref().map(|t| &t.id),
+                    &title,
+                    &summary,
+                    &artifacts,
+                ))?);
+                format!("{:x}", digest.finalize())
+            };
+            let key = match &handoff.key {
+                Some(key) => key.clone(),
+                None => {
+                    let mut digest = Sha256::new();
+                    digest.update(hash.as_bytes());
+                    digest.update(Timestamp::now().as_nanosecond().to_le_bytes());
+                    digest.update(std::process::id().to_le_bytes());
+                    format!("{:x}", digest.finalize())[..32].to_owned()
+                }
+            };
+            let source = format!("handoff:{key}");
+            let existing: Option<(i64, Option<String>)> = store
+                .connection
+                .query_row(
+                    "SELECT seq, hash FROM inbox WHERE source=?1",
+                    [&source],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .context("read handoff by key")?;
+            if let Some((seq, stored)) = existing {
+                if stored.as_deref() != Some(hash.as_str()) {
+                    return Err(refuse(
+                        format!("handoff key {key} was already used for a different handoff"),
+                        vec![],
+                    ));
+                }
+                return store.require_inbox(&format!("I-{seq}"));
+            }
+            let mut item = InboxItem {
+                id: String::new(),
+                kind: InboxKind::Handoff,
+                source,
+                project: Some(project),
+                task: task.as_ref().map(|task| task.id.clone()),
+                run: None,
+                title,
+                summary,
+                artifacts,
+                from: self.actor,
+                created: Timestamp::now(),
+                read: None,
+                outcome: None,
+            };
+            store.insert_inbox(&mut item, Some(&hash))?;
+            Ok(item)
+        })
+    }
+
+    pub fn inbox_read(&self, id: &str, read: bool) -> Result<InboxItem> {
+        self.store.transaction(|store| {
+            let mut item = store.require_inbox(id)?;
+            if item.read.is_some() != read {
+                item.read = read.then(Timestamp::now);
+                store.write_inbox(&item)?;
+            }
+            Ok(item)
+        })
+    }
+
+    /// Acknowledge a handoff. Acknowledging never answers a question: the owner answers it
+    /// through its task's own steps, which the refusal names.
+    pub fn inbox_acknowledge(&self, id: &str) -> Result<InboxItem> {
+        self.store.transaction(|store| {
+            let mut item = store.require_inbox(id)?;
+            if item.kind != InboxKind::Handoff {
+                let next: Vec<Next> = item
+                    .task
+                    .as_deref()
+                    .map(|task| store.get_task(task))
+                    .transpose()?
+                    .flatten()
+                    .and_then(|task| task.blocked)
+                    .map(|blocked| blocked.next)
+                    .unwrap_or_default();
+                return Err(refuse(
+                    format!("{id} is a required action: answer it through its task, not by acknowledging it"),
+                    next,
+                ));
+            }
+            if item.open() {
+                item.outcome = Some(InboxOutcome {
+                    resolution: InboxResolution::Acknowledged,
+                    at: Timestamp::now(),
+                    by: self.actor,
+                    seq: None,
+                    note: None,
+                });
+                item.read.get_or_insert_with(Timestamp::now);
+                store.write_inbox(&item)?;
+            }
+            Ok(item)
+        })
+    }
+}
+
+fn seq_of(id: &str) -> Result<i64> {
+    id.strip_prefix("I-")
+        .and_then(|seq| seq.parse().ok())
+        .ok_or_else(|| refuse(format!("inbox item IDs look like I-12, not {id:?}"), vec![]))
+}

@@ -74,8 +74,14 @@ impl Store {
         connection
             .execute_batch(crate::project_documents::SCHEMA)
             .context("initialize project document tables")?;
+        connection
+            .execute_batch(crate::inbox::SCHEMA)
+            .context("initialize owner inbox")?;
         let store = Self { connection };
         crate::artifacts::prepare_catalog(&store)?;
+        store
+            .backfill_questions()
+            .context("open inbox questions for blocked tasks")?;
         Ok(store)
     }
 
@@ -251,7 +257,7 @@ impl Store {
             )
             .context("update task")?;
         ensure!(changed == 1, "task {} does not exist", task.id);
-        Ok(())
+        self.settle_questions(task)
     }
 
     pub fn get_task(&self, id: &str) -> Result<Option<Task>> {

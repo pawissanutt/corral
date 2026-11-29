@@ -22,6 +22,7 @@ mod gate_fences;
 #[cfg(target_os = "linux")]
 mod gate_process;
 pub mod git_history;
+pub mod inbox;
 mod land;
 mod lens_tasks;
 pub mod model;
@@ -207,6 +208,9 @@ impl Engine {
                 self.apply_document(op)?;
                 Applied::default()
             }
+            Op::InboxHandoff { handoff } => inbox_applied(self.inbox_handoff(handoff)?),
+            Op::InboxRead { id, read } => inbox_applied(self.inbox_read(&id, read)?),
+            Op::InboxAcknowledge { id } => inbox_applied(self.inbox_acknowledge(&id)?),
             Op::Sync => {
                 self.sync()?;
                 Applied::default()
@@ -318,6 +322,13 @@ impl Engine {
 fn applied_task(task: Task) -> Applied {
     Applied {
         task: Some(task),
+        ..Applied::default()
+    }
+}
+
+fn inbox_applied(item: corral_types::inbox::InboxItem) -> Applied {
+    Applied {
+        inbox: Some(item),
         ..Applied::default()
     }
 }

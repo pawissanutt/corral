@@ -8,6 +8,7 @@ mod editor;
 mod ext;
 mod hook;
 mod import;
+mod inbox;
 mod lens;
 mod output;
 #[cfg(unix)]
@@ -393,6 +394,7 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
             out.value(&event, output::event)?;
         }
         Command::Artifact(command) => artifact::artifact(&engine, out, command)?,
+        Command::Inbox(command) => inbox::inbox(&engine, out, command)?,
         Command::Usage { by, command: None } => {
             out.value(&engine.usage_summary(by)?, output::usage)?
         }

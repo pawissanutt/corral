@@ -19,6 +19,7 @@ mod artifact_revision_tests;
 #[cfg(target_os = "linux")]
 #[path = "gate_attempts_tests.rs"]
 mod gate_attempts_tests;
+mod inbox;
 #[path = "review_verdict_tests.rs"]
 mod review_verdict_tests;
 #[cfg(unix)]

@@ -2,7 +2,10 @@ use std::{fmt, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ArtifactKind, DocumentOp, NewTask, Priority, Status, TaskEdit, Usage, UsageToken};
+use crate::{
+    ArtifactKind, DocumentOp, NewTask, Priority, Status, TaskEdit, Usage, UsageToken,
+    inbox::NewHandoff,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -101,7 +104,25 @@ pub enum Op {
     },
     /// Owner curation of a project's Insight › Documents tree.
     Document(DocumentOp),
+    /// Bring something to the owner's attention without blocking anyone.
+    InboxHandoff {
+        handoff: NewHandoff,
+    },
+    /// Mark an Inbox item read or unread; never its outcome.
+    InboxRead {
+        id: String,
+        #[serde(default = "read_default")]
+        read: bool,
+    },
+    /// Acknowledge a handoff. A question is answered through its task instead.
+    InboxAcknowledge {
+        id: String,
+    },
     Sync,
+}
+
+const fn read_default() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -297,6 +318,21 @@ impl Next {
                 optional(f, "--billing", usage.billing.as_deref())
             }
             Op::Document(op) => fmt_document(f, op),
+            Op::InboxHandoff { handoff } => {
+                invocation(f, "inbox handoff", &[&handoff.title], |f| {
+                    optional(f, "-p", handoff.project.as_deref())?;
+                    optional(f, "--task", handoff.task.as_deref())?;
+                    optional(f, "--summary", handoff.summary.as_deref())?;
+                    for artifact in &handoff.artifacts {
+                        option(f, "--artifact", artifact)?;
+                    }
+                    optional(f, "--key", handoff.key.as_deref())
+                })
+            }
+            Op::InboxRead { id, read } => {
+                invocation(f, "inbox read", &[id], |f| flag(f, " --unread", !*read))
+            }
+            Op::InboxAcknowledge { id } => plain(f, "inbox ack", &[id]),
             Op::Sync => f.write_str("sync"),
         }
     }

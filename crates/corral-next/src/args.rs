@@ -212,6 +212,9 @@ pub(crate) enum Command {
     /// Store or retrieve task artifacts.
     #[command(subcommand)]
     Artifact(ArtifactCommand),
+    /// Hand results to the owner and read the owner's Inbox.
+    #[command(subcommand)]
+    Inbox(crate::inbox::InboxCommand),
     /// Report usage totals or record a model request.
     #[command(args_conflicts_with_subcommands = true)]
     Usage {

@@ -371,6 +371,14 @@ impl Engine {
                 json!({"text":message}),
             )?;
             if task.status == Status::Blocked && !acp_route {
+                // The owner's own words are the outcome; attachment content stays on the task.
+                store.resolve_questions(
+                    id,
+                    corral_types::inbox::InboxResolution::Answered,
+                    self.actor,
+                    Some(store.latest_seq()?),
+                    Some(text),
+                )?;
                 set_lifecycle(&mut task, Status::Running);
                 if self.actor == Actor::Owner {
                     task.round = 0;

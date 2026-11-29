@@ -14,6 +14,7 @@ pub mod board_plan;
 pub mod documents;
 pub mod facts;
 mod gate_attempt;
+pub mod inbox;
 pub mod lenses;
 mod op;
 pub mod pricing;
@@ -607,6 +608,8 @@ pub struct Applied {
     pub task: Option<Task>,
     pub run: Option<Run>,
     pub artifact: Option<Artifact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox: Option<inbox::InboxItem>,
     pub seq: u64,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
