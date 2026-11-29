@@ -636,7 +636,7 @@ fn result(app: AppState, row: &Row, selected: Memo<Option<String>>) -> AnyElemen
     if form == Form::Phone {
         let facts = [
             Some(row.kind.as_str()),
-            Some(row.task.as_str()),
+            (!row.library).then_some(row.task.as_str()),
             row.run.as_deref(),
             row.project.as_deref(),
             Some(row.at.as_str()),
@@ -674,9 +674,26 @@ fn result(app: AppState, row: &Row, selected: Memo<Option<String>>) -> AnyElemen
     };
     let content = vec![
         fixed(dim(app, row.kind.clone()), KIND_CELLS, 74.0),
-        titled(app, plain(app, row.shown_title.clone()).truncate(), None),
+        // The one-line row keeps a given description after its title, dimmed, cut with it.
+        titled(
+            app,
+            plain(app, row.shown_title.clone())
+                .children(row.description.as_ref().map(|description| {
+                    text(format!(" — {description}")).text_color(color(Token::Ink3))
+                }))
+                .truncate(),
+            None,
+        ),
         fixed(
-            mono(app, row.task.to_string()).text_color(color(Token::Ink2)),
+            mono(
+                app,
+                if row.library {
+                    String::new()
+                } else {
+                    row.task.to_string()
+                },
+            )
+            .text_color(color(Token::Ink2)),
             TASK_CELLS,
             44.0,
         ),

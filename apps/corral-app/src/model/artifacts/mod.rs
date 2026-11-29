@@ -72,8 +72,8 @@ pub struct State {
     /// Show every artifact (routine evidence, submissions, records and replaced versions)
     /// rather than the deliverables.
     pub all: bool,
-    /// The selected deliverable's supporting evidence is unfolded.
-    pub supporting: bool,
+    /// The task whose supporting evidence is unfolded; another task's stays folded.
+    pub supporting: Option<Id>,
     /// The cited section the full view shows of a Markdown artifact (`4-fact-model`).
     pub section: Option<String>,
     /// The selected element of a workflow recipe: the artifact's reference and the element's
@@ -104,18 +104,17 @@ pub enum Action {
     /// Back from full size to the results.
     Close,
     OpenTask(Id),
-    /// Open the finder narrowed to one task.
+    /// Open the finder on every artifact of one task: All artifacts narrowed to it, so its
+    /// routine evidence and records show too.
     Find(Id),
     /// Ask corrald for the page after the last served one.
     LoadMore,
     /// Show every artifact, or only the deliverables.
     All(bool),
-    /// Fold or unfold the selected deliverable's supporting evidence.
-    Supporting(bool),
+    /// Unfold one task's supporting evidence, or fold it (none).
+    Supporting(Option<Id>),
     /// Open one of its supporting evidence full size, keeping the selection.
     OpenSupporting(String),
-    /// Every artifact of one task: All artifacts narrowed to it.
-    TaskAll(Id),
     /// Open a cited artifact full size, at its section when the citation names one.
     Cite {
         reference: String,
@@ -480,6 +479,7 @@ impl State {
                 return vec![Effect::OpenLive(Live::Task(task))];
             }
             Action::Find(task) => {
+                self.all = true;
                 self.query = format!("task:{task} ");
                 self.selected = None;
                 self.full = None;
@@ -493,13 +493,6 @@ impl State {
             }
             Action::Supporting(open) => self.supporting = open,
             Action::OpenSupporting(reference) => self.full = Some(reference),
-            Action::TaskAll(task) => {
-                self.all = true;
-                self.query = format!("task:{task} ");
-                self.selected = None;
-                self.full = None;
-                self.focus = self.focus.wrapping_add(1);
-            }
             Action::Cite { reference, section } => {
                 if let Some(task) = Reference::parse(&reference).map(Reference::task) {
                     self.query = format!("task:{task} ");
@@ -553,6 +546,8 @@ pub struct Row {
     pub description: Option<String>,
     /// Evidence attached as featured.
     pub featured: bool,
+    /// A project's library item, which belongs to no task: no task column names its owner.
+    pub library: bool,
     /// Whose it is: its task (`T-12 · corral`), or a project's library (`corral library`),
     /// which belongs to no task.
     pub context: String,
@@ -697,14 +692,21 @@ fn row(feed: &Feed, artifact: &Artifact) -> Row {
     let project = project_of(feed, artifact);
     let at = stamp_at(artifact.at, feed);
     let replaced = replaced(artifact);
+    let whose = if library(artifact) {
+        format!("{} library", artifact.task)
+    } else {
+        format!(
+            "{}{}",
+            source(artifact),
+            project
+                .as_deref()
+                .map(|project| format!(" in {project}"))
+                .unwrap_or_default()
+        )
+    };
     let label = format!(
-        "{kind} {}, {}{}{}, added {at}",
+        "{kind} {}, {whose}{}, added {at}",
         artifact.title,
-        source(artifact),
-        project
-            .as_deref()
-            .map(|project| format!(" in {project}"))
-            .unwrap_or_default(),
         replaced
             .as_deref()
             .map(|replaced| format!(", {replaced}"))
@@ -717,6 +719,7 @@ fn row(feed: &Feed, artifact: &Artifact) -> Row {
         title: artifact.title.clone(),
         description: artifact.description.clone(),
         featured: artifact.featured,
+        library: library(artifact),
         context: context(artifact, project.as_deref()),
         project,
         run: artifact.run.clone(),
@@ -808,7 +811,10 @@ fn preview(feed: &Feed, artifact: &Artifact, form: Form, full: bool, state: &Sta
         eyebrow,
         description: artifact.description.clone(),
         supporting: (!state.all && !full)
-            .then(|| library::supporting(feed, artifact, state.supporting))
+            .then(|| {
+                let open = state.supporting.as_deref() == Some(artifact.task.as_str());
+                library::supporting(feed, artifact, open)
+            })
             .flatten(),
         open_task: (!library).then(|| format!("Open {task}")),
         task,

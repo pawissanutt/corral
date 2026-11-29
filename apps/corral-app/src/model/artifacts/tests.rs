@@ -244,6 +244,10 @@ fn a_result_opens_its_task_and_a_task_opens_the_finder_on_itself() {
         [Effect::Go(Destination::Artifacts)]
     ));
     assert_eq!(Query::parse(&state.query).tasks, ["T-12"]);
+    assert!(
+        state.all,
+        "a task's way into the finder shows its proof too"
+    );
 }
 
 /// A project's library is narrowed by its name as typed, which corrald matches exactly, even

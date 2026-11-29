@@ -17,12 +17,13 @@ use crate::ui::tokens::{Token, color};
 pub(super) fn fold(app: AppState, supporting: Supporting) -> AnyElement {
     let terminal = app.form == Form::Terminal;
     let open = supporting.open;
+    let task = supporting.task.clone();
     let head = button(
         app,
         format!("{} {}", if open { "▾" } else { "▸" }, supporting.head),
         ButtonKind::Quiet,
         "btn-supporting",
-        move || app.artifacts_act(Action::Supporting(!open)),
+        move || app.artifacts_act(Action::Supporting((!open).then(|| task.clone()))),
     );
     let body = open.then(|| {
         let rows: Vec<AnyElement> = match &supporting.items {
@@ -58,7 +59,7 @@ pub(super) fn fold(app: AppState, supporting: Supporting) -> AnyElement {
                 TASK_ALL,
                 ButtonKind::Ghost,
                 "btn-task-artifacts",
-                move || app.artifacts_act(Action::TaskAll(task.clone())),
+                move || app.artifacts_act(Action::Find(task.clone())),
             ))
             .into_element()
     });
