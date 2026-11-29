@@ -1,6 +1,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Seek, SeekFrom, Write},
+    os::fd::BorrowedFd,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -207,13 +208,22 @@ pub(super) fn discard(shared: &Shared, device: &str, request: AttachmentDiscard)
     }
 }
 
-/// The recorded metadata of each completed upload, retaining nothing. Links are refused.
-pub(crate) fn uploaded(
+/// Uploads only: under the upload lock, read every upload's record, let `check` accept the
+/// whole batch, then retain those same uploads into the open directory `dest` by digest.
+/// Nothing is retained unless the batch passes. Links are refused.
+pub(crate) fn retain_checked(
     shared: &Shared,
     device: &str,
     attachments: &[SendAttachment],
-) -> Result<Vec<AttachmentBegin>> {
-    attachments
+    dest: BorrowedFd<'_>,
+    check: impl FnOnce(&[AttachmentBegin]) -> Result<()>,
+) -> Result<Vec<Value>> {
+    let _lock = shared
+        .chat
+        .uploads
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let uploads = attachments
         .iter()
         .map(|entry| {
             let SendAttachment::Upload {
@@ -229,13 +239,66 @@ pub(crate) fn uploaded(
                 sha256 == &metadata.sha256,
                 "invalid: attachment digest does not match upload"
             );
+            let bytes = dir.join("bytes");
             ensure!(
-                size(&dir.join("bytes"))? == metadata.bytes,
+                size(&bytes)? == metadata.bytes,
                 "invalid: attachment upload is incomplete"
             );
-            Ok(metadata)
+            Ok((bytes, metadata))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    check(
+        &uploads
+            .iter()
+            .map(|(_, metadata)| metadata.clone())
+            .collect::<Vec<_>>(),
+    )?;
+    uploads
+        .into_iter()
+        .enumerate()
+        .map(|(index, (bytes, metadata))| {
+            retain_at(&bytes, dest, &metadata.sha256)?;
+            Ok(json!({"id": format!("a{}", index + 1), "kind": metadata.kind, "name": metadata.name,
+                "media_type": metadata.media_type, "bytes": metadata.bytes, "sha256": metadata.sha256}))
         })
         .collect()
+}
+
+/// Link (or, across filesystems, copy) `bytes` to `dir`/`digest` without following any link
+/// in `dir`. An existing digest is the same bytes.
+fn retain_at(bytes: &Path, dir: BorrowedFd<'_>, digest: &str) -> Result<()> {
+    use rustix::{fs, io::Errno};
+    match fs::linkat(fs::CWD, bytes, dir, digest, fs::AtFlags::empty()) {
+        Ok(()) | Err(Errno::EXIST) => return Ok(()),
+        Err(Errno::XDEV) => {}
+        Err(error) => return Err(error).context("retain ACP attachment bytes"),
+    }
+    let staged = format!(".{digest}.{}", std::process::id());
+    let copy = fs::openat(
+        dir,
+        staged.as_str(),
+        fs::OFlags::WRONLY
+            | fs::OFlags::CREATE
+            | fs::OFlags::EXCL
+            | fs::OFlags::NOFOLLOW
+            | fs::OFlags::CLOEXEC,
+        fs::Mode::from_raw_mode(0o600),
+    )
+    .context("stage ACP attachment")?;
+    let copied = File::open(bytes)
+        .context("open uploaded attachment bytes")
+        .and_then(|mut source| {
+            std::io::copy(&mut source, &mut File::from(copy)).context("copy ACP attachment bytes")
+        })
+        .and_then(
+            |_| match fs::linkat(dir, staged.as_str(), dir, digest, fs::AtFlags::empty()) {
+                Ok(()) | Err(Errno::EXIST) => Ok(()),
+                Err(error) => Err(error).context("retain copied ACP attachment"),
+            },
+        );
+    let removed = fs::unlinkat(dir, staged.as_str(), fs::AtFlags::empty())
+        .context("remove staged ACP attachment");
+    copied.and(removed)
 }
 
 pub(crate) fn prepare(

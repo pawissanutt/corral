@@ -3,9 +3,9 @@ use std::{
     collections::HashSet,
     fs::Metadata,
     io::{Read, Seek, SeekFrom},
-    os::unix::{
-        fs::{DirBuilderExt, MetadataExt, PermissionsExt},
-        net::UnixStream,
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::{fs::MetadataExt, net::UnixStream},
     },
     path::{Path, PathBuf},
     time::Instant,
@@ -525,59 +525,64 @@ pub(crate) fn attachments(
         .dir
         .as_ref()
         .ok_or_else(|| refuse(HOST_UNAVAILABLE, vec![]))?;
-    // Check every upload before retaining any, so a refused input leaves no copy.
-    let uploads = assistant::attachments::uploaded(shared, device, &request.attachments)?;
-    if uploads
-        .iter()
-        .any(|upload| upload.kind != AttachmentKind::Image)
-    {
-        return Err(refuse("ACP sessions accept image attachments only", vec![]));
-    }
-    if uploads.len() > IMAGE_MAX_COUNT
-        || uploads.iter().map(|upload| upload.bytes).sum::<u64>() > IMAGE_TOTAL_BYTES
-    {
-        return Err(refuse(
-            "ACP accepts at most 4 images, 6 MiB in total",
-            vec![],
-        ));
-    }
-    for path in [dir.join("runtime"), dir.join("runtime/attachments")] {
-        private_dir(&path)?;
-    }
-    let files = assistant::attachments::prepare(shared, device, dir, &request.attachments)?;
-    // `prepare` re-reads each upload under its lock; the host also re-checks image bytes.
-    if files.iter().any(|entry| entry["kind"] != "image") {
-        return Err(refuse("ACP sessions accept image attachments only", vec![]));
-    }
-    Ok(files)
+    // Each directory is opened without following links and used only through its descriptor.
+    let session = private_dir(rustix::fs::CWD, dir.as_path())?;
+    let runtime = private_dir(&session, Path::new("runtime"))?;
+    let store = private_dir(&runtime, Path::new("attachments"))?;
+    // The whole batch is checked under the upload lock before anything is retained.
+    assistant::attachments::retain_checked(
+        shared,
+        device,
+        &request.attachments,
+        store.as_fd(),
+        |uploads| {
+            if uploads
+                .iter()
+                .any(|upload| upload.kind != AttachmentKind::Image)
+            {
+                return Err(refuse("ACP sessions accept image attachments only", vec![]));
+            }
+            if uploads.len() > IMAGE_MAX_COUNT
+                || uploads.iter().map(|upload| upload.bytes).sum::<u64>() > IMAGE_TOTAL_BYTES
+            {
+                return Err(refuse(
+                    "ACP accepts at most 4 images, 6 MiB in total",
+                    vec![],
+                ));
+            }
+            Ok(())
+        },
+    )
 }
 
 const IMAGE_MAX_COUNT: usize = 4;
 const IMAGE_TOTAL_BYTES: u64 = 6 * 1024 * 1024;
 
-/// A real (not symlinked) directory only this user can enter, created 0700 when missing.
-fn private_dir(path: &Path) -> Result<()> {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) => {
-            ensure!(
-                meta.file_type().is_dir(),
-                "invalid: {} is not a private directory",
-                path.display()
-            );
-            if meta.mode() & 0o777 != 0o700 {
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-                    .with_context(|| format!("secure attachment directory {}", path.display()))?;
-            }
-            Ok(())
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(path)
-            .with_context(|| format!("create attachment directory {}", path.display())),
-        Err(error) => {
-            Err(error).with_context(|| format!("inspect attachment directory {}", path.display()))
-        }
+/// Open `name` under `parent` as this user's directory, mode 0700, creating it when missing.
+/// A symlink is refused, never followed.
+fn private_dir(parent: impl AsFd, name: &Path) -> Result<OwnedFd> {
+    use rustix::{fs, io::Errno};
+    match fs::mkdirat(&parent, name, fs::Mode::from_raw_mode(0o700)) {
+        Ok(()) | Err(Errno::EXIST) => {}
+        Err(error) => return Err(error).context("create ACP attachment directory"),
     }
+    let fd = fs::openat(
+        &parent,
+        name,
+        fs::OFlags::RDONLY | fs::OFlags::DIRECTORY | fs::OFlags::NOFOLLOW | fs::OFlags::CLOEXEC,
+        fs::Mode::empty(),
+    )
+    .context("open ACP attachment directory without following links")?;
+    let stat = fs::fstat(&fd).context("inspect ACP attachment directory")?;
+    ensure!(
+        stat.st_uid == rustix::process::geteuid().as_raw(),
+        "invalid: ACP attachment directory is not this user's"
+    );
+    if stat.st_mode & 0o777 != 0o700 {
+        fs::fchmod(&fd, fs::Mode::from_raw_mode(0o700))
+            .context("secure ACP attachment directory")?;
+    }
+    Ok(fd)
 }
 
 pub(crate) fn option_id(value: &str) -> bool {

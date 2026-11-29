@@ -286,6 +286,33 @@ fn paired_tool_continuation_preserves_result_and_authenticates_scope_and_content
 }
 
 #[test]
+fn acp_tool_entries_with_the_deepest_recorded_raw_input_still_page() -> Result<()> {
+    // The ACP host keeps raw tool data up to 64 levels deep; the entry around it must
+    // stay inside serde_json's recursion limit.
+    let mut input = json!("leaf");
+    for _ in 0..64 {
+        input = json!([input]);
+    }
+    let (_dir, path) = fixture(
+        [
+            json!({"type": "message", "message": {"role": "assistant", "content": [
+                {"type": "toolCall", "id": "acp:1", "name": "acp_execute",
+                 "arguments": {"kind": "execute", "input": input}}
+            ]}}),
+            json!({"type": "message", "message": {"role": "toolResult", "toolCallId": "acp:1",
+                "toolName": "acp_execute", "isError": false, "content": [],
+                "details": {"kind": "execute", "output": {"omitted": "too_deep"}}}}),
+        ],
+        "",
+    )?;
+    let messages = page(ID, &path, None, None)?.messages;
+    assert!(matches!(&messages[0].items[0], SessionItem::ToolCall {
+        state: SessionToolState::Done, name, ..
+    } if name == "acp_execute"));
+    Ok(())
+}
+
+#[test]
 fn result_without_call_and_aborted_call_keep_distinct_states() -> Result<()> {
     let (_dir, path) = fixture(
         [

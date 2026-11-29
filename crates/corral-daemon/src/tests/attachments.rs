@@ -8,7 +8,11 @@ use corral_protocol::{assistant::SendAttachment, attachment::*};
 use sha2::{Digest, Sha256};
 
 use super::Fixture;
-use crate::assistant::{attach_begin, attach_discard, attach_put, attachments::prepare};
+use crate::assistant::{
+    attach_begin, attach_discard, attach_put,
+    attachments::{prepare, retain_checked},
+};
+use std::os::fd::AsFd;
 
 fn fixture() -> Fixture {
     let fixture = Fixture::new();
@@ -79,6 +83,60 @@ fn attachment_staging_exceeds_former_quotas_and_prunes_expired_uploads() {
     let error =
         attach_begin(shared, "local", image("too-big", ATTACHMENT_IMAGE_MAX + 1)).unwrap_err();
     assert!(error.to_string().contains("size limit"));
+}
+
+#[test]
+fn a_refused_batch_retains_nothing_and_an_accepted_one_retains_by_digest() {
+    let fixture = fixture();
+    let shared = fixture.shared();
+    let staged = |id: &str, kind, bytes: &[u8]| {
+        let sha256 = format!("{:x}", Sha256::digest(bytes));
+        let begin = AttachmentBegin {
+            upload: id.into(),
+            kind,
+            name: "x".into(),
+            media_type: "image/png".into(),
+            bytes: bytes.len() as u64,
+            sha256: sha256.clone(),
+        };
+        attach_begin(shared, "owner", begin).unwrap();
+        let data = STANDARD.encode(bytes);
+        let put = AttachmentPut {
+            upload: id.into(),
+            offset: 0,
+            data,
+        };
+        assert!(attach_put(shared, "owner", put).unwrap().ready);
+        (
+            SendAttachment::Upload {
+                upload: id.into(),
+                sha256: sha256.clone(),
+            },
+            sha256,
+        )
+    };
+    let (image, image_sha) = staged("image", AttachmentKind::Image, b"png bytes");
+    let (file, _) = staged("file", AttachmentKind::File, b"text bytes");
+    let store = tempfile::tempdir().unwrap();
+    let fd = File::open(store.path()).unwrap();
+    let images_only = |uploads: &[AttachmentBegin]| {
+        anyhow::ensure!(
+            uploads
+                .iter()
+                .all(|upload| upload.kind == AttachmentKind::Image),
+            "images only"
+        );
+        Ok(())
+    };
+    let batch = [image.clone(), file];
+    assert!(retain_checked(shared, "owner", &batch, fd.as_fd(), images_only).is_err());
+    assert_eq!(fs::read_dir(store.path()).unwrap().count(), 0);
+    let kept = retain_checked(shared, "owner", &[image], fd.as_fd(), images_only).unwrap();
+    assert_eq!(kept[0]["kind"], "image");
+    assert_eq!(
+        fs::read(store.path().join(image_sha)).unwrap(),
+        b"png bytes"
+    );
 }
 
 #[test]
