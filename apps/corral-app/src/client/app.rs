@@ -510,10 +510,13 @@ impl AppState {
                         if unsupported && message.request.profile.is_some() {
                             let message = saved.messages.remove(id);
                             if let Some(message) = message {
+                                // Ahead of a newer draft, as a refused send's words go back.
                                 let draft = saved.drafts.entry(message.request.id).or_default();
-                                if draft.trim().is_empty() {
-                                    *draft = message.request.text;
-                                }
+                                *draft = if draft.trim().is_empty() {
+                                    message.request.text
+                                } else {
+                                    format!("{}\n\n{draft}", message.request.text)
+                                };
                             }
                             refused = true;
                         } else {
@@ -525,17 +528,25 @@ impl AppState {
                 }
             })
             .await;
-        let (Ok(()), Some(request)) = (marked, request) else {
-            return vec![];
+        let request = match (marked, request) {
+            (Ok(()), Some(request)) => request,
+            // The merged draft did not fit: the message stays kept, unsent, and the owner is told.
+            (Err(_), Some(request)) if refused => {
+                self.refuse_send(feed, &request, START_PROFILE_KEPT.into());
+                return vec![];
+            }
+            _ => return vec![],
         };
         if refused {
             let draft = outbox.saved.drafts.get(&request.id).cloned();
+            // The refusal first: a mounted echo puts its words back in the composer, and the saved
+            // draft then fills the composer only when it is still empty, so the words show once.
+            self.refuse_send(feed, &request, START_PROFILE_UNSUPPORTED.into());
             if let Some(draft) = draft {
                 feed.update(|feed| {
                     feed.drafts.insert(Id::from(request.id.as_str()), draft);
                 });
             }
-            self.refuse_send(feed, &request, START_PROFILE_UNSUPPORTED.into());
             return vec![];
         }
         let params = value(&request);
@@ -651,6 +662,9 @@ fn local_error(message: String) -> ClientError {
 /// A send whose connection dropped before corrald answered it.
 /// Why a message naming a new thread's model is not sent to a daemon that cannot apply it.
 pub(crate) const START_PROFILE_UNSUPPORTED: &str = "this corrald cannot start a new thread on a chosen model; choose it again or send on the default";
+
+/// The same, when its words do not fit the draft: they stay kept on this device unsent.
+pub(crate) const START_PROFILE_KEPT: &str = "this corrald cannot start a new thread on a chosen model; the message stays kept on this device until the draft has room for it";
 
 fn send_lost() -> ClientError {
     ClientError {

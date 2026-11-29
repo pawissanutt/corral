@@ -654,6 +654,7 @@ mod tests {
         };
         outbox
             .update(|saved| {
+                saved.drafts.insert("quick".into(), "typed since".into());
                 saved.messages.insert(
                     request.cmd_id.clone(),
                     outbox::Message {
@@ -667,12 +668,13 @@ mod tests {
         let sent = crate::client::durable::wait(app.replay(feed, "chosen"));
         assert!(sent.is_empty());
         assert!(feed.with_untracked(|feed| feed.operations["chosen"].error.is_some()));
+        let kept = format!("{}\n\ntyped since", request.text);
         assert_eq!(
             feed.with_untracked(|feed| feed.drafts["quick"].clone()),
-            request.text
+            kept
         );
         let saved = Outbox::load("start-profile-replay", "device").unwrap();
         assert!(!saved.saved.messages.contains_key("chosen"));
-        assert_eq!(saved.saved.drafts["quick"], request.text);
+        assert_eq!(saved.saved.drafts["quick"], kept);
     }
 }
