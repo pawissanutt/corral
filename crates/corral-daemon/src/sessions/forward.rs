@@ -251,7 +251,12 @@ pub(crate) fn card_answer(
                 && reply.approval_host.is_none(),
             AcpControlError::Unconfirmed
         );
-        let _ = crate::inbox_cards::answered(shared, &id, &card, &answers, &reply);
+        // The ACP host matched this exact request and choice before answering `answered`.
+        let confirmed = SessionCardAnswered {
+            accepted: Some(reply.status == "answered"),
+            ..reply.clone()
+        };
+        let _ = crate::inbox_cards::answered(shared, &id, &card, &answers, false, &confirmed);
         return Ok(reply);
     }
     // Never let a stale ACP card fall through to an unrelated Pi session with a
@@ -272,7 +277,7 @@ pub(crate) fn card_answer(
         HostCall::Act,
     )?;
     // The host's confirmation is the answer; recording it afterwards cannot undo or repeat it.
-    let _ = crate::inbox_cards::answered(shared, &id, &card, &answers, &reply);
+    let _ = crate::inbox_cards::answered(shared, &id, &card, &answers, dismiss, &reply);
     Ok(reply)
 }
 

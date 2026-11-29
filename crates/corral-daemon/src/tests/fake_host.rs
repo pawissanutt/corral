@@ -111,7 +111,11 @@ impl Default for Script {
                         json!({"seq": state.events.len() + 1, "at": AT, "kind": "live_state"}),
                     );
                 }
-                json!({"status": if question_removed || brief_removed { "delivered" } else { "missing" }})
+                if question_removed || brief_removed {
+                    json!({"status": "delivered", "accepted": true})
+                } else {
+                    json!({"status": "missing"})
+                }
             }),
             ("rewind", |_, request, _| {
                 let args = &request["args"];

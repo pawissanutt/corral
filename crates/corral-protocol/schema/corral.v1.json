@@ -10057,6 +10057,13 @@
       },
       "SessionCardAnswered": {
         "properties": {
+          "accepted": {
+            "description": "The host took this request's own answer; absent when it reports a status another answer\nor an earlier request left behind, and from hosts that do not tell.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "approval_epoch": {
             "type": [
               "string",

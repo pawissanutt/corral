@@ -159,7 +159,8 @@ export class PendingQuestions {
       if (q.status === "pending" && q.expires <= this.now()) this.save({ ...q, status: "expired" });
     }
   }
-  async answer(id: string, answers: ChoiceAnswer[], before?: () => Promise<unknown>): Promise<string> {
+  /** `applied` runs only when these answers became the question's answer, not another's. */
+  async answer(id: string, answers: ChoiceAnswer[], before?: () => Promise<unknown>, applied?: () => void): Promise<string> {
     if (this.closed) return "session_closed";
     const q = this.get(id);
     if (!q || q.status !== "pending") return q?.status ?? "missing";
@@ -178,6 +179,7 @@ export class PendingQuestions {
     }
     // Only actual answers, never a cancelled or withdrawn status, become owner input.
     this.save({ ...q, status: "answered", answers, message: `${answerMarker(id)}\n${text}` });
+    applied?.();
     // An owner-shell approval is consumed only by the owner's explicit retry, never by the agent.
     if (q.tool !== "owner_bash") await this.send(id);
     return this.status(id);

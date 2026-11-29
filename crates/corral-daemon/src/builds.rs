@@ -20,7 +20,7 @@ use corral_types::{SessionRef, SessionStatus};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use crate::inbox_cards::PendingCard;
+use crate::inbox_cards::{HeldCards, PendingCard};
 use crate::{
     sessions::{Session, acp, forward, is_build, read_json},
     state::Shared,
@@ -273,7 +273,7 @@ impl Build {
         self,
         shared: &Shared,
         live: Option<&SessionRef>,
-    ) -> (AssistantRow, Vec<PendingCard>) {
+    ) -> (AssistantRow, HeldCards) {
         let acp_session = self.acp_session();
         let acp = acp_session
             .as_ref()
@@ -344,7 +344,7 @@ impl Build {
                 })
             });
         // A build's card titles are not classified, so none of their words are kept.
-        let pending: Vec<PendingCard> = match page.as_ref() {
+        let cards: Vec<PendingCard> = match page.as_ref() {
             Some(state) if !state.cards.is_empty() => state
                 .cards
                 .iter()
@@ -364,6 +364,11 @@ impl Build {
                     })
                 })
                 .collect(),
+        };
+        // Briefs and questions are listed up to a cap: a full list may leave cards out.
+        let pending = HeldCards {
+            complete: cards.len() < crate::inbox_cards::LISTED_MAX,
+            cards,
         };
         let offline = acp
             .filter(|_| live.is_none())
@@ -614,7 +619,7 @@ pub(crate) fn rows(shared: &Shared) -> Result<Vec<AssistantRow>> {
 }
 
 /// Every build's row and the cards its host holds now.
-pub(crate) fn rows_with_cards(shared: &Shared) -> Result<Vec<(AssistantRow, Vec<PendingCard>)>> {
+pub(crate) fn rows_with_cards(shared: &Shared) -> Result<Vec<(AssistantRow, HeldCards)>> {
     let root = shared.build_data_root()?.join("build");
     let entries = match fs::read_dir(&root) {
         Ok(entries) => entries,

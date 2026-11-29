@@ -401,6 +401,7 @@ fn a_started_execute_keeps_the_note_until_the_review_is_gone() {
     assert_eq!(answer.answers[0].text.as_deref(), Some(NOTE));
     let started = SessionCardAnswered {
         status: "started".into(),
+        accepted: None,
         approval_epoch: None,
         approval_host: None,
     };

@@ -154,7 +154,7 @@ fn every_pending_card_keeps_its_own_item_and_outcome() {
 }
 
 /// A build's exit the host accepted and carries out (`started`) is the owner's decision, kept
-/// with the chosen option, not a card that merely went away.
+/// with the chosen option, not a card that merely went away; a dismissal records nothing.
 #[test]
 fn an_accepted_build_exit_is_recorded_with_its_choice() {
     let (fixture, _placement) = chat_fixture();
@@ -164,13 +164,28 @@ fn an_accepted_build_exit_is_recorded_with_its_choice() {
     }];
     let reply = SessionCardAnswered {
         status: "started".into(),
+        accepted: Some(true),
         approval_epoch: None,
         approval_host: None,
     };
-    crate::inbox_cards::answered(fixture.shared(), "B-test", "exit-1", &answers, &reply).unwrap();
+    crate::inbox_cards::answered(fixture.shared(), "B-test", "exit-0", &answers, true, &reply)
+        .unwrap();
+    crate::inbox_cards::answered(
+        fixture.shared(),
+        "B-test",
+        "exit-1",
+        &answers,
+        false,
+        &reply,
+    )
+    .unwrap();
     let mut owner = Client::connect(&fixture.unix_server());
     let history = inbox(&mut owner, true, Some("land"));
-    assert_eq!(history.len(), 1, "{history:?}");
+    assert_eq!(
+        history.len(),
+        1,
+        "a dismissal is not an answer: {history:?}"
+    );
     let outcome = history[0].outcome.as_ref().unwrap();
     assert_eq!(outcome.resolution, InboxResolution::Answered);
     assert_eq!(outcome.note.as_deref(), Some("land"));

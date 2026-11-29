@@ -59,7 +59,7 @@ export function questionEntries(pending: PendingQuestions | undefined): CardEntr
       opened_at: stamp(record.expires - QUESTION_TTL), expires_at: stamp(record.expires),
       questions: record.questions.map(q => ({ text: q.question, options: cardOptions(q.options.map(label => ({ label }))),
         multi: false, ...questionTextCapabilities(q.freeText) })) },
-    async answer(answers, dismiss, beforeQuestion) {
+    async answer(answers, dismiss, beforeQuestion, by) {
       if (dismiss) return "dismissed";
       if (answers.length !== record.questions.length) invalidAnswer("answer each question");
       const choices = answers.map(({ options, text }, i) => {
@@ -71,7 +71,11 @@ export function questionEntries(pending: PendingQuestions | undefined): CardEntr
         }
         return answer;
       });
-      return questionStatus(await pending.answer(record.id, choices, beforeQuestion));
+      // Another answer may have won meanwhile: only these answers being taken accepts them.
+      if (by?.source === "remote") by.accepted = false;
+      return questionStatus(await pending.answer(record.id, choices, beforeQuestion, () => {
+        if (by?.source === "remote") by.accepted = true;
+      }));
     },
   }));
 }
@@ -193,7 +197,8 @@ export function registerCards(registry: RemoteRegistry, source: {
     };
     try {
       const status = await source.dialogs.resolve(card, answers, dismiss, by, source.beforeQuestion);
-      return { status, ...(by.approvalEpoch ? { approval_epoch: by.approvalEpoch, approval_host: by.approvalHost } : {}) };
+      return { status, ...(by.accepted ? { accepted: true } : {}),
+        ...(by.approvalEpoch ? { approval_epoch: by.approvalEpoch, approval_host: by.approvalHost } : {}) };
     } catch (error) {
       const reason = error instanceof BridgeRefusal ? error.reason : "";
       const attempt = (reason === "This review is already being answered; wait for it" || reason === "the card is already being answered")

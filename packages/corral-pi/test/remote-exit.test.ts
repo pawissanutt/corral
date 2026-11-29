@@ -86,7 +86,7 @@ test("the exit outcome reaches the parent conversation in a headless session", a
   await withBuild(async fixture => {
     expect((await fixture.request("get_state")).result?.mode).toBe("headless");
     const card = await exitCard(fixture);
-    expect((await fixture.request("card_answer", { card: card.id, answers: [{ options: ["keep"] }] })).result).toEqual({ status: "started" });
+    expect((await fixture.request("card_answer", { card: card.id, answers: [{ options: ["keep"] }] })).result).toEqual({ status: "started", accepted: true });
     expect((await fixture.request("card_answer", { card: card.id, answers: [{ options: ["keep"] }] })).result).toEqual({ status: "missing" });
     const file = fixture.record.sessionFile!;
     const outcomeRecorded = Promise.withResolvers<void>();

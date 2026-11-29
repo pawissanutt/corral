@@ -26,7 +26,7 @@ function cards(dialogs: RemoteDialogs) {
   return {
     list: async (after?: string) => await registry.get("cards")!({ after }) as { cards: SessionCard[]; next?: string },
     answer: async (card: string, answers: CardAnswer[] = [], dismiss = false) =>
-      await registry.get("card_answer")!({ card, answers, dismiss }) as { status: string },
+      await registry.get("card_answer")!({ card, answers, dismiss }) as { status: string; accepted?: boolean },
   };
 }
 
@@ -73,12 +73,15 @@ test("a deferred question, a select and a child question are each a card and eac
     await expect(socket.answer(id, [{ options: ["one"] }])).rejects.toMatchObject({ code: "invalid_card_answer" });
     expect(await socket.answer(id, [], true)).toEqual({ status: "dismissed" });
     const batch = [{ options: ["one"] }, { options: [], text: "a different answer" }];
-    expect(await Promise.all([socket.answer(id, batch), socket.answer(id, batch)])).toEqual([{ status: "answered" }, { status: "answered" }]);
+    const both = await Promise.all([socket.answer(id, batch), socket.answer(id, batch)]);
+    expect(both.map(reply => reply.status)).toEqual(["answered", "answered"]);
+    // Only the answer the host took is accepted; the other reports the status it left behind.
+    expect(both.filter(reply => reply.accepted)).toHaveLength(1);
     expect(deliveries).toHaveLength(1);
-    expect(await socket.answer(select.id, [{ options: ["red"] }])).toEqual({ status: "answered" });
+    expect(await socket.answer(select.id, [{ options: ["red"] }])).toEqual({ status: "answered", accepted: true });
     expect(await socket.answer(select.id, [{ options: ["blue"] }])).toEqual({ status: "missing" });
     expect(await selection).toBe("red");
-    expect(await socket.answer(child.id, [{ options: ["short"] }])).toEqual({ status: "delivered" });
+    expect(await socket.answer(child.id, [{ options: ["short"] }])).toEqual({ status: "delivered", accepted: true });
     expect(await answer).toBe("short");
     expect(await socket.answer(child.id, [{ options: ["long"] }])).toEqual({ status: "missing" });
     expect(marks.map(mark => mark.act)).toEqual(["asked", "answered"]);
@@ -88,7 +91,7 @@ test("a deferred question, a select and a child question are each a card and eac
     const next = (await socket.list()).cards[0]!;
     expect(next.id).not.toBe(child.id);
     expect(await socket.answer(child.id, [{ options: ["long"] }])).toEqual({ status: "missing" });
-    expect(await socket.answer(next.id, [{ options: [], text: "the third path" }])).toEqual({ status: "delivered" });
+    expect(await socket.answer(next.id, [{ options: [], text: "the third path" }])).toEqual({ status: "delivered", accepted: true });
     expect(await later).toBe("the third path");
   } finally { pending.close(); dialogs.close(); await fleet.close(); await fx.close(); }
 });
@@ -136,7 +139,7 @@ test("large Unicode dialog cards page without losing answers or exceeding either
         expect(Buffer.byteLength(card.body!)).toBeLessThanOrEqual(8 * 1024);
         expect(body.startsWith(card.body!)).toBeTrue();
         expect(card.body_more).toBeTrue();
-        expect(await socket.answer(card.id, [{ options: ["yes"] }])).toEqual({ status: "answered" });
+        expect(await socket.answer(card.id, [{ options: ["yes"] }])).toEqual({ status: "answered", accepted: true });
       }
       after = page.next;
     } while (after !== undefined);
@@ -188,7 +191,7 @@ test("a startup dialog can be answered on the bound socket before extension bind
     expect((await call("hello")).result).toMatchObject({ session_id: "A-start", session_file: file });
     const initial = (await call("cards")).result as unknown as { cards: SessionCard[] };
     expect(initial.cards.map(card => card.kind)).toEqual(["select"]);
-    expect((await call("card_answer", { card: initial.cards[0]!.id, answers: [{ options: ["Continue"] }] })).result).toEqual({ status: "answered" });
+    expect((await call("card_answer", { card: initial.cards[0]!.id, answers: [{ options: ["Continue"] }] })).result).toEqual({ status: "answered", accepted: true });
     await within(bound, 2000, "extension binding finishes");
     expect(selected).toBe("Continue");
   } finally { client.close(); await bridge.close(); await fx.close(); rmSync(dir, { recursive: true, force: true }); }

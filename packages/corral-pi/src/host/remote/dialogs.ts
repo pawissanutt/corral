@@ -6,11 +6,21 @@ import {
 type DialogOptions = NonNullable<Parameters<ExtensionUIContext["select"]>[2]>;
 export type CardDraft = Omit<CardEntry["card"], "id" | "opened_at" | "expires_at">;
 export type AnswerSource = { source: "terminal" } | { source: "remote"; device?: string; expectedModel?: string;
-  approvalEpoch?: string; approvalHost?: string };
+  approvalEpoch?: string; approvalHost?: string;
+  /** Whether this request's own answer was taken, not a status another answer left behind. */
+  accepted?: boolean };
 type DialogSettlement =
   | { kind: "answered"; answers: readonly CardAnswer[]; by: AnswerSource }
   | { kind: "cancelled"; reason: "dismissed" | "expired" | "closed"; by?: AnswerSource };
 /** A watcher can receive a put-aside notice without the underlying card settling. */
+/** An entry that answered without saying otherwise took this request's own answer. */
+function accept(by: AnswerSource, status: AnswerStatus): AnswerStatus {
+  if (by.source === "remote" && by.accepted === undefined) {
+    by.accepted = status === "delivered" || status === "answered" || status === "started";
+  }
+  return status;
+}
+
 export type DialogResolution = DialogSettlement | { kind: "put_aside"; by: AnswerSource };
 
 export interface OpenDialog {
@@ -93,7 +103,7 @@ export class RemoteDialogs {
     beforeQuestion: () => Promise<unknown> = async () => {}): Promise<AnswerStatus> {
     if (this.closed) return "missing";
     const dialog = this.dialogs.get(id);
-    if (dialog) return dialog.entry.answer(answers, dismiss, beforeQuestion, by);
+    if (dialog) return accept(by, await dialog.entry.answer(answers, dismiss, beforeQuestion, by));
     const recent = this.recent.get(id);
     if (recent === "expired") return recent;
     if (this.answering.has(id)) invalidAnswer("the card is already being answered");
@@ -106,7 +116,7 @@ export class RemoteDialogs {
     const shared = this.existing?.shared() || this.listeners.has(id);
     if (shared) this.answering.add(id);
     try {
-      const status = await entry.answer(answers, dismiss, beforeQuestion, by);
+      const status = accept(by, await entry.answer(answers, dismiss, beforeQuestion, by));
       if (shared && !this.closed) {
         if (status === "delivered" || status === "answered" || status === "started") {
           this.remember(id, "answered");

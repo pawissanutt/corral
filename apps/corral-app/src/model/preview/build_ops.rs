@@ -40,6 +40,7 @@ fn reply(value: impl Serialize) -> Result<Value, String> {
 pub(super) fn answered(status: &str) -> Result<Value, String> {
     reply(SessionCardAnswered {
         status: status.into(),
+        accepted: None,
         approval_epoch: None,
         approval_host: None,
     })

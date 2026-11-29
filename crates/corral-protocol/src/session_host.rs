@@ -165,6 +165,10 @@ pub struct CardAnswer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionCardAnswered {
     pub status: String,
+    /// The host took this request's own answer; absent when it reports a status another answer
+    /// or an earlier request left behind, and from hosts that do not tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_epoch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

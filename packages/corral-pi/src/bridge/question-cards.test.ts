@@ -38,7 +38,7 @@ test("the question bridge preserves pick notes and Other independently, without 
     expect(shown.questions.map(q => [q.free_text, q.note_on_picks ?? false])).toEqual([[true, true], [true, true], [true, false]]);
     const picksWithNotes = [{ options: ["A"], text: "within budget" }, { options: ["C", "D"], text: "in order" }];
     await expect(answer(shown.id, [...picksWithNotes, { options: ["E"], text: "not a note" }])).rejects.toThrow("free text");
-    expect(await answer(shown.id, [...picksWithNotes, { text: "another path" }])).toEqual({ status: "answered" });
+    expect(await answer(shown.id, [...picksWithNotes, { text: "another path" }])).toEqual({ status: "answered", accepted: true });
     expect((await result).details).toMatchObject({ status: "answered", answers: [
       { question: "Scope?", option: "A", text: "within budget" },
       { question: "Which lanes?", option: "C, D", options: ["C", "D"], text: "in order" },
@@ -69,7 +69,7 @@ test("deferred question cards advertise only the pick notes their answers accept
     const answers = [{ options: ["A"], text: "within budget" }, { text: "another path" }, { options: ["No"] }];
     expect(await answer(shown.id, answers, true)).toEqual({ status: "dismissed" });
     expect(pending.get(shown.id)?.status).toBe("pending");
-    expect(await answer(shown.id, answers)).toEqual({ status: "answered" });
+    expect(await answer(shown.id, answers)).toEqual({ status: "answered", accepted: true });
     expect(pending.get(shown.id)?.answers).toEqual([{ option: "A", text: "within budget" }, { text: "another path" }, { option: "No" }]);
   } finally {
     dialogs.close();

@@ -129,6 +129,30 @@ impl Store {
         documents(&mut statement, params)
     }
 
+    /// The latest closed item of `card` unless it already holds an answer: a pass or a newer
+    /// block may close it before its answer is confirmed, and the answer is still its outcome.
+    fn unanswered_card(&self, session: &str, card: &str) -> Result<Option<InboxItem>> {
+        let document: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT document FROM inbox WHERE open=0 AND card_session=?1 AND card=?2
+                 ORDER BY seq DESC LIMIT 1",
+                params![session, card],
+                |row| row.get(0),
+            )
+            .optional()
+            .context("read a closed card")?;
+        Ok(document
+            .map(|document| serde_json::from_str::<InboxItem>(&document))
+            .transpose()
+            .context("decode inbox item")?
+            .filter(|item| {
+                item.outcome
+                    .as_ref()
+                    .is_some_and(|outcome| outcome.resolution != InboxResolution::Answered)
+            }))
+    }
+
     /// A card answered before any pass saw it: an item of its own, so its answer is in History.
     /// None once any item names the card (answered already, or a duplicate).
     fn unseen_card(&self, session: &str, card: &str) -> Result<Option<InboxItem>> {
@@ -232,21 +256,23 @@ impl Store {
     /// Whether `card` of `session` was already answered through its card operation: a host
     /// that has not caught up yet must not ask it again.
     pub(crate) fn answered_card(&self, card: &InboxCard) -> Result<bool> {
-        Ok(self
+        self.card_answered(&card.session, &card.id)
+    }
+
+    /// Whether any item of `card` holds its confirmed answer.
+    fn card_answered(&self, session: &str, card: &str) -> Result<bool> {
+        let mut statement = self
             .connection
-            .query_row(
-                "SELECT document FROM inbox WHERE open=0 AND card_session=?1 AND card=?2
-                 ORDER BY seq DESC LIMIT 1",
-                params![card.session, card.id],
-                |row| row.get::<_, String>(0),
+            .prepare_cached(
+                "SELECT document FROM inbox WHERE open=0 AND card_session=?1 AND card=?2",
             )
-            .optional()
-            .context("read an answered card")?
-            .map(|document| serde_json::from_str::<InboxItem>(&document))
-            .transpose()
-            .context("decode inbox item")?
-            .and_then(|item| item.outcome)
-            .is_some_and(|outcome| outcome.resolution == InboxResolution::Answered))
+            .context("prepare answered cards")?;
+        let items: Vec<InboxItem> = documents(&mut statement, params![session, card])?;
+        Ok(items.iter().any(|item| {
+            item.outcome
+                .as_ref()
+                .is_some_and(|outcome| outcome.resolution == InboxResolution::Answered)
+        }))
     }
 }
 
@@ -262,11 +288,16 @@ impl Engine {
         text: Option<&str>,
     ) -> Result<Option<InboxItem>> {
         self.store.transaction(|store| {
+            // A replayed confirmation finds this card answered on any item, however many a
+            // flapping observation opened for it.
+            if store.card_answered(session, card)? {
+                return Ok(None);
+            }
             let open = store
                 .open_where("card_session=?1 AND card=?2", params![session, card])?
                 .into_iter()
                 .next();
-            let found = match open.or(store.passed_card(session, card)?) {
+            let found = match open.or(store.unanswered_card(session, card)?) {
                 Some(item) => Some(item),
                 None => store.unseen_card(session, card)?,
             };

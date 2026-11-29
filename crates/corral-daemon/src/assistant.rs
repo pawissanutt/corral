@@ -23,7 +23,7 @@ use corral_types::SessionRef;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::inbox_cards::PendingCard;
+use crate::inbox_cards::{HeldCards, PendingCard};
 use crate::{builds, sessions, state::Shared, views::NotFound};
 
 pub(crate) mod attachments;
@@ -60,6 +60,9 @@ struct HostState {
     last_error: Option<String>,
     #[serde(default)]
     owner_questions: Vec<Question>,
+    /// How many questions the host holds; it lists only the first few.
+    #[serde(default)]
+    owner_questions_total: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -491,7 +494,7 @@ impl Chat {
     }
 
     /// The row and every question card its host holds now, for the Inbox.
-    fn row_with_cards(self, shared: &Shared) -> Result<(AssistantRow, Vec<PendingCard>)> {
+    fn row_with_cards(self, shared: &Shared) -> Result<(AssistantRow, HeldCards)> {
         let chat = self;
         let fresh = chat.fresh()?;
         let resolved = chat.resolve(shared)?;
@@ -516,19 +519,25 @@ impl Chat {
                 }
             }
         });
-        let pending: Vec<PendingCard> = host.as_ref().map_or_else(Vec::new, |host| {
-            host.owner_questions
-                .iter()
-                .filter_map(|q| {
-                    let known = q.approval == Some(false);
-                    Some(PendingCard {
-                        card: q.card.clone().or_else(|| q.id.clone())?,
-                        summary: known.then(|| q.question.clone()),
-                        approval: !known,
+        let pending = host
+            .as_ref()
+            .map_or_else(HeldCards::default, |host| HeldCards {
+                complete: host
+                    .owner_questions_total
+                    .is_none_or(|total| total <= host.owner_questions.len()),
+                cards: host
+                    .owner_questions
+                    .iter()
+                    .filter_map(|q| {
+                        let known = q.approval == Some(false);
+                        Some(PendingCard {
+                            card: q.card.clone().or_else(|| q.id.clone())?,
+                            summary: known.then(|| q.question.clone()),
+                            approval: !known,
+                        })
                     })
-                })
-                .collect()
-        });
+                    .collect(),
+            });
         let state = if chat.meta.ended {
             AssistantState::Ended
         } else if let Some(host) = &host {

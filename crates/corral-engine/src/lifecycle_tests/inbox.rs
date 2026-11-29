@@ -270,3 +270,65 @@ fn a_legacy_worker_block_is_backfilled_without_its_words() {
         );
     }
 }
+
+/// A worker's card answered after a newer block superseded it keeps that answer as its
+/// outcome, once, and the newer block stays for its own card.
+#[test]
+fn a_confirmed_answer_reaches_its_superseded_card_once() {
+    let cx = Fixture::new(&[]);
+    let id = cx.backlog("asks twice");
+    let worker = cx.dispatch(&id);
+    let session = format!("{id}_{}", worker.id);
+    let block = |question: &str, card: &str| {
+        let card = crate::model::inbox::InboxCard {
+            session: session.clone(),
+            id: card.into(),
+            approval: false,
+        };
+        cx.engine
+            .store
+            .transaction(|store| {
+                let mut task = store.require_task(&id)?;
+                cx.engine.block_in_bound(
+                    store,
+                    &mut task,
+                    Some(&worker.id),
+                    crate::review::worker_blocked(&id, question.into()),
+                    Actor::Auto,
+                    Some(card),
+                )
+            })
+            .unwrap();
+    };
+    block("First?", "q-1");
+    block("Second?", "q-2");
+    let choice = ["a".to_owned()];
+    let first = cx
+        .engine
+        .inbox_card_answered(&session, "q-1", &choice, None);
+    assert!(first.unwrap().is_some());
+    let replay = cx
+        .engine
+        .inbox_card_answered(&session, "q-1", &choice, None);
+    assert!(
+        replay.unwrap().is_none(),
+        "a replayed confirmation records nothing"
+    );
+    assert_eq!(
+        cx.task(&id).status,
+        Status::Blocked,
+        "the newer block stays"
+    );
+    let open = list(&cx, InboxView::ToReview, None);
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].card.as_ref().unwrap().id, "q-2");
+    let answered = list(&cx, InboxView::History, None);
+    let q1 = answered
+        .iter()
+        .find(|item| item.card.as_ref().is_some_and(|card| card.id == "q-1"))
+        .unwrap();
+    assert_eq!(
+        q1.outcome.as_ref().unwrap().resolution,
+        InboxResolution::Answered
+    );
+}

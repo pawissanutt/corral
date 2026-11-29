@@ -56,9 +56,9 @@ test("a dialog opened in the terminal is listed as a card and a remote answer re
     const answer = { card: prompt.id, answers: [{ options: [options[0]!.id] }], device: "phone-2" };
     expect((await request("card_answer", { ...answer, device: "é".repeat(33) })).error?.code).toBe("bad_input");
     expect(prompt.settled).toBeFalse();
-    expect((await request("card_answer", answer)).result).toEqual({ status: "answered" });
+    expect((await request("card_answer", answer)).result).toEqual({ status: "answered", accepted: true });
     expect(await prompt.value).toBe("Yes");
-    expect(await prompt.result).toEqual({ kind: "answered", answers: answer.answers, by: { source: "remote", device: "phone-2" } });
+    expect(await prompt.result).toEqual({ kind: "answered", answers: answer.answers, by: { source: "remote", device: "phone-2", accepted: true } });
     expect((await request("cards")).result).toEqual({ cards: [] });
   });
 });
@@ -74,7 +74,7 @@ test("the second answer to one dialog is refused whichever side sent the first",
 
     const remoteFirst = dialogs.openPrompt({ kind: "input", title: "Name" });
     const first = await request("card_answer", { card: remoteFirst.id, answers: [{ text: "phone answer" }] });
-    expect(first.result).toEqual({ status: "answered" });
+    expect(first.result).toEqual({ status: "answered", accepted: true });
     let refusal: unknown;
     try { remoteFirst.answer("terminal answer"); } catch (error) { refusal = error; }
     expect(refusal).toMatchObject({ code: "invalid_card_answer" });
@@ -113,7 +113,7 @@ test("a terminal watcher and the app answer the existing durable question under 
     await expect(terminal.answer([{ options: ["first"] }])).rejects.toMatchObject({ code: "invalid_card_answer" });
     permit.resolve();
     expect(await remote).toBe("answered");
-    expect(await observed.promise).toEqual({ kind: "answered", answers, by: { source: "remote", device: "desktop" } });
+    expect(await observed.promise).toEqual({ kind: "answered", answers, by: { source: "remote", device: "desktop", accepted: true } });
     expect(deliveries).toBe(1);
     expect(dialogs.entries()).toEqual([]);
   } finally { permit.resolve(); dialogs.close(); pending.close(); }

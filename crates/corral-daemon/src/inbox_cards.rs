@@ -22,13 +22,24 @@ pub(crate) struct PendingCard {
     pub approval: bool,
 }
 
+/// The cards a session's host holds now, and whether that list is all of them: a host lists
+/// at most a few, so a card missing from a full list may still be held.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HeldCards {
+    pub cards: Vec<PendingCard>,
+    pub complete: bool,
+}
+
+/// How many cards a host lists at most (`briefedCards`, `PENDING_MAX`).
+pub(crate) const LISTED_MAX: usize = 8;
+
 /// Open an item for each card a chat or build holds and close those its session no longer
 /// holds. Skips the engine while the rows hold the same cards as the last pass.
-pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, Vec<PendingCard>)]) -> Result<()> {
+pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, HeldCards)]) -> Result<()> {
     let cards: Vec<SessionCard> = rows
         .iter()
-        .flat_map(|(row, pending)| {
-            pending.iter().map(move |pending| SessionCard {
+        .flat_map(|(row, held)| {
+            held.cards.iter().map(move |pending| SessionCard {
                 session: row.id.clone(),
                 card: pending.card.clone(),
                 approval: pending.approval,
@@ -39,9 +50,11 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, Vec<PendingCard>
             })
         })
         .collect();
-    // A probe that failed or a host not running says nothing about the card: keep it open.
+    // A probe that failed, a host not running or a list cut short says nothing about a card
+    // missing from it: keep its item open.
     let sessions: Vec<String> = rows
         .iter()
+        .filter(|(_, held)| held.complete)
         .map(|(row, _)| row)
         .filter(|row| {
             matches!(
@@ -71,20 +84,22 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, Vec<PendingCard>
     Ok(())
 }
 
-/// Record the outcome of a card the host confirmed as answered; a dismissal, a stale or an
-/// already answered card answers nothing and records nothing.
+/// Record the outcome of a card whose host took this request's own answer; a dismissal, a
+/// stale card or a status another answer left behind records nothing.
 pub(crate) fn answered(
     shared: &Shared,
     session: &str,
     card: &str,
     answers: &[CardAnswer],
+    dismiss: bool,
     reply: &SessionCardAnswered,
 ) -> Result<()> {
-    // `started` and `preparing` are an exit or plan review the host accepted and carries out.
-    if !matches!(
-        reply.status.as_str(),
-        "delivered" | "answered" | "started" | "preparing"
-    ) {
+    // `started` is an exit or plan the host accepted and carries out. A dismissal is never an
+    // answer, whatever the host does with it; `preparing` can still fail and leave the card.
+    if dismiss
+        || reply.accepted != Some(true)
+        || !matches!(reply.status.as_str(), "delivered" | "answered" | "started")
+    {
         return Ok(());
     }
     let choices: Vec<String> = answers
