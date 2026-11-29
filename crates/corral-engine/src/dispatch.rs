@@ -149,7 +149,7 @@ impl Engine {
             }
             let profile = self
                 .config
-                .resolve_profile(&task, profile)
+                .resolve_worker_route(&task, profile)
                 .map_err(|error| {
                     self.profile_choices(
                         error,
@@ -161,7 +161,8 @@ impl Engine {
                         },
                         force,
                     )
-                })?;
+                })?
+                .profile;
             let worker = self.acp_worker_options(&profile, actor, acp)?;
             let latest = store.latest_run(id, Role::Worker)?;
             let repo = self

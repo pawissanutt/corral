@@ -449,16 +449,35 @@ profile = "generic"
 [projects.demo]
 path = "."
 profile = "claude"
+[routing_labels.general]
+description = "Ordinary work"
+[routing_labels.infra]
+description = "Infrastructure"
 [[routing]]
-title_regex = "(?i)frontend"
+label = "infra"
 project = "demo"
 profile = "omo"
 "#,
     )
     .unwrap();
-    let routed = fixture.named_task("Build the Frontend", Some("demo"));
-    let project = fixture.named_task("Backend", Some("demo"));
-    let default = fixture.named_task("Not assigned", None);
+    let routed = fixture.task(NewTask {
+        title: "Update deploy scripts".into(),
+        project: Some("demo".into()),
+        tags: vec!["infra".into()],
+        ..Default::default()
+    });
+    let project = fixture.task(NewTask {
+        title: "General work for demo".into(),
+        project: Some("demo".into()),
+        tags: vec!["general".into()],
+        ..Default::default()
+    });
+    let default = fixture.task(NewTask {
+        title: "Not assigned".into(),
+        tags: vec!["general".into()],
+        ..Default::default()
+    });
+    let unclassified = fixture.named_task("Not classified", Some("demo"));
     let pinned = fixture.task(NewTask {
         title: "Frontend with a pin".into(),
         project: Some("demo".into()),
@@ -469,13 +488,14 @@ profile = "omo"
         panic!("expected tasks");
     };
     for (id, profile) in [
-        (routed, "omo"),
-        (project, "claude"),
-        (default, "generic"),
-        (pinned, "omp"),
+        (routed, Some("omo")),
+        (project, Some("claude")),
+        (default, Some("generic")),
+        (pinned, Some("omp")),
+        (unclassified, None),
     ] {
         let row = delta.rows.iter().find(|row| row.task.id == id).unwrap();
-        assert_eq!(row.resolved_profile.as_deref(), Some(profile));
+        assert_eq!(row.resolved_profile.as_deref(), profile);
     }
 }
 

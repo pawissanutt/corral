@@ -471,7 +471,11 @@ pub(super) fn task_rows(engine: &Engine, mut tasks: Vec<Task>) -> Result<Vec<Tas
             let ready =
                 task.status == Status::Review && engine.store.has_ready_since_done(&task.id)?;
             let max_rounds = engine.config.task_max_rounds(&task);
-            let resolved_profile = engine.config.resolve_profile(&task, None).ok();
+            let resolved_profile = engine
+                .config
+                .resolve_worker_route(&task, None)
+                .ok()
+                .map(|route| route.profile);
             let dependencies = task
                 .depends_on
                 .iter()

@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{Priority, Status};
+use crate::model::{Priority, Status, TaskDifficulty};
 
 fn task() -> Task {
     Task {

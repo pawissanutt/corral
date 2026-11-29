@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use corral_types::{
-    ConfigProblem, TaskDifficulty,
+    ConfigProblem,
     pricing::{Price, pricing_problems},
 };
 use regex::Regex;
@@ -20,10 +20,12 @@ mod extension;
 mod harness;
 mod profile;
 mod project;
+mod routing;
 pub use extension::{Extension, ExtensionTool, Slot};
 pub use harness::Harness;
 pub use profile::{ModelSelector, Profile};
 pub use project::{EffectiveProject, Project};
+pub use routing::{RouteReason, RoutingLabel, RoutingRule, WorkerRoute};
 
 mod wrap;
 pub(crate) use wrap::render_wrap;
@@ -44,6 +46,8 @@ pub struct Config {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions: BTreeMap<String, Extension>,
     pub routing: Vec<RoutingRule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routing_labels: Option<BTreeMap<String, RoutingLabel>>,
     #[serde(skip_serializing_if = "automation::Automation::is_empty")]
     pub automation: automation::Automation,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -65,6 +69,7 @@ impl Default for Config {
             projects: BTreeMap::new(),
             extensions: BTreeMap::new(),
             routing: Vec::new(),
+            routing_labels: None,
             automation: automation::Automation::default(),
             pricing: BTreeMap::new(),
             daemon: None,
@@ -168,26 +173,13 @@ impl Default for ArtifactConfig {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct RoutingRule {
-    pub kind: Vec<String>,
-    pub size: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub difficulty: Vec<TaskDifficulty>,
-    pub title_regex: Option<String>,
-    pub project: Option<String>,
-    pub profile: String,
-}
-
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("reading configuration {}", path.display()))?;
         let config = Self::parse(&text)
             .with_context(|| format!("parsing configuration {}", path.display()))?;
-        // Keep legacy loading permissive; ACP and automation have no legacy
-        // runtime behavior to preserve for invalid configuration.
+        // Keep legacy loading permissive; validate new policy settings before use.
         let mut problems = Vec::new();
         for (name, harness) in &config.harnesses {
             if harness.acp_argv.is_some() {
@@ -201,6 +193,7 @@ impl Config {
             }
         }
         automation::validate(&config, &mut problems);
+        routing::validate_labels(&config, &mut problems);
         if !problems.is_empty() {
             let details = problems.iter().map(ToString::to_string).collect::<Vec<_>>();
             bail!(
@@ -376,6 +369,7 @@ impl Config {
         }
         extension::validate(self, &mut problems);
         automation::validate(self, &mut problems);
+        routing::validate_labels(self, &mut problems);
         for (index, rule) in self.routing.iter().enumerate() {
             self.check_profile(
                 &rule.profile,
@@ -460,67 +454,6 @@ impl Config {
             .unwrap_or(self.defaults.max_rounds)
     }
 
-    pub fn resolve_profile(&self, task: &Task, flag: Option<&str>) -> Result<String> {
-        if let Some(name) = flag.or(task.profile.as_deref()) {
-            return self.require_profile(name);
-        }
-        for (index, rule) in self.routing.iter().enumerate() {
-            if !matches_values(&rule.kind, task.kind.as_deref())
-                || !matches_values(&rule.size, task.size.as_deref())
-                || (!rule.difficulty.is_empty()
-                    && !task
-                        .difficulty
-                        .is_some_and(|value| rule.difficulty.contains(&value)))
-                || rule
-                    .project
-                    .as_deref()
-                    .is_some_and(|p| Some(p) != task.project.as_deref())
-            {
-                continue;
-            }
-            if let Some(pattern) = &rule.title_regex {
-                let regex = Regex::new(pattern)
-                    .with_context(|| format!("compiling routing[{index}].title_regex"))?;
-                if !regex.is_match(&task.title) {
-                    continue;
-                }
-            }
-            return self.require_profile(&rule.profile);
-        }
-        let project_profile = task
-            .project
-            .as_deref()
-            .map(|name| {
-                self.projects.get(name).ok_or_else(|| {
-                    refuse(
-                        format!("unknown project {name:?}; update .corral-next/corral.toml"),
-                        vec![],
-                    )
-                })
-            })
-            .transpose()?
-            .and_then(|project| project.profile.as_deref());
-        let name = project_profile
-            .or(self.defaults.profile.as_deref())
-            .ok_or_else(|| {
-                refuse(
-                    "no worker profile resolves for this task; set --profile",
-                    self.profiles
-                        .keys()
-                        .map(|name| {
-                            crate::Next::run(crate::Op::Dispatch {
-                                id: task.id.clone(),
-                                profile: Some(name.clone()),
-                                base: None,
-                                acp_mode: None,
-                            })
-                        })
-                        .collect(),
-                )
-            })?;
-        self.require_profile(name)
-    }
-
     pub(crate) fn require_profile(&self, name: &str) -> Result<String> {
         if !self.profiles.contains_key(name) {
             return Err(refuse(
@@ -566,10 +499,6 @@ fn parse_problem(text: &str, error: &toml::de::Error, key: Option<String>) -> Co
         line,
         column,
     }
-}
-
-fn matches_values(values: &[String], value: Option<&str>) -> bool {
-    values.is_empty() || value.is_some_and(|value| values.iter().any(|item| item == value))
 }
 
 fn builtin_harnesses() -> BTreeMap<String, Harness> {

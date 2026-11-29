@@ -11,7 +11,8 @@ Size, difficulty and tags are optional. They do not set task kind, status or pri
 Tags are exact and case-sensitive. Both kinds can appear on the same task. Internal spaces
 and punctuation are allowed; empty labels, surrounding whitespace and control characters are
 rejected. Exact duplicates are kept once, in first-appearance order. `Payments` and `payments`
-are different tags. Tags don't affect dispatch or routing.
+are different tags. Tags are inert for routing unless the workspace opts into a routing menu
+and the tag appears in that menu.
 
 In Corral App, use **New task** or **More → Edit**. Pick size and difficulty independently,
 or leave either unset. Pick a suggested tag, or type a custom label and press **Add** or save
@@ -40,8 +41,44 @@ legacy exports retain size and difficulty when recorded.
 independently of `size = ["xs", "s", "m", "l", "xl"]`. Values within each list are alternatives;
 when both lists are nonempty, the task must match both. An unset task field doesn't match a
 nonempty list for that field. Omitted and empty lists don't constrain that field, so existing
-rules match as before. First matching rule wins; the explicit dispatch or task profile still
-takes precedence.
+rules match as before. First matching rule wins. A dispatch `--profile` takes precedence over
+a saved task profile; either bypasses label selection and the routing rules.
+
+### Opt-in workspace routing labels
+
+Omit `[routing_labels]` from `.corral-next/corral.toml` to keep legacy routing. To enable it,
+define `general` for ordinary work and any specialist labels your workspace needs:
+
+```toml
+[routing_labels.general]
+description = "Ordinary work without a specialist deliverable"
+
+[routing_labels.ui]
+description = "Work whose primary deliverable is a user-facing interface change"
+aliases = ["UI"]
+
+[[routing]]
+label = "ui"
+difficulty = ["routine"]
+profile = "ui-routine"
+
+[[routing]]
+label = "ui"
+profile = "ui-standard"
+```
+
+The example assumes the named profiles already exist. Choose a label by the primary
+acceptance criterion, not the title or files touched. Use the existing task tags (for example,
+`--tag ui --tag bug`). Canonical labels and aliases match exactly and case-sensitively;
+`ui` and `UI` together count as one choice, while `ui` and `general` conflict. A tag cannot
+belong to two choices. Tags outside the menu remain searchable and never affect the route.
+
+Rule `label` values must use canonical names, not aliases. A specialist can only match rules
+for its label, in order, with all other rule conditions still applying. If none matches,
+fresh dispatch refuses instead of falling back to an ordinary profile. An explicit `general`
+choice uses ordered rules with no `label` or with `label = "general"`, then the project and
+workspace defaults. With the menu enabled and no override, missing or conflicting choices
+block fresh dispatch; tasks can still be filed without a routing choice.
 
 For a per-task external harness trial, [choose an ACP profile at dispatch](external-harnesses.md#dispatch-a-task-worker)
 without changing routing. To inspect a task or attach an approved artifact from an agent you

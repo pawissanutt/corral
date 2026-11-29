@@ -6,7 +6,7 @@ use std::{
     process::{Command, Output},
 };
 
-use corral_engine::{Actor, Applied, Check, CheckResult, Event, EventKind, Status, Task};
+use corral_engine::{Actor, Applied, Check, CheckResult, Engine, Event, EventKind, Status, Task};
 use serde::de::DeserializeOwned;
 
 const BIN: &str = env!("CARGO_BIN_EXE_corral-next");
@@ -174,6 +174,89 @@ fn success(output: Output) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn routing_label_selects_the_previewed_worker_on_direct_dispatch() {
+    let ws = Workspace::new();
+    fs::write(
+        ws.root.join(".corral-next/corral.toml"),
+        r#"
+[runner]
+mode = 'process'
+[harnesses.inert]
+command = 'exit 0'
+[profiles.pi-terra]
+harness = 'inert'
+[profiles.pi-opus]
+harness = 'inert'
+[projects.project]
+path = 'project'
+[routing_labels.general]
+description = 'Ordinary work'
+[routing_labels.ui]
+description = 'Interface work'
+[[routing]]
+size = ['s']
+profile = 'pi-terra'
+[[routing]]
+label = 'ui'
+profile = 'pi-opus'
+"#,
+    )
+    .unwrap();
+    let task = ws
+        .new_task(
+            "Tighten Corral App transcript spacing and wrap long owner questions",
+            &[
+                "--size",
+                "s",
+                "--difficulty",
+                "standard",
+                "--tag",
+                "ui",
+                "--tag",
+                "bug",
+                "--tag",
+                "accessibility",
+            ],
+        )
+        .task
+        .unwrap();
+    assert_eq!(task.kind, None);
+    let engine = Engine::open(&ws.root).unwrap();
+    let predicted = engine.config.resolve_worker_route(&task, None).unwrap();
+    assert_eq!(predicted.profile, "pi-opus");
+    let dispatched: Applied = ws.json(&["dispatch", &task.id]);
+    assert_eq!(dispatched.run.unwrap().profile, predicted.profile);
+
+    let draft = ws
+        .new_task("Unclassified work", &["--tag", "bug"])
+        .task
+        .unwrap();
+    let refusal = ws.cli(&["dispatch", &draft.id]);
+    assert_eq!(refusal.status.code(), Some(2));
+    let message = String::from_utf8(refusal.stderr).unwrap();
+    assert!(message.contains("missing routing label"), "{message}");
+    assert!(engine.store.list_runs(&draft.id).unwrap().is_empty());
+    assert!(!ws.repo.join(".worktrees").join(&draft.id).exists());
+
+    let argv = message
+        .lines()
+        .filter_map(|line| shlex::split(line.strip_prefix("next: ")?))
+        .find(|args| args.last().is_some_and(|arg| arg == "general"))
+        .expect("refusal must suggest an edit selecting general");
+    assert_eq!(argv[0], BIN);
+    success(
+        ws.command(&argv[0], &ws.caller)
+            .args(&argv[1..])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        engine.store.get_task(&draft.id).unwrap().unwrap().tags,
+        ["bug", "general"]
+    );
 }
 
 #[test]

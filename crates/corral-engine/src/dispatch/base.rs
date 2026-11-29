@@ -11,9 +11,18 @@ impl Engine {
         op: impl Fn(String) -> Op,
         force: bool,
     ) -> anyhow::Error {
-        if let Some(error) = as_refusal(&error) {
+        if let Some(refusal) = as_refusal(&error) {
+            // Routing may offer tag edits, not profile overrides. Keep those
+            // suggestions; only Dispatch commands need rebinding to this call.
+            if refusal
+                .next
+                .iter()
+                .any(|next| !matches!(next.op, Op::Dispatch { .. }))
+            {
+                return error;
+            }
             return refuse(
-                &error.reason,
+                &refusal.reason,
                 self.config
                     .profiles
                     .keys()
