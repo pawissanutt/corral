@@ -745,7 +745,8 @@ impl State {
 
     /// Puts the words of each message the device settled unsent back above its session's draft,
     /// once. A message this state still echoes is told by its echo instead; an empty draft is
-    /// left to the saved draft, which already holds the words, so they show once either way.
+    /// left to the saved draft, which already holds the words, and a draft that is exactly that
+    /// saved merge has loaded them, so they show once either way.
     fn restore_unsent(&mut self, feed: &Feed) {
         for (key, unsent) in &feed.unsent {
             if !self.restored.insert(key.clone()) {
@@ -761,9 +762,9 @@ impl State {
             let ui = self.ui_mut(&Id::from(unsent.session.as_str()));
             ui.notices
                 .push(Hue::Fail, format!("Not sent: {}", unsent.why), feed.now);
-            let words = unsent.text.trim();
-            if !ui.draft.is_empty() && !ui.draft.trim_start().starts_with(words) {
-                ui.draft = format!("{words}\n\n{}", ui.draft);
+            let loaded = unsent.merged.as_deref() == Some(ui.draft.as_str());
+            if !ui.draft.is_empty() && !loaded {
+                ui.draft = format!("{}\n\n{}", unsent.text, ui.draft);
             }
         }
     }

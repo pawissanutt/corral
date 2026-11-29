@@ -687,6 +687,20 @@ mod tests {
         feed.with_untracked(|feed| restarted.settle(feed));
         assert_eq!(restarted.ui("quick").draft, kept);
         assert!(format!("{:?}", restarted.ui("quick").notices).contains("Not sent"));
+        // A newer draft that merely begins with the queued words still gets them back.
+        let overlap = format!("{} again", request.text);
+        let merged = format!("{}\n\n{overlap}", request.text);
+        let mut similar = State::default();
+        similar.sessions.entry(quick.clone()).or_default().draft = overlap.clone();
+        let mut overlapping = feed.with_untracked(Clone::clone);
+        overlapping.unsent.get_mut("chosen").unwrap().merged = Some(merged.clone());
+        similar.settle(&overlapping);
+        assert_eq!(similar.ui("quick").draft, merged);
+        // A composer that already loaded the saved merge keeps it as it is.
+        let mut loaded = State::default();
+        loaded.sessions.entry(quick.clone()).or_default().draft = kept.clone();
+        feed.with_untracked(|feed| loaded.settle(feed));
+        assert_eq!(loaded.ui("quick").draft, kept);
         // An empty composer is left to the saved draft, which holds the words already.
         let mut empty = State::default();
         feed.with_untracked(|feed| empty.settle(feed));

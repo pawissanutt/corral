@@ -150,6 +150,9 @@ pub struct Unsent {
     pub session: String,
     pub text: String,
     pub why: String,
+    /// The session's saved draft with the words merged in: a composer already showing exactly
+    /// this loaded the merge, so the words are not put back twice.
+    pub merged: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

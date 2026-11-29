@@ -551,6 +551,7 @@ impl AppState {
                         session: request.id.clone(),
                         text: request.text.clone(),
                         why: START_PROFILE_UNSUPPORTED.into(),
+                        merged: draft.clone(),
                     },
                 );
                 if let Some(draft) = draft {
