@@ -145,7 +145,7 @@ impl Engine {
                 let title = text("document title", &title, TITLE_CHARS)?;
                 let doc_type = text("document type", &doc_type, TYPE_CHARS)?.to_lowercase();
                 let description = optional_text("description", description, DESCRIPTION_CHARS)?;
-                self.require_project_artifact(store, &project, &artifact)?;
+                let artifact = self.require_project_artifact(store, &project, &artifact)?;
                 let links = self.validated_links(store, &project, links)?;
                 if let Some(existing) = store.published_as(&project, &artifact)? {
                     return Err(refuse(
@@ -194,13 +194,14 @@ impl Engine {
                         vec![],
                     ));
                 }
+                // Compare canonical references: `T-7:01` names the same artifact as `T-7:1`.
+                let artifact = self.require_project_artifact(store, &project, &artifact)?;
                 if current.1 == artifact {
                     return Err(refuse(
                         format!("{document} revision {} already publishes {artifact}", current.0),
                         vec![],
                     ));
                 }
-                self.require_project_artifact(store, &project, &artifact)?;
                 let note = optional_text("revision note", note, NOTE_CHARS)?;
                 let links = self.validated_links(store, &project, links)?;
                 store.insert_revision(n, current.0 + 1, &artifact, note.as_deref(), &at, actor, &links)?;
@@ -407,13 +408,14 @@ impl Engine {
         Ok(())
     }
 
-    /// The artifact must exist and be owned by the project or one of its tasks.
+    /// The artifact must exist and be owned by the project or one of its tasks. Returns its
+    /// canonical reference, which every stored revision and link uses.
     fn require_project_artifact(
         &self,
         store: &Store,
         project: &str,
         reference: &str,
-    ) -> Result<()> {
+    ) -> Result<String> {
         let Some(artifact) = store.get_artifact(reference)? else {
             return Err(refuse(
                 format!("artifact {reference} does not exist; use corral artifact list"),
@@ -430,7 +432,7 @@ impl Engine {
                 vec![],
             ));
         }
-        Ok(())
+        Ok(artifact.reference())
     }
 
     fn validated_links(
@@ -455,9 +457,11 @@ impl Engine {
             }
         }
         let evidence = distinct(evidence, "evidence")?;
-        for reference in &evidence {
-            self.require_project_artifact(store, project, reference)?;
-        }
+        let evidence = evidence
+            .iter()
+            .map(|reference| self.require_project_artifact(store, project, reference))
+            .collect::<Result<Vec<_>>>()?;
+        let evidence = distinct(evidence, "evidence")?;
         let lenses = distinct(lenses, "lens")?;
         if let Some(lens) = lenses.iter().find(|lens| {
             !lens

@@ -11,7 +11,7 @@ use nsh_core::url_scheme::HistoryBehavior;
 
 use super::AppState;
 use crate::model::address::{Place, Shown, url_path};
-use crate::model::{Form, Live, TaskTab};
+use crate::model::{Destination, Form, Live, TaskTab};
 
 /// The place the page was opened at, read before the first screen is built so a reload never
 /// shows another one first.
@@ -112,6 +112,15 @@ impl AppState {
     /// Shows the place an address names, as opening it by name does.
     fn open_place(&self, place: Place) {
         match place {
+            // The library's own address names no document: Back from one shows the library.
+            Place::Destination(Destination::Documents) => {
+                if self.documents.with_untracked(|state| {
+                    matches!(state.at, Some(crate::model::documents::Item::Document(_)))
+                }) {
+                    self.documents_act(crate::model::documents::Action::Open(None));
+                }
+                self.go(Destination::Documents);
+            }
             Place::Destination(destination) => self.go(destination),
             Place::List(area) if self.form == Form::Phone => self.phone_list_open.set(Some(area)),
             Place::List(area) => self.go_area(area),

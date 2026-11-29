@@ -139,7 +139,7 @@ fn follow_sent(app: AppState, data: Memo<Page>) {
     let made = computed(move || {
         let project = app
             .documents
-            .with(|state| state.awaiting.and(state.project.clone()))?;
+            .with(|state| state.awaiting.as_ref().and(state.project.clone()))?;
         app.feed.with(|feed| {
             let tree = served_tree(feed, &project)?;
             app.documents.with(|state| state.made(tree))

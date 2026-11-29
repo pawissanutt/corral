@@ -200,10 +200,8 @@ impl AppState {
             if let crate::model::address::Place::Project(id) = &place {
                 launch_scope = Some(crate::model::projects::Scope::Project(id.clone()));
             }
-            if let crate::model::address::Place::Document(project, id) = &place {
-                launch_scope = Some(crate::model::projects::Scope::Project(project.clone()));
-                launch_documents =
-                    crate::model::documents::State::at_document(project.as_str(), id.as_str());
+            if let Some((scope, state)) = crate::model::documents::launched(&place) {
+                (launch_scope, launch_documents) = (Some(scope), state);
             }
             match place {
                 // The phone's shell opens the list's tab root itself.
@@ -640,6 +638,8 @@ impl AppState {
                 state.draft = None;
                 state.filed = None;
             });
+            self.documents
+                .set(crate::model::documents::State::default());
             // Another source has other operations.
             self.following.set(BTreeMap::new());
             self.watching.set(BTreeMap::new());

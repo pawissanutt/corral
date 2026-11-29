@@ -73,11 +73,18 @@ pub enum Item {
     Document(String),
 }
 
-/// What a create or a publish made, to open once the refreshed tree shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a create or a publish made, to open once the refreshed tree shows it. Each names
+/// what corrald keeps unique (a folder's name among its siblings, a document's source within
+/// the project), so another device's newer item is never taken for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Made {
-    Folder,
-    Document,
+    Folder {
+        parent: Option<String>,
+        name: String,
+    },
+    Document {
+        artifact: String,
+    },
 }
 
 /// The page's own state: the project it follows, where the owner is and what is typed.
@@ -130,6 +137,19 @@ pub enum Action {
     Unsent,
     /// The refreshed tree shows what was made.
     Made(Item),
+}
+
+/// The scope and page a launch address naming a document opens.
+pub fn launched(
+    place: &crate::model::address::Place,
+) -> Option<(crate::model::projects::Scope, State)> {
+    match place {
+        crate::model::address::Place::Document(project, id) => Some((
+            crate::model::projects::Scope::Project(project.clone()),
+            State::at_document(project.as_str(), id.as_str()),
+        )),
+        _ => None,
+    }
 }
 
 impl State {
@@ -229,19 +249,21 @@ impl State {
     /// What a create or a publish made, once the refreshed tree shows it: the folder or
     /// document numbered past the highest the tree held before (numbers are never reused).
     pub fn made(&self, tree: &DocumentTree) -> Option<Item> {
-        let (made, before) = self.awaiting?;
+        let (made, before) = self.awaiting.as_ref()?;
         match made {
-            Made::Folder => tree
+            Made::Folder { parent, name } => tree
                 .folders
                 .iter()
-                .filter(|held| tree::number(&held.id) > before)
-                .max_by_key(|held| tree::number(&held.id))
+                .find(|held| {
+                    tree::number(&held.id) > *before
+                        && held.parent == *parent
+                        && held.name.eq_ignore_ascii_case(name.trim())
+                })
                 .map(|held| Item::Folder(held.id.clone())),
-            Made::Document => tree
+            Made::Document { artifact } => tree
                 .documents
                 .iter()
-                .filter(|held| tree::number(&held.id) > before)
-                .max_by_key(|held| tree::number(&held.id))
+                .find(|held| tree::number(&held.id) > *before && held.artifact == artifact.trim())
                 .map(|held| Item::Document(held.id.clone())),
         }
     }

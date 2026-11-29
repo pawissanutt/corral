@@ -175,7 +175,12 @@ fn source(app: AppState, artifact: &str) -> AnyElement {
             OPEN_SOURCE,
             ButtonKind::Ghost,
             "btn-documents-source",
-            move || app.open_cite(&reference),
+            move || {
+                app.artifacts_act(crate::model::artifacts::Action::Cite {
+                    reference: reference.clone(),
+                    section: None,
+                })
+            },
         ))
         .into_element();
     label_value(app, SOURCE, line)
@@ -259,19 +264,28 @@ fn related(
                 reference.clone(),
                 ButtonKind::Ghost,
                 format!("btn-documents-evidence-{reference}"),
-                move || app.open_cite(&open),
+                move || {
+                    app.artifacts_act(crate::model::artifacts::Action::Cite {
+                        reference: open.clone(),
+                        section: None,
+                    })
+                },
             )
         })
         .collect();
     let lenses = lenses
         .iter()
         .map(|lens| {
+            let open = lens.clone();
             button(
                 app,
                 lens.clone(),
                 ButtonKind::Ghost,
                 format!("btn-documents-lens-{lens}"),
-                move || app.go(Destination::Lenses),
+                move || {
+                    app.go(Destination::Lenses);
+                    app.system_act(crate::model::system::Action::Lens(open.clone()));
+                },
             )
         })
         .collect();

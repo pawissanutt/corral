@@ -29,7 +29,11 @@ fn send(app: AppState, data: Memo<Page>) {
     let Some(project) = data.with_untracked(|page| page.project.clone()) else {
         return;
     };
-    let Some(draft) = app.documents.with_untracked(|state| state.draft.clone()) else {
+    // One send per form: a second press while corrald works on the first would repeat it.
+    let Some(draft) = app
+        .documents
+        .with_untracked(|state| state.sent.is_none().then(|| state.draft.clone()).flatten())
+    else {
         return;
     };
     // The highest numbers the tree holds now: what was made is the one past them.
@@ -39,8 +43,19 @@ fn send(app: AppState, data: Memo<Page>) {
             .unwrap_or_default()
     });
     let made = match draft.kind {
-        FormKind::NewFolder => Some((Made::Folder, folders)),
-        FormKind::Publish => Some((Made::Document, documents)),
+        FormKind::NewFolder => Some((
+            Made::Folder {
+                parent: draft.place.clone(),
+                name: draft.name.clone(),
+            },
+            folders,
+        )),
+        FormKind::Publish => Some((
+            Made::Document {
+                artifact: draft.artifact.clone(),
+            },
+            documents,
+        )),
         _ => None,
     };
     let op = draft.op(&project);

@@ -35,13 +35,16 @@ pub enum Size {
 /// A search field: a bordered box with a search glyph, as the Tasks filter is.
 pub fn search_field(
     app: AppState,
-    test_id: &str,
+    test_id: &'static str,
     label: &'static str,
     read: impl Fn() -> String + 'static,
     write: impl Fn(&str) + 'static,
 ) -> AnyElement {
     let form = app.form;
-    let entry = copyable_input(app, None, read)
+    // A page's search key (`/`, F3) names the field by its test id.
+    let handle = element_ref();
+    app.focus_when_asked(test_id, handle);
+    let entry = copyable_input(app, Some(handle), read)
         .test_id(test_id)
         .label(label)
         .placeholder(label)

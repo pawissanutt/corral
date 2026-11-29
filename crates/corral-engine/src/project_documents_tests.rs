@@ -158,6 +158,9 @@ fn moving_and_renaming_keep_the_document_link_and_each_revision_its_exact_source
     };
     assert!(refused(&engine, stale).contains("revision 2"));
     assert!(refused(&engine, publish("project", None, &first)).contains(&id));
+    // A zero-padded spelling names the same artifact and is refused the same way.
+    let padded = first.replace(':', ":0");
+    assert!(refused(&engine, publish("project", None, &padded)).contains(&id));
 }
 
 #[test]
