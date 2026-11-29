@@ -363,7 +363,7 @@ fn send_acp(
     if request.to.is_some() {
         return Err(refuse(acp::unsupported("directed input"), vec![]));
     }
-    let files = acp::attachments(shared, device, session, request, worker.is_some())?;
+    acp::attachments_allowed(request, worker.is_some())?;
     let mut args = json!({
         "text": request.text,
         "origin": "owner",
@@ -373,9 +373,6 @@ fn send_acp(
     });
     if let Some(typed_at) = &request.typed_at {
         args["typed_at"] = json!(typed_at);
-    }
-    if !files.is_empty() {
-        args["attachments"] = json!(files);
     }
     // Leave framing headroom, including for heavily escaped text. No Pi spill files.
     ensure!(
@@ -422,6 +419,7 @@ fn send_acp(
                 error
             }
         })?;
+        acp::attach(shared, device, session, request, &mut args)?;
         Client::request_on(stream, "submit_input", args, deadline).map_err(|error| {
             match error.downcast_ref::<PiRefusal>() {
                 Some(refusal) if refusal.code == "bad_input" => refuse(&refusal.reason, vec![]),

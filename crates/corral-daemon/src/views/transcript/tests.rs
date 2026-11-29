@@ -301,14 +301,27 @@ fn acp_tool_entries_with_the_deepest_recorded_raw_input_still_page() -> Result<(
             ]}}),
             json!({"type": "message", "message": {"role": "toolResult", "toolCallId": "acp:1",
                 "toolName": "acp_execute", "isError": false, "content": [],
-                "details": {"kind": "execute", "output": {"omitted": "too_deep"}}}}),
+                // The host replaced a lone surrogate in this input with U+FFFD.
+                "details": {"kind": "execute", "input": "le\u{FFFD}af", "output": {"omitted": "too_deep"}}}}),
         ],
         "",
     )?;
     let messages = page(ID, &path, None, None)?.messages;
-    assert!(matches!(&messages[0].items[0], SessionItem::ToolCall {
-        state: SessionToolState::Done, name, ..
-    } if name == "acp_execute"));
+    let SessionItem::ToolCall {
+        state: SessionToolState::Done,
+        name,
+        call: Some(call),
+        result: Some(result),
+        ..
+    } = &messages[0].items[0]
+    else {
+        panic!("expected a paired ACP tool call: {:?}", messages[0].items);
+    };
+    assert_eq!(name, "acp_execute");
+    assert!(call.contains("\"input\""), "{call}");
+    // The result's details keep the normalized input and the omission marker.
+    assert!(result.contains("le\u{FFFD}af"), "{result}");
+    assert!(result.contains("too_deep"), "{result}");
     Ok(())
 }
 

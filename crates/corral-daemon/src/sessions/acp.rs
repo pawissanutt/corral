@@ -501,15 +501,10 @@ impl Retained {
     }
 }
 
-pub(crate) fn attachments(
-    shared: &Shared,
-    device: &str,
-    session: &Session,
-    request: &SessionSend,
-    worker: bool,
-) -> Result<Vec<Value>> {
+/// What can be refused about an ACP send's attachments before touching any file.
+pub(crate) fn attachments_allowed(request: &SessionSend, worker: bool) -> Result<()> {
     if request.attachments.is_empty() {
-        return Ok(vec![]);
+        return Ok(());
     }
     if worker {
         return Err(refuse("ACP task workers accept text only", vec![]));
@@ -521,6 +516,29 @@ pub(crate) fn attachments(
     {
         return Err(refuse("ACP sessions accept image attachments only", vec![]));
     }
+    Ok(())
+}
+
+/// Room for at most four image records (escaped names included) in the input frame.
+const ATTACHMENT_FRAME_BYTES: usize = 8 * 1024;
+const INPUT_FRAME_BYTES: usize = 60 * 1024;
+
+/// Retain the send's images in the session's store and name them in `args`. Called once the
+/// host is connected and only for a frame that fits, so a definite refusal retains nothing.
+pub(crate) fn attach(
+    shared: &Shared,
+    device: &str,
+    session: &Session,
+    request: &SessionSend,
+    args: &mut Value,
+) -> Result<()> {
+    if request.attachments.is_empty() {
+        return Ok(());
+    }
+    ensure!(
+        crate::views::json_len(args)? + ATTACHMENT_FRAME_BYTES <= INPUT_FRAME_BYTES,
+        "invalid: ACP input exceeds v2 framing bound"
+    );
     let dir = session
         .dir
         .as_ref()
@@ -530,7 +548,7 @@ pub(crate) fn attachments(
     let runtime = private_dir(&session, Path::new("runtime"))?;
     let store = private_dir(&runtime, Path::new("attachments"))?;
     // The whole batch is checked under the upload lock before anything is retained.
-    assistant::attachments::retain_checked(
+    let files = assistant::attachments::retain_checked(
         shared,
         device,
         &request.attachments,
@@ -552,7 +570,13 @@ pub(crate) fn attachments(
             }
             Ok(())
         },
-    )
+    )?;
+    args["attachments"] = json!(files);
+    ensure!(
+        crate::views::json_len(args)? <= INPUT_FRAME_BYTES,
+        "invalid: ACP input exceeds v2 framing bound"
+    );
+    Ok(())
 }
 
 const IMAGE_MAX_COUNT: usize = 4;
