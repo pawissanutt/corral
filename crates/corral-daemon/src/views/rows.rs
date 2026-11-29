@@ -631,6 +631,7 @@ fn branch_preview(branches: Vec<String>, row_bytes: usize) -> Result<Vec<String>
 
 fn projects(engine: &Engine) -> Result<Vec<ProjectRow>> {
     let mut counts = engine.store.open_project_status_counts()?;
+    let mut inbox = engine.store.inbox_counts()?;
     engine
         .config
         .projects
@@ -668,6 +669,9 @@ fn projects(engine: &Engine) -> Result<Vec<ProjectRow>> {
                     branch_prefix: effective.branch_prefix,
                 }),
                 local_branches: None,
+                inbox: inbox
+                    .remove(id)
+                    .map(|(open, unread)| corral_protocol::rows::InboxCount { open, unread }),
             };
             let row_bytes = serde_json::to_vec(&row)?.len();
             row.local_branches = local_branches

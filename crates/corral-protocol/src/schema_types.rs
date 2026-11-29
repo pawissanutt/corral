@@ -121,6 +121,21 @@ impl JsonSchema for Artifact {
     }
 }
 
+pub struct InboxItem;
+
+impl JsonSchema for InboxItem {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "InboxItem".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "object",
+            "x-rust-type": "corral_types::inbox::InboxItem",
+        })
+    }
+}
+
 pub struct TaskDifficulty;
 
 impl JsonSchema for TaskDifficulty {

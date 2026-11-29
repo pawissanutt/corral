@@ -89,6 +89,15 @@ pub struct ProjectRow {
     /// Local branch names, most recently committed first; absent if unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_branches: Option<Vec<String>>,
+    /// The project's Inbox: items in To review and unread items (`inbox.v1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox: Option<InboxCount>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct InboxCount {
+    pub open: u64,
+    pub unread: u64,
 }
 
 /// Project settings after applying workspace defaults, before task-specific overrides.

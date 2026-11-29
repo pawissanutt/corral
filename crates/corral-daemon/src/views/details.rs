@@ -143,6 +143,11 @@ fn body(engine: &Engine, target: &DetailRef) -> Result<DetailBody> {
         DetailRef::Citation { reference } => {
             DetailBody::Citation(citation::citation(engine, reference)?)
         }
+        DetailRef::Inbox {
+            history,
+            project,
+            filter,
+        } => super::inbox::page(store, *history, project.as_deref(), filter.as_deref())?,
         DetailRef::Task { id } => {
             // `not_found`, not a refusal: a client tells a cited task that does not exist from
             // a read that failed.
@@ -602,6 +607,7 @@ pub(super) fn paginate(body: &mut DetailBody, offset: usize) -> Result<Option<us
         DetailBody::UsageSeries(model) => paginate_fields!(model, days),
         DetailBody::Documents(model) => paginate_fields!(model, folders, documents),
         DetailBody::Document(model) => paginate_fields!(model, revisions),
+        DetailBody::Inbox(model) => paginate_fields!(model, rows),
         _ => ensure!(offset == 0, "invalid: unexpected detail page token"),
     }
     ensure!(

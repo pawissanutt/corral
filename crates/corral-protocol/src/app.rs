@@ -54,6 +54,8 @@ pub const ARTIFACT_DIAGRAM_V1: &str = "artifact.diagram.v1";
 pub const ARTIFACT_DIAGRAM_COMPARE_V1: &str = "artifact.diagram.compare.v1";
 /// Resolve task-text citations without their content (`DetailRef::Citation`).
 pub const CITATIONS_V1: &str = "citations.v1";
+/// The owner's Inbox through `detail.get` and Inbox counts on project rows.
+pub const INBOX_V1: &str = "inbox.v1";
 pub const REVIEW_V1: &str = "review.v1";
 /// Live gate-attempt projections and bounded log reads through `detail.get`.
 pub const GATE_ATTEMPT_V1: &str = "gate-attempt.v1";

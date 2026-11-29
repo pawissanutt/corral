@@ -85,6 +85,7 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                         | app::DOCUMENTS_V1
                         | app::CITATIONS_V1
                         | app::VERSIONED_FILES_V1
+                        | app::INBOX_V1
                         | app::ROUTE_PREVIEW_V1
                         | app::ARTIFACT_DIAGRAM_V1
                         | app::ARTIFACT_DIAGRAM_COMPARE_V1

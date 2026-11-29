@@ -10,6 +10,7 @@ pub mod closed;
 pub mod diagram;
 pub mod diagram_compare;
 pub mod git_history;
+pub mod inbox;
 pub mod plan;
 pub mod question;
 pub mod review;
@@ -25,6 +26,7 @@ pub use closed::*;
 pub use diagram::*;
 pub use diagram_compare::*;
 pub use git_history::*;
+pub use inbox::*;
 pub use plan::*;
 pub use question::*;
 pub use review::*;
@@ -276,6 +278,16 @@ pub enum DetailRef {
         entry: String,
         id: String,
     },
+    /// `inbox.v1`: the owner's Inbox, To review or (with `history`) History, narrowed to one
+    /// project and to items matching every word of `filter`.
+    Inbox {
+        #[serde(default)]
+        history: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<String>,
+    },
     /// Closed tasks, newest first; `before` is a page's opaque `older` anchor.
     Closed {
         before: Option<String>,
@@ -405,6 +417,7 @@ pub enum DetailBody {
     ArtifactDiagramCompare(DiagramCompareDetail),
     Citation(CitationDetail),
     Artifacts(ArtifactsPage),
+    Inbox(InboxPage),
     Closed(ClosedPage),
     ProjectBranches(ProjectBranchesPage),
     GitHistory(GitHistoryPage),

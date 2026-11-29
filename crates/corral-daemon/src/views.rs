@@ -6,6 +6,7 @@ mod diagram;
 mod diagram_compare;
 pub(crate) use diagram_compare::ComparedHeads;
 mod git_history;
+mod inbox;
 mod review;
 pub(crate) mod rows;
 mod session_files;
