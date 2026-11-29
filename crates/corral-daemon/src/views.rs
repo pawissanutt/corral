@@ -13,6 +13,9 @@ mod session_parts;
 mod system;
 mod terminal_screen;
 pub(crate) mod transcript;
+mod versioned_files;
+#[cfg(target_os = "linux")]
+mod versioned_worktree;
 
 #[cfg(test)]
 mod board_wire_tests;
@@ -69,6 +72,9 @@ pub(crate) fn detail_for_client(
     }
     let engine = shared.engine()?;
     if let Some(reply) = diagram::read(shared, &engine, &query)? {
+        return Ok(reply);
+    }
+    if let Some(reply) = versioned_files::read(shared, &engine, &query)? {
         return Ok(reply);
     }
     if let Some(reply) = session_files::read(shared, &engine, &query)? {

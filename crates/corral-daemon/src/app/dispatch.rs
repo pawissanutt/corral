@@ -84,6 +84,7 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                         | wire::CLOSED_V1
                         | app::DOCUMENTS_V1
                         | app::CITATIONS_V1
+                        | app::VERSIONED_FILES_V1
                         | app::ROUTE_PREVIEW_V1
                         | app::ARTIFACT_DIAGRAM_V1
                         | app::ARTIFACT_DIAGRAM_COMPARE_V1
@@ -426,6 +427,8 @@ pub(crate) fn serve(
                     | DetailRef::SessionFile { .. }
                     | DetailRef::SessionFileChunk { .. }
                     | DetailRef::SessionFileSearch { .. }
+                    | DetailRef::FileVersion { .. }
+                    | DetailRef::VersionedFile { .. }
             ) && matches!(peer, Peer::Tcp(_))
             {
                 device_id()?;

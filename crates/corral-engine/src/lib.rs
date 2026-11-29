@@ -28,6 +28,7 @@ pub mod pi_preferences;
 pub mod pi_startup;
 mod pipeline;
 mod project_documents;
+pub mod project_files;
 mod prompt;
 pub mod react;
 mod repair_queue;

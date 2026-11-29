@@ -19,6 +19,7 @@ pub mod session_parts;
 pub mod task;
 pub mod timeline;
 pub mod usage;
+pub mod versioned_files;
 pub use artifact::*;
 pub use closed::*;
 pub use diagram::*;
@@ -33,6 +34,7 @@ pub use session_parts::*;
 pub use task::*;
 pub use timeline::*;
 pub use usage::*;
+pub use versioned_files::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -322,6 +324,16 @@ pub enum DetailRef {
         #[serde(default)]
         attempt: u64,
     },
+    /// `files.versioned.v1`: pin a local branch/HEAD or exact dedicated worktree for navigation.
+    FileVersion {
+        project: String,
+        selection: FileVersionSelection,
+    },
+    /// `files.versioned.v1`: read from an exact source. Reauthorized on every request.
+    VersionedFile {
+        target: VersionedFileTarget,
+        operation: VersionedFileOperation,
+    },
     #[serde(other)]
     Other,
 }
@@ -401,6 +413,7 @@ pub enum DetailBody {
         #[schemars(with = "crate::schema_types::DocumentDetail")] corral_types::DocumentDetail,
     ),
     DocumentOpen(DocumentOpened),
+    VersionedFile(VersionedFileDetail),
     #[serde(other, deserialize_with = "skip_body")]
     Other,
 }

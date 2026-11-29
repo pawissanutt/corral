@@ -596,7 +596,7 @@ impl Engine {
             head_sha: None,
             quiet_since: None,
         };
-        let checkout_identity = crate::takeover::identity::CheckoutIdentity::capture_worker(&run);
+        let checkout_identity = crate::takeover::identity::CheckoutIdentity::capture_run(&run);
         let parent = self.state_dir.join("runs").join(&task.id);
         fs::create_dir_all(&parent).context("create task run directory")?;
         let dir = parent.join(&run.id);

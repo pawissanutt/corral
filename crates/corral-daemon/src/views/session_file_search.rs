@@ -29,11 +29,17 @@ const PIN: OFlags = OFlags::PATH.union(OFlags::CLOEXEC).union(OFlags::NOFOLLOW);
 
 type Rank = (u8, usize, usize, usize);
 
-pub(super) fn read(root: &OwnedFd, query: &str, limit: usize) -> Result<SessionFileSearch> {
+pub(super) fn read(
+    root: &OwnedFd,
+    query: &str,
+    limit: usize,
+    allowed_path: &dyn Fn(&str) -> bool,
+) -> Result<SessionFileSearch> {
     let query = query.to_lowercase();
     let mut search = Search {
         root,
         query: &query,
+        allowed_path,
         needle: query.chars().collect(),
         deadline: Instant::now() + TIME,
         entries_left: SCAN,
@@ -71,6 +77,7 @@ struct Scope {
 struct Search<'a> {
     root: &'a OwnedFd,
     query: &'a str,
+    allowed_path: &'a dyn Fn(&str) -> bool,
     needle: Vec<char>,
     deadline: Instant,
     entries_left: usize,
@@ -157,6 +164,9 @@ impl Search<'_> {
                 continue;
             }
             let relative = child(path, name);
+            if !(self.allowed_path)(&relative) {
+                continue;
+            }
             let stat = if kind == FileType::Unknown {
                 let Ok(stat) = self.inspect(&relative) else {
                     self.truncated = true;

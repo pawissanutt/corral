@@ -11,7 +11,7 @@ pub const SESSION_FILE_SEARCH_QUERY_MAX_BYTES: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionFileSearch {
-    /// Ranked regular-file paths, relative to the worktree root with `/` separators.
+    /// Regular-file paths relative to the selected source root, with `/` separators.
     pub paths: Vec<String>,
     /// A scan or response bound was reached, so matching paths may be missing.
     pub truncated: bool,

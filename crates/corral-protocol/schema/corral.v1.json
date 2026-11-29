@@ -3623,6 +3623,22 @@
           },
           {
             "properties": {
+              "body": {
+                "$ref": "#/components/schemas/VersionedFileDetail"
+              },
+              "kind": {
+                "const": "versioned_file",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "body"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
               "kind": {
                 "const": "other",
                 "type": "string"
@@ -4760,6 +4776,48 @@
               "id",
               "revision",
               "reference"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "`files.versioned.v1`: pin a local branch/HEAD or exact dedicated worktree for navigation.",
+            "properties": {
+              "kind": {
+                "const": "file_version",
+                "type": "string"
+              },
+              "project": {
+                "type": "string"
+              },
+              "selection": {
+                "$ref": "#/components/schemas/FileVersionSelection"
+              }
+            },
+            "required": [
+              "kind",
+              "project",
+              "selection"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "`files.versioned.v1`: read from an exact source. Reauthorized on every request.",
+            "properties": {
+              "kind": {
+                "const": "versioned_file",
+                "type": "string"
+              },
+              "operation": {
+                "$ref": "#/components/schemas/VersionedFileOperation"
+              },
+              "target": {
+                "$ref": "#/components/schemas/VersionedFileTarget"
+              }
+            },
+            "required": [
+              "kind",
+              "target",
+              "operation"
             ],
             "type": "object"
           },
@@ -5953,6 +6011,133 @@
           "enabled"
         ],
         "type": "object"
+      },
+      "FileLineRange": {
+        "properties": {
+          "end": {
+            "description": "Inclusive last line, at most `FILE_PREVIEW_LINES_MAX` lines after counting the start.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start": {
+            "description": "One-based inclusive line number.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "type": "object"
+      },
+      "FileSource": {
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "const": "commit",
+                "type": "string"
+              },
+              "sha": {
+                "description": "A full immutable Git commit ID in this configured project. Never a branch or tag.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "sha"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "identity": {
+                "description": "Opaque checkout lifetime identity returned by resolution. The file bytes remain live.",
+                "type": "string"
+              },
+              "kind": {
+                "const": "worktree",
+                "type": "string"
+              },
+              "session": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "session",
+              "identity"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FileUnavailable": {
+        "description": "Machine-readable, sanitized outcome; an unavailable detail never echoes a target or host path.",
+        "oneOf": [
+          {
+            "enum": [
+              "missing_version",
+              "missing_path",
+              "unsupported_preview",
+              "access_refused",
+              "too_large",
+              "range_outside_file",
+              "read_failed",
+              "other"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "version_busy",
+            "description": "The task checkout may be changing run ownership. Retry this exact source, not HEAD.",
+            "type": "string"
+          }
+        ]
+      },
+      "FileVersionSelection": {
+        "description": "Resolve once per navigation; subsequent selectors carry the returned source, not this selection.",
+        "oneOf": [
+          {
+            "properties": {
+              "branch": {
+                "description": "A literal local branch name, or the configured project's checkout HEAD when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "branch",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "worktree",
+                "type": "string"
+              },
+              "session": {
+                "description": "An exact task/run with a registered dedicated checkout. Ad hoc Build sessions\nand floating session aliases are not versioned sources.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "session"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Frame": {
         "properties": {
@@ -10515,7 +10700,7 @@
       "SessionFileSearch": {
         "properties": {
           "paths": {
-            "description": "Ranked regular-file paths, relative to the worktree root with `/` separators.",
+            "description": "Regular-file paths relative to the selected source root, with `/` separators.",
             "items": {
               "type": "string"
             },
@@ -13868,6 +14053,35 @@
         ],
         "type": "object"
       },
+      "TextFilePreview": {
+        "properties": {
+          "lines": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileLineRange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Actual returned lines; absent for an empty file opened without an explicit range."
+          },
+          "text": {
+            "description": "Exact UTF-8 bytes of the returned whole lines, including their original line endings.\nThis is inert source, never an HTML response. NUL-containing or non-UTF-8 files are unsupported.",
+            "type": "string"
+          },
+          "total_lines": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "text",
+          "total_lines"
+        ],
+        "type": "object"
+      },
       "TimelineBy": {
         "enum": [
           "task",
@@ -14306,6 +14520,189 @@
         "required": [
           "tokens",
           "partial"
+        ],
+        "type": "object"
+      },
+      "VersionedFileDetail": {
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "const": "resolved",
+                "type": "string"
+              },
+              "project": {
+                "type": "string"
+              },
+              "source": {
+                "$ref": "#/components/schemas/FileSource"
+              }
+            },
+            "required": [
+              "kind",
+              "project",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "directory",
+                "type": "string"
+              },
+              "listing": {
+                "$ref": "#/components/schemas/SessionFiles"
+              },
+              "target": {
+                "$ref": "#/components/schemas/VersionedFileTarget"
+              }
+            },
+            "required": [
+              "kind",
+              "target",
+              "listing"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "search",
+                "type": "string"
+              },
+              "matches": {
+                "$ref": "#/components/schemas/SessionFileSearch"
+              },
+              "target": {
+                "$ref": "#/components/schemas/VersionedFileTarget"
+              }
+            },
+            "required": [
+              "kind",
+              "target",
+              "matches"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "preview",
+                "type": "string"
+              },
+              "preview": {
+                "$ref": "#/components/schemas/TextFilePreview"
+              },
+              "target": {
+                "$ref": "#/components/schemas/VersionedFileTarget"
+              }
+            },
+            "required": [
+              "kind",
+              "target",
+              "preview"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "unavailable",
+                "type": "string"
+              },
+              "reason": {
+                "$ref": "#/components/schemas/FileUnavailable"
+              }
+            },
+            "required": [
+              "kind",
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "VersionedFileOperation": {
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "const": "list",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "search",
+                "type": "string"
+              },
+              "limit": {
+                "format": "uint16",
+                "maximum": 32,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "query": {
+                "description": "Case-insensitive filename/path query. Search requires an empty target path and is\nbounded, not exhaustive; live search uses the worktree's ignore-aware fuzzy matcher.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "query",
+              "limit"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "preview",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "VersionedFileTarget": {
+        "properties": {
+          "lines": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileLineRange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Preview only. Defaults to the first `FILE_PREVIEW_LINES_MAX` lines when absent."
+          },
+          "path": {
+            "description": "Normalized repository-relative UTF-8 path, with `/` separators. Empty only for root.",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/FileSource"
+          }
+        },
+        "required": [
+          "project",
+          "source",
+          "path"
         ],
         "type": "object"
       },
@@ -17096,6 +17493,14 @@
                 "type": "string"
               },
               {
+                "const": "file_version",
+                "type": "string"
+              },
+              {
+                "const": "versioned_file",
+                "type": "string"
+              },
+              {
                 "const": "other",
                 "type": "string"
               }
@@ -17144,6 +17549,16 @@
           ]
         },
         {
+          "name": "operation",
+          "required": false,
+          "schema": {
+            "$ref": "#/components/schemas/VersionedFileOperation"
+          },
+          "x-required-in": [
+            53
+          ]
+        },
+        {
           "name": "path",
           "required": false,
           "schema": {
@@ -17174,7 +17589,8 @@
             48,
             49,
             50,
-            51
+            51,
+            52
           ]
         },
         {
@@ -17248,6 +17664,16 @@
           ]
         },
         {
+          "name": "selection",
+          "required": false,
+          "schema": {
+            "$ref": "#/components/schemas/FileVersionSelection"
+          },
+          "x-required-in": [
+            52
+          ]
+        },
+        {
           "name": "sha256",
           "required": false,
           "schema": {
@@ -17262,10 +17688,18 @@
           "name": "target",
           "required": false,
           "schema": {
-            "$ref": "#/components/schemas/CompareTarget"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompareTarget"
+              },
+              {
+                "$ref": "#/components/schemas/VersionedFileTarget"
+              }
+            ]
           },
           "x-required-in": [
-            41
+            41,
+            53
           ]
         },
         {

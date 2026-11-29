@@ -29,7 +29,7 @@ struct EntryIdentity {
 
 #[cfg(unix)]
 impl EntryIdentity {
-    fn from_metadata(meta: fs::Metadata) -> Option<Self> {
+    fn from_metadata(meta: &fs::Metadata) -> Option<Self> {
         Some(Self {
             device: meta.dev(),
             inode: meta.ino(),
@@ -50,13 +50,23 @@ pub(crate) struct CheckoutIdentity;
 
 impl CheckoutIdentity {
     pub(crate) fn capture_worker(run: &Run) -> Option<Self> {
-        #[cfg(unix)]
         if run.role == crate::Role::Worker {
-            return Self::capture(&run.worktree);
+            Self::capture_run(run)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn capture_run(run: &Run) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            Self::capture(&run.worktree)
         }
         #[cfg(not(unix))]
-        let _ = run;
-        None
+        {
+            let _ = run;
+            None
+        }
     }
 
     #[cfg(unix)]
@@ -70,9 +80,21 @@ impl CheckoutIdentity {
             return None;
         }
         Some(Self {
-            directory: EntryIdentity::from_metadata(directory)?,
-            git_pointer: EntryIdentity::from_metadata(git_pointer)?,
+            directory: EntryIdentity::from_metadata(&directory)?,
+            git_pointer: EntryIdentity::from_metadata(&git_pointer)?,
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn matches_entries(
+        &self,
+        directory: &fs::Metadata,
+        git_pointer: &fs::Metadata,
+    ) -> bool {
+        directory.is_dir()
+            && git_pointer.is_file()
+            && EntryIdentity::from_metadata(directory).as_ref() == Some(&self.directory)
+            && EntryIdentity::from_metadata(git_pointer).as_ref() == Some(&self.git_pointer)
     }
 
     #[cfg(unix)]

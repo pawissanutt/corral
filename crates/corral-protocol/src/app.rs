@@ -36,6 +36,8 @@ pub const SESSION_FILES_V1: &str = "session.files.v1";
 pub const SESSION_FILE_SEARCH_V1: &str = "session.file_search.v1";
 /// Chunked reads of standalone HTML inside a session's dedicated checkout.
 pub const SESSION_HTML_V1: &str = "session.html.v1";
+/// Resolve a project file version and list, search or preview files at that exact source.
+pub const VERSIONED_FILES_V1: &str = "files.versioned.v1";
 pub const SYSTEM_V1: &str = "system.v1";
 /// Opt into Runtime rows and category summaries in `system_review`.
 pub const SYSTEM_RUNTIME_V1: &str = "system.runtime.v1";

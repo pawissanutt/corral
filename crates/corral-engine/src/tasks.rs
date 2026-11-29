@@ -462,6 +462,8 @@ impl Engine {
         outcome: Outcome,
         stop: bool,
     ) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        self.revoke_checkout_pin(store, run)?;
         if stop && let Some(session) = &run.session {
             self.session_runner()
                 .stop(session)

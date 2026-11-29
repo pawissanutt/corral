@@ -10,6 +10,11 @@ pub use command_lease::{CommandLease, InheritedCommandLeases, inherit_command_le
 mod bounded;
 #[cfg(test)]
 mod contract_tests;
+mod file_tree;
+pub use file_tree::{
+    FileTree, FileTreeEntry, FileTreeKind, MissingFileCommit, file_blob, file_commit, file_tip,
+    file_tree, file_tree_entry,
+};
 mod graph;
 pub use graph::{GraphCommit, LABELS_MAX, RefLabels, log_page, ref_labels, resolve_tip};
 mod history;

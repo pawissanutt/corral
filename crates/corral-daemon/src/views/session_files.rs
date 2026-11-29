@@ -74,7 +74,7 @@ fn platform_read(_: &Shared, _: &Engine, _: &DetailRef) -> Result<DetailBody> {
 use linux::read as platform_read;
 
 #[cfg(target_os = "linux")]
-mod linux {
+pub(super) mod linux {
     use std::{
         fs::File,
         io::{ErrorKind, Read},
@@ -88,9 +88,10 @@ mod linux {
 
     use anyhow::{Context, bail};
     use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use corral_engine::{Run, Task};
     use corral_protocol::detail::{
         SESSION_HTML_CHUNK_BYTES, SESSION_HTML_MAX_BYTES, SessionFile, SessionFileChunk,
-        SessionFileEntry, SessionFileKind as Kind, SessionFiles,
+        SessionFileEntry, SessionFileKind as Kind, SessionFileSearch, SessionFiles,
     };
     use rustix::fs::{Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, open, openat2};
     use serde::Deserialize;
@@ -130,10 +131,11 @@ mod linux {
                 validate_path(path, false)?;
                 preview(&checkout_root(shared, engine, id)?, path).map(DetailBody::SessionFile)
             }
-            DetailRef::SessionFileSearch { id, query, limit } => search::read(
+            DetailRef::SessionFileSearch { id, query, limit } => search_files(
                 &checkout_root(shared, engine, id)?,
                 query,
                 usize::from(*limit),
+                &|_| true,
             )
             .map(DetailBody::SessionFileSearch),
             DetailRef::SessionFileChunk {
@@ -164,28 +166,10 @@ mod linux {
         let missing = NotFound("session worktree is unavailable");
         let repo = checkout.parent().and_then(Path::parent).context(missing)?;
         let local = checkout.strip_prefix(repo)?;
-        openat2(root(repo)?, local, DIR, Mode::empty(), CONFINED).map_err(|_| missing.into())
+        open_directory(&root(repo)?, local).map_err(|_| missing.into())
     }
 
-    pub(super) fn visible(name: &str) -> bool {
-        // Repository internals and daemon state are never served, even by direct selector.
-        !name.is_empty()
-            && name.len() <= 255
-            && !name.chars().any(char::is_control)
-            && !name.contains(['/', '\\'])
-            && ![
-                ".",
-                "..",
-                ".git",
-                ".hg",
-                ".svn",
-                ".corral",
-                ".corral-next",
-                ".worktrees",
-            ]
-            .iter()
-            .any(|reserved| name.eq_ignore_ascii_case(reserved))
-    }
+    pub(super) use super::super::versioned_files::visible;
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -212,20 +196,7 @@ mod linux {
             let (task_id, _) = sessions::run_target(id)?;
             ensure!(run.task == task_id, missing);
             let task = engine.store.get_task(task_id)?.ok_or(missing)?;
-            let project = engine
-                .config
-                .effective_project(task.project.as_deref().ok_or(missing)?)
-                .map_err(|_| missing)?;
-            let repo = shared
-                .root()
-                .join(project.path)
-                .canonicalize()
-                .map_err(|_| missing)?;
-            ensure!(
-                run.worktree == repo.join(".worktrees").join(task_id),
-                missing
-            );
-            return Ok(run.worktree);
+            return task_worktree(shared, engine, &run, &task);
         }
         ensure!(
             sessions::is_build(id),
@@ -275,39 +246,91 @@ mod linux {
         Ok(expected)
     }
 
-    fn root(path: &Path) -> Result<OwnedFd> {
+    pub(in crate::views) fn task_worktree(
+        shared: &Shared,
+        engine: &Engine,
+        run: &Run,
+        task: &Task,
+    ) -> Result<PathBuf> {
         let missing = NotFound("session worktree is unavailable");
-        let relative = path.strip_prefix("/").map_err(|_| missing)?;
+        let project = engine
+            .config
+            .effective_project(task.project.as_deref().ok_or(missing)?)
+            .map_err(|_| missing)?;
+        let repo = shared
+            .root()
+            .join(project.path)
+            .canonicalize()
+            .map_err(|_| missing)?;
         ensure!(
-            !relative.as_os_str().is_empty()
-                && relative
-                    .components()
-                    .all(|part| matches!(part, Component::Normal(_))),
+            run.worktree == repo.join(".worktrees").join(&run.task),
             missing
         );
+        Ok(run.worktree.clone())
+    }
+
+    fn relative_root(path: &Path) -> Option<&Path> {
+        let relative = path.strip_prefix("/").ok()?;
+        (!relative.as_os_str().is_empty()
+            && relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_))))
+        .then_some(relative)
+    }
+
+    fn root(path: &Path) -> Result<OwnedFd> {
+        let missing = NotFound("session worktree is unavailable");
+        let relative = relative_root(path).context(missing)?;
         let slash = open("/", DIR, Mode::empty())?;
+        open_absolute_relative(&slash, relative).map_err(|_| missing.into())
+    }
+
+    pub(in crate::views) fn open_absolute(path: &Path) -> rustix::io::Result<OwnedFd> {
+        let relative = relative_root(path).ok_or(rustix::io::Errno::INVAL)?;
+        open_absolute_relative(&open("/", DIR, Mode::empty())?, relative)
+    }
+
+    fn open_absolute_relative(slash: &OwnedFd, relative: &Path) -> rustix::io::Result<OwnedFd> {
         // Mounts on the way to the configured checkout are allowed. A browse selector cannot
         // cross a mount below the retained checkout descriptor, including bind mounts.
         openat2(
-            &slash,
+            slash,
             relative,
             DIR,
             Mode::empty(),
             ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
         )
-        .map_err(|_| missing.into())
+    }
+
+    pub(in crate::views) fn open_directory(
+        root: &OwnedFd,
+        path: &Path,
+    ) -> rustix::io::Result<OwnedFd> {
+        openat2(root, path, DIR, Mode::empty(), CONFINED)
+    }
+
+    pub(in crate::views) fn search_files(
+        root: &OwnedFd,
+        query: &str,
+        limit: usize,
+        allowed_path: &dyn Fn(&str) -> bool,
+    ) -> Result<SessionFileSearch> {
+        search::read(root, query, limit, allowed_path)
     }
 
     fn list(root: &OwnedFd, path: &str, filter: &str) -> Result<SessionFiles> {
+        let fd = open_directory(root, Path::new(if path.is_empty() { "." } else { path }))
+            .map_err(|_| NotFound("worktree directory is missing or unsafe"))?;
+        list_directory(fd, path, filter, |_| true)
+    }
+
+    pub(in crate::views) fn list_directory(
+        fd: OwnedFd,
+        path: &str,
+        filter: &str,
+        allowed: impl FnMut(&SessionFileEntry) -> bool,
+    ) -> Result<SessionFiles> {
         let filter = filter.to_lowercase();
-        let fd = openat2(
-            root,
-            if path.is_empty() { "." } else { path },
-            DIR,
-            Mode::empty(),
-            CONFINED,
-        )
-        .map_err(|_| NotFound("worktree directory is missing or unsafe"))?;
         let mut dir = Dir::new(fd)?;
         let mut entries = Vec::new();
         let mut truncated = false;
@@ -352,32 +375,37 @@ mod linux {
         }
         entries.sort_unstable_by(|a, b| (!a.directory, &a.name).cmp(&(!b.directory, &b.name)));
         let mut left = LIST_BYTES;
-        let mut keep = 0;
-        for entry in entries.iter().take(ROWS) {
-            let need = json_len(entry)? + 1;
-            if need > left {
+        let mut admitted = Vec::new();
+        for entry in entries.into_iter().filter(allowed) {
+            let need = json_len(&entry)? + 1;
+            if admitted.len() == ROWS || need > left {
+                truncated = true;
                 break;
             }
             left -= need;
-            keep += 1;
+            admitted.push(entry);
         }
-        truncated |= keep < entries.len();
-        entries.truncate(keep);
-        Ok(SessionFiles { entries, truncated })
+        Ok(SessionFiles {
+            entries: admitted,
+            truncated,
+        })
     }
 
     const MISSING_FILE: NotFound = NotFound("worktree file is missing or unsafe");
 
-    fn pin_regular(root: &OwnedFd, path: &str) -> Result<(OwnedFd, Stat)> {
+    pub(in crate::views) fn pin_entry(root: &OwnedFd, path: &str) -> rustix::io::Result<OwnedFd> {
         // O_PATH classifies the pinned inode before any device or FIFO can be opened for I/O.
-        let pinned = openat2(
+        openat2(
             root,
             path,
             OFlags::PATH | OFlags::CLOEXEC,
             Mode::empty(),
             CONFINED,
         )
-        .map_err(|_| MISSING_FILE)?;
+    }
+
+    fn pin_regular(root: &OwnedFd, path: &str) -> Result<(OwnedFd, Stat)> {
+        let pinned = pin_entry(root, path).map_err(|_| MISSING_FILE)?;
         let stat = fstat(&pinned)?;
         ensure!(
             FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile && stat.st_nlink == 1,
@@ -386,10 +414,13 @@ mod linux {
         Ok((pinned, stat))
     }
 
+    pub(in crate::views) fn open_pinned(pinned: &OwnedFd) -> std::io::Result<File> {
+        File::open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+    }
+
     fn regular(root: &OwnedFd, path: &str) -> Result<(File, u64)> {
         let (pinned, stat) = pin_regular(root, path)?;
-        let file = File::open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
-            .map_err(|_| MISSING_FILE)?;
+        let file = open_pinned(&pinned).map_err(|_| MISSING_FILE)?;
         // If the inode was unlinked/replaced during acquisition, refuse rather than read it.
         ensure!(
             file.metadata()?.is_file() && fstat(&file)?.st_nlink == 1,
