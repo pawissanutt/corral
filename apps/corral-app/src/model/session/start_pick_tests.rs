@@ -151,7 +151,7 @@ fn without_a_choice_the_default_applies_and_a_choice_is_never_dropped() {
 }
 
 #[test]
-fn after_a_failed_first_launch_the_kept_draft_goes_out_on_a_revised_choice() {
+fn after_a_failed_first_launch_no_choice_means_the_default_and_a_choice_can_be_revised() {
     let mut feed = new_thread(true);
     let sample = crate::model::preview::feed(0, String::new(), String::new(), None);
     let chat = Id::from(quick_id(&sample).expect("the sample has a quick chat"));
@@ -166,8 +166,19 @@ fn after_a_failed_first_launch_the_kept_draft_goes_out_on_a_revised_choice() {
     feed.assistants.insert(chat, row);
     let mut state = State::default();
     state.ui_mut(&quick()).draft = "kept draft".into();
-    // The composer shows the profile the failed launch holds and still offers the profiles.
-    assert_eq!(composer(&state, &feed).1.as_deref(), Some("high"));
+    // A restarted app (or another device) holds no choice: the composer shows the configured
+    // default, not the profile the failed launch held, and its send names none, so corrald
+    // starts on the default.
+    assert_eq!(
+        composer(&state, &feed),
+        (
+            Some("openai/gpt-6.2-sol".into()),
+            Some("medium".into()),
+            "kept draft".into()
+        )
+    );
+    assert_eq!(send(&mut state, &feed, "kept draft"), None);
+    // The picker is still offered, so the owner can choose again and retry on that choice.
     let open = PickerAction::Open {
         session: quick(),
         kind: PickerKind::Model,
@@ -179,14 +190,10 @@ fn after_a_failed_first_launch_the_kept_draft_goes_out_on_a_revised_choice() {
     let picker = model_picker(&cx).expect("the list opens");
     assert_eq!(picker.unavailable, None);
     assert_eq!(picker.rows.len(), 2);
-    assert_eq!(pick(&mut state, &feed, "pi-sol"), Vec::new());
+    assert_eq!(pick(&mut state, &feed, "pi-alt"), Vec::new());
     assert_eq!(
-        composer(&state, &feed),
-        (
-            Some("openai/gpt-6.2-sol".into()),
-            Some("medium".into()),
-            "kept draft".into()
-        )
+        composer(&state, &feed).0.as_deref(),
+        Some("anthropic/claude-alt")
     );
-    assert_eq!(send(&mut state, &feed, "kept draft"), Some("pi-sol".into()));
+    assert_eq!(send(&mut state, &feed, "again"), Some("pi-alt".into()));
 }

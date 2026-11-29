@@ -144,6 +144,14 @@ impl Operation {
     }
 }
 
+/// A kept message settled without being sent: its session, words and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsent {
+    pub session: String,
+    pub text: String,
+    pub why: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Feed {
     pub link: Link,
@@ -197,6 +205,9 @@ pub struct Feed {
     pub changes_older: Option<u64>,
     pub seen: Option<SeenCursor>,
     pub drafts: BTreeMap<Id, String>,
+    /// Kept messages this device settled unsent (a queued start-profile choice an older corrald
+    /// would ignore), by command id: Ask puts their words back once, even with no echo of them.
+    pub unsent: BTreeMap<Id, Unsent>,
     pub device: crate::model::devices::DeviceLink,
     pub devices: Vec<crate::model::devices::DeviceRow>,
     /// Whether `devices` is the current registry, rather than retained or seeded rows.

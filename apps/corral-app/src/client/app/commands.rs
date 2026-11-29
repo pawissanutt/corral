@@ -676,5 +676,37 @@ mod tests {
         let saved = Outbox::load("start-profile-replay", "device").unwrap();
         assert!(!saved.saved.messages.contains_key("chosen"));
         assert_eq!(saved.saved.drafts["quick"], kept);
+
+        // After a restart Ask is mounted on the newer draft with no echo of the message: the
+        // words come back above it once, and a notice says why.
+        use crate::model::session::{Sent, State};
+        let quick = Id::from("quick");
+        let mut restarted = State::default();
+        restarted.sessions.entry(quick.clone()).or_default().draft = "typed since".into();
+        feed.with_untracked(|feed| restarted.settle(feed));
+        feed.with_untracked(|feed| restarted.settle(feed));
+        assert_eq!(restarted.ui("quick").draft, kept);
+        assert!(format!("{:?}", restarted.ui("quick").notices).contains("Not sent"));
+        // An empty composer is left to the saved draft, which holds the words already.
+        let mut empty = State::default();
+        feed.with_untracked(|feed| empty.settle(feed));
+        assert_eq!(empty.ui("quick").draft, "");
+        // The process that sent it still echoes it: the echo's refusal tells it, only once.
+        let mut sending = State::default();
+        let ui = sending.sessions.entry(quick.clone()).or_default();
+        ui.draft = "typed since".into();
+        ui.echoes.push(Sent {
+            key: Id::from("chosen"),
+            text: request.text.clone(),
+            policy: request.policy,
+            to: None,
+            typed_at: None,
+            attachments: Vec::new(),
+            restore: None,
+            unsent: None,
+            told: false,
+        });
+        feed.with_untracked(|feed| sending.settle(feed));
+        assert_eq!(sending.ui("quick").draft, kept);
     }
 }

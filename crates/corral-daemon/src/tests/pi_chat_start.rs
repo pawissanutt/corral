@@ -1,12 +1,13 @@
 //! A profile chosen before Ask's first message: the new quick thread starts on its model, the
 //! first input reaches that host once, a failed launch can be retried on a revised choice, and
 //! a thread a host has run never takes one.
-use super::fake_host::{HostState, Placement};
-use super::pi_chat::{chat_host, quick_send};
+use super::fake_host::{Host, HostState, PID, Placement, Script};
+use super::pi_chat::quick_send;
 use super::*;
 use corral_protocol::{
     assistant::*,
     session_host::{SESSION_SEND, SessionSend, SessionSent},
+    subscription::SubDelta,
 };
 use std::sync::Mutex;
 
@@ -42,9 +43,16 @@ fn fixture() -> (Fixture, Placement, Launches) {
                 .map(|args| args[1].to_str().unwrap().to_owned())
         };
         let model = flag("--model").unwrap();
-        seen.lock().unwrap().push((model.clone(), flag("--effort")));
-        (!model.starts_with("broken/"))
-            .then(|| chat_host(PathBuf::from(flag("--socket").unwrap()), dir))
+        let effort = flag("--effort");
+        seen.lock().unwrap().push((model.clone(), effort.clone()));
+        (!model.starts_with("broken/")).then(|| {
+            host(
+                PathBuf::from(flag("--socket").unwrap()),
+                dir,
+                &model,
+                effort,
+            )
+        })
     });
     let runner = placement.clone();
     let fixture = Fixture::with_runner(Arc::new(move || Box::new(runner.clone())));
@@ -54,6 +62,47 @@ fn fixture() -> (Fixture, Placement, Launches) {
     )
     .unwrap();
     (fixture, placement, launches)
+}
+
+/// A chat host that reports the route it was launched on as its live state's model, as Pi
+/// reports the effective model the app's Ask composer shows.
+fn host(socket: PathBuf, dir: &Path, model: &str, effort: Option<String>) -> Host {
+    let mut script = Script::default();
+    script.state = Some(json!({
+        "mode": "headless", "turn": 1, "open": false, "paused": false, "queue_total": 0,
+        "usage": {"tokens": 0, "cost_partial": false, "context_tokens": 0, "context_window": 0},
+        "children": {"live": 0, "waiting": 0, "total": 0},
+        "jobs": {"live": 0, "waiting": 0, "total": 0},
+        "model": model, "effort": effort,
+    }));
+    let name = dir.file_name().unwrap().to_str().unwrap().to_owned();
+    let host = Host::start(socket, name, "assistant", dir, script);
+    fs::write(
+        dir.join("session.json"),
+        json!({"pid": PID, "sessionFile": host.transcript}).to_string(),
+    )
+    .unwrap();
+    host
+}
+
+/// The live state Ask's composer reads for `id` (`session` topic, `session.state.v1`).
+fn live_model(path: &Path, id: &str) -> (Option<String>, Option<String>) {
+    let caps = vec![
+        wire::ASSISTANT_V1.into(),
+        wire::app::SESSION_STATE_V1.into(),
+    ];
+    let mut subscriber = Client::connect_with(path, caps);
+    subscriber.ok::<()>(wire::SUB_OPEN, json!({"topic": "session", "scope": id}));
+    loop {
+        let frame = read_frame(&mut subscriber.0).unwrap().unwrap();
+        let delta: rpc::Notification<SubDelta> = serde_json::from_slice(&frame.payload).unwrap();
+        let SubDelta::Session { state, .. } = delta.params else {
+            continue;
+        };
+        if let Some(state) = state {
+            return (state.model, state.effort);
+        }
+    }
 }
 
 fn chosen(cmd: &str, text: &str, profile: &str) -> SessionSend {
@@ -86,7 +135,9 @@ fn row(fixture: &Fixture, id: &str) -> corral_protocol::rows::AssistantRow {
 #[test]
 fn a_chosen_profile_starts_the_new_thread_on_its_model_and_survives_a_failed_launch() {
     let (fixture, placement, launches) = fixture();
-    let mut owner = Client::connect(&fixture.unix_server());
+    let path = fixture.unix_server();
+    crate::topics::start_session_live(fixture.shared()).unwrap();
+    let mut owner = Client::connect(&path);
     let last = || launches.lock().unwrap().last().cloned().unwrap();
 
     // The chosen model cannot start: the send fails, and the thread stays fresh on that choice.
@@ -110,6 +161,11 @@ fn a_chosen_profile_starts_the_new_thread_on_its_model_and_survives_a_failed_lau
     let started = row(&fixture, "A-1");
     assert!(!started.fresh);
     assert_eq!(started.profile.as_deref(), Some("alt"));
+    // The session Ask shows reports the selected model as its effective one.
+    assert_eq!(
+        live_model(&path, "A-1"),
+        (Some("anthropic/alt-model".into()), Some("high".into()))
+    );
 
     // A stale fresh composer naming the same profile is refused: the host may run another model.
     let launched = launches.lock().unwrap().len();
@@ -135,6 +191,10 @@ fn a_chosen_profile_starts_the_new_thread_on_its_model_and_survives_a_failed_lau
     );
     assert_eq!(inputs(&placement.state("A-2")).len(), 1);
     assert_eq!(row(&fixture, "A-2").profile.as_deref(), Some("ask"));
+    assert_eq!(
+        live_model(&path, "A-2"),
+        (Some("openai/default-model".into()), Some("medium".into()))
+    );
 
     // Only a new quick thread takes a choice.
     let named = owner
@@ -147,4 +207,25 @@ fn a_chosen_profile_starts_the_new_thread_on_its_model_and_survives_a_failed_lau
         )
         .unwrap_err();
     assert_eq!(named.code, rpc::ErrorCode::Refused, "{named:?}");
+
+    // A failed explicit launch is not inherited by a send that names no choice (a restarted app,
+    // another device): the unstarted thread starts on the configured default instead.
+    owner.ok::<corral_protocol::rows::AssistantRow>(
+        ASSISTANT_SESSION,
+        AssistantSessionOp::End {
+            session: "A-2".into(),
+        },
+    );
+    owner
+        .call(SESSION_SEND, chosen("broken-again", "words", "broken"))
+        .unwrap_err();
+    assert!(row(&fixture, "A-3").fresh);
+    let plain: SessionSent = owner.ok(SESSION_SEND, quick_send("plain", "words"));
+    assert_eq!(plain.session, "A-3");
+    assert_eq!(
+        last(),
+        ("openai/default-model".into(), Some("medium".into()))
+    );
+    assert_eq!(row(&fixture, "A-3").profile.as_deref(), Some("ask"));
+    assert_eq!(inputs(&placement.state("A-3")).len(), 1);
 }

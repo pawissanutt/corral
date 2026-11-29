@@ -26,18 +26,11 @@ pub fn offered(feed: &Feed, session: &str) -> bool {
         && feed.capable(ASSISTANT_START_PROFILE_V1)
 }
 
-/// The profile corrald holds for a quick thread whose launch failed.
-fn failed_profile(feed: &Feed) -> Option<String> {
-    assistant::row(feed, QUICK)
-        .filter(|row| row.fresh)
-        .and_then(|row| row.profile.clone())
-}
-
-/// The profile a new thread's composer shows: the choice, else the one a failed launch holds.
+/// The profile a new thread's composer shows: the choice made on this device, else the
+/// configured default, which corrald also applies to a thread whose earlier launch failed when
+/// a send names no choice.
 pub(crate) fn starts_on(feed: &Feed, ui: &PickerUi) -> Option<ModelChoice> {
-    let name = chosen(feed, ui)
-        .map(|model| model.name)
-        .or_else(|| failed_profile(feed))?;
+    let name = effective(feed, ui)?;
     assistant::models(feed)
         .into_iter()
         .find(|model| model.name == name)
@@ -75,11 +68,10 @@ pub(crate) fn settle_refused(feed: &Feed, session: &str, ui: &mut PickerUi) {
     }
 }
 
-/// The profile the new thread starts on: the choice, else a failed launch's, else the default.
+/// The profile the new thread starts on: the choice, else the default.
 fn effective(feed: &Feed, ui: &PickerUi) -> Option<String> {
     chosen(feed, ui)
         .map(|model| model.name)
-        .or_else(|| failed_profile(feed))
         .or_else(|| assistant::configured_profile(feed))
 }
 

@@ -396,6 +396,8 @@ pub struct State {
     /// The concrete chat Ask shows (`A-n`), once a send to `quick` was acknowledged under it;
     /// none while Ask is on `quick` (before its first send, and again once that chat ended).
     pub ask: Option<Id>,
+    /// The settled-unsent messages (`Feed.unsent`) whose words this state already put back.
+    pub restored: BTreeSet<Id>,
 }
 
 impl State {

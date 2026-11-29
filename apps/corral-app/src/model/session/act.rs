@@ -707,6 +707,7 @@ impl State {
     /// draft and a notice says why.
     pub fn settle(&mut self, feed: &Feed) {
         self.key_ask(feed);
+        self.restore_unsent(feed);
         for (scope, ui) in &mut self.sessions {
             let page = transcript::page(feed.detail(&DetailRef::Session {
                 id: scope.to_string(),
@@ -738,6 +739,31 @@ impl State {
                 };
                 ui.notices
                     .push(Hue::Fail, format!("Not sent: {why}"), feed.now);
+            }
+        }
+    }
+
+    /// Puts the words of each message the device settled unsent back above its session's draft,
+    /// once. A message this state still echoes is told by its echo instead; an empty draft is
+    /// left to the saved draft, which already holds the words, so they show once either way.
+    fn restore_unsent(&mut self, feed: &Feed) {
+        for (key, unsent) in &feed.unsent {
+            if !self.restored.insert(key.clone()) {
+                continue;
+            }
+            let echoed = self
+                .sessions
+                .values()
+                .any(|ui| ui.echoes.iter().any(|sent| sent.key == *key));
+            if echoed {
+                continue;
+            }
+            let ui = self.ui_mut(&Id::from(unsent.session.as_str()));
+            ui.notices
+                .push(Hue::Fail, format!("Not sent: {}", unsent.why), feed.now);
+            let words = unsent.text.trim();
+            if !ui.draft.is_empty() && !ui.draft.trim_start().starts_with(words) {
+                ui.draft = format!("{words}\n\n{}", ui.draft);
             }
         }
     }

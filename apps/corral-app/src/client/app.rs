@@ -542,11 +542,21 @@ impl AppState {
             // The refusal first: a mounted echo puts its words back in the composer, and the saved
             // draft then fills the composer only when it is still empty, so the words show once.
             self.refuse_send(feed, &request, START_PROFILE_UNSUPPORTED.into());
-            if let Some(draft) = draft {
-                feed.update(|feed| {
+            // A composer already holding a newer draft takes the words from `unsent`; an empty
+            // one takes the saved draft, which holds them.
+            feed.update(|feed| {
+                feed.unsent.insert(
+                    Id::from(id),
+                    Unsent {
+                        session: request.id.clone(),
+                        text: request.text.clone(),
+                        why: START_PROFILE_UNSUPPORTED.into(),
+                    },
+                );
+                if let Some(draft) = draft {
                     feed.drafts.insert(Id::from(request.id.as_str()), draft);
-                });
-            }
+                }
+            });
             return vec![];
         }
         let params = value(&request);

@@ -443,15 +443,18 @@ fn current_on(shared: &Shared, config: &Config, scope: &str, chosen: Option<&str
                 "this quick thread has already started; its own model picker changes it",
                 vec![],
             )),
-            Some(choice) => {
-                if chat.meta.profile != choice {
-                    chat.meta.profile = choice.to_owned();
+            // A thread that never ran starts on this send's choice, or without one on the
+            // workspace default: a failed launch's profile is not carried to another device.
+            _ if chat.fresh()? => {
+                let target = start();
+                if chat.meta.profile != target {
+                    chat.meta.profile = target;
                     chat.save()?;
                     shared.publish();
                 }
                 Ok(chat)
             }
-            None => Ok(chat),
+            _ => Ok(chat),
         },
         Some(chat) if chat.meta.automation.is_some() => Err(refuse(
             "automation chat ended; the rule will allocate a new chat when it fires",
