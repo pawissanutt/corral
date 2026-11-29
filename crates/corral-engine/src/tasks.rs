@@ -512,6 +512,12 @@ impl Engine {
         {
             return Ok(());
         }
+        // A host that has not yet caught up with its card's confirmed answer still shows it.
+        if let Some(card) = &card
+            && store.answered_card(card)?
+        {
+            return Ok(());
+        }
         let mut detail = serde_json::to_value(&blocked).context("encode blocked event")?;
         if matches!(
             blocked.reason.as_str(),

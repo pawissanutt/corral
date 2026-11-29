@@ -68,6 +68,10 @@ pub(crate) fn upgrade(connection: &rusqlite::Connection) -> Result<()> {
         .context("index inbox cards")
 }
 
+/// What a backfilled worker question keeps in place of its words.
+const LEGACY_SUMMARY: &str =
+    "The worker asked a question before this Inbox existed; read it on the task or its session.";
+
 /// The most rows one Inbox read returns.
 pub const INBOX_LIST_MAX: usize = 200;
 
@@ -417,6 +421,18 @@ impl Store {
                     serde_json::from_str(&document).context("decode blocked task")?;
                 let (Some(blocked), Some(seq)) = (task.blocked.as_ref(), seq) else {
                     continue;
+                };
+                // A worker's words recorded before approvals were told apart may be one's
+                // command or file preview: keep what the block is, not what it said.
+                let redacted;
+                let blocked = if blocked.reason == crate::review::WORKER_BLOCKED {
+                    redacted = Blocked {
+                        detail: Some(LEGACY_SUMMARY.to_owned()),
+                        ..blocked.clone()
+                    };
+                    &redacted
+                } else {
+                    blocked
                 };
                 let exists: bool = store
                     .connection

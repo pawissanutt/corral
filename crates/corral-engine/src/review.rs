@@ -786,9 +786,12 @@ pub(crate) fn gate_notes(check: &Check) -> String {
     format!("Gate failed: {line}\nGate log: {log}")
 }
 
+/// The reason of a block a worker's own question or error raised.
+pub(crate) const WORKER_BLOCKED: &str = "worker needs a reply";
+
 pub(crate) fn worker_blocked(id: &str, excerpt: String) -> Blocked {
     Blocked {
-        reason: "worker needs a reply".into(),
+        reason: WORKER_BLOCKED.into(),
         detail: Some(excerpt),
         next: vec![next_reply(id)],
     }

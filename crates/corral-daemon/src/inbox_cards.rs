@@ -7,37 +7,42 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use anyhow::Result;
 use corral_engine::inbox::SessionCard;
 use corral_protocol::{
-    rows::{AssistantKind, AssistantRow, AssistantState},
+    rows::{AssistantRow, AssistantState},
     session_host::{CardAnswer, SessionCardAnswered},
 };
 
 use crate::state::Shared;
 
-/// Open an item for each card a waiting chat or build shows and close those its session no
-/// longer shows. Skips the engine while the rows show the same cards as the last pass.
-pub(crate) fn reconcile(shared: &Shared, rows: &[AssistantRow]) -> Result<()> {
+/// A card a session's host holds now: every pending one, not only the one its row shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingCard {
+    pub card: String,
+    /// The question's words, only when its host said it is not an approval.
+    pub summary: Option<String>,
+    pub approval: bool,
+}
+
+/// Open an item for each card a chat or build holds and close those its session no longer
+/// holds. Skips the engine while the rows hold the same cards as the last pass.
+pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, Vec<PendingCard>)]) -> Result<()> {
     let cards: Vec<SessionCard> = rows
         .iter()
-        .filter(|row| row.state == AssistantState::Waiting)
-        .filter_map(|row| {
-            Some(SessionCard {
+        .flat_map(|(row, pending)| {
+            pending.iter().map(move |pending| SessionCard {
                 session: row.id.clone(),
-                card: row.question_id.clone()?,
-                approval: false,
-                project: None,
+                card: pending.card.clone(),
+                approval: pending.approval,
+                project: row.build.as_ref().and_then(|build| build.project.clone()),
                 task: row.focus.clone(),
                 title: format!("{} asks you", row.title),
-                // A chat's question is the host's own words, approvals already reduced to
-                // their kind; a build's card title is not, so it stays on the card.
-                summary: (row.kind != AssistantKind::Build)
-                    .then(|| row.wait.as_ref().map(|wait| wait.text.clone()))
-                    .flatten(),
+                summary: pending.summary.clone(),
             })
         })
         .collect();
     // A probe that failed or a host not running says nothing about the card: keep it open.
     let sessions: Vec<String> = rows
         .iter()
+        .map(|(row, _)| row)
         .filter(|row| {
             matches!(
                 row.state,
@@ -75,7 +80,11 @@ pub(crate) fn answered(
     answers: &[CardAnswer],
     reply: &SessionCardAnswered,
 ) -> Result<()> {
-    if !matches!(reply.status.as_str(), "delivered" | "answered") {
+    // `started` and `preparing` are an exit or plan review the host accepted and carries out.
+    if !matches!(
+        reply.status.as_str(),
+        "delivered" | "answered" | "started" | "preparing"
+    ) {
         return Ok(());
     }
     let choices: Vec<String> = answers

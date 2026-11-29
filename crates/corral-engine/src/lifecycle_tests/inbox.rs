@@ -227,3 +227,46 @@ fn an_inbox_table_without_card_columns_is_upgraded_on_open() {
         .unwrap();
     assert_eq!(columns, 2);
 }
+
+/// A worker's words recorded before approvals were told apart may be an approval's command:
+/// backfilling its block keeps them out of the Inbox and its search.
+#[test]
+fn a_legacy_worker_block_is_backfilled_without_its_words() {
+    const MARKER: &str = "LEGACY-MARKER-91b2";
+    let root = crate::tests::tempdir();
+    let path = root.path().join("store.sqlite");
+    let store = crate::Store::open(&path).unwrap();
+    let mut task = crate::tests::task("T-001");
+    task.status = Status::Blocked;
+    task.blocked = Some(crate::review::worker_blocked(
+        "T-001",
+        format!("Allow this bash command once?\nrm -rf /tmp/{MARKER}"),
+    ));
+    store.insert_task(&task).unwrap();
+    store
+        .transaction(|store| {
+            store.append_event(&crate::events::NewEvent {
+                task: Some("T-001".into()),
+                run: None,
+                kind: EventKind::Blocked,
+                actor: Actor::Auto,
+                detail: serde_json::json!({}),
+            })
+        })
+        .unwrap();
+    drop(store);
+    let store = crate::Store::open(&path).unwrap();
+    let open = store
+        .inbox_items(InboxView::ToReview, None, None, 50)
+        .unwrap();
+    assert_eq!(open.len(), 1, "the block is backfilled: {open:?}");
+    assert!(!serde_json::to_string(&open).unwrap().contains(MARKER));
+    for view in [InboxView::ToReview, InboxView::History] {
+        assert!(
+            store
+                .inbox_items(view, None, Some(MARKER), 50)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

@@ -85,3 +85,93 @@ fn a_chat_question_answered_on_its_card_leaves_one_outcome_after_reconnecting() 
     }
     assert!(!serde_json::to_string(&history).unwrap().contains(MARKER));
 }
+
+/// Every card a session holds is its own item: answering the second of two pending cards
+/// leaves the first in To review, a card answered in the session itself moves to History, and
+/// a card answered before any pass saw it is still recorded once.
+#[test]
+fn every_pending_card_keeps_its_own_item_and_outcome() {
+    let (fixture, placement) = chat_fixture();
+    crate::topics::start_session_live(fixture.shared()).unwrap();
+    let path = fixture.unix_server();
+    let mut owner = Client::connect(&path);
+    let sent: SessionSent = owner.ok(SESSION_SEND, quick_send("first", "first chat"));
+    text(&mut watch(&path, &sent.session), "assistant live text");
+    let state = placement.state(&sent.session);
+    let question =
+        |id: &str, words: &str| json!({"id": id, "card": id, "approval": false, "question": words});
+    state.lock().unwrap().questions = vec![
+        question("q-1", "Which branch?"),
+        question("q-2", "Which colour?"),
+    ];
+    let pass = || crate::assistant::rows(fixture.shared(), true).unwrap();
+    let cards = |items: &[InboxItem]| -> Vec<String> {
+        let mut cards: Vec<_> = items
+            .iter()
+            .filter_map(|item| Some(item.card.as_ref()?.id.clone()))
+            .collect();
+        cards.sort();
+        cards
+    };
+    pass();
+    assert_eq!(cards(&inbox(&mut owner, false, None)), ["q-1", "q-2"]);
+
+    let second: SessionCardAnswered = owner.ok(
+        SESSION_CARD_ANSWER,
+        json!({"id": sent.session, "card": "q-2", "answers": [{"options": ["blue"]}]}),
+    );
+    assert_eq!(second.status, "delivered");
+    pass();
+    assert_eq!(
+        cards(&inbox(&mut owner, false, None)),
+        ["q-1"],
+        "q-1 still waits"
+    );
+    let answered = inbox(&mut owner, true, Some("blue"));
+    assert_eq!(cards(&answered), ["q-2"]);
+
+    // q-1 is answered in the session itself; q-3 is asked and answered before any pass.
+    state.lock().unwrap().questions = vec![question("q-3", "Which name?")];
+    let third: SessionCardAnswered = owner.ok(
+        SESSION_CARD_ANSWER,
+        json!({"id": sent.session, "card": "q-3", "answers": [{"options": ["mine"]}]}),
+    );
+    assert_eq!(third.status, "delivered");
+    pass();
+    assert!(inbox(&mut owner, false, None).is_empty());
+    let history = inbox(&mut owner, true, None);
+    assert_eq!(cards(&history), ["q-1", "q-2", "q-3"], "{history:?}");
+    let resolution = |card: &str| {
+        history
+            .iter()
+            .find(|item| item.card.as_ref().is_some_and(|held| held.id == card))
+            .and_then(|item| item.outcome.as_ref())
+            .map(|outcome| outcome.resolution)
+    };
+    assert_eq!(resolution("q-1"), Some(InboxResolution::Resumed));
+    assert_eq!(resolution("q-2"), Some(InboxResolution::Answered));
+    assert_eq!(resolution("q-3"), Some(InboxResolution::Answered));
+}
+
+/// A build's exit the host accepted and carries out (`started`) is the owner's decision, kept
+/// with the chosen option, not a card that merely went away.
+#[test]
+fn an_accepted_build_exit_is_recorded_with_its_choice() {
+    let (fixture, _placement) = chat_fixture();
+    let answers = [corral_protocol::session_host::CardAnswer {
+        options: vec!["land".into()],
+        text: None,
+    }];
+    let reply = SessionCardAnswered {
+        status: "started".into(),
+        approval_epoch: None,
+        approval_host: None,
+    };
+    crate::inbox_cards::answered(fixture.shared(), "B-test", "exit-1", &answers, &reply).unwrap();
+    let mut owner = Client::connect(&fixture.unix_server());
+    let history = inbox(&mut owner, true, Some("land"));
+    assert_eq!(history.len(), 1, "{history:?}");
+    let outcome = history[0].outcome.as_ref().unwrap();
+    assert_eq!(outcome.resolution, InboxResolution::Answered);
+    assert_eq!(outcome.note.as_deref(), Some("land"));
+}

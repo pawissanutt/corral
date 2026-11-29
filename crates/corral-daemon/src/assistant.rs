@@ -23,6 +23,7 @@ use corral_types::SessionRef;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::inbox_cards::PendingCard;
 use crate::{builds, sessions, state::Shared, views::NotFound};
 
 pub(crate) mod attachments;
@@ -486,6 +487,11 @@ fn ensure_new_quick(scope: &str) -> Result<()> {
 
 impl Chat {
     fn row(self, shared: &Shared) -> Result<AssistantRow> {
+        self.row_with_cards(shared).map(|(row, _)| row)
+    }
+
+    /// The row and every question card its host holds now, for the Inbox.
+    fn row_with_cards(self, shared: &Shared) -> Result<(AssistantRow, Vec<PendingCard>)> {
         let chat = self;
         let fresh = chat.fresh()?;
         let resolved = chat.resolve(shared)?;
@@ -509,6 +515,19 @@ impl Chat {
                     None
                 }
             }
+        });
+        let pending: Vec<PendingCard> = host.as_ref().map_or_else(Vec::new, |host| {
+            host.owner_questions
+                .iter()
+                .filter_map(|q| {
+                    let known = q.approval == Some(false);
+                    Some(PendingCard {
+                        card: q.card.clone().or_else(|| q.id.clone())?,
+                        summary: known.then(|| q.question.clone()),
+                        approval: !known,
+                    })
+                })
+                .collect()
         });
         let state = if chat.meta.ended {
             AssistantState::Ended
@@ -567,54 +586,57 @@ impl Chat {
                 (wait, None)
             }
         });
-        Ok(AssistantRow {
-            id: chat.id(),
-            kind: if chat.meta.quick {
-                AssistantKind::Quick
-            } else {
-                AssistantKind::Session
+        Ok((
+            AssistantRow {
+                id: chat.id(),
+                kind: if chat.meta.quick {
+                    AssistantKind::Quick
+                } else {
+                    AssistantKind::Session
+                },
+                title: if chat.meta.quick {
+                    "Quick thread".into()
+                } else if let Some(binding) = &chat.meta.automation {
+                    format!("Automation: {}", binding.rule)
+                } else {
+                    format!("Chat {}", chat.number)
+                },
+                state,
+                live_in,
+                profile: Some(chat.meta.profile),
+                connection: None,
+                focus: chat.meta.task,
+                pending: 0,
+                turn,
+                cost_usd: None,
+                cost_basis: None,
+                wait,
+                question_id,
+                rev: shared.revision(),
+                model: None,
+                effort: None,
+                created: None,
+                updated: None,
+                build: None,
+                fresh,
             },
-            title: if chat.meta.quick {
-                "Quick thread".into()
-            } else if let Some(binding) = &chat.meta.automation {
-                format!("Automation: {}", binding.rule)
-            } else {
-                format!("Chat {}", chat.number)
-            },
-            state,
-            live_in,
-            profile: Some(chat.meta.profile),
-            connection: None,
-            focus: chat.meta.task,
-            pending: 0,
-            turn,
-            cost_usd: None,
-            cost_basis: None,
-            wait,
-            question_id,
-            rev: shared.revision(),
-            model: None,
-            effort: None,
-            created: None,
-            updated: None,
-            build: None,
-            fresh,
-        })
+            pending,
+        ))
     }
 }
 
 pub(crate) fn rows(shared: &Shared, include_builds: bool) -> Result<Vec<AssistantRow>> {
     let mut rows = records(shared)?
         .into_iter()
-        .map(|chat| chat.row(shared))
+        .map(|chat| chat.row_with_cards(shared))
         .collect::<Result<Vec<_>>>()?;
     if include_builds {
-        rows.extend(builds::rows(shared)?);
+        rows.extend(builds::rows_with_cards(shared)?);
         // The Inbox is kept from the full list only: a chats-only read must not close the
         // builds' items. Failing to keep it never hides the rows themselves.
         let _ = crate::inbox_cards::reconcile(shared, &rows);
     }
-    Ok(rows)
+    Ok(rows.into_iter().map(|(row, _)| row).collect())
 }
 
 pub(crate) fn input_entry_id(session: &str, request_id: &str) -> String {

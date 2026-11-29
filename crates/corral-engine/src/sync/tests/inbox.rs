@@ -99,6 +99,11 @@ fn a_tool_approval_is_bound_to_its_card_and_never_kept() {
         .inbox_card_answered("T-001_R1", "q-approve", &choice, None)
         .unwrap();
     assert!(again.is_none(), "a duplicate answer records nothing");
+    assert_eq!(
+        f.engine.store.require_task("T-001").unwrap().status,
+        Status::Running,
+        "the confirmed answer ends the block Needs Me shows"
+    );
 
     // A sample taken before the host saw the answer, from a host that does not classify its
     // questions, neither asks the answered card again nor keeps its words.
@@ -115,15 +120,8 @@ fn a_tool_approval_is_bound_to_its_card_and_never_kept() {
         "the answered card stays answered"
     );
 
-    // The worker goes on: the block ends without a second outcome.
-    f.sample(
-        &run,
-        3,
-        Observation {
-            status: Some(SessionStatus::Working),
-            ..idle()
-        },
-    );
+    // The next poll finds the worker idle, not working: nothing blocks it again.
+    f.sample(&run, 3, idle());
     assert_eq!(
         f.engine.store.require_task("T-001").unwrap().status,
         Status::Running

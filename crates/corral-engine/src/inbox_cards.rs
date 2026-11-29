@@ -16,6 +16,29 @@ pub struct SessionCard {
     pub summary: Option<String>,
 }
 
+/// What one pass over the sessions' cards changes.
+#[derive(Default)]
+struct CardChanges<'a> {
+    /// Open items whose card the session no longer holds.
+    gone: Vec<InboxItem>,
+    /// Cards held without an item.
+    new: Vec<&'a SessionCard>,
+    /// Items a pass closed as gone whose card the session still holds.
+    back: Vec<InboxItem>,
+}
+
+impl CardChanges<'_> {
+    fn is_empty(&self) -> bool {
+        self.gone.is_empty() && self.new.is_empty() && self.back.is_empty()
+    }
+}
+
+/// The task a run's session names (`T-12_R1`), if it is one.
+fn run_task(session: &str) -> Option<&str> {
+    let (task, run) = session.split_once('_')?;
+    (task.starts_with("T-") && run.starts_with('R')).then_some(task)
+}
+
 impl SessionCard {
     fn source(&self) -> String {
         format!("card:{}/{}", self.session, self.card)
@@ -106,6 +129,50 @@ impl Store {
         documents(&mut statement, params)
     }
 
+    /// A card answered before any pass saw it: an item of its own, so its answer is in History.
+    /// None once any item names the card (answered already, or a duplicate).
+    fn unseen_card(&self, session: &str, card: &str) -> Result<Option<InboxItem>> {
+        let named: bool = self
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM inbox WHERE card_session=?1 AND card=?2)",
+                params![session, card],
+                |row| row.get(0),
+            )
+            .context("check an answered card")?;
+        if named {
+            return Ok(None);
+        }
+        let task = run_task(session).map(str::to_owned);
+        let project = match &task {
+            Some(task) => self.get_task(task)?.and_then(|task| task.project),
+            None => None,
+        };
+        let mut item = InboxItem {
+            id: String::new(),
+            kind: InboxKind::Question,
+            source: format!("card:{session}/{card}"),
+            project,
+            task,
+            run: None,
+            title: bounded(&format!("{session} asked you"), INBOX_TITLE_MAX),
+            // Nothing classified it: keep it as an approval would be kept.
+            summary: Some(APPROVAL_SUMMARY.to_owned()),
+            artifacts: Vec::new(),
+            from: Actor::Auto,
+            created: Timestamp::now(),
+            read: None,
+            outcome: None,
+            card: Some(InboxCard {
+                session: session.to_owned(),
+                id: card.to_owned(),
+                approval: true,
+            }),
+        };
+        self.insert_inbox(&mut item, None)?;
+        Ok(Some(item))
+    }
+
     /// The item of a card a pass closed as gone (`Resumed` by Corral) with no answer of its own.
     fn passed_card(&self, session: &str, card: &str) -> Result<Option<InboxItem>> {
         let mut statement = self
@@ -138,25 +205,48 @@ impl Store {
         &self,
         sessions: &[String],
         current: &'a [SessionCard],
-    ) -> Result<(Vec<InboxItem>, Vec<&'a SessionCard>)> {
-        let mut gone = Vec::new();
+    ) -> Result<CardChanges<'a>> {
+        let mut changes = CardChanges::default();
         for session in sessions {
-            let shown = current.iter().find(|card| &card.session == session);
-            gone.extend(
+            changes.gone.extend(
                 self.open_where("card_session=?1 AND substr(source,1,5)='card:'", [session])?
                     .into_iter()
                     .filter(|item| {
-                        item.card.as_ref().map(|card| &card.id) != shown.map(|card| &card.card)
+                        !current.iter().any(|card| {
+                            &card.session == session
+                                && item.card.as_ref().is_some_and(|held| held.id == card.card)
+                        })
                     }),
             );
         }
-        let mut new = Vec::new();
         for card in current {
             if !self.has_source(&card.source())? {
-                new.push(card);
+                changes.new.push(card);
+            } else if let Some(item) = self.passed_card(&card.session, &card.card)? {
+                changes.back.push(item);
             }
         }
-        Ok((gone, new))
+        Ok(changes)
+    }
+
+    /// Whether `card` of `session` was already answered through its card operation: a host
+    /// that has not caught up yet must not ask it again.
+    pub(crate) fn answered_card(&self, card: &InboxCard) -> Result<bool> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT document FROM inbox WHERE open=0 AND card_session=?1 AND card=?2
+                 ORDER BY seq DESC LIMIT 1",
+                params![card.session, card.id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .context("read an answered card")?
+            .map(|document| serde_json::from_str::<InboxItem>(&document))
+            .transpose()
+            .context("decode inbox item")?
+            .and_then(|item| item.outcome)
+            .is_some_and(|outcome| outcome.resolution == InboxResolution::Answered))
     }
 }
 
@@ -176,7 +266,11 @@ impl Engine {
                 .open_where("card_session=?1 AND card=?2", params![session, card])?
                 .into_iter()
                 .next();
-            let Some(mut item) = open.or(store.passed_card(session, card)?) else {
+            let found = match open.or(store.passed_card(session, card)?) {
+                Some(item) => Some(item),
+                None => store.unseen_card(session, card)?,
+            };
+            let Some(mut item) = found else {
                 return Ok(None);
             };
             let approval = item.card.as_ref().is_some_and(|card| card.approval);
@@ -195,20 +289,51 @@ impl Engine {
                 note: Some(bounded(&words, INBOX_SUMMARY_MAX)).filter(|note| !note.is_empty()),
             });
             store.write_inbox(&item)?;
+            self.end_card_block(store, &item)?;
             Ok(Some(item))
         })
+    }
+
+    /// The task's block that `item`'s card held is over once its answer is confirmed: the
+    /// worker goes on whether or not a later poll sees it working. A newer block stays.
+    fn end_card_block(&self, store: &Store, item: &InboxItem) -> Result<()> {
+        let (Some(task), Some(seq)) = (
+            item.task.as_deref(),
+            item.source
+                .strip_prefix("blocked:")
+                .and_then(|seq| seq.parse::<u64>().ok()),
+        ) else {
+            return Ok(());
+        };
+        let mut task = store.require_task(task)?;
+        if store.require_current_block(&task, seq).is_err() {
+            return Ok(());
+        }
+        crate::tasks::set_lifecycle(&mut task, corral_types::Status::Running);
+        store.update_task(&task)?;
+        store.append_event(&crate::events::NewEvent {
+            task: Some(task.id.clone()),
+            run: item.run.clone(),
+            kind: EventKind::Resumed,
+            actor: self.actor,
+            detail: serde_json::json!({ "card": item.card.as_ref().map(|card| &card.id) }),
+        })?;
+        Ok(())
     }
 
     /// Bring the chats' and builds' current questions to the Inbox: open an item for each card
     /// `current` shows, and close the open items of `sessions` whose card is gone (answered in
     /// the session itself, cancelled or ended). Writes only when something changed.
     pub fn inbox_session_cards(&self, sessions: &[String], current: &[SessionCard]) -> Result<()> {
-        let (gone, new) = self.store.card_changes(sessions, current)?;
-        if gone.is_empty() && new.is_empty() {
+        if self.store.card_changes(sessions, current)?.is_empty() {
             return Ok(());
         }
         self.store.transaction(|store| {
-            let (gone, new) = store.card_changes(sessions, current)?;
+            let CardChanges { gone, new, back } = store.card_changes(sessions, current)?;
+            for mut item in back {
+                item.outcome = None;
+                store.write_inbox(&item)?;
+            }
             for mut item in gone {
                 item.outcome = Some(InboxOutcome {
                     resolution: InboxResolution::Resumed,

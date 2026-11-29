@@ -25,8 +25,11 @@ How a question is answered depends on what holds it, and both surfaces use the s
   question): the item names the card (`card: { session, id, approval }`, the session `T-12_R1`
   for a task's run). It is answered only on that card (`session.card.answer`), whose host
   refuses a stale or already answered card before anything happens. corrald records the outcome
-  only when the host confirms the answer (`delivered` or `answered`); a dismissal records
-  nothing. An ordinary `Reply` to a task whose block a card holds is refused before anything is
+  only when the host confirms or accepts the answer (`delivered`, `answered`, or `started` and
+  `preparing` for an exit or plan review it carries out), with the chosen option; a dismissal
+  records nothing. A card answered before corrald saw it still gets one item. The confirmed
+  answer to a task's card ends that task's block at once, whatever the next poll finds; a host
+  that has not caught up yet does not ask the answered card again. An ordinary `Reply` to a task whose block a card holds is refused before anything is
   sent: text is neither consent to a tool call nor a structured answer.
 - **Any other block** (a lost worker, a failed gate, a manual block): the task's own steps.
   The `Reply` a block offers carries `block: <event seq>` (`corral reply T-12 TEXT --block N`),
@@ -46,9 +49,14 @@ or its search text. A question from a host that does not say `approval: false` (
 is treated as an approval. Attachment content and tool arguments are never copied into the Inbox.
 
 corrald brings chats' and builds' cards to the Inbox whenever it reads their rows for a client
-that follows builds (the app does); a host it cannot read leaves the item open rather than
-calling the card gone. A build's waiting card (a question, a plan review or its exit) becomes an item titled by the
-build; its card title stays on the card, since corrald cannot tell an approval's from it.
+that follows builds (the app does): every card a host holds is its own item, not only the one
+its row shows, and a card the session no longer holds moves to History as answered in the
+session (`resumed`). A host it cannot read leaves the items open rather than calling the cards
+gone. A build's waiting card (a question, a plan review or its exit) becomes an item titled by
+the build; its card title stays on the card, since corrald cannot tell an approval's from it.
+
+A worker's block recorded before the Inbox existed is backfilled without the worker's words,
+which may be an approval's command.
 
 ## Shared conventions (with Documents)
 
