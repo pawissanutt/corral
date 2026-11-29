@@ -115,6 +115,8 @@ const PATH_BYTES = 4096;
 const MAX_LOCATIONS = 32;
 const MAX_CONTENT = 32;
 const RAW_BYTES = 16 * 1024;
+// The journal line nests raw data a few levels deep; serde_json stops at 128.
+const RAW_DEPTH = 64;
 const TOOL_TEXT_MAX = 32 * 1024;
 const DIFF_TEXT_BYTES = 64 * 1024;
 const cancelPermission = () => ({ outcome: { outcome: "cancelled" } });
@@ -146,7 +148,17 @@ function raw(value: unknown): unknown {
   try { encoded = JSON.stringify(value); } catch { return { omitted: "unserializable" }; }
   if (encoded === undefined) return { omitted: "unserializable" };
   const bytes = Buffer.byteLength(encoded);
-  return bytes <= RAW_BYTES ? wellFormed(JSON.parse(encoded)) : { omitted: "too_large", bytes };
+  if (bytes > RAW_BYTES) return { omitted: "too_large", bytes };
+  const parsed: unknown = JSON.parse(encoded);
+  return depth(parsed) > RAW_DEPTH ? { omitted: "too_deep" } : wellFormed(parsed);
+}
+
+/** Nesting depth of parsed JSON; a reader such as serde_json refuses deep nesting. */
+function depth(value: unknown): number {
+  if (!value || typeof value !== "object") return 0;
+  let deepest = 0;
+  for (const item of Array.isArray(value) ? value : Object.values(value)) deepest = Math.max(deepest, depth(item));
+  return deepest + 1;
 }
 
 /** JSON with every string and key well-formed UTF-16, so any JSON reader accepts the journal line. */

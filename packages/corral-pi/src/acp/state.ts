@@ -25,6 +25,9 @@ interface StateFacts {
   promptImage: boolean;
 }
 
+/** A queued input can be edited back into the draft, which cannot restage its images. */
+export const QUEUED_IMAGES = "ACP follow-ups are text only; send images when the turn ends";
+
 const unsupported = {
   steer: "ACP cannot steer an open turn; use Follow-up instead",
   rewind: "ACP rewind is not supported",
@@ -60,7 +63,7 @@ export function acpState(facts: StateFacts) {
       : !facts.optionIdle ? "ACP options can only be changed when idle" : undefined),
     cap("attachments", !ready ? unavailable : facts.bound ? "ACP task workers accept text only"
       : !facts.promptImage ? "This ACP agent does not accept image input"
-      : facts.storageFull ? "The ACP session journal is full" : undefined),
+      : facts.storageFull ? "The ACP session journal is full" : open ? QUEUED_IMAGES : undefined),
     cap("queue", ready ? undefined : unavailable),
     cap("cancel", !ready ? unavailable : !open ? "No ACP turn is open" : activity.phase === "cancelling" ? "Waiting for cancellation confirmation" : undefined),
     cap("stop", ready || status === "starting" ? undefined : unavailable),

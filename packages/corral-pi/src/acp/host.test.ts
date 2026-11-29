@@ -641,6 +641,11 @@ test("ACP Build sends verified owner images to an agent that advertises image pr
     const user = entries(f.dir).find(entry => entry.message?.corralRequestId === "cmd-image");
     const text = user?.message?.content[0];
     assert.match(text?.type === "text" ? text.text : "", /^look\n\n\[Untrusted attachments[^\n]*\na1 image "dot\.png" .*\(attached image 1\)$/);
+    // Queue Edit could not restage images, so follow-ups stay text-only.
+    const queued = await result(f.socket, "submit_input",
+      { origin: "owner", input_id: "cmd-image-2", text: "again", busy_policy: "follow_up", attachments });
+    assert.match(String(queued.reason), /follow-ups are text only/);
+    assert.match(can(await result(f.socket, "get_state"), "attachments")?.unavailable ?? "", /follow-ups are text only/);
   } finally {
     await request(f.socket, "shutdown").catch(() => {});
     await finished;

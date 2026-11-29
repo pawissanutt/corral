@@ -255,6 +255,9 @@ test("prompt projects only matched-session text and allowlisted tool summaries; 
   // A lone surrogate would make the journal line unreadable to a strict JSON reader.
   agent.update({ sessionUpdate: "tool_call_update", toolCallId: "two", rawInput: { "k\uD800": ["v\uDC00"] } });
   assert.deepEqual(updates.pop(), { kind: "tool", toolCallId: "two", rawInput: { "k\uFFFD": ["v\uFFFD"] } });
+  // Deep nesting, though small, would exceed a strict reader's recursion limit.
+  agent.update({ sessionUpdate: "tool_call_update", toolCallId: "two", rawOutput: JSON.parse("[".repeat(200) + "]".repeat(200)) });
+  assert.deepEqual(updates.pop(), { kind: "tool", toolCallId: "two", rawOutput: { omitted: "too_deep" } });
   assert.deepEqual(updates, [
     { kind: "text", text: "Hello\nworld" },
     { kind: "thinking", text: "private reasoning" },

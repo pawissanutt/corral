@@ -5,12 +5,11 @@ import type { Activity } from "../host/remote/state.ts";
 import type { LiveInput } from "../host/remote/input.ts";
 import { AcpJournalRefusal, type AcpInputReceipt, type AcpJournal, type AcpJournalStep, type JournalEntry } from "./journal.ts";
 import type { AcpPromptImage, AcpPromptResult, AcpSession, AcpSessionUpdate } from "./session.ts";
-import { type AcpLive, type AcpOpenTurn, queuePreview } from "./state.ts";
+import { type AcpLive, type AcpOpenTurn, QUEUED_IMAGES, queuePreview } from "./state.ts";
 import { INITIAL_INPUT_PREFIX } from "./spec.ts";
 
 const QUEUE_MAX = 8;
 const QUEUE_BYTES = 128 * 1024;
-const QUEUE_IMAGE_BYTES = 12 * 1024 * 1024;
 const IMAGE_MAX_COUNT = 4;
 const IMAGE_TOTAL_BYTES = 6 * 1024 * 1024;
 const LIVE_TEXT_BYTES = 1024;
@@ -41,13 +40,9 @@ interface Queued {
   id: string;
   /** The prompt as sent and journaled, with any attachment note. */
   text: string;
-  /** The owner's own words. */
-  draft: string;
-  /** The queue's view: the owner's words and how many images go with them. */
-  shown: string;
   bytes: number;
+  /** Only a prompt sent at once carries images; follow-ups are text. */
   images: AcpPromptImage[];
-  imageBytes: number;
 }
 interface Active {
   readonly id: string;
@@ -62,7 +57,6 @@ interface Active {
 export class AcpInputs {
   #queue: Queued[] = [];
   #bytes = 0;
-  #imageBytes = 0;
   #turn = 0;
   #active?: Active;
   #running?: Promise<void>;
@@ -100,10 +94,10 @@ export class AcpInputs {
   get lastError() { return this.#lastError; }
   get storageFull() { return !this.journal.canAccept; }
   get canQueue() { return this.#queue.length < QUEUE_MAX && this.#bytes < QUEUE_BYTES; }
-  queue(limit = QUEUE_MAX) { return this.#queue.slice(0, limit).map(({ id, shown }) => queuePreview(id, shown)); }
+  queue(limit = QUEUE_MAX) { return this.#queue.slice(0, limit).map(({ id, text }) => queuePreview(id, text)); }
 
   queueState(limit: number) {
-    const items = this.#queue.slice(0, limit).map(({ id, shown: text }, index) => {
+    const items = this.#queue.slice(0, limit).map(({ id, text }, index) => {
       const { key: item, policy: mode, ...view } = queuePreview(id, text);
       return { ...view, item, mode, position: index + 1, state: "queued",
         text_sha256: createHash("sha256").update(text).digest("hex") };
@@ -153,8 +147,6 @@ export class AcpInputs {
     const text = input.text + (attachments.length ? attachmentNote(attachments) : "");
     // The images' own identity, so typed text that copies a note is not a retry of an image input.
     const identity = attachments.length ? attachments.map(item => [item.media_type, item.bytes, item.sha256]) : undefined;
-    const count = attachments.length;
-    const shown = count ? `${input.text}${input.text.trim() ? " " : ""}[+${count} image${count === 1 ? "" : "s"}]` : text;
     const bytes = Buffer.byteLength(text);
     try {
       const prior = this.journal.receipt(id);
@@ -169,8 +161,8 @@ export class AcpInputs {
       if (this.#active && input.busyPolicy !== "follow_up") {
         return reject(input.busyPolicy === "steer" ? "ACP cannot steer an open turn; use Follow-up instead" : "an ACP turn is open");
       }
-      if (this.#active && (this.#queue.length >= QUEUE_MAX || this.#bytes + bytes > QUEUE_BYTES ||
-          this.#imageBytes + imageBytes > QUEUE_IMAGE_BYTES)) {
+      if (this.#active && attachments.length) return reject(QUEUED_IMAGES);
+      if (this.#active && (this.#queue.length >= QUEUE_MAX || this.#bytes + bytes > QUEUE_BYTES)) {
         return reject("the ACP follow-up queue is full");
       }
       let images: AcpPromptImage[] = [];
@@ -187,14 +179,13 @@ export class AcpInputs {
       }, identity);
       if (!fresh) return this.#duplicate(receipt);
       this.#input({ input: id, state: "accepted" });
-      const item = { id, text, draft: input.text, shown, bytes, images, imageBytes };
+      const item = { id, text, bytes, images };
       if (!this.#active) {
         try { return this.#start(item); }
         catch { this.#fail(); return { disposition: "pending", reason: LOST }; }
       }
       this.#queue.push(item);
       this.#bytes += bytes;
-      this.#imageBytes += imageBytes;
       this.#input({ input: id, state: "queued", policy: "follow_up", position: this.#queue.length });
       this.#queueChanged();
       return { disposition: "queued" };
@@ -222,11 +213,9 @@ export class AcpInputs {
       if (item && this.journal.withdraw(id)) {
         this.#queue.splice(index, 1);
         this.#bytes -= item.bytes;
-        this.#imageBytes -= item.imageBytes;
         this.#input({ input: id, state: "withdrawn" });
         this.#queueChanged();
-        // Edit gets back the owner's words, not the generated attachment note.
-        return { outcome: "withdrawn", item: id, text: item.draft };
+        return { outcome: "withdrawn", item: id, text: item.text };
       }
       const turn = this.journal.receipt(id)?.turn;
       return turn === undefined ? { outcome: "unknown_item" } : { outcome: "already_started", turn };
@@ -243,7 +232,7 @@ export class AcpInputs {
     }
     const ack = Promise.withResolvers<SubmitResult>();
     this.#initialAck = ack.resolve;
-    try { this.#start({ id, text, draft: text, shown: text, bytes: Buffer.byteLength(text), images: [], imageBytes: 0 }); }
+    try { this.#start({ id, text, bytes: Buffer.byteLength(text), images: [] }); }
     catch { this.#fail(); }
     return ack.promise;
   }
@@ -312,7 +301,6 @@ export class AcpInputs {
     if (!this.#enabled || !this.#queue.length) return;
     const next = this.#queue.shift()!;
     this.#bytes -= next.bytes;
-    this.#imageBytes -= next.imageBytes;
     this.#queueChanged();
     this.#start(next);
   }
@@ -404,7 +392,6 @@ export class AcpInputs {
     const changed = this.#queue.length > 0;
     this.#queue = [];
     this.#bytes = 0;
-    this.#imageBytes = 0;
     if (changed) this.#queueChanged();
   }
 

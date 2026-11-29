@@ -545,6 +545,10 @@ pub(crate) fn attachments(
         private_dir(&path)?;
     }
     let files = assistant::attachments::prepare(shared, device, dir, &request.attachments)?;
+    // `prepare` re-reads each upload under its lock; the host also re-checks image bytes.
+    if files.iter().any(|entry| entry["kind"] != "image") {
+        return Err(refuse("ACP sessions accept image attachments only", vec![]));
+    }
     Ok(files)
 }
 
