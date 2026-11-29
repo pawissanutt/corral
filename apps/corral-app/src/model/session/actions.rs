@@ -639,7 +639,7 @@ pub(super) fn acp_send_unavailable(
             feed,
             session,
             "attachments",
-            "send text only to this ACP host",
+            "this ACP host does not accept attachments",
         )
     {
         return Some(why);

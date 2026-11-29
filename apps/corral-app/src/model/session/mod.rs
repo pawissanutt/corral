@@ -98,7 +98,7 @@ mod task_tests;
 #[cfg(test)]
 mod usage_tests;
 
-pub use acp_options::AcpOptions;
+pub use acp_options::{AcpOption, AcpOptions};
 pub use acp_permission::DETAILS_INCOMPLETE;
 pub use act::Action;
 pub use actions::{
