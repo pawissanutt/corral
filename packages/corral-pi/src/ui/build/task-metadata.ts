@@ -2,7 +2,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import type { BoardTaskMetadata } from "../../build/types.ts";
 
 /** JSON keeps array boundaries, case, repeated spaces, quotes and backslashes. Escape invisible non-space characters too. */
-function tagsLabel(tags: readonly string[]): string {
+export function tagsLabel(tags: readonly string[]): string {
   return JSON.stringify(tags).replace(/[\p{White_Space}\p{Cc}\p{Cf}]/gu, char => char === " " ? char :
     char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
 }

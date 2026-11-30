@@ -12,7 +12,7 @@ import type { BoardPlan, BoardPlanCheck, BoardPreview, BoardTaskPlan, BoardTaskS
 import { titledBox } from "../frame.ts";
 import { pagerCaps, pagerPosition, pagerTop, PagerView, PAGER_PLACE, type Cap, type PagerLine } from "../pager.ts";
 import { plainLabel, PANEL_BLUE, PANEL_MUTED, PANEL_SELECTED, PANEL_TEXT, PANEL_WARNING } from "../panels-view.ts";
-import { wrapMetadata } from "./task-metadata.ts";
+import { tagsLabel, wrapMetadata } from "./task-metadata.ts";
 
 export interface PlanReaderData {
   readonly plan: BoardPlan;
@@ -28,9 +28,12 @@ export interface PlanReaderData {
 /** Share of the terminal's rows the frame may take, as the pager's. */
 const SHARE = 0.8;
 const BOLD = "\x1b[1m", NORMAL = "\x1b[22m";
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
 
+/** A preview ID that differs from the key; the board's own preview echoes the key, as the engine assigns IDs at filing. */
 function predicted(data: PlanReaderData, key: string): string | undefined {
-  return data.preview?.tasks.find(task => task.key === key)?.id;
+  const id = data.preview?.tasks.find(task => task.key === key)?.id;
+  return id !== undefined && id !== key ? id : undefined;
 }
 /** `export → T-12` while the preview names the ID; the bare key otherwise. */
 function identity(data: PlanReaderData, task: BoardTaskPlan): string {
@@ -38,7 +41,8 @@ function identity(data: PlanReaderData, task: BoardTaskPlan): string {
   return boardLabel(task.key) + (id ? ` → ${boardLabel(id)}` : "");
 }
 function idNote(data: PlanReaderData): string {
-  return data.preview ? "predicted ID, not filed yet" : data.previewState === "loading" ? "IDs appear once the preview is ready" : "no predicted IDs: the preview failed";
+  if (data.preview) return data.preview.tasks.some(task => task.id !== task.key) ? "predicted ID, not filed yet" : "not filed yet: IDs are assigned when filed";
+  return data.previewState === "loading" ? "not filed yet: the preview is still being read" : "not filed yet: the preview failed";
 }
 
 /** One dependency: a key in this plan is a proposed task (with its predicted ID); anything else is already on the board. */
@@ -76,10 +80,11 @@ export function readerTaskLines(data: PlanReaderData, index: number): (string | 
     field("Kind", task.kind == null ? "unset" : boardLabel(task.kind, true)),
     field("Profile", task.profile ? plainLabel(task.profile) : "default"),
     field("Size", size ?? "not set"), field("Difficulty", difficulty ?? "not set"),
-    field("Tags", tags?.length ? JSON.stringify(tags) : "none"),
+    field("Tags", tags?.length ? tagsLabel(tags) : "none"),
     field("Routing", route ? routeLine(route) : "no prediction available"), "",
     { text: "Body", heading: true },
-    ...(task.body.trim() ? task.body.split(/\r?\n/).map(line => plainLabel(line)) : ["(no body)"]),
+    // The body as filed: indentation and runs of blanks kept; the pager blanks control characters.
+    ...(task.body.trim() ? task.body.split(/\r?\n/).map(line => ({ text: line, hanging: /^[ \t]*/.exec(line)![0].replaceAll("\t", "    ").length })) : ["(no body)"]),
   ];
   return lines;
 }
@@ -87,7 +92,8 @@ export function readerTaskLines(data: PlanReaderData, index: number): (string | 
 /** The list: title, rationale and meta, then one row per task. `rows[i]` is the line of task `i`. */
 export function readerListLines(data: PlanReaderData, selected: number, width: number): { readonly lines: string[]; readonly rows: readonly number[] } {
   const { plan } = data, lines: string[] = [], rows: number[] = [];
-  const wrap = (text: string, color: string) => text.split(/\r?\n/).flatMap(line => line ? wrapTextWithAnsi(plainLabel(line), width) : [""])
+  // Control characters become blanks; indentation and runs of blanks stay as written.
+  const wrap = (text: string, color: string) => text.split(/\r?\n/).flatMap(line => line ? wrapTextWithAnsi(line.replace(CONTROL, " "), width) : [""])
     .forEach(line => lines.push(color + line));
   wrap(plan.title, PANEL_TEXT + BOLD);
   const projects = new Set(plan.tasks.map(task => task.project ?? plan.project).filter(Boolean));

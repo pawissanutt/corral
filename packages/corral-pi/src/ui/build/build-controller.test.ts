@@ -407,11 +407,12 @@ test("filing waits for the preview and runs once even on a double pick; the host
 
 test("in a short pane the reader reaches the last task's final line and dependencies; File only then files once", async () => {
   const { s, controller, key } = harness();
-  const body = Array.from({ length: 30 }, (_, i) => `Acceptance line ${i + 1}.`).join("\n") + "\nFINAL LINE of the last task.";
+  const body = Array.from({ length: 30 }, (_, i) => `Acceptance line ${i + 1}.`).join("\n") + "\n    code:  keep  \"a  b\"\nFINAL LINE of the last task.";
   const plan: BoardPlan = { ...PLAN, tasks: [...PLAN.tasks, { key: "import", title: "Slot import", depends: ["export", "T-9"], body }] };
   s.proposed = plan;
   controller.sync();
-  s.preview.resolve({ tracker: "T-0", tasks: plan.tasks.map((task, i) => ({ ...task, id: `T-${i + 10}` })) });
+  // The board's preview echoes each key: the engine assigns IDs only at filing.
+  s.preview.resolve({ tracker: plan.title, tasks: plan.tasks.map(task => ({ ...task, id: task.key })) });
   await settle();
   controller.dock.guard(0);
   const seen: string[] = [];
@@ -436,11 +437,14 @@ test("in a short pane the reader reaches the last task's final line and dependen
   expect(s.calls).toEqual(["preview", "read"]);
   expect(seen[0]).toContain("Why");
   expect(seen[1]).toContain("FINAL LINE of the last task.");
+  // The body reads as filed: indentation and runs of blanks are kept.
+  expect(seen[1]).toContain('│     code:  keep  "a  b"');
   // Dependencies tell the proposed task (key, predicted ID) from one already on the board.
-  expect(seen[2]).toMatch(/proposed here · key export →[\s│]*predicted T-11/);
+  expect(seen[2]).toContain("proposed here · key export");
+  expect(seen[2]).not.toContain("predicted");
   expect(seen[2]).toContain("already filed · T-9");
   // Back lands on the row last read.
-  expect(seen[3]).toContain("▌import → T-12");
+  expect(seen[3]).toContain("▌import  Slot import");
   expect(controller.dialog()?.key).toMatch(/^plan:/);
   expect(s.proposed).toBe(plan);
   key("2");

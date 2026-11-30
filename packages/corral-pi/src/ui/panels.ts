@@ -266,7 +266,9 @@ export class NativePanels implements PanelSurface {
       readPlan: async (data, signal) => {
         const ui = this.ui;
         if (!ui) throw new Error("The proposal reader needs a terminal");
-        await openPlanReader(ui, data, signal);
+        // The owner's own pager: Esc out of it arms the guard, so a held Esc stops at the filing dialog.
+        this.overlay = "pager"; this.refresh();
+        try { await openPlanReader(ui, data, signal); } finally { this.overlay = undefined; this.refresh(); }
       },
       color: agentColor, now: () => Date.now(), changed: () => this.refresh(), ...(options.marks ? { marks: options.marks } : {}),
       get dialogs() { return panels.attachedDialogs(); },
