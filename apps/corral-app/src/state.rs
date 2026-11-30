@@ -45,6 +45,7 @@ const DESTINATION_KEY: &str = "corral.destination";
 const SETTINGS_KEY: &str = "corral.settings";
 const THEME_KEY: &str = "corral.theme";
 const SIDEBAR_KEY: &str = "corral.sidebar";
+const RAW_TOOLS_KEY: &str = "corral.tools.raw";
 
 /// Shared app handles. Screens render tracked reads and send domain effects back through `run`.
 #[derive(Clone, Copy)]
@@ -154,6 +155,8 @@ pub struct AppState {
     pub lock: Signal<bool>,
     /// Persisted wide-layout sidebar choice; a narrow window or grid always folds it.
     pub sidebar: Signal<SidebarPref>,
+    /// Persisted: whether opened tool rows offer their raw record; off unless saved on.
+    pub raw_tools: Signal<bool>,
     pub pane: pane::Pane,
     /// Home's board on this device and whether Customize is on.
     pub board: board::HomeBoard,
@@ -249,6 +252,9 @@ impl AppState {
                 preference(THEME_KEY, ThemeChoice::from_slug).unwrap_or(ThemeChoice::System),
             ),
             sidebar: signal(preference(SIDEBAR_KEY, SidebarPref::from_slug).unwrap_or_default()),
+            raw_tools: signal(crate::model::settings::connect::raw_tools(
+                Storage::get_item(RAW_TOOLS_KEY).as_deref(),
+            )),
             pane: pane::Pane::new(),
             board: board::HomeBoard::new(),
             switcher: signal(false),
@@ -839,6 +845,15 @@ impl AppState {
             remember(THEME_KEY, choice.slug());
         });
         effect(move || remember(SIDEBAR_KEY, self.sidebar.get().slug()));
+        let session = self.session;
+        effect(move || {
+            let allowed = self.raw_tools.get();
+            remember(
+                RAW_TOOLS_KEY,
+                crate::model::settings::connect::raw_tools_slug(allowed),
+            );
+            untracked(|| session.update_each(|state| state.set_raw_tools(allowed)));
+        });
     }
 }
 

@@ -111,6 +111,12 @@ impl<S: Clone + 'static> StateSource<S> {
         );
     }
 
+    /// Applies a device-wide preference to both sources' state.
+    pub(super) fn update_each(&self, update: impl Fn(&mut S)) {
+        self.daemon.update(&update);
+        self.preview.update(&update);
+    }
+
     /// Settle a source-owned operation even if the user has switched away from its feed.
     pub(super) fn update_for(&self, source: DataState, update: impl FnOnce(&mut S)) {
         self.selected(source).update(update);

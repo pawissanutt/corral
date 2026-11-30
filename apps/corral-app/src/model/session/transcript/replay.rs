@@ -76,7 +76,7 @@ pub(super) enum Rest<'a> {
 
 impl<'a> Rest<'a> {
     /// The token to fetch when the owner opens the row: one never asked for, or one that failed.
-    fn token(self) -> Option<&'a str> {
+    pub(super) fn token(self) -> Option<&'a str> {
         match self {
             Rest::Missing { token, .. } | Rest::Failed { token, .. } => Some(token),
             Rest::Whole | Rest::Loading { .. } => None,

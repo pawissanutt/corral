@@ -387,6 +387,21 @@ pub const SIDEBAR: [(SidebarPref, &str); 3] = [
 pub const SIDEBAR_NOTE: &str =
     "A narrow window always folds the sidebar to its rail; this choice applies when there is room.";
 
+/// Whether an opened tool row offers its raw record (`corral.tools.raw`); off by default.
+pub const RAW_TOOLS: [(bool, &str); 2] = [(false, "Off"), (true, "Allow")];
+
+pub const RAW_TOOLS_NOTE: &str = "When allowed, an opened tool row offers Show raw details: its \
+    arguments and the complete recorded call and result.";
+
+/// The stored raw tool details choice; anything but `on`, a missing value included, is off.
+pub fn raw_tools(stored: Option<&str>) -> bool {
+    stored == Some("on")
+}
+
+pub fn raw_tools_slug(allowed: bool) -> &'static str {
+    if allowed { "on" } else { "off" }
+}
+
 /// Where this device's data comes from now, and the switch to the other source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataSource {
@@ -424,6 +439,16 @@ pub fn data_source(data: DataState, configured: bool) -> DataSource {
 mod tests {
     use super::*;
     use crate::model::devices::BrowserPairing;
+
+    #[test]
+    fn raw_tool_details_are_off_unless_this_device_saved_them_on() {
+        assert!(!raw_tools(None), "fresh and older settings have no value");
+        assert!(!raw_tools(Some("off")));
+        assert!(!raw_tools(Some("garbled")));
+        for allowed in [false, true] {
+            assert_eq!(raw_tools(Some(raw_tools_slug(allowed))), allowed);
+        }
+    }
 
     #[test]
     fn link_prefilled_pairing_says_press_pair_not_paste() {

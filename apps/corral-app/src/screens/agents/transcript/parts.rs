@@ -10,7 +10,7 @@ use crate::model::board::{LineKind, Mark};
 use crate::model::hue::Hue;
 use crate::model::review::NumberedLine;
 use crate::model::session::Action;
-use crate::model::session::transcript::{More, Section, ToolState};
+use crate::model::session::transcript::{Disclosure, More, Section, ToolState};
 use crate::screens::markdown::markdown;
 use crate::state::AppState;
 use crate::ui::icons::{Icon, icon};
@@ -167,6 +167,48 @@ pub(super) fn state(app: AppState, more: &More, id: &str, waiting: bool) -> Opti
         }
     };
     Some(small(app, words, Token::Ink3).py(px(2.0)).into_element())
+}
+
+/// A control inside an opened row that shows more of it (`btn-<kind>-<id>`): a button that
+/// reports whether it is expanded, its chevron turned down while open, then what it shows.
+pub(super) fn disclosed(app: AppState, part: &Disclosure, kind: &str, id: &str) -> AnyElement {
+    let action = part.action.clone();
+    let control = view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .py(px(2.0))
+        .cursor_pointer()
+        .role(AccessibilityRole::Button)
+        .label(part.label.clone())
+        .accessibility_state(AccessibilityState {
+            expanded: Some(part.open),
+            ..AccessibilityState::default()
+        })
+        .test_id(&format!("btn-{kind}-{id}"))
+        .on_press(move || run(app, action.clone()))
+        .child(disclosure(app, part.open))
+        .child(small(app, part.label.clone(), Token::Ink2));
+    let control = if app.form == Form::Terminal {
+        control
+    } else {
+        control
+            .rounded(px(4.0))
+            .hover(|s| s.bg(color(Token::Hover)))
+            .focus_visible(|s| {
+                s.outline(px(2.0))
+                    .outline_color(color(Token::Focus))
+                    .outline_offset(px(1.0))
+            })
+    };
+    view()
+        .min_w(px(0.0))
+        .gap(px(if app.form == Form::Terminal { 0.0 } else { 6.0 }))
+        .child(control)
+        .when(part.open && !part.body.is_empty(), |block| {
+            block.child(sections(app, &part.body))
+        })
+        .into_element()
 }
 
 /// What a folded row hides and the size of what is still to fetch: `41 lines · 12 KB`.

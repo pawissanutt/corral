@@ -231,8 +231,13 @@ fn a_result_keeps_its_position_when_the_older_call_is_in_a_split_record() {
     let (_, mut after) = tool_seam(true);
     let id = Id::from(ID);
     let target = DetailRef::Session { id: ID.into() };
-    let mut ui = Ui::default();
+    let mut ui = Ui {
+        raw_tools: true,
+        ..Ui::default()
+    };
     ui.expanded.insert("call:first".into());
+    ui.expanded
+        .insert(format!("call:first{}", super::RAW_DETAILS));
     assert_eq!(fetches(&after, &id, &ui), ["whole-call", "whole-result"]);
     after
         .items
@@ -255,6 +260,7 @@ fn a_result_keeps_its_position_when_the_older_call_is_in_a_split_record() {
     assert_eq!(first.state, ToolState::Ok);
     assert_eq!(first.fold.key, "call:first");
     assert!(first.open);
+    let raw = &first.raw.as_ref().expect("raw details are shown").body;
     for (expected_label, words) in [
         ("arguments", "src/first.rs"),
         ("recorded call", "toolCall"),
@@ -265,6 +271,7 @@ fn a_result_keeps_its_position_when_the_older_call_is_in_a_split_record() {
             first
                 .body
                 .iter()
+                .chain(raw)
                 .any(|section| matches!(section, Section::Text { label, text }
             if label == expected_label && text.contains(words))),
             "{expected_label} was lost: {:?}",

@@ -231,6 +231,8 @@ fn call(name: &str, summary: &str) -> MessageItem {
         tail: Vec::new(),
         open: false,
         body: Vec::new(),
+        more_output: None,
+        raw: None,
         more: More::Whole,
         action: None,
         fold: Default::default(),

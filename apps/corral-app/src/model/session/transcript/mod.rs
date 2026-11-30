@@ -37,6 +37,7 @@ mod tool_corral;
 mod tool_files;
 mod tool_jobs;
 mod tool_local;
+mod tool_open;
 
 #[cfg(test)]
 mod bubbles_tests;
@@ -50,6 +51,10 @@ mod group_tests;
 mod replay_tests;
 #[cfg(test)]
 mod tool_acp_tests;
+#[cfg(test)]
+mod tool_bench_tests;
+#[cfg(test)]
+mod tool_open_tests;
 #[cfg(test)]
 mod tool_tests;
 
@@ -75,6 +80,22 @@ pub use tool::{ToolState, ToolView};
 /// `Expand all tool rows`): `Action::Expand { key: EXPAND_ALL, .. }` toggles it, and while it is
 /// set a press on one row folds that row alone.
 pub const EXPAND_ALL: &str = "*all";
+
+/// A tool row's own disclosures, keyed `<row key><suffix>`: the rest of its readable output,
+/// and its raw record. Expand all opens neither; folding the row closes both.
+pub const MORE_OUTPUT: &str = "#more-output";
+pub const RAW_DETAILS: &str = "#raw-details";
+
+/// A control inside an opened row that shows or hides more of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Disclosure {
+    /// What pressing it does (`Show raw details`, `Show less output`).
+    pub label: String,
+    pub open: bool,
+    pub action: Action,
+    /// What it shows while open, when that is not already in the row's body.
+    pub body: Vec<Section>,
+}
 
 /// Terminal line classification, including prompt and success lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,8 +144,8 @@ pub enum Fill {
 /// A tool call row in the terminal UI's grammar:
 /// `<state> <verb> <target> · <outcome> · <detail>   <label> <hidden> <time> <view>`. A failed
 /// call keeps its reason rows under it, a running one the tail of its output; opening it shows
-/// the presenter's full view (a diff, the written file, the whole output, a corral read's
-/// fields), then the arguments and the complete recorded call and result.
+/// its readable input and output (a command, a diff, the written file, a corral read's fields),
+/// long ones bounded until Show more output, and the raw record only behind Show raw details.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tool {
     pub state: ToolState,
@@ -151,8 +172,12 @@ pub struct Tool {
     /// lines.
     pub tail: Vec<Line>,
     pub open: bool,
-    /// The opened row's blocks.
+    /// The opened row's readable blocks; empty while folded.
     pub body: Vec<Section>,
+    /// Show more output, while an opened row's body is bounded (or Show less once whole).
+    pub more_output: Option<Disclosure>,
+    /// Show raw details, in an opened row on a device that allows them.
+    pub raw: Option<Disclosure>,
     pub more: More,
     /// Opens or folds the row; absent when there is nothing more to show.
     pub action: Option<Action>,

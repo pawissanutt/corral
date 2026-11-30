@@ -1,5 +1,6 @@
 //! Settings › General in every data state: this device's own preferences (theme, the sidebar on
-//! desktop and terminal, and where its data comes from), which need no connection. The daemon's
+//! desktop and terminal, raw tool details, and where its data comes from), which need no
+//! connection. The daemon's
 //! facts live in This daemon.
 
 use nsh_core::prelude::*;
@@ -50,6 +51,18 @@ fn local(app: AppState) -> AnyElement {
             Some(connect::SIDEBAR_NOTE),
         ));
     }
+    rows.push(row(
+        app,
+        "Raw tool details",
+        seg(
+            app,
+            &connect::RAW_TOOLS,
+            move || app.raw_tools.get(),
+            move |allowed| app.raw_tools.set(allowed),
+            "seg-raw-tools",
+        ),
+        Some(connect::RAW_TOOLS_NOTE),
+    ));
     rows.push(row(app, "Data", data_source(app), None));
     view()
         .min_w(px(0.0))

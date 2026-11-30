@@ -3,8 +3,8 @@
 //! presenter per tool family turns a call into a [`Row`] (`tool_files`, `tool_jobs`,
 //! `tool_corral`, `tool_local`); any other tool reads as its name in words with the one argument
 //! that says what it does. Code Mode cells and the build tools draw their own blocks. A failure
-//! keeps its reason rows while folded; opened, a row shows the presenter's full view, then the
-//! arguments and the complete recorded call and result.
+//! keeps its reason rows while folded; opened, a row shows its readable input and output
+//! (`tool_open`), the raw record only on request where this device allows it.
 
 use corral_protocol::detail::{SessionItem, SessionToolState};
 use serde_json::Value;
@@ -21,7 +21,7 @@ use super::live::{LiveTool, LiveToolState};
 use super::replay::{Cx, Rest, first_line, lines};
 use super::{
     Action, LineClass, MessageItem, Section, Tool, build_cards, code_cell, line, tool_corral,
-    tool_files, tool_jobs, tool_local,
+    tool_files, tool_jobs, tool_local, tool_open,
 };
 
 /// Arguments whose value says what a call acted on, in the order they are looked for.
@@ -619,26 +619,13 @@ pub(super) struct Raw<'a> {
 /// The row `row` as drawn: opened or folded by its key, with what it hides and how to open it.
 pub(super) fn finish(row: Row, key: &str, raw: Raw<'_>, rest: Rest<'_>, cx: Cx<'_>) -> Tool {
     let open = cx.open(key);
-    let mut body = row.expanded;
-    if body.is_empty() {
-        body.extend(raw.diff.and_then(|patch| diff("diff", patch)));
-        body.extend(raw.content.and_then(|content| written("content", content)));
-    }
-    let shows_output = body
-        .iter()
-        .any(|section| matches!(section, Section::Text { label, .. } if label == "output"));
-    if !shows_output {
-        body.extend(text("output", raw.output));
-    }
-    body.extend(text("arguments", &pretty(raw.arguments)));
-    body.extend(
-        raw.call
-            .and_then(|call| text("recorded call", &pretty(call))),
-    );
-    body.extend(
-        raw.result
-            .and_then(|result| text("recorded result", &pretty(result))),
-    );
+    let has_body = tool_open::has_body(&row.expanded, &raw);
+    // A folded row builds nothing it would not show.
+    let (body, more_output, raw_details) = if open {
+        tool_open::opened(row.expanded, &raw, rest, key, cx)
+    } else {
+        (Vec::new(), None, None)
+    };
     let count = raw
         .output
         .lines()
@@ -675,8 +662,10 @@ pub(super) fn finish(row: Row, key: &str, raw: Raw<'_>, rest: Rest<'_>, cx: Cx<'
             tail.iter().map(|row| line(row, LineClass::Dim)).collect()
         },
         open,
-        action: (!body.is_empty() || !matches!(rest, Rest::Whole)).then(|| rest.toggle(key, cx)),
-        body: if open { body } else { Vec::new() },
+        action: (has_body || !matches!(rest, Rest::Whole)).then(|| rest.toggle(key, cx)),
+        body,
+        more_output,
+        raw: raw_details,
         more: rest.more(cx),
         fold: Fold {
             key: key.to_owned(),

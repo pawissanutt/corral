@@ -248,6 +248,8 @@ fn summarised(rows: &[Tool], key: String, cx: Cx<'_>) -> Tool {
         tail: Vec::new(),
         open: cx.open(&key),
         body: Vec::new(),
+        more_output: None,
+        raw: None,
         more: More::Whole,
         action: Some(Action::Expand {
             session: cx.id.clone(),

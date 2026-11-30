@@ -63,6 +63,7 @@ mod prompt_history;
 mod proof;
 mod questions;
 mod queue;
+mod raw_tools;
 mod read_state;
 mod sidebar;
 mod status;
@@ -320,6 +321,8 @@ pub struct Ui {
     pub expanded: BTreeSet<String>,
     /// Every thinking block is hidden (`Alt+H`).
     pub hide_thinking: bool,
+    /// This device allows raw tool details (`State::set_raw_tools` keeps it in step).
+    pub raw_tools: bool,
     pub draft: String,
     /// The owner message ↑ put in the draft, newest first; none for a draft of the owner's own.
     pub recall: Option<usize>,
@@ -364,6 +367,7 @@ impl Ui {
         focus: Focus::Composer,
         expanded: BTreeSet::new(),
         hide_thinking: false,
+        raw_tools: false,
         draft: String::new(),
         recall: None,
         mention: mention::MentionUi::EMPTY,
@@ -408,6 +412,8 @@ pub struct State {
     pub ask: Option<Id>,
     /// The settled-unsent messages (`Feed.unsent`) whose words this state already put back.
     pub restored: BTreeSet<Id>,
+    /// This device allows raw tool details (Settings › General › This device).
+    pub raw_tools: bool,
 }
 
 impl State {

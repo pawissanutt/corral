@@ -162,6 +162,8 @@ fn child(outcome: &Value, settled: bool, cx: Cx<'_>) -> Tool {
             .collect(),
         open: false,
         body: Vec::new(),
+        more_output: None,
+        raw: None,
         more: More::Whole,
         action: None,
         fold: super::group::Fold {

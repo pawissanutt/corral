@@ -17,7 +17,7 @@ use crate::ui::tokens::{FONT_MONO, Token, color};
 
 use super::super::run;
 use super::cell_lines;
-use super::parts::{glyph, hidden, pressable, sections, state};
+use super::parts::{disclosed, glyph, hidden, pressable, sections, state};
 
 /// What a screen reader hears for the row.
 fn label(tool: &Tool) -> String {
@@ -261,7 +261,17 @@ pub(super) fn tool(app: AppState, tool: &Tool, id: &str) -> AnyElement {
     let opened = tool.open.then(|| {
         let body = view()
             .child(sections(app, &tool.body))
-            .children(state(app, &tool.more, id, false));
+            .children(
+                tool.more_output
+                    .as_ref()
+                    .map(|part| disclosed(app, part, "more-output", id)),
+            )
+            .children(state(app, &tool.more, id, false))
+            .children(
+                tool.raw
+                    .as_ref()
+                    .map(|part| disclosed(app, part, "raw-details", id)),
+            );
         if app.form == Form::Terminal {
             body.pl(term::cells(2.0)).into_element()
         } else {
@@ -289,3 +299,7 @@ pub(super) fn tool(app: AppState, tool: &Tool, id: &str) -> AnyElement {
         .overflow_hidden()
         .into_element()
 }
+
+#[cfg(test)]
+#[path = "tool_tests.rs"]
+mod tests;

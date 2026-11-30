@@ -215,7 +215,10 @@ impl State {
     }
 
     pub(super) fn ui_mut(&mut self, id: &Id) -> &mut Ui {
-        self.sessions.entry(id.clone()).or_default()
+        let raw_tools = self.raw_tools;
+        let ui = self.sessions.entry(id.clone()).or_default();
+        ui.raw_tools = raw_tools;
+        ui
     }
 
     /// Shows `tab` of `session`'s page in the conversation's place.
@@ -291,11 +294,7 @@ impl State {
                 key,
                 fetch,
             } => {
-                let ui = self.ui_mut(&session);
-                let opening = !ui.expanded.remove(&key);
-                if opening {
-                    ui.expanded.insert(key);
-                }
+                let opening = self.ui_mut(&session).toggle_row(key);
                 match fetch {
                     Some(token) if opening && wanted(feed, &token) => {
                         vec![Effect::SessionItem { session, token }]
