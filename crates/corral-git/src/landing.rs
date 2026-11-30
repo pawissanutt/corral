@@ -58,6 +58,44 @@ pub fn fast_forward_in_worktree_guarded<G>(
     fast_forward(repo, branch, target)
 }
 
+/// Require Git object IDs to have the same meaning for ordinary and exact landing commands.
+/// Check through Git so this covers loose, packed and alternate ref storage alike.
+pub fn require_no_replace_refs(repo: &Path) -> Result<()> {
+    ensure!(
+        std::env::var_os("GIT_REPLACE_REF_BASE").is_none(),
+        "unset GIT_REPLACE_REF_BASE before validating or landing a candidate"
+    );
+    ensure!(
+        git(
+            repo,
+            &[
+                "for-each-ref",
+                "--count=1",
+                "--format=%(refname)",
+                "refs/replace"
+            ]
+        )?
+        .is_empty(),
+        "remove Git replacement refs before validating or landing a candidate"
+    );
+    Ok(())
+}
+
+/// Whether the checkout's tracked state matches HEAD with replacement objects disabled.
+pub fn has_original_checkout_tree(worktree: &Path) -> Result<bool> {
+    Ok(git(
+        worktree,
+        &[
+            "--no-replace-objects",
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+        ],
+    )?
+    .is_empty())
+}
+
 /// Fast-forward a literal local target from `before` to `candidate`, both full commit IDs.
 /// Caller holds the common-directory `landing_lock`. `guard` must authorize the selected
 /// checkout (main or linked), or is passed `repo` if the target is not checked out. It is
@@ -136,6 +174,7 @@ pub fn fast_forward_exact_guarded<G>(
             checked_out_path(repo, &target_ref, true)? == checkout,
             "landing target checkout changed"
         );
+        require_no_replace_refs(path)?;
         if let Some((admin, common)) = &admin {
             ensure!(
                 checkout_admin(path, common, &target_ref)? == *admin,

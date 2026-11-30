@@ -200,6 +200,27 @@ fn exact_landing_refuses_a_branch_reserved_by_a_detached_rebase() {
 }
 
 #[test]
+fn exact_landing_refuses_a_replacement_installed_after_checkout_selection() {
+    let (tmp, repo) = init();
+    let source = wt(&tmp, &repo, "source");
+    let before = rev_sha(&repo, "HEAD").unwrap();
+    let candidate = advance(&source);
+    let _lock = landing_lock(&repo).unwrap();
+    let result = fast_forward_exact_guarded(&repo, "main", &before, &candidate, |path| {
+        sh(path, &["replace", &candidate, &before]);
+        sh(path, &["pack-refs", "--all"]);
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(rev_sha(&repo, "HEAD").unwrap(), before);
+    assert_eq!(
+        fs::read_to_string(repo.join("a.txt")).unwrap(),
+        "one\ntwo\n"
+    );
+    assert!(!repo.join(INCOMING).exists());
+}
+
+#[test]
 fn exact_landing_rejects_a_non_fast_forward_and_symbolic_target() {
     let (tmp, repo) = init();
     let source = wt(&tmp, &repo, "source");

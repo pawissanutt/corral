@@ -111,6 +111,7 @@ impl Engine {
                     vec![Next::run(approve_op(id, onto))],
                 )
             })?;
+        corral_git::require_no_replace_refs(&checkout.repo)?;
         self.require_previous_gate_closed(id)?;
         let approval = self.store.approval_identity(&task)?;
         let original = corral_git::rev_sha(&checkout.repo, &checkout.branch_ref())
@@ -210,6 +211,7 @@ impl Engine {
             }
             let head = corral_git::rev_sha(&checkout.repo, &checkout.branch_ref())
                 .context("read rebased branch HEAD")?;
+            corral_git::require_no_replace_refs(&checkout.repo)?;
             let mut proof = self.store.latest_check(id, CheckKind::Gate, &head)?;
             if notes.is_none() {
                 let gate_can_be_reused = match self.check_unattended_gate(&worker, &head) {
@@ -233,10 +235,7 @@ impl Engine {
                     let green = gate_can_be_reused
                         && if let Some(check) = &proof {
                             check.result == CheckResult::Pass
-                                && self
-                                    .store
-                                    .gate_landing_base(check)?
-                                    .is_none_or(|base| base == target_sha)
+                                && self.store.gate_proves_landing(check, &target_sha)?
                         } else {
                             false
                         };

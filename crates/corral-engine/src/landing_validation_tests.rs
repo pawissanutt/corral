@@ -116,6 +116,75 @@ fn independent_landing_invalidates_waiting_gate() {
 }
 
 #[test]
+fn landing_refuses_a_replacement_tree_without_touching_the_target() {
+    let mut cx = Fixture::new(&["grep -qx tested file.txt"]);
+    cx.engine.pipeline = PipelineMode::Off;
+    let base = git(&cx.repo, &["rev-parse", "HEAD"]);
+    let task = cx.backlog("gate a replaced candidate");
+    let run = cx.dispatch(&task);
+    fs::write(run.worktree.join("file.txt"), "untested\n").unwrap();
+    let submitted = cx.done(&task).run.unwrap().head_sha.unwrap();
+
+    git(&run.worktree, &["reset", "--hard", &base]);
+    fs::write(run.worktree.join("file.txt"), "tested\n").unwrap();
+    git(&run.worktree, &["commit", "-am", "replacement"]);
+    let replacement = git(&run.worktree, &["rev-parse", "HEAD"]);
+    git(&run.worktree, &["reset", "--hard", &submitted]);
+    git(&cx.repo, &["replace", &submitted, &replacement]);
+    git(&run.worktree, &["read-tree", "--reset", "-u", "HEAD"]);
+    assert_eq!(git(&run.worktree, &["rev-parse", "HEAD"]), submitted);
+    assert_eq!(
+        fs::read_to_string(run.worktree.join("file.txt")).unwrap(),
+        "tested\n"
+    );
+
+    let result = cx.engine.approve(&task, None, false);
+    assert_eq!(git(&cx.repo, &["rev-parse", "HEAD"]), base, "{result:?}");
+    assert!(result.is_err());
+    assert!(cx.engine.gate(&task).is_err());
+    assert_eq!(
+        fs::read_to_string(cx.repo.join("file.txt")).unwrap(),
+        "base\n"
+    );
+    assert!(cx.events(&task, EventKind::Gate).is_empty());
+    assert!(cx.events(&task, EventKind::Landed).is_empty());
+
+    // An already recorded legacy pass cannot vouch for the original tree even
+    // after the replacement has been deleted and the source restored.
+    git(&cx.repo, &["replace", "--delete", &submitted]);
+    git(&run.worktree, &["reset", "--hard", &submitted]);
+    cx.engine
+        .store
+        .insert_check(&crate::Check {
+            task: task.clone(),
+            kind: CheckKind::Gate,
+            key: submitted.clone(),
+            result: CheckResult::Pass,
+            notes: None,
+            log: None,
+            by: Actor::Owner,
+            at: jiff::Timestamp::now(),
+            round: Some(0),
+            run: Some(run.id),
+        })
+        .unwrap();
+    cx.engine.approve(&task, None, false).unwrap();
+    let check = cx
+        .engine
+        .store
+        .latest_check(&task, CheckKind::Gate, &submitted)
+        .unwrap()
+        .unwrap();
+    assert_eq!(check.result, CheckResult::Fail);
+    assert_eq!(git(&cx.repo, &["rev-parse", "HEAD"]), base);
+    assert_eq!(
+        fs::read_to_string(cx.repo.join("file.txt")).unwrap(),
+        "base\n"
+    );
+    assert!(cx.events(&task, EventKind::Landed).is_empty());
+}
+
+#[test]
 fn runner_lost_waiting_for_landing_cannot_reuse_stale_pass() {
     let mut cx = Fixture::new(&["true"]);
     cx.engine.pipeline = PipelineMode::Off;

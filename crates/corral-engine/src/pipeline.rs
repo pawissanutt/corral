@@ -213,6 +213,7 @@ impl Engine {
         }
         let worker = self.last_worker(&self.store, &task)?;
         let checkout = Checkout::from_run(&worker)?;
+        corral_git::require_no_replace_refs(&checkout.repo)?;
         let head = corral_git::rev_sha(&checkout.repo, &checkout.branch_ref())
             .context("read pipeline branch HEAD")?;
         self.check_unattended_gate(&worker, &head)?;

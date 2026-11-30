@@ -21,7 +21,7 @@ mod history;
 mod landing;
 pub use landing::{
     fast_forward, fast_forward_exact_guarded, fast_forward_in_worktree,
-    fast_forward_in_worktree_guarded,
+    fast_forward_in_worktree_guarded, has_original_checkout_tree, require_no_replace_refs,
 };
 #[cfg(test)]
 mod landing_tests;

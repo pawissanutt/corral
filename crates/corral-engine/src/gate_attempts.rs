@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 mod compat;
 mod control;
 mod log;
+mod store;
 
 #[cfg(target_os = "linux")]
 use crate::gate_process;
@@ -25,7 +26,7 @@ pub(crate) use control::GateStopped;
 use log::{last_output, read_window};
 
 use crate::{
-    Actor, Check, CheckKind, CheckResult, Engine, Next, Op, Run, Store,
+    Actor, Check, CheckKind, CheckResult, Engine, Next, Op, Run,
     artifacts::{ArtifactOwner, ArtifactTarget},
     checkout::Checkout,
     config::EffectiveProject,
@@ -65,6 +66,8 @@ struct StoredAttempt {
     by: Option<Actor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     landing_base: Option<String>,
+    #[serde(default)]
+    original_tree: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -148,6 +151,16 @@ impl Engine {
             corral_git::rev_sha(&run.worktree, "HEAD").context("read gate HEAD")?
         };
         let run = snapshot_run.as_ref().unwrap_or(run);
+        let original_tree = if is_acp_worker(run) {
+            false // ACP snapshot gates cannot authorize landing.
+        } else {
+            corral_git::require_no_replace_refs(&run.worktree)?;
+            corral_git::has_original_checkout_tree(&run.worktree)?
+        };
+        ensure!(
+            landing_base.is_none() || original_tree,
+            "landing gate requires a checkout matching the original candidate tree"
+        );
         let steps = u32::try_from(project.map_or(0, |project| project.gate.len()))
             .context("too many gate commands")?;
         self.require_previous_gate_closed(&run.task)?;
@@ -155,8 +168,15 @@ impl Engine {
             self.check_unattended_gate(run, &sha)?;
         }
         *effects_started = true;
-        let (mut runner, mut log) =
-            GateRunner::start(self, run, sha, round, steps, actor, landing_base)?;
+        let (mut runner, mut log) = GateRunner::start(
+            self,
+            run,
+            sha,
+            round,
+            steps,
+            actor,
+            (landing_base, original_tree),
+        )?;
         let commands = runner.commands(run, project, &mut log);
         let path = runner.path.clone();
         let proposed = runner
@@ -192,6 +212,9 @@ impl Engine {
                 "HEAD changed while gate was running; run corral gate {} again",
                 run.task
             );
+            if !is_acp_worker(run) {
+                corral_git::require_no_replace_refs(&run.worktree)?;
+            }
             let state = if notes.is_none() {
                 GateAttemptState::Passed
             } else {
@@ -513,66 +536,6 @@ impl Engine {
     }
 }
 
-impl Store {
-    /// Landing gates also pin their integration base, even if a different base
-    /// happens to produce the same candidate SHA. Legacy/ordinary gates are SHA-only.
-    pub(crate) fn gate_landing_base(&self, check: &Check) -> Result<Option<String>> {
-        self.connection
-            .query_row(
-                "SELECT (SELECT json_extract(document,'$.landing_base') FROM gate_attempts
-             WHERE task=?1 AND json_extract(document,'$.check.log')=?2)",
-                params![check.task, check.log],
-                |row| row.get(0),
-            )
-            .context("read landing gate's pinned base")
-    }
-
-    fn latest_stored_gate_attempt(&self, task: &str) -> Result<Option<StoredAttempt>> {
-        self.optional_document(
-            "SELECT document FROM gate_attempts WHERE task=?1 ORDER BY seq DESC LIMIT 1",
-            [task],
-        )
-    }
-
-    fn gate_attempt(&self, task: &str, id: &str) -> Result<Option<StoredAttempt>> {
-        self.optional_document(
-            "SELECT document FROM gate_attempts WHERE task=?1 AND id=?2",
-            params![task, id],
-        )
-    }
-
-    fn record_gate_interruption(&self, stored: StoredAttempt) -> Result<StoredAttempt> {
-        let attempt = &stored.attempt;
-        let updated = self
-            .connection
-            .execute(
-                "UPDATE gate_attempts SET document=?3 WHERE task=?1 AND id=?2
-                AND json_extract(document, '$.finished') IS NULL
-                AND json_extract(document, '$.decision.cancelled') IS NULL
-                AND json_extract(document, '$.decision.timed_out') IS NULL",
-                params![attempt.task, attempt.id, encode(&stored)?],
-            )
-            .context("record observed gate interruption")?;
-        if updated == 0 {
-            return self
-                .gate_attempt(&attempt.task, &attempt.id)?
-                .context("gate attempt disappeared");
-        }
-        Ok(stored)
-    }
-
-    fn finish_gate_attempt(&self, attempt: &GateAttempt) -> Result<()> {
-        self.connection
-            .execute(
-                "UPDATE gate_attempts SET document=json_set(?3, '$.landing_base',
-                    json_extract(document, '$.landing_base')) WHERE task=?1 AND id=?2",
-                params![attempt.task, attempt.id, encode(attempt)?],
-            )
-            .context("finish gate attempt")?;
-        Ok(())
-    }
-}
-
 impl GateRunner {
     fn start(
         engine: &Engine,
@@ -581,7 +544,7 @@ impl GateRunner {
         round: u32,
         steps: u32,
         by: Actor,
-        landing_base: Option<&str>,
+        (landing_base, original_tree): (Option<&str>, bool),
     ) -> Result<(Self, File)> {
         let parent = engine.gate_path(&run.task, "");
         fs::create_dir_all(&parent).context("create gate attempts directory")?;
@@ -647,6 +610,7 @@ impl GateRunner {
             decision: None,
             by: Some(by),
             landing_base: landing_base.map(str::to_owned),
+            original_tree,
         };
         engine
             .store
@@ -752,6 +716,9 @@ impl GateRunner {
                     command.env_remove(key);
                 }
             }
+        } else {
+            // Match exact finalization even if a replacement ref appears mid-gate.
+            command.env("GIT_NO_REPLACE_OBJECTS", "1");
         }
         let launch = control::lock_launch(&self.path)?.context("gate launch lock disappeared")?;
         if control::read_decision(&self.path)?.is_some() {

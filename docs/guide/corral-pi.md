@@ -362,6 +362,10 @@ when the wait began and, on Linux when known, the holder PID. A successful or
 stale landing records the elapsed wait in `wait_ms` if the lock was contended.
 These are log observations, not liveness guarantees after a process exits.
 
+Remove repository Git replacement refs before gating or landing a task. Landing
+reuses a gate only if its record shows it started on the original tracked tree;
+older checks without that record are revalidated.
+
 If another task lands first, `needs_revalidation` records the movement. Use the
 ordinary approval retry offered by the task; it evaluates the current target
 instead of applying the old result. An interrupted approval does not resume a
