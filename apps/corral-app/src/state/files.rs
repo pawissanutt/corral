@@ -4,6 +4,7 @@ use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 
 use super::AppState;
+use crate::model::Route;
 use crate::model::files::{FileTarget, Version};
 
 impl AppState {
@@ -12,6 +13,9 @@ impl AppState {
     pub fn open_file(&self, target: FileTarget) {
         if !crate::model::dock::supported(self.form) && self.is_open(crate::model::Overlay::Ask) {
             self.close(crate::model::Overlay::Ask);
+        } else if let Some(overlay) = self.overlay_over_page() {
+            // Ask laid over a narrow page would hide the file it opened.
+            self.close(overlay);
         }
         self.change(|nav| nav.open_file(target));
     }
@@ -31,8 +35,12 @@ impl AppState {
         if self.nav.with_untracked(|nav| nav.file() != Some(opened)) {
             return;
         }
-        let pinned = opened.at(version);
-        self.nav.update(|nav| nav.open_file(pinned));
+        let pinned = Route::File(opened.at(version));
+        self.nav.update(|nav| {
+            if let Some(top) = nav.pages.last_mut() {
+                *top = pinned;
+            }
+        });
     }
 
     /// Copies the open file's link: on the web the page's own origin with the file's address,

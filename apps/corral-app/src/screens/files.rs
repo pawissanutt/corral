@@ -50,7 +50,11 @@ pub fn side(app: AppState, width: Signal<Option<f32>>) -> AnyElement {
                     .flex_col()
                     .bg(color(Token::Bg));
                 let panel = match app.form {
-                    Form::Terminal => panel.w(term::cells(CELLS)),
+                    // Half a narrow grid at most, so the page beside it keeps room.
+                    Form::Terminal => panel.w(move || {
+                        let half = width.get().unwrap_or(0.0) * 0.5;
+                        px(half.min(term::cells(CELLS).0))
+                    }),
                     _ => panel.w(move || px((width.get().unwrap_or(0.0) * SHARE).clamp(MIN, MAX))),
                 };
                 view()
@@ -105,19 +109,52 @@ pub fn links(app: AppState, files: Vec<FileTarget>) -> AnyElement {
     }
 }
 
+/// Where a visit's own read of moving bytes stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visit {
+    /// A read sent before this visit is still out: once it settles, ask again.
+    Superseded,
+    /// This visit asked; its read has not been seen going out yet.
+    Asked,
+    /// This visit's read went out: what settles now is its answer.
+    Fresh,
+}
+
 /// Keeps the target's read loaded while it shows, and pins a resolved selection to its exact
 /// version once corrald has answered. Bytes that can move (a live worktree, a selection) are
 /// asked for again on every visit, and a selection pins only to this visit's answer, never to
-/// a resolution cached from an earlier one.
+/// a resolution cached from an earlier visit or answered to a read sent before it.
 fn keep(app: AppState, target: &FileTarget) {
     use crate::model::DataState;
     let read = preview::read(target);
     let moving = target.version.mutable();
-    let cached = untracked(|| app.feed.with(|feed| feed.detail(&read).is_some()));
+    let (cached, loading) = untracked(|| {
+        app.feed.with(|feed| {
+            feed.detail(&read)
+                .map_or((false, false), |cache| (true, cache.loading))
+        })
+    });
     // The sample answers at once and its HEAD never moves.
-    let fresh = stored(!moving || !cached || untracked(|| app.data.get()) == DataState::Fixture);
+    let visit = stored(
+        if !moving || !cached || untracked(|| app.data.get()) == DataState::Fixture {
+            Visit::Fresh
+        } else if loading {
+            Visit::Superseded
+        } else {
+            Visit::Asked
+        },
+    );
+    // Pinned against cache eviction while it shows; read again if it was evicted anyway.
+    app.watch_detail(read.clone(), true);
+    let watched = read.clone();
+    cleanup(move || app.watch_detail(watched.clone(), false));
+    let absent = {
+        let read = read.clone();
+        computed(move || app.feed.with(|feed| feed.detail(&read).is_none()))
+    };
     let asked = read.clone();
     effect(move || {
+        let _evicted = absent.get();
         if app.data.get() == DataState::Disconnected {
             return;
         }
@@ -135,19 +172,27 @@ fn keep(app: AppState, target: &FileTarget) {
                 .map(|cache| (cache.loading, cache.error.is_some()))
         })
     });
+    let again = preview::read(target);
     let shown = target.clone();
     let resolved = computed(move || app.feed.with(|feed| preview::resolved(feed, &shown)));
     let opened = target.clone();
     effect(move || {
         let settled = settled.get();
-        if matches!(settled, Some((true, _))) {
-            fresh.replace(true);
-        }
-        if fresh.get()
-            && settled == Some((false, false))
-            && let Some(version) = resolved.get()
-        {
-            untracked(|| app.pin_file(&opened, version));
+        let loading = matches!(settled, Some((true, _)));
+        match visit.get() {
+            Visit::Superseded if !loading => {
+                visit.replace(Visit::Asked);
+                untracked(|| app.refresh(again.clone()));
+            }
+            Visit::Asked if loading => {
+                visit.replace(Visit::Fresh);
+            }
+            Visit::Fresh if settled == Some((false, false)) => {
+                if let Some(version) = resolved.get() {
+                    untracked(|| app.pin_file(&opened, version));
+                }
+            }
+            _ => {}
         }
     });
 }

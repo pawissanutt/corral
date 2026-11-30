@@ -217,7 +217,10 @@ impl Nav {
             return;
         }
         match pushed(&was.pages, &now.pages) {
-            Some(page) if global => self.land(home(&page), vec![Entry::Page(page)]),
+            // A file opens over the page it was opened from, even from the palette.
+            Some(page) if global && !matches!(page, Route::File(_)) => {
+                self.land(home(&page), vec![Entry::Page(page)])
+            }
             _ => {
                 // A page still sliding out goes first: the model's pages are those under it.
                 self.release();
@@ -527,6 +530,15 @@ impl Nav {
 /// Where the shell starts: the tab of the model's first page and its pages, or the tab of the
 /// model's destination (one of Activity's pages pushed over its list; Settings over Home).
 fn start_of(nav: &NavState) -> (PhoneTab, Vec<Entry>) {
+    // A file alone (opened by its link) stands over the destination the model holds.
+    if let [Route::File(target)] = nav.pages.as_slice() {
+        let mut entries = entries_of(nav.destination);
+        entries.push(Entry::Page(Route::File(target.clone())));
+        return (
+            nav.destination.phone_tab().unwrap_or(PhoneTab::Home),
+            entries,
+        );
+    }
     match nav.pages.first() {
         Some(first) => (
             home(first),

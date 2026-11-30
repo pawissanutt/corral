@@ -178,6 +178,16 @@ fn body(feed: &Feed, target: &FileTarget, read: &DetailRef) -> Body {
     let Some(cache) = feed.detail(read) else {
         return Body::Reading;
     };
+    // Moving bytes whose latest read failed are not shown as if current.
+    if target.version.mutable()
+        && !cache.loading
+        && let Some(error) = &cache.error
+    {
+        return Body::Unavailable {
+            words: format!("The file could not be read: {}.", error.message),
+            offer: Some(Offer::Retry(read.clone())),
+        };
+    }
     match cache.body() {
         Some(DetailBody::VersionedFile(VersionedFileDetail::Preview { preview, .. })) => {
             lines(target, preview)
