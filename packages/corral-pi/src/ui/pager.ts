@@ -32,11 +32,13 @@ export interface PagerInput {
   readonly actions?: readonly PagerAction[];
   /** The exact records behind `lines`; `d` switches between the two in place and keeps the pager open. */
   readonly raw?: readonly (string | PagerLine)[];
+  /** What Esc's cap says it does; "close" by default. */
+  readonly closeLabel?: string;
 }
 
 /** Share of the terminal's rows the frame may take; the overlay itself allows 85%. */
 const SHARE = 0.8;
-const PLACE: OverlayOptions = { width: "90%", maxHeight: "85%", anchor: "center" };
+export const PAGER_PLACE: OverlayOptions = { width: "90%", maxHeight: "85%", anchor: "center" };
 const RESET = "\x1b[0m";
 /** The key `d` presses when `raw` is set; Esc's own cap. */
 const RAW = "d", CLOSE = "escape";
@@ -68,7 +70,47 @@ interface Sheet {
   page: number;
 }
 /** A cap in the bottom border: the key it presses and the cells it covers. */
-interface Cap { readonly key: string; readonly from: number; readonly to: number }
+export interface Cap { readonly key: string; readonly from: number; readonly to: number }
+/** A key hint for the bottom border: `cap` is drawn, `key` is pressed when it is clicked, `on` is its active form. */
+export interface CapItem { readonly key: string; readonly cap: string; readonly label: string; readonly on?: boolean }
+
+/**
+ * `╰──── t transcript  d exact records  esc close ─╯`: the caps right-aligned in the accent border. Labels go first
+ * when the row is narrow, then the leftmost caps; the last one (Esc) stays. Undefined when not even that fits.
+ */
+export function pagerCaps(items: readonly CapItem[], width: number): { readonly line: string; readonly caps: readonly Cap[] } | undefined {
+  const room = width - 5;
+  const size = (shown: readonly CapItem[], labels: boolean) =>
+    shown.reduce((sum, item, index) => sum + (index ? 2 : 0) + visibleWidth(item.cap) + 2 + (labels && item.label ? 1 + visibleWidth(item.label) : 0), 0);
+  let shown = items, labels = size(items, true) <= room;
+  if (!labels) while (shown.length > 1 && size(shown, false) > room) shown = shown.slice(1);
+  if (size(shown, labels) > room) return undefined;
+  const border = PANEL_BG + PANEL_BLUE;
+  const fill = room - size(shown, labels);
+  let x = 1 + fill + 1, text = "";
+  const caps: Cap[] = [];
+  shown.forEach((item, index) => {
+    if (index) { text += "  "; x += 2; }
+    const cells = visibleWidth(item.cap) + 2 + (labels && item.label ? 1 + visibleWidth(item.label) : 0);
+    text += keyCap(item.cap, item.on === true) + (labels && item.label ? ` ${PANEL_MUTED}${item.label}${PANEL_TEXT}` : "");
+    caps.push({ key: item.key, from: x, to: x + cells });
+    x += cells;
+  });
+  return { line: `${border}╰${"─".repeat(fill)} ${text}${border} ─╯${PANEL_TEXT}${PANEL_BG}`, caps };
+}
+
+/** `╭─ title ──── a–b / n ─╮` in accent: the title bold and clipped first, the position muted. */
+export function pagerTop(rawTitle: string, position: string, width: number): string {
+  const border = PANEL_BG + PANEL_BLUE;
+  const spot = visibleWidth(position) + 3 <= width - 8 ? ` ${PANEL_MUTED}${position}${border} ─` : "";
+  const spotWidth = spot ? visibleWidth(position) + 3 : 0;
+  const room = width - 5 - spotWidth - 1;
+  const title = plainLabel(rawTitle);
+  const label = room >= 3 && title ? truncateToWidth(title, room, "…") : "";
+  const head = label ? `─ ${PANEL_TEXT}\x1b[1m${onSurface(label, PANEL_BG)}\x1b[22m${RESET}${border} ` : "─";
+  const used = 1 + (label ? 2 + visibleWidth(label) + 1 : 1) + spotWidth + 1;
+  return `${border}╭${head}${"─".repeat(Math.max(1, width - used))}${spot}╮${PANEL_TEXT}${PANEL_BG}`;
+}
 
 /**
  * Plain text on one row each: tabs become four blanks, any other control character a blank. A line's own breaks
@@ -163,18 +205,7 @@ export class PagerView implements Component {
     this.height = frame.length;
     return frame;
   }
-  /** `╭─ title ──── a–b / n ─╮` in accent: the title bold and clipped first, the position muted. */
-  private border(position: string, width: number): string {
-    const border = PANEL_BG + PANEL_BLUE;
-    const spot = visibleWidth(position) + 3 <= width - 8 ? ` ${PANEL_MUTED}${position}${border} ─` : "";
-    const spotWidth = spot ? visibleWidth(position) + 3 : 0;
-    const room = width - 5 - spotWidth - 1;
-    const title = plainLabel(this.input.title);
-    const label = room >= 3 && title ? truncateToWidth(title, room, "…") : "";
-    const head = label ? `─ ${PANEL_TEXT}\x1b[1m${onSurface(label, PANEL_BG)}\x1b[22m${RESET}${border} ` : "─";
-    const used = 1 + (label ? 2 + visibleWidth(label) + 1 : 1) + spotWidth + 1;
-    return `${border}╭${head}${"─".repeat(Math.max(1, width - used))}${spot}╮${PANEL_TEXT}${PANEL_BG}`;
-  }
+  private border(position: string, width: number): string { return pagerTop(this.input.title, position, width); }
   /**
    * `╰──── t transcript  d exact records  esc close ─╯`: the caps right-aligned in the accent border, `d` in its
    * active form while the exact records show. Labels go first when the row is narrow, then the leftmost caps; Esc
@@ -183,30 +214,13 @@ export class PagerView implements Component {
   private bottom(width: number): string | undefined {
     this.caps = [];
     if (!this.actions.length && !this.exact) return undefined;
-    const items = [
-      ...this.actions.map(action => ({ key: action.key, cap: plainLabel(action.key), label: plainLabel(action.label), on: false })),
+    const drawn = pagerCaps([
+      ...this.actions.map(action => ({ key: action.key, cap: plainLabel(action.key), label: plainLabel(action.label) })),
       ...(this.exact ? [{ key: RAW, cap: RAW, label: "exact records", on: this.shown === this.exact }] : []),
-      { key: CLOSE, cap: "esc", label: "close", on: false },
-    ];
-    const room = width - 5;
-    const size = (shown: typeof items, labels: boolean) =>
-      shown.reduce((sum, item, index) => sum + (index ? 2 : 0) + visibleWidth(item.cap) + 2 + (labels && item.label ? 1 + visibleWidth(item.label) : 0), 0);
-    let shown = items, labels = size(items, true) <= room;
-    if (!labels) while (shown.length > 1 && size(shown, false) > room) shown = shown.slice(1);
-    if (size(shown, labels) > room) return undefined;
-    const border = PANEL_BG + PANEL_BLUE;
-    const fill = room - size(shown, labels);
-    let x = 1 + fill + 1, text = "";
-    const caps: Cap[] = [];
-    shown.forEach((item, index) => {
-      if (index) { text += "  "; x += 2; }
-      const cells = visibleWidth(item.cap) + 2 + (labels && item.label ? 1 + visibleWidth(item.label) : 0);
-      text += keyCap(item.cap, item.on) + (labels && item.label ? ` ${PANEL_MUTED}${item.label}${PANEL_TEXT}` : "");
-      caps.push({ key: item.key, from: x, to: x + cells });
-      x += cells;
-    });
-    this.caps = caps;
-    return `${border}╰${"─".repeat(fill)} ${text}${border} ─╯${PANEL_TEXT}${PANEL_BG}`;
+      { key: CLOSE, cap: "esc", label: plainLabel(this.input.closeLabel ?? "close") },
+    ], width);
+    this.caps = drawn?.caps ?? [];
+    return drawn?.line;
   }
   private scroll(to: number): void {
     const target = this.shown;
@@ -265,7 +279,7 @@ export async function openPager(ui: ExtensionUIContext, input: PagerInput, signa
     return await ui.custom<string | undefined>((tui, _theme, _keys, done) => {
       close = () => done(undefined);
       return new PagerView(input, () => tui.terminal.rows, () => tui.requestRender(), key => done(key));
-    }, { overlay: true, overlayOptions: PLACE });
+    }, { overlay: true, overlayOptions: PAGER_PLACE });
   } finally {
     signal?.removeEventListener("abort", abort);
   }

@@ -115,7 +115,7 @@ test("the local plan confirmation shows the engine's predicted worker and menu a
   const shown = plain(previewLines(proposal, preview, 40, 40, routing));
   for (const text of ["Predicted worker: pi-opus (routing label: ui) — matched routing[1]", "general — Ordinary work",
     "ui — Interface work (aliases: UI)"]) expect(shown).toContain(text);
-  expect(plain(previewLines(proposal, preview, 20, 3, routing))).toContain("in Chat:");
+  expect(plain(previewLines(proposal, preview, 20, 3, routing))).toContain("4 reads all:");
   // A multiline description is one terminal row per element, so the row budget holds.
   const multiline = { ...routing, routing_labels: [{ label: "ui", description: "Interface route.\nUse only when needed" }] };
   const rows = previewLines(proposal, preview, 24, 40, multiline);

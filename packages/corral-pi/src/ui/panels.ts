@@ -46,6 +46,7 @@ import { sessionCost } from "./usage-model.ts";
 import { BuildController, childQuestionCard } from "./build/build-controller.ts";
 import { BUILD_BOARD_ENTRY, BUILD_EXIT_ENTRY, BUILD_FINISH_ENTRY, buildEntryRenderer, type BuildEntry } from "./build/build-entries.ts";
 import { choiceRows, PASTE_START } from "./build/choice-dock.ts";
+import { openPlanReader } from "./build/plan-reader.ts";
 import { ComposerPaste, IMAGE_MARKER, StagedImages, type PasteBase } from "./composer-attach.ts";
 import { childIdOf, type BuildCardSource } from "./build/contract.ts";
 import { childActivity, steerable } from "./build/fleet-rows.ts";
@@ -262,6 +263,11 @@ export class NativePanels implements PanelSurface {
       focusComposer: () => this.focusComposer(), focusDock: () => this.focusChoice(),
       notice: (text, tone) => this.workbench.notice(text, tone), post: entry => this.post(entry),
       showPlan: () => { this.workbench.setView("plan"); }, openChild: id => this.workbench.openChild(id),
+      readPlan: async (data, signal) => {
+        const ui = this.ui;
+        if (!ui) throw new Error("The proposal reader needs a terminal");
+        await openPlanReader(ui, data, signal);
+      },
       color: agentColor, now: () => Date.now(), changed: () => this.refresh(), ...(options.marks ? { marks: options.marks } : {}),
       get dialogs() { return panels.attachedDialogs(); },
     }) : undefined;

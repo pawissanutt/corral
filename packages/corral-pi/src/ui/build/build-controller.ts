@@ -21,6 +21,7 @@ import { childHue } from "./contract.ts";
 import type { BuildCardSource, ComposerTarget } from "./contract.ts";
 import { steerable } from "./fleet-rows.ts";
 import { fastForward } from "./land-steps.ts";
+import type { PlanReaderData } from "./plan-reader.ts";
 
 export interface BuildControllerHost {
   readonly ui: BuildUi;
@@ -48,6 +49,8 @@ export interface BuildControllerHost {
    */
   readonly dialogs?: RemoteDialogs;
   showPlan(): void;
+  /** Opens the read-only proposal reader over the dialog; resolves once it closes. Absent where no terminal can draw it. */
+  readPlan?(data: () => PlanReaderData, signal: AbortSignal): Promise<void>;
   openChild(id: string): void;
   color(hue: number): string;
   now(): number;
@@ -112,6 +115,8 @@ export class BuildController implements BuildCardSource {
   private preview: PreviewState = { state: "loading" };
   private filing = false;
   private fileError: string | undefined;
+  /** The open proposal reader; aborted when its plan stops being the docked decision. */
+  private reading: AbortController | undefined;
   private answerFor: string | undefined;
   private steering = false;
   /**
@@ -440,6 +445,8 @@ export class BuildController implements BuildCardSource {
 
   dispose(): void {
     this.disposed = true;
+    this.reading?.abort();
+    this.reading = undefined;
     this.watchers.clear();
     this.watching?.dispose();
     this.watching = undefined;
@@ -512,7 +519,10 @@ export class BuildController implements BuildCardSource {
     }
     // Only a session with a board (not bare) ever tracks a plan.
     const plan = this.tracked, board = ui.board;
-    if (!plan || !board || board.proposed() !== plan || this.filing) return;
+    if (!plan || !board || board.proposed() !== plan) return;
+    // Reading decides nothing: the dialog stays docked with its choices as they were.
+    if (index === 3) { this.read(plan); return; }
+    if (this.filing) return;
     const dismiss = index === 2, start = index === 0;
     if (!dismiss && this.preview.state !== "ready") return;
     if (this.host.dialogs) {
@@ -656,7 +666,29 @@ export class BuildController implements BuildCardSource {
     }
   }
 
+  /** Opens the proposal reader on `plan`, once; the preview and routing are read live while it is open. */
+  private read(plan: BoardPlan): void {
+    const board = this.host.ui.board;
+    if (!board || this.reading) return;
+    if (!this.host.readPlan) { this.host.notice("The proposal reader needs a terminal", "warning"); return; }
+    const control = this.reading = new AbortController();
+    const data = (): PlanReaderData => {
+      const preview = this.tracked === plan ? this.preview : { state: "loading" as const };
+      const routing = board.routing?.();
+      return {
+        plan, filed: board.tasks(), ...(routing ? { routing } : {}),
+        ...(preview.state === "ready" ? { preview: preview.value } : { previewState: preview.state === "failed" ? preview.error : "loading" }),
+      };
+    };
+    this.host.readPlan(data, control.signal)
+      .catch(error => { if (!this.disposed) this.host.notice(message(error), "error"); })
+      .finally(() => { if (this.reading === control) this.reading = undefined; if (!this.disposed) this.host.changed(); });
+  }
+
   private close(): void {
+    // A reader over a decision that is gone (filed, discarded, answered elsewhere or replaced) closes with it.
+    this.reading?.abort();
+    this.reading = undefined;
     this.shown = undefined;
     this.watching?.dispose();
     this.watching = undefined;

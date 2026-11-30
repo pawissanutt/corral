@@ -14,6 +14,7 @@ import { BUILD_BOARD_ENTRY, BUILD_EXIT_ENTRY, BUILD_FINISH_ENTRY } from "./build
 import type { TranscriptMark } from "../../host/transcript-marks.ts";
 import type { BuildEntry } from "./build-entries.ts";
 import { choiceRows } from "./choice-dock.ts";
+import { PlanReaderView, type PlanReaderData } from "./plan-reader.ts";
 import { buildToolRenderers } from "./tool-renderers.ts";
 
 const ENTER = "\r", ESC = "\x1b";
@@ -59,6 +60,8 @@ function harness(options: { readonly remote?: boolean } = {}) {
     tasks: [] as BoardTaskStatus[], steer: true, answer: true, draft: "", focus: "composer", calls: [] as string[], options: OPTIONS,
     notices: [] as { text: string; tone: string }[], posts: [] as BuildEntry<unknown>[], marks: [] as TranscriptMark[],
     hostPosts: [] as BuildEntry<unknown>[],
+    /** The proposal reader as the panels open it; unset, it closes at once. */
+    read: undefined as ((data: () => PlanReaderData, signal: AbortSignal) => Promise<void>) | undefined,
     summary: { branch: "build/x", base: "a", head: "b", commits: 2, files: 3, added: 10, removed: 1, dirty: false, slices: [], outside: [] } as BuildSummary,
     preview: Promise.withResolvers<BoardPreview>(),
     /** Called where the host notifies exit subscribers and where the panels post an entry. */
@@ -157,6 +160,7 @@ function harness(options: { readonly remote?: boolean } = {}) {
     post: entry => { s.posts.push(entry); s.posted?.(); },
     marks: { add: mark => { s.marks.push(mark); return true; } },
     showPlan: () => { s.calls.push("board"); },
+    readPlan: async (data, signal) => { s.calls.push("read"); await s.read?.(data, signal); },
     openChild: id => { s.calls.push(`open ${id}`); },
     color: () => "", now: () => 1000, changed: () => {}, ...(dialogs ? { dialogs } : {}),
   });
@@ -376,7 +380,7 @@ test("filing waits for the preview and runs once even on a double pick; the host
   expect(shown).toContain("Long task title");
   expect(shown).toContain('size: s · difficulty: hard · tags: ["Needs  Design","Payments, EU"]');
   expect(shown).toContain("more rows");
-  expect(shown).toContain("in Chat");
+  expect(shown).toContain("4 reads all");
   expect(rows.every(row => visibleWidth(row) <= 80)).toBeTrue();
   expect(controller.dialog()!.options[0]!.unavailable).toBeUndefined();
 
@@ -399,6 +403,49 @@ test("filing waits for the preview and runs once even on a double pick; the host
   expect(s.posts).toEqual([]);
   expect(s.calls).toContain("board");
   expect(controller.dialog()).toBeUndefined();
+});
+
+test("in a short pane the reader reaches the last task's final line and dependencies; File only then files once", async () => {
+  const { s, controller, key } = harness();
+  const body = Array.from({ length: 30 }, (_, i) => `Acceptance line ${i + 1}.`).join("\n") + "\nFINAL LINE of the last task.";
+  const plan: BoardPlan = { ...PLAN, tasks: [...PLAN.tasks, { key: "import", title: "Slot import", depends: ["export", "T-9"], body }] };
+  s.proposed = plan;
+  controller.sync();
+  s.preview.resolve({ tracker: "T-0", tasks: plan.tasks.map((task, i) => ({ ...task, id: `T-${i + 10}` })) });
+  await settle();
+  controller.dock.guard(0);
+  const seen: string[] = [];
+  s.read = async data => {
+    let closed = false;
+    const view = new PlanReaderView(data, () => 12, () => {}, () => { closed = true; });
+    const press = (...keys: string[]) => { for (const k of keys) view.handleInput(k); };
+    seen.push(plain(view.render(40)));
+    press("\x1b[B", "\x1b[B", ENTER);
+    view.render(40);
+    press("\x1b[F");
+    seen.push(plain(view.render(40)));
+    press("\x1b[H");
+    seen.push(plain(view.render(40)));
+    press(ESC);
+    seen.push(plain(view.render(40)));
+    press(ESC);
+    expect(closed).toBeTrue();
+  };
+  key("4");
+  await settle();
+  expect(s.calls).toEqual(["preview", "read"]);
+  expect(seen[0]).toContain("Why");
+  expect(seen[1]).toContain("FINAL LINE of the last task.");
+  // Dependencies tell the proposed task (key, predicted ID) from one already on the board.
+  expect(seen[2]).toMatch(/proposed here · key export →[\s│]*predicted T-11/);
+  expect(seen[2]).toContain("already filed · T-9");
+  // Back lands on the row last read.
+  expect(seen[3]).toContain("▌import → T-12");
+  expect(controller.dialog()?.key).toMatch(/^plan:/);
+  expect(s.proposed).toBe(plan);
+  key("2");
+  await settle();
+  expect(s.calls).toEqual(["preview", "read", "file false", "board"]);
 });
 
 test("Not now discards the proposed plan", () => {

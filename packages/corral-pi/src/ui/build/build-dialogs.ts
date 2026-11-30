@@ -123,6 +123,7 @@ export function planDialog(plan: BoardPlan, preview: PreviewState, episode: numb
         detail: retry === false ? "recover the original filing, without duplicating tasks" : "they land in Backlog; you start them from the board",
         unavailable: retry === true ? locked : waiting },
       { label: "Not now", detail: "nothing is written; the plan is discarded", unavailable: locked },
+      { label: "Read every task", detail: "the rationale, then each task in full with its dependencies; nothing is filed or discarded" },
     ],
   };
 }
@@ -135,7 +136,7 @@ function cell(text: string, width: number): string {
 
 /**
  * The preview table fits kind/profile/dependencies by width. Metadata has its own rows, not the title's
- * truncation budget. When rows run out, point to the complete proposal in the Chat tool result.
+ * truncation budget. When rows run out, point to the dialog's fourth option, the proposal reader.
  */
 export function previewLines(plan: BoardPlan, preview: BoardPreview, width: number, rows: number, routing?: BoardPlanCheck): string[] {
   if (rows < 1 || width < 1) return [];
@@ -143,7 +144,7 @@ export function previewLines(plan: BoardPlan, preview: BoardPreview, width: numb
   const id = (key: string) => boardLabel(tasks.get(key)?.id ?? key);
   const label = (task: BoardPlan["tasks"][number]) => plainLabel(task.title);
   if (rows === 1) {
-    return [PANEL_MUTED + truncateToWidth(`${plan.tasks.length} ${plan.tasks.length === 1 ? "task" : "tasks"} · details in Chat`, width, "…")];
+    return [PANEL_MUTED + truncateToWidth(`${plan.tasks.length} ${plan.tasks.length === 1 ? "task" : "tasks"} · 4 reads every task`, width, "…")];
   }
   // The engine's readback, as returned: each task's prediction under it, the menu after them.
   const { menu } = routingLines(routing);
@@ -195,7 +196,7 @@ export function previewLines(plan: BoardPlan, preview: BoardPreview, width: numb
       lines[0] = taskId(first) + gap + truncateToWidth([project(first), metadata(first)].filter(Boolean).join(" · "), width - task - gap.length, "…");
     }
     // The locator leads, so a narrow dialog still says where the rest is.
-    lines.push(PANEL_MUTED + `in Chat: ${omitted} more ${omitted === 1 ? "row" : "rows"}${routing ? ", routing" : ""}`);
+    lines.push(PANEL_MUTED + `4 reads all: ${omitted} more ${omitted === 1 ? "row" : "rows"}${routing ? ", routing" : ""}`);
   }
   return lines.map(line => truncateToWidth(line, width, "…"));
 }
