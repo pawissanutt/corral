@@ -82,10 +82,14 @@ used OpenCode 2.3.2 and agy 1.5.19; they are not evidence for a current run.
 - **Checkout changes are read by pathname.** Untracked files are read component by
   component from the held checkout descriptor without following symlinks, and the
   checkout, Git directory and common directory identities are checked before and
-  after every read. Git still resolves the checkout path for tracked diffs itself,
-  so an agent that swaps the whole checkout out and back between those checks could
-  briefly have another directory's diff shown. The agent already has the owner's
-  filesystem authority; the risk is a mislabeled diff, not new access.
+  after every read. For an untracked read, the host also checks that the opened
+  directories and file are still in place before returning data. This can miss a
+  directory moved out and back entirely within that read; the held descriptors
+  still read the same inodes. For tracked diffs, Git resolves the checkout path
+  itself, so an agent that swaps the whole checkout out and back between the
+  identity checks could briefly have another directory's diff shown. The agent
+  already has the owner's filesystem authority; the risk is a mislabeled diff,
+  not new access.
 
 ## How to record a live acceptance run
 

@@ -1,5 +1,5 @@
 import { execFile, execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync, watch, type BigIntStats, type FSWatcher } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync, statSync, watch, type BigIntStats, type FSWatcher } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { comparisonArgs, type Comparison } from "../ui/panels-git.ts";
@@ -14,38 +14,53 @@ const gitOptions = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fs
   "-c", "status.submoduleSummary=false"];
 const READ_LIMIT = 256 * 1024, UNTRACKED_COUNTED = 100, UNTRACKED_BYTES = 4 * 1024 * 1024;
 const untrackedUnavailable = () => new Error("Untracked path is no longer a regular file inside the checkout.");
+const fdPath = (fd: number) => `/proc/self/fd/${fd}`;
+class UntrackedWalkChanged extends Error {}
+type UntrackedRead = (path: string, limit: number) => { bytes?: Buffer; mode: bigint };
 
-/** The only path lookup allowed for untracked contents. Undefined means over budget. */
-function readUntracked(rootFd: number, path: string, limit: number): Buffer | undefined {
+/** The only path lookup allowed for untracked contents. Missing bytes mean over budget. */
+function readUntracked(root: string, rootFd: number, path: string, limit: number, afterOpenParent?: (path: string) => void): ReturnType<UntrackedRead> {
   const parts = path.split("/"), leaf = parts.pop()!;
   if ([...parts, leaf].some(part => !part || part === "." || part === ".." || part.includes("\0"))) throw untrackedUnavailable();
-  let dir = rootFd;
+  const opened: { fd: number; name: string; expected: string }[] = [];
+  let dir = rootFd, expected = root;
   try {
     for (const part of parts) {
       // O_NOFOLLOW only protects the last component, so open precisely one at a time.
-      const next = openSync(`/proc/self/fd/${dir}/${part}`, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY);
-      if (dir !== rootFd) closeSync(dir);
-      dir = next;
+      const name = `${fdPath(dir)}/${part}`;
+      dir = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY);
+      expected = join(expected, part);
+      opened.push({ fd: dir, name, expected });
     }
-    const name = `/proc/self/fd/${dir}/${leaf}`, listed = lstatSync(name, { bigint: true });
+    afterOpenParent?.(path);
+    const name = `${fdPath(dir)}/${leaf}`, listed = lstatSync(name, { bigint: true });
     if (!listed.isFile()) throw untrackedUnavailable();
     // Nonblocking in case the regular file is replaced by a FIFO between lstat and open.
     const fd = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const stat = fstatSync(fd, { bigint: true });
-      if (!stat.isFile() || !same(listed, stat)) throw untrackedUnavailable();
-      if (stat.size > limit) return undefined;
-      const bytes = Buffer.allocUnsafe(Number(stat.size));
-      let offset = 0;
-      while (offset < bytes.length) {
-        const read = readSync(fd, bytes, offset, bytes.length - offset, offset);
-        if (!read) break;
-        offset += read;
-      }
-      return bytes.subarray(0, offset);
-    } finally { closeSync(fd); }
+    opened.push({ fd, name, expected: join(expected, leaf) });
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || !same(listed, stat)) throw untrackedUnavailable();
+    if (stat.size > limit) return { mode: stat.mode };
+    const bytes = Buffer.allocUnsafe(Number(stat.size));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const read = readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (!read) break;
+      offset += read;
+    }
+    return { bytes: bytes.subarray(0, offset), mode: stat.mode };
   } catch { throw untrackedUnavailable(); }
-  finally { if (dir !== rootFd) closeSync(dir); }
+  finally {
+    try {
+      // Verify every edge of the held walk, even on error or size omission. A directory moved
+      // out and back entirely within the read can go undetected, but the descriptors read the same inodes.
+      if (readlinkSync(fdPath(rootFd)) !== root) throw changed();
+      for (const { fd, name, expected } of opened) {
+        if (!same(fstatSync(fd, { bigint: true }), lstatSync(name, { bigint: true })) || readlinkSync(fdPath(fd)) !== expected) throw changed();
+      }
+    } catch { throw new UntrackedWalkChanged(); }
+    finally { for (const { fd } of opened.reverse()) closeSync(fd); }
+  }
 }
 
 const binary = (bytes: Buffer) => bytes.subarray(0, 8000).includes(0);
@@ -56,15 +71,18 @@ function countLines(bytes: Buffer) {
   return lines;
 }
 
-function untrackedStats(rootFd: number, files: readonly PanelFile[], signal: AbortSignal) {
+function untrackedStats(read: UntrackedRead, files: readonly PanelFile[], signal: AbortSignal) {
   const rows = new Map<string, { added: number | null; removed: number | null }>();
   let remaining = UNTRACKED_BYTES, counted = 0;
   for (const file of files) {
     if (signal.aborted || counted >= UNTRACKED_COUNTED) break;
     if (file.status !== "??") continue;
     let bytes: Buffer | undefined;
-    try { bytes = readUntracked(rootFd, file.path, Math.min(READ_LIMIT, remaining)); }
-    catch { continue; } // Preserve the listed row, but without counts for a refused file.
+    try { ({ bytes } = read(file.path, Math.min(READ_LIMIT, remaining))); }
+    catch (error) {
+      if (error instanceof UntrackedWalkChanged) throw error;
+      continue; // Preserve the listed row, but without counts for a refused file.
+    }
     if (!bytes) continue;
     counted++;
     remaining -= bytes.length;
@@ -82,27 +100,32 @@ function quotePath(path: string) {
 }
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-function untrackedPatch(path: string, bytes: Buffer | undefined) {
+function untrackedPatch(path: string, { bytes, mode }: ReturnType<UntrackedRead>) {
   const from = quotePath(`a/${path}`), to = quotePath(`b/${path}`);
-  const header = `diff --git ${from} ${to}\nnew file mode 100644\n`;
-  // As with a Git binary diff, show metadata but never include the body of an omitted file.
-  const omitted = `${header}Binary files /dev/null and ${to} differ\n`;
-  if (!bytes || binary(bytes)) return omitted;
+  const header = `diff --git ${from} ${to}\nnew file mode ${mode & 0o111n ? "100755" : "100644"}\n`;
+  // Use the existing boundedPatch overflow contract so the client shows its usual truncation notice.
+  const tooLarge = () => Object.assign(new Error("Untracked patch exceeds the read limit"), {
+    code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", stdout: header,
+  });
+  if (!bytes) throw tooLarge();
+  const binaryPatch = `${header}Binary files /dev/null and ${to} differ\n`;
+  if (binary(bytes)) return binaryPatch;
   if (!bytes.length) return header;
+  let text: string;
+  try { text = utf8.decode(bytes); }
+  catch { return binaryPatch; }
   const lines = countLines(bytes);
   const tail = endsWithNewline(bytes) ? "" : "\n\\ No newline at end of file\n";
   const tab = to.includes(" ") && !to.startsWith('"') ? "\t" : "";
   const hunk = `${header}--- /dev/null\n+++ ${to}${tab}\n@@ -0,0 +1${lines === 1 ? "" : `,${lines}`} @@\n`;
-  if (Buffer.byteLength(hunk) + bytes.length + lines + tail.length > READ_LIMIT) return omitted;
-  let text: string;
-  try { text = utf8.decode(bytes); }
-  catch { return omitted; }
+  if (Buffer.byteLength(hunk) + bytes.length + lines + tail.length > READ_LIMIT) throw tooLarge();
   const body = `+${text.replaceAll("\n", "\n+")}`;
   return `${hunk}${tail ? body + tail : body.slice(0, -1)}`;
 }
 
 /** Capture the worktree, its Git dir, and shared refs/objects before handing the tree to the provider. */
-export function pinAcpChanges(root: string, base: string, expectedRoot: BigIntStats) {
+export function pinAcpChanges(root: string, base: string, expectedRoot: BigIntStats,
+  testHooks?: { afterOpenUntrackedParent?(path: string): void }) {
   if (process.platform !== "linux") throw changed(); // No traversable directory descriptor path on other platforms.
   const pins = new Map<string, { fd: number; path: string; identity: BigIntStats }>();
   const watchers: FSWatcher[] = [];
@@ -174,20 +197,25 @@ export function pinAcpChanges(root: string, base: string, expectedRoot: BigIntSt
       (await execute("git", [...gitOptions, ...args], { ...command, env: pinnedEnv, maxBuffer: READ_LIMIT, signal })).stdout;
     // The outer request also verifies identity, but don't touch a closed (possibly reused)
     // descriptor if the reader was shut down while awaiting the Git enumeration.
-    const checkedRead = <T>(read: () => T) => {
+    const read: UntrackedRead = (path, limit) => readUntracked(root, rootFd, path, limit, testHooks?.afterOpenUntrackedParent);
+    const checkedRead = <T>(run: () => T) => {
       verify();
-      try { return read(); }
-      finally { verify(); }
+      try { return run(); }
+      catch (error) {
+        // The outer verified request maps an invalid pin to acp_unavailable, with no partial data.
+        if (error instanceof UntrackedWalkChanged) invalid = true;
+        throw error;
+      } finally { verify(); }
     };
     return {
       root, base, verify, git, close,
       async untrackedStats(files: readonly PanelFile[], signal: AbortSignal) {
-        return checkedRead(() => untrackedStats(rootFd, files, signal));
+        return checkedRead(() => untrackedStats(read, files, signal));
       },
       async readPatch(file: PanelFile, signal: AbortSignal, comparison: Comparison, base?: string) {
         if (file.status === "??") {
           signal.throwIfAborted();
-          return checkedRead(() => untrackedPatch(file.path, readUntracked(rootFd, file.path, READ_LIMIT)));
+          return checkedRead(() => untrackedPatch(file.path, read(file.path, READ_LIMIT)));
         }
         // Git treats an index entry behind a leading symlink as missing, but does not use our descriptor walk.
         const diff = ["diff", "--no-color", "--no-ext-diff", "--no-textconv"];
