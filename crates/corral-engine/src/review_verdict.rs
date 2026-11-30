@@ -25,6 +25,13 @@ pub(crate) struct ReviewRequest {
     submission: i64,
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct ApprovalIdentity {
+    submission: i64,
+    verdict: Option<i64>,
+    pub(crate) candidate: Option<String>,
+}
+
 impl Store {
     /// Use the submitted candidate and its event sequence, not the moving branch
     /// or a round number alone (the owner can reset and reuse review rounds).
@@ -115,13 +122,34 @@ impl Store {
     /// A bound Pi approval authorizes only the branch head admitted with its receipt.
     /// Manual and legacy verdicts keep their existing landing semantics.
     pub(crate) fn bound_approval_sha(&self, task: &Task) -> Result<Option<String>> {
-        self.connection.query_row(
-            "SELECT CASE WHEN json_extract(detail,'$.approve') THEN json_extract(detail,'$.candidate') END
-             FROM events WHERE task=?1 AND kind='verdict' AND json_extract(detail,'$.round')=?2
-               AND seq > COALESCE((SELECT MAX(seq) FROM events WHERE task=?1 AND kind='done'),0)
-             ORDER BY seq DESC LIMIT 1",
-            params![task.id, task.round], |row| row.get::<_, Option<String>>(0),
-        ).optional().map(Option::flatten).context("read candidate authorized by Pi approval")
+        Ok(self.approval_identity(task)?.candidate)
+    }
+
+    /// Pin the authorization even for legacy verdicts that have no candidate SHA.
+    pub(crate) fn approval_identity(&self, task: &Task) -> Result<ApprovalIdentity> {
+        self.connection
+            .query_row(
+                "WITH submission(seq) AS (
+                 SELECT COALESCE(MAX(seq),0) FROM events WHERE task=?1 AND kind='done'
+             )
+             SELECT submission.seq, verdict.seq,
+                    CASE WHEN json_extract(verdict.detail,'$.approve')
+                         THEN json_extract(verdict.detail,'$.candidate') END
+             FROM submission LEFT JOIN events AS verdict ON verdict.seq = (
+                 SELECT seq FROM events WHERE task=?1 AND kind='verdict'
+                   AND json_extract(detail,'$.round')=?2 AND seq > submission.seq
+                 ORDER BY seq DESC LIMIT 1
+             )",
+                params![task.id, task.round],
+                |row| {
+                    Ok(ApprovalIdentity {
+                        submission: row.get(0)?,
+                        verdict: row.get(1)?,
+                        candidate: row.get(2)?,
+                    })
+                },
+            )
+            .context("read submission and review approval identity")
     }
 
     pub(crate) fn recorded_review_verdict(&self, run: &Run, request: &str) -> Result<bool> {

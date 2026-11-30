@@ -63,6 +63,8 @@ struct StoredAttempt {
     decision: Option<Decision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     by: Option<Actor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    landing_base: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -108,6 +110,18 @@ impl Engine {
         actor: Actor,
         effects_started: &mut bool,
     ) -> Result<Check> {
+        self.run_gate_for_target(run, round, project, actor, effects_started, None)
+    }
+
+    pub(crate) fn run_gate_for_target(
+        &self,
+        run: &Run,
+        round: u32,
+        project: Option<&EffectiveProject>,
+        actor: Actor,
+        effects_started: &mut bool,
+        landing_base: Option<&str>,
+    ) -> Result<Check> {
         let _writer;
         let snapshot;
         let snapshot_run;
@@ -141,7 +155,8 @@ impl Engine {
             self.check_unattended_gate(run, &sha)?;
         }
         *effects_started = true;
-        let (mut runner, mut log) = GateRunner::start(self, run, sha, round, steps, actor)?;
+        let (mut runner, mut log) =
+            GateRunner::start(self, run, sha, round, steps, actor, landing_base)?;
         let commands = runner.commands(run, project, &mut log);
         let path = runner.path.clone();
         let proposed = runner
@@ -499,6 +514,19 @@ impl Engine {
 }
 
 impl Store {
+    /// Landing gates also pin their integration base, even if a different base
+    /// happens to produce the same candidate SHA. Legacy/ordinary gates are SHA-only.
+    pub(crate) fn gate_landing_base(&self, check: &Check) -> Result<Option<String>> {
+        self.connection
+            .query_row(
+                "SELECT (SELECT json_extract(document,'$.landing_base') FROM gate_attempts
+             WHERE task=?1 AND json_extract(document,'$.check.log')=?2)",
+                params![check.task, check.log],
+                |row| row.get(0),
+            )
+            .context("read landing gate's pinned base")
+    }
+
     fn latest_stored_gate_attempt(&self, task: &str) -> Result<Option<StoredAttempt>> {
         self.optional_document(
             "SELECT document FROM gate_attempts WHERE task=?1 ORDER BY seq DESC LIMIT 1",
@@ -536,7 +564,8 @@ impl Store {
     fn finish_gate_attempt(&self, attempt: &GateAttempt) -> Result<()> {
         self.connection
             .execute(
-                "UPDATE gate_attempts SET document=?3 WHERE task=?1 AND id=?2",
+                "UPDATE gate_attempts SET document=json_set(?3, '$.landing_base',
+                    json_extract(document, '$.landing_base')) WHERE task=?1 AND id=?2",
                 params![attempt.task, attempt.id, encode(attempt)?],
             )
             .context("finish gate attempt")?;
@@ -552,6 +581,7 @@ impl GateRunner {
         round: u32,
         steps: u32,
         by: Actor,
+        landing_base: Option<&str>,
     ) -> Result<(Self, File)> {
         let parent = engine.gate_path(&run.task, "");
         fs::create_dir_all(&parent).context("create gate attempts directory")?;
@@ -616,6 +646,7 @@ impl GateRunner {
             interrupted_end: None,
             decision: None,
             by: Some(by),
+            landing_base: landing_base.map(str::to_owned),
         };
         engine
             .store

@@ -95,6 +95,7 @@ pub fn event_text(event: &Event) -> String {
             None => "sent back".into(),
         },
         EventKind::Ready => "ready to land".into(),
+        EventKind::Landing => format!("landing · {}", landing_detail(event)),
         EventKind::Landed => {
             let sha: Option<String> = field(event, "sha").map(|sha| sha.chars().take(7).collect());
             match (sha, field(event, "base")) {
@@ -140,6 +141,7 @@ pub fn event_detail(event: &Event) -> String {
             .get("round")
             .and_then(Value::as_u64)
             .map(|round| format!("round {round}")),
+        EventKind::Landing => Some(landing_detail(event)),
         EventKind::Landed => {
             let sha: Option<String> = field(event, "sha").map(|sha| sha.chars().take(7).collect());
             match (sha, field(event, "base")) {
@@ -152,6 +154,25 @@ pub fn event_detail(event: &Event) -> String {
         _ => None,
     }
     .unwrap_or_default()
+}
+
+fn landing_detail(event: &Event) -> String {
+    let mut detail = match field(event, "phase") {
+        Some("waiting_for_lock") => "waiting for the repository lock".to_owned(),
+        Some("needs_revalidation") => "needs revalidation".to_owned(),
+        Some("validating") => "validating candidate".to_owned(),
+        _ => return "phase not recorded".into(),
+    };
+    if let Some(target) = field(event, "target") {
+        detail.push_str(&format!(" · {target}"));
+    }
+    if let Some(pid) = event.detail.get("holder_pid").and_then(Value::as_u64) {
+        detail.push_str(&format!(" · holder PID {pid}"));
+    }
+    if let Some(wait) = event.detail.get("wait_ms").and_then(Value::as_u64) {
+        detail.push_str(&format!(" · waited {wait} ms"));
+    }
+    detail
 }
 
 /// What a rule the engine names in a `forced` event's `skipped` list means, in the words the

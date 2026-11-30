@@ -351,6 +351,24 @@ conversation records and never forces Git to delete a worktree or branch.
 - **Build:** works in Git directly, without a task. You choose whether to keep,
   continue or land the work.
 
+### Watching a task land
+
+`corral-next log <task>` and the app’s event history show landing phases. The
+`validating` event names the pinned
+landing target and source commit; rebasing and any new gate run in the leased
+worker checkout without the repository landing lock. `waiting_for_lock` records
+when the wait began and, on Linux when known, the holder PID. A successful or
+stale landing records the elapsed wait in `wait_ms` if the lock was contended.
+These are log observations, not liveness guarantees after a process exits.
+
+If another task lands first, `needs_revalidation` records the movement. Use the
+ordinary approval retry offered by the task; it evaluates the current target
+instead of applying the old result. An interrupted approval does not resume a
+pending ref update on restart. The exact ref update protects local checkout
+files but is not a porcelain merge and does not run `post-merge`. If interrupted
+during the final checkout write itself, inspect the target checkout before
+retrying: Git cannot commit its files, index and ref as one transaction.
+
 ### Recovering a Pi code-review verdict
 
 Pi saves the decision and notes before starting `corral-next`. If the engine has

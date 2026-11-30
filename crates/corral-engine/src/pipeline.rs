@@ -225,18 +225,21 @@ impl Engine {
         }
         let project = self.project_for(&task)?;
         let checked = if let Some(project) = project.as_ref().filter(|p| !p.gate.is_empty()) {
-            let check = match self.store.latest_check(id, CheckKind::Gate, &head)? {
-                Some(check) => {
-                    self.check_reused_gate(&check)?;
-                    check
-                }
-                None => self.run_gate(
+            let check = if let Some(check) = self.store.latest_check(id, CheckKind::Gate, &head)?
+                && self.store.gate_landing_base(&check)?.is_none()
+            {
+                self.check_reused_gate(&check)?;
+                check
+            } else {
+                // A landing gate may be for a now-stale or retargeted integration.
+                // In particular, do not send back a submission based on its failure.
+                self.run_gate(
                     &worker,
                     task.round,
                     Some(project),
                     Actor::Auto,
                     effects_started,
-                )?,
+                )?
             };
             if check.result == CheckResult::Fail {
                 return self.send_back(id, &gate_notes(&check));

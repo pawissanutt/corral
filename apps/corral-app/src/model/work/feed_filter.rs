@@ -14,7 +14,7 @@ pub enum Category {
     Task,
     /// Dispatched, resumed, replied, done or stopped.
     Run,
-    /// Gate, review, verdict, sent back, ready and landed.
+    /// Gate, review, verdict, sent back, ready and landing.
     Review,
     /// Comments and artifacts.
     Note,
@@ -48,6 +48,7 @@ impl Category {
             | EventKind::Verdict
             | EventKind::SentBack
             | EventKind::Ready
+            | EventKind::Landing
             | EventKind::Landed => Category::Review,
             EventKind::Commented | EventKind::Artifact => Category::Note,
             EventKind::Blocked | EventKind::Error | EventKind::Forced => Category::Problem,

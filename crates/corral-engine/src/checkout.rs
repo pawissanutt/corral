@@ -51,10 +51,11 @@ impl Checkout {
     }
 
     pub fn merge_base(&self) -> Result<String> {
-        let out = output(
-            &self.repo,
-            &["merge-base", &self.base_ref(), &self.branch_ref()],
-        )?;
+        self.merge_base_at(&self.base_ref(), &self.branch_ref())
+    }
+
+    pub fn merge_base_at(&self, base: &str, head: &str) -> Result<String> {
+        let out = output(&self.repo, &["merge-base", base, head])?;
         if !out.status.success() {
             if !self.base_sha.is_empty()
                 && !corral_git::local_branch_exists(&self.repo, &self.base)?
@@ -70,7 +71,7 @@ impl Checkout {
         if !self.base_sha.is_empty()
             && sha != self.base_sha
             && !corral_git::is_ancestor(&self.repo, &self.base_sha, &sha)?
-            && corral_git::is_ancestor(&self.repo, &self.base_sha, &self.branch_ref())?
+            && corral_git::is_ancestor(&self.repo, &self.base_sha, head)?
         {
             return Ok(self.base_sha.clone());
         }

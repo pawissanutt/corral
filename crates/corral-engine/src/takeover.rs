@@ -151,18 +151,7 @@ impl Engine {
     }
 
     // Landing onto another task's checked-out branch also writes that checkout.
-    // The caller holds the repository landing lock while resolving and using it.
-    pub(crate) fn landing_target_writer(
-        &self,
-        repo: &Path,
-        target: &str,
-    ) -> Result<Option<CheckoutGuard>> {
-        let Some(path) = crate::checkout::branch_worktree(repo, target)? else {
-            return Ok(None);
-        };
-        self.landing_checkout_writer(repo, &path)
-    }
-
+    // Take its writer lease only for the exact checkout selected for finalization.
     pub(crate) fn landing_checkout_writer(
         &self,
         repo: &Path,

@@ -18,6 +18,13 @@ pub use file_tree::{
 mod graph;
 pub use graph::{GraphCommit, LABELS_MAX, RefLabels, log_page, ref_labels, resolve_tip};
 mod history;
+mod landing;
+pub use landing::{
+    fast_forward, fast_forward_exact_guarded, fast_forward_in_worktree,
+    fast_forward_in_worktree_guarded,
+};
+#[cfg(test)]
+mod landing_tests;
 mod memo;
 mod objects;
 pub use objects::{blob_size, committed_blob, committed_paths, stream_blob};
@@ -168,17 +175,20 @@ fn git_raw_configured(
 ) -> Result<Output> {
     work::record();
     let _timer = work::timed();
-    let mut command = Command::new("git");
-    scrub_env(&mut command, std::env::vars_os().map(|(name, _)| name));
+    let mut command = git_command(dir, args);
     configure(&mut command);
     let _leases = inherit_command_leases(&mut command)?;
     command
-        .arg("-C")
-        .arg(dir)
-        .args(args)
         .stdin(Stdio::null())
         .output()
         .with_context(|| format!("failed to spawn `{}`", cmdline(dir, args)))
+}
+
+fn git_command(dir: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    scrub_env(&mut command, std::env::vars_os().map(|(name, _)| name));
+    command.arg("-C").arg(dir).args(args);
+    command
 }
 
 fn fail(dir: &Path, args: &[&str], out: &Output) -> anyhow::Error {
@@ -658,76 +668,6 @@ pub fn land_prepared(
     prepare(&before, &candidate)?;
     git(repo, &["merge", "--ff-only", branch])?;
     rev_sha(repo, base)
-}
-
-/// Fast-forward a local base, letting Git protect any checked-out files.
-/// Caller holds `landing_lock` across rebase, checks and this update.
-pub fn fast_forward(repo: &Path, branch: &str, base: &str) -> Result<()> {
-    let args = ["symbolic-ref", "--quiet", "HEAD"];
-    let out = git_raw(repo, &args)?;
-    let base_ref = format!("refs/heads/{base}");
-    match out.status.code() {
-        Some(0) if String::from_utf8_lossy(&out.stdout).trim_end() == base_ref => {
-            git(repo, &["merge", "--ff-only", "--", branch])?;
-        }
-        Some(0 | 1) => {
-            let refspec = format!("refs/heads/{branch}:{base_ref}");
-            git(repo, &["fetch", ".", &refspec])?;
-        }
-        _ => return Err(fail(repo, &args, &out)),
-    }
-    Ok(())
-}
-
-/// Fast-forward an existing target, merging in its checkout if Git lists one.
-/// Caller holds `landing_lock` across rebase, checks and this update.
-pub fn fast_forward_in_worktree(repo: &Path, branch: &str, target: &str) -> Result<()> {
-    fast_forward_in_worktree_guarded(repo, branch, target, |_| Ok(()))
-}
-
-/// Acquire a writer guard for the exact selected checkout, not an earlier branch lookup.
-/// When no linked checkout is selected the fallback never discovers one to write into.
-pub fn fast_forward_in_worktree_guarded<G>(
-    repo: &Path,
-    branch: &str,
-    target: &str,
-    guard: impl FnOnce(&Path) -> Result<G>,
-) -> Result<()> {
-    let target_ref = format!("refs/heads/{target}");
-    let args = ["worktree", "list", "--porcelain", "-z"];
-    let out = git_raw(repo, &args)?;
-    if !out.status.success() {
-        return Err(fail(repo, &args, &out));
-    }
-    let branch_field = format!("branch {target_ref}");
-    let mut path = None;
-    for field in out.stdout.split(|byte| *byte == 0) {
-        if field.is_empty() {
-            path = None;
-        } else if let Some(name) = field.strip_prefix(b"worktree ") {
-            path = Some(name);
-        } else if field == branch_field.as_bytes() {
-            let path = path.context("malformed worktree path")?;
-            #[cfg(unix)]
-            let path = {
-                use std::os::unix::ffi::OsStrExt as _;
-                Path::new(std::ffi::OsStr::from_bytes(path))
-            };
-            #[cfg(not(unix))]
-            let path = Path::new(std::str::from_utf8(path).context("decode worktree path")?);
-            let _writer = guard(path)?;
-            anyhow::ensure!(
-                symbolic_branch(path, "HEAD")?.as_deref() == Some(target_ref.as_str()),
-                "{} is no longer on {target}",
-                path.display()
-            );
-            let source = format!("refs/heads/{branch}");
-            git(path, &["merge", "--ff-only", "--", &source])?;
-            return Ok(());
-        }
-    }
-    let _writer = guard(repo)?;
-    fast_forward(repo, branch, target)
 }
 
 /// Serialize corral landing across worktrees and workspace stores sharing this repository.

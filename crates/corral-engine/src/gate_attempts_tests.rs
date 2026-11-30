@@ -6,6 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "landing_validation_tests.rs"]
+mod landing_validation_tests;
+
 const ROOT: &str = "CORRAL_TEST_GATE_ATTEMPT_ROOT";
 const WAIT: &str = "printf 'started-%s\\n' \"$MARKER\"; if test \"$MARKER\" = interrupted; then exec >\"$BARRIER.redirected\" 2>&1; printf 'redirected\\n'; fi; if test \"$PAUSE\" = yes; then i=0; until test -f \"$BARRIER\"; do i=$((i+1)); test \"$i\" -lt 200 || exit 1; sleep .05; done; printf 'released-%s\\n' \"$MARKER\"; fi";
 const OUTPUT: &str =
@@ -25,6 +28,12 @@ impl Runner {
             .stdin(Stdio::null())
             .spawn().unwrap())
     }
+
+    #[track_caller]
+    fn wait_success(&mut self) {
+        let status = until(|| self.0.try_wait().unwrap());
+        assert!(status.success(), "gate test runner exited with {status}");
+    }
 }
 
 impl Drop for Runner {
@@ -34,6 +43,7 @@ impl Drop for Runner {
     }
 }
 
+#[track_caller]
 fn until<T>(mut read: impl FnMut() -> Option<T>) -> T {
     let start = Instant::now();
     loop {
@@ -46,6 +56,18 @@ fn until<T>(mut read: impl FnMut() -> Option<T>) -> T {
         );
         thread::sleep(Duration::from_millis(25));
     }
+}
+
+#[track_caller]
+fn wait_for_start(engine: &Engine, task: &str, marker: &str) -> GateAttemptPage {
+    until(|| {
+        let attempt = engine.latest_gate_attempt(task).unwrap()?;
+        let page = engine
+            .gate_attempt_page(task, &attempt.id, None)
+            .unwrap()
+            .unwrap();
+        (page.text.contains(&format!("started-{marker}"))).then_some(page)
+    })
 }
 
 #[test]
@@ -62,6 +84,7 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
                 vec![TREE.into(), "exit 97".into()]
             }
             "waiting" => vec!["true".into()],
+            "stale" | "restart" => vec![WAIT.into()],
             _ => vec![WAIT.into(), OUTPUT.into()],
         };
         engine.config.projects.insert(
@@ -85,13 +108,17 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
         );
         engine.pipeline = PipelineMode::Off;
         match marker.as_str() {
-            "landing" | "waiting" => {
+            "landing" | "waiting" | "restart" | "stale" => {
                 engine.runner = Box::new(FakeRunner::new());
-                fs::write(Path::new(&root).join(format!("{marker}.ready")), "ready").unwrap();
-                assert_eq!(
-                    engine.approve(&id, None, false).unwrap().outcome,
-                    Some(Outcome::Landed)
-                );
+                let approved = engine.approve(&id, None, false);
+                if marker == "stale" {
+                    match approved {
+                        Ok(run) => assert_ne!(run.outcome, Some(Outcome::Landed)),
+                        Err(error) => assert!(format!("{error:#}").contains("needs revalidation")),
+                    }
+                } else {
+                    assert_eq!(approved.unwrap().outcome, Some(Outcome::Landed));
+                }
             }
             "timeout" | "contended" | "cancelled" => {
                 let error = engine.gate(&id).unwrap_err();
@@ -113,16 +140,8 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
             .unwrap()
             .unwrap()
     };
-    let wait_for_start = |marker: &str| -> GateAttemptPage {
-        until(|| {
-            let attempt = cx.engine.latest_gate_attempt(&task).unwrap()?;
-            let page = page(&attempt.id, None);
-            (page.text.contains(&format!("started-{marker}"))).then_some(page)
-        })
-    };
-
     let mut runner = Runner::start(root, &task, "first", true);
-    let first = wait_for_start("first");
+    let first = wait_for_start(&cx.engine, &task, "first");
     let seq = cx.engine.store.latest_seq().unwrap();
     assert_eq!(first.attempt.state, GateAttemptState::Running);
     assert_eq!(first.attempt.command.as_deref(), Some(WAIT));
@@ -181,7 +200,7 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
     );
 
     let mut runner = Runner::start(root, &task, "interrupted", true);
-    let active = wait_for_start("interrupted");
+    let active = wait_for_start(&cx.engine, &task, "interrupted");
     let redirected = root.join("interrupted.redirected");
     until(|| {
         fs::read_to_string(&redirected)
@@ -245,7 +264,7 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
         ("cancelled", GateAttemptState::Cancelled, Actor::Owner),
     ] {
         let mut runner = Runner::start(root, &task, marker, true);
-        let active = wait_for_start(marker);
+        let active = wait_for_start(&cx.engine, &task, marker);
         let pid = sleeper(root, marker);
         assert!(active.attempt.can_cancel);
         let start = active.attempt.command_started.unwrap();
@@ -383,7 +402,7 @@ fn contended_gate_timeout_stops_before_sqlite_recovers_and_cannot_be_forced() {
 }
 
 #[test]
-fn landing_cancel_survives_runner_loss_and_releases_the_waiter() {
+fn landing_cancel_survives_runner_loss_after_independent_landing() {
     let mut cx = Fixture::new(&[]);
     cx.engine.pipeline = PipelineMode::Off;
     let root = &cx.engine.root;
@@ -401,12 +420,10 @@ fn landing_cancel_survives_runner_loss_and_releases_the_waiter() {
 
     let mut active = Runner::start(root, &first, "landing", true);
     let pid = sleeper(root, "landing");
+    Runner::start(root, &second, "waiting", false).wait_success();
+    assert_eq!(cx.task(&second).status, Status::Done);
     let attempt = cx.engine.latest_gate_attempt(&first).unwrap().unwrap();
     assert_eq!(attempt.state, GateAttemptState::Running);
-    assert!(corral_git::try_landing_lock(&cx.repo).unwrap().is_none());
-    let mut waiting = Runner::start(root, &second, "waiting", false);
-    until(|| root.join("waiting.ready").is_file().then_some(()));
-    assert!(waiting.0.try_wait().unwrap().is_none());
 
     // Hold the runner before accepting the cancellation: it cannot record a check
     // before it is killed, so the next engine must reconcile the durable intent.
@@ -434,22 +451,21 @@ fn landing_cancel_survives_runner_loss_and_releases_the_waiter() {
             .unwrap()
             .cleanup_pending
     );
-    assert!(corral_git::try_landing_lock(&cx.repo).unwrap().is_none());
     active.0.kill().unwrap();
     assert!(!active.0.wait().unwrap().success());
-    assert!(until(|| waiting.0.try_wait().unwrap()).success());
-    assert!(!Path::new("/proc").join(pid).exists());
-    assert_eq!(cx.task(&second).status, Status::Done);
+    // B no longer synchronizes with A's command-tree drain. Observe it directly.
+    let descendant = Path::new("/proc").join(pid);
+    until(|| (!descendant.exists()).then_some(()));
     assert_eq!(cx.task(&first).status, Status::Review);
 
     let mut reopened = Engine::open(root).unwrap();
     reopened.config = cx.engine.config.clone();
     reopened.pipeline = PipelineMode::Off;
-    let settled = reopened.latest_gate_attempt(&first).unwrap().unwrap();
-    assert_eq!(
-        (settled.id.as_str(), settled.state),
-        (attempt.id.as_str(), GateAttemptState::Cancelled)
-    );
+    let settled = until(|| {
+        let attempt = reopened.latest_gate_attempt(&first).unwrap()?;
+        (attempt.state == GateAttemptState::Cancelled && attempt.check.is_some()).then_some(attempt)
+    });
+    assert_eq!(settled.id, attempt.id);
     let check = settled.check.unwrap();
     assert_eq!((check.result, check.by), (CheckResult::Fail, Actor::Owner));
     assert!(
