@@ -8,7 +8,9 @@ import type { SelectorComponent } from "@earendil-works/pi-coding-agent";
 import { decodeKittyPrintable, getKeybindings, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { Role } from "../roles/types.ts";
-import { APPEARANCE_CHOICES, canonicalAppearance, type Appearance, type Bell, type Density, type Motion } from "./appearance.ts";
+import { APPEARANCE_CHOICES, canonicalAppearance, terminalSupport, type Appearance, type Bell, type Density, type Motion, type TerminalSupport } from "./appearance.ts";
+import { AppearanceEditor, lookSummary, type EditorStatus, type Look, type LookControl } from "./appearance-editor.ts";
+import type { ReadingPreferences } from "./reading-theme.ts";
 import { FILTER_KEY, keyData, keyLabel, piKey } from "./keymap.ts";
 import { dialogHintRow, type DialogHint, type DialogHintHit } from "./owner-dialog-parts.ts";
 import { backLine, bold, listRow, wrap } from "./panel-parts.ts";
@@ -44,6 +46,8 @@ export type WorkspaceSettings =
   | { readonly editable: false; readonly reason: string };
 export interface SettingsSnapshot {
   readonly personal: PersonalSettings;
+  /** The saved reading options (Markdown, review cues, personal phrases). */
+  readonly reading: ReadingPreferences;
   readonly workspace: WorkspaceSettings;
 }
 /** The host's durable settings. Each write rejects with an owner-readable Error and then wrote nothing. */
@@ -54,6 +58,8 @@ export interface SettingsControl {
   setStartupModel(selector: string | null): Promise<void>;
   /** One changed field per call. */
   setPersonal(patch: Partial<PersonalSettings>): Promise<void>;
+  /** Saves the palette and reading options of `look` that differ from `saved`; personal files only. */
+  setLook(look: Look, saved: Look): Promise<void>;
 }
 
 type PersonalId = keyof PersonalSettings;
@@ -73,8 +79,9 @@ interface PersonalSpec {
   readonly choices: readonly Choice[];
 }
 const PERSONAL: readonly PersonalSpec[] = [
-  { id: "appearance", label: "Appearance", describe: "The palette Corral Pi terminals open with. Without truecolor, "
-    + "the terminal's own colors show it, with reverse video and labels for state.", choices: APPEARANCE_CHOICES },
+  { id: "appearance", label: "Appearance & reading", describe: "The palette, Quiet or Colorful Markdown, review cues and "
+    + "personal phrases Corral Pi terminals open with, edited beside a sample review. Without truecolor, the terminal's own "
+    + "colors show them, with reverse video, underlines and labels for state.", choices: APPEARANCE_CHOICES },
   { id: "density", label: "Density", describe: "Spacing around the composer's draft.", choices: [
     { value: "comfortable", label: "Comfortable" }, { value: "compact", label: "Compact", note: "one cell less" },
   ] },
@@ -140,6 +147,12 @@ export interface SettingsPageOptions {
   readonly session: () => PersonalSettings;
   /** A personal value was saved: this terminal takes it at once. */
   readonly apply: (patch: Partial<PersonalSettings>) => void;
+  /** This terminal's palette and reading options: the Appearance & reading editor shows its draft through it. */
+  readonly look: LookControl;
+  /** This terminal's color support; the process's by default. */
+  readonly terminal?: () => TerminalSupport;
+  /** The sample review drawn with this terminal's Markdown theme; Pi's Markdown by default. */
+  readonly preview?: (markdown: string, width: number) => string[];
   readonly changed: () => void;
 }
 
@@ -158,14 +171,47 @@ export class SettingsPage {
   private generation = 0;
   private close: (() => void) | undefined;
   private hits = new Map<number, readonly Span[]>();
+  /** The open Appearance & reading editor: it has the keys and the area under the back line. */
+  private editor: AppearanceEditor | undefined;
 
   constructor(private readonly options: SettingsPageOptions) {}
+
+  /** The saved look, as last read. */
+  private savedLook(): Look | undefined {
+    const snapshot = this.ready();
+    return snapshot ? { appearance: snapshot.personal.appearance, reading: snapshot.reading } : undefined;
+  }
+
+  private openEditor(): void {
+    const saved = this.savedLook(), generation = this.generation;
+    if (!saved || this.saving !== undefined) return;
+    this.query = undefined; this.choosing = undefined; this.status.appearance = undefined;
+    this.editor = new AppearanceEditor({
+      look: this.options.look,
+      saved: () => this.savedLook() ?? saved,
+      save: (look, before) => this.options.control.setLook(look, before),
+      terminal: this.options.terminal ?? terminalSupport,
+      ...(this.options.preview ? { preview: this.options.preview } : {}),
+      changed: () => this.options.changed(),
+      done: (status: EditorStatus, look?: Look) => {
+        this.editor = undefined;
+        if (generation !== this.generation) return;
+        const snapshot = this.ready();
+        if (look && snapshot) {
+          this.snapshot = { state: "ready", value: { ...snapshot, personal: { ...snapshot.personal, appearance: look.appearance }, reading: look.reading } };
+        }
+        this.status.appearance = status;
+        this.options.changed();
+      },
+    });
+  }
 
   get isOpen(): boolean { return this.close !== undefined; }
 
   /** Opens afresh: the saved settings are read again; `close` leaves the page (Esc at its top, the back line). */
   open(close: () => void): void {
     this.close = close;
+    this.editor?.cancel(); this.editor = undefined;
     const generation = ++this.generation;
     this.snapshot = { state: "loading" }; this.models = undefined;
     this.selected = "startup"; this.choosing = undefined; this.query = undefined; this.status = {}; this.saving = undefined;
@@ -184,6 +230,8 @@ export class SettingsPage {
 
   /** The page was left; pending reads change nothing, a pending save still applies what it saved. */
   closed(): void {
+    // Leaving with the editor open is its Cancel: this terminal shows what it showed before.
+    this.editor?.cancel(); this.editor = undefined;
     this.close = undefined;
     this.generation++;
   }
@@ -247,7 +295,9 @@ export class SettingsPage {
         value: (workspace.startupModel === null ? "Ask at launch" : plainLabel(workspace.startupModel)) + (unavailable ? " · unavailable" : "") + saving("startup") };
     }
     return [startup, ...PERSONAL.map(spec => ({
-      id: spec.id, label: spec.label, color: PANEL_BLUE, value: choiceLabel(spec, snapshot.personal[spec.id]) + saving(spec.id),
+      id: spec.id, label: spec.label, color: PANEL_BLUE, value: (spec.id === "appearance"
+        ? `${choiceLabel(spec, snapshot.personal.appearance)} · ${snapshot.reading.markdown === "quiet" ? "Quiet" : "Colorful"}`
+        : choiceLabel(spec, snapshot.personal[spec.id])) + saving(spec.id),
     }))];
   }
 
@@ -291,6 +341,7 @@ export class SettingsPage {
 
   /** The keys the page offers now, for the hint row in the composer's place. */
   hints(): DialogHint[] {
+    if (this.editor) return this.editor.hints();
     const hint = (binding: string, label: string, key = keyLabel(binding)): DialogHint[] => {
       const data = keyData(binding);
       return data ? [{ key, label, data }] : [];
@@ -308,7 +359,8 @@ export class SettingsPage {
 
   handleInput(data: string): void {
     if (!this.close) return;
-    this.key(data);
+    if (this.editor) this.editor.handleInput(data);
+    else this.key(data);
     this.options.changed();
   }
 
@@ -369,6 +421,7 @@ export class SettingsPage {
 
   private openChoices(id: SettingId): void {
     if (id === "startup" && !this.editable()) { this.status.startup = { tone: "warning", text: this.lockedReason() }; return; }
+    if (id === "appearance") { this.selected = id; this.openEditor(); return; }
     const current = this.current(id), index = this.choices(id).findIndex(choice => choice.value === current);
     this.selected = id; this.query = undefined;
     this.choosing = { id, index: Math.max(0, index) };
@@ -442,6 +495,10 @@ export class SettingsPage {
     const head = backLine(back, "Settings", "saved · F2 Display is this terminal only", w);
     add(0, 0, head.to, { kind: "back" });
     lines.push(head.line);
+    if (this.editor) {
+      this.hits = new Map();
+      return [head.line, ...this.editor.render(w, rows > 0 ? Math.max(1, rows - 1) : 0)].map(line => truncateToWidth(line, w, "…"));
+    }
     if (this.query !== undefined) lines.push(this.searchRow(w));
     lines.push("");
     const budget = rows > 0 ? rows - lines.length : Number.POSITIVE_INFINITY;
@@ -565,6 +622,19 @@ export class SettingsPage {
         lines.push(...fact("applies to", `New chats and Build in ${workspace.name}. Running sessions keep their model.`, width));
         if (saved === null) lines.push(...fact("at launch", "Each new chat or Build asks which model to start with.", width));
       }
+    } else if (id === "appearance") {
+      const spec = PERSONAL.find(item => item.id === id)!;
+      const saved = lookSummary({ appearance: snapshot.personal.appearance, reading: snapshot.reading });
+      const here = lookSummary(this.options.look.current());
+      lines.push(groupRule(spec.label.toUpperCase(), "", width));
+      lines.push(...fact("saved", saved, width, PANEL_BLUE));
+      lines.push(...fact("this terminal", here === saved ? here : `${here} · this session only`, width));
+      lines.push(...fact("applies to", "New Corral Pi terminals on this device, after Apply. Not the workspace or daemon.", width));
+      lines.push(...wrap(muted(spec.describe), width));
+      const status = this.status[id];
+      if (status) lines.push(...wrap(TONE[status.tone]() + status.text + PANEL_TEXT, width));
+      lines.push("", muted("Enter opens the editor and its preview; nothing is saved until Apply, and Esc restores."));
+      return { lines, at };
     } else {
       const spec = PERSONAL.find(item => item.id === id)!, saved = snapshot.personal[id], here = this.options.session()[id];
       lines.push(groupRule(spec.label.toUpperCase(), "", width));
@@ -627,6 +697,8 @@ export class SettingsPage {
   /** A click: the back line leaves; a setting opens its choices; a choice is highlighted, and saved when clicked again. */
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (!this.close || event.type !== "click" || event.button !== "left" || event.shift || event.alt || event.ctrl) return undefined;
+    // The editor is keyboard-driven; a click cannot leave it with an unapplied draft showing.
+    if (this.editor) return { handled: true };
     const hit = this.hits.get(event.y)?.find(span => event.x >= span.from && event.x < span.to)?.hit;
     if (!hit) return { handled: true };
     if (hit.kind === "back") { this.query = undefined; this.choosing = undefined; this.back(); }

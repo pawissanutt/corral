@@ -4,6 +4,8 @@ import type { Component, TuiMouseEvent } from "@earendil-works/pi-tui";
 import { renderLayoutFrame } from "../../node_modules/@earendil-works/pi-tui/dist/layout.js";
 import { createChatViewport } from "../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/chat-viewport.js";
 import type { Role } from "../roles/types.ts";
+import type { Look } from "./appearance-editor.ts";
+import { DEFAULT_READING } from "./reading-theme.ts";
 import { NativeWorkbench } from "./workbench.ts";
 import {
   SettingsPage, settingsKeys, type PersonalSettings, type SettingsControl, type SettingsSnapshot, type StartupModelOption,
@@ -18,13 +20,14 @@ const MODELS: readonly StartupModelOption[] = [
   { selector: "openai/gpt-6", provider: "openai", id: "gpt-6", label: "OpenAI · API key" },
 ];
 const PERSONAL: PersonalSettings = { appearance: "dark", density: "comfortable", motion: "animate", bell: "off" };
+const LOOK = { current: (): Look => ({ appearance: "dark", reading: DEFAULT_READING }), show() {} };
 
 /** A host whose writes are recorded; `fail` makes the next write reject. */
 function host(snapshot: Partial<SettingsSnapshot> = {}, options: { readonly role?: Role; readonly fail?: string } = {}) {
   const startup: (string | null)[] = [], personal: Partial<PersonalSettings>[] = [], applied: Partial<PersonalSettings>[] = [];
   let fail = options.fail, closes = 0, session: PersonalSettings = { ...PERSONAL };
   const control: SettingsControl = {
-    read: async () => ({ personal: PERSONAL, workspace: { editable: true, name: "corral", startupModel: "anthropic/claude-opus-5-5" }, ...snapshot }),
+    read: async () => ({ personal: PERSONAL, reading: DEFAULT_READING, workspace: { editable: true, name: "corral", startupModel: "anthropic/claude-opus-5-5" }, ...snapshot }),
     listStartupModels: async () => MODELS,
     setStartupModel: async selector => {
       if (fail) { const reason = fail; fail = undefined; throw new Error(reason); }
@@ -34,10 +37,11 @@ function host(snapshot: Partial<SettingsSnapshot> = {}, options: { readonly role
       if (fail) { const reason = fail; fail = undefined; throw new Error(reason); }
       personal.push(patch);
     },
+    setLook: async () => {},
   };
   const page = new SettingsPage({
     control, role: options.role ?? "assistant", session: () => session,
-    apply: patch => { applied.push(patch); session = { ...session, ...patch }; }, changed() {},
+    apply: patch => { applied.push(patch); session = { ...session, ...patch }; }, changed() {}, look: LOOK,
   });
   page.open(() => { closes++; });
   return { page, startup, personal, applied, closes: () => closes };
@@ -75,15 +79,15 @@ test("narrow, the detail sits under the list and every row fits", async () => {
 test("Enter only opens the choices; Enter on a choice saves that one field and applies it to this terminal", async () => {
   const { page, personal, applied } = host();
   await flush();
-  page.handleInput(DOWN);
+  page.handleInput(DOWN); page.handleInput(DOWN);
   page.handleInput(ENTER);
   expect(personal).toEqual([]);
   expect(plain(page.render(120, 30, "Chat")).join("\n")).toContain("CHOOSE");
   page.handleInput(DOWN);
   page.handleInput(ENTER);
   await flush();
-  expect(personal).toEqual([{ appearance: "light" }]);
-  expect(applied).toEqual([{ appearance: "light" }]);
+  expect(personal).toEqual([{ density: "compact" }]);
+  expect(applied).toEqual([{ density: "compact" }]);
   const text = plain(page.render(120, 30, "Chat")).join("\n");
   expect(text).toContain("Saved");
   expect(text).not.toContain("CHOOSE");
@@ -133,9 +137,9 @@ test("a worker never changes the startup model; personal settings stay available
   const outside = host({ workspace: { editable: false, reason: "This session is outside any workspace." } });
   await flush();
   // The selection starts on the first personal setting.
-  outside.page.handleInput(ENTER); outside.page.handleInput(DOWN); outside.page.handleInput(ENTER);
+  outside.page.handleInput(DOWN); outside.page.handleInput(ENTER); outside.page.handleInput(DOWN); outside.page.handleInput(ENTER);
   await flush();
-  expect(outside.personal).toEqual([{ appearance: "light" }]);
+  expect(outside.personal).toEqual([{ density: "compact" }]);
 });
 
 test("F3 searches, typing does nothing without it, and Esc steps back: search, choices, then the page once", async () => {
@@ -164,22 +168,22 @@ test("F3 searches, typing does nothing without it, and Esc steps back: search, c
 test("a failed save says why and changes nothing here", async () => {
   const { page, personal, applied } = host({}, { fail: "config is read-only" });
   await flush();
-  page.handleInput(DOWN); page.handleInput(ENTER); page.handleInput(DOWN); page.handleInput(ENTER);
+  page.handleInput(DOWN); page.handleInput(DOWN); page.handleInput(ENTER); page.handleInput(DOWN); page.handleInput(ENTER);
   await flush();
   expect(personal).toEqual([]);
   expect(applied).toEqual([]);
   const text = plain(page.render(120, 30, "Chat")).join("\n");
   expect(text).toContain("Not saved · config is read-only");
-  expect(text).toContain("Dark");
+  expect(text).toContain("Comfortable");
 });
 
 test("a short view keeps the highlighted model among the choices it shows", async () => {
   const many = Array.from({ length: 30 }, (_, i) => ({ selector: `p/m${i}`, provider: "p", id: `m${i}`, label: "P · API" }));
   const control: SettingsControl = {
-    read: async () => ({ personal: PERSONAL, workspace: { editable: true, name: "corral", startupModel: "p/m20" } }),
-    listStartupModels: async () => many, setStartupModel: async () => {}, setPersonal: async () => {},
+    read: async () => ({ personal: PERSONAL, reading: DEFAULT_READING, workspace: { editable: true, name: "corral", startupModel: "p/m20" } }),
+    listStartupModels: async () => many, setStartupModel: async () => {}, setPersonal: async () => {}, setLook: async () => {},
   };
-  const page = new SettingsPage({ control, role: "assistant", session: () => PERSONAL, apply() {}, changed() {} });
+  const page = new SettingsPage({ control, role: "assistant", session: () => PERSONAL, apply() {}, changed() {}, look: LOOK });
   page.open(() => {});
   await flush();
   page.handleInput(ENTER);

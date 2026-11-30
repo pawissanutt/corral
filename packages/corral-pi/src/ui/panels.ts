@@ -37,7 +37,8 @@ import { quietNote } from "./mark-rows.ts";
 import { effortPicker, modelPicker, optionPicker } from "./model-picker.ts";
 import type { FavoriteModels } from "../host/model-favorites.ts";
 import { settingsCard } from "./settings-card.ts";
-import { installReadingHooks, setReading, setReadingPalette, type ReadingPreferences } from "./reading-theme.ts";
+import { currentReading, installReadingHooks, setReading, setReadingPalette, type ReadingPreferences } from "./reading-theme.ts";
+import type { Look } from "./appearance-editor.ts";
 import { SettingsPage, settingsKeys, type PersonalSettings, type SettingsControl } from "./settings-view.ts";
 import { ownerBashPresenter } from "./owner-bash.ts";
 import { planLedger } from "./plan-detail.ts";
@@ -254,6 +255,7 @@ export class NativePanels implements PanelSurface {
     this.settingsPage = options.settings ? new SettingsPage({
       control: options.settings, role: options.identity.role, session: () => this.display(),
       apply: patch => this.applyDisplay(patch), changed: () => this.refresh(),
+      look: { current: () => ({ appearance: this.appearance, reading: currentReading() }), show: look => this.showLook(look) },
     }) : undefined;
     this.snapshots = new PassCache(() => options.snapshot());
     this.activity = new Activity(() => scheduler.now());
@@ -425,6 +427,18 @@ export class NativePanels implements PanelSurface {
     setReading(next);
     this.paint(this.ui, this.themeCtor);
     this.requestRender?.(true);
+  }
+  /**
+   * Show a palette and reading options together without saving them (the Appearance & reading editor's draft, or
+   * what it restores on Cancel): one repaint of Pi's theme, the panels and the visible transcript.
+   */
+  private showLook(look: Look): void {
+    if (this.disposed) return;
+    this.appearance = look.appearance;
+    setReading(look.reading);
+    this.paint(this.ui, this.themeCtor);
+    this.requestRender?.(true);
+    this.refresh();
   }
   /** The Plan presentation `/todo` drives; undefined until the panels have a terminal, and once disposed. */
   planSurface(): PlanSurface | undefined { return this.terminal && !this.disposed ? this.planView : undefined; }

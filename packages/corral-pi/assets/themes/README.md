@@ -62,6 +62,20 @@ alpha, independently dim text, or put reading colors on backgrounds with differe
 that rendered pair is checked. `python3 scripts/check_theme_catalog.py` checks the schema,
 required roles, references, and WCAG 4.5:1 text contrasts on every supported pairing.
 
+## Appearance preview
+
+[`sample-review.md`](sample-review.md) is the one review both clients' appearance editors preview:
+a heading, every review cue, a link, a filename in inline code, a table and a language-tagged fence.
+Pi imports it statically (`src/ui/appearance-editor.ts`); the app should embed the same file rather
+than its own copy. It is presentation only and never enters a transcript, prompt or copy.
+
+Pi's editor is Settings › Appearance & reading: palette, Quiet/Colorful Markdown, review cues and
+personal phrases, with Reset. Changes show at once in the running terminal; Apply writes only the
+changed personal preference files, and Cancel (Esc) restores exactly what the terminal showed when
+the editor opened. It says rather than hides what a terminal cannot show: no truecolor (palette kept,
+terminal colors used, Quiet and Colorful alike, marks underlined) and System following the terminal's
+background with Corral Light/Dark (separate System light/dark palettes are app-only).
+
 ## Sources and attribution
 
 The named presets are **Corral adaptations**, not pixel-exact upstream editor themes. Base

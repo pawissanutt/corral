@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import type { HostIdentity } from "../roles/types.ts";
 import type { SettingsControl, WorkspaceSettings } from "../ui/settings-view.ts";
-import { readPersonalPreferences, savePersonalPreference } from "./preferences.ts";
+import { readingPreferences, readPersonalPreferences, savePersonalPreference } from "./preferences.ts";
 import { listStartupModels } from "./startup-model.ts";
 import { readWorkspaceStartup, saveWorkspaceStartup, type WorkspaceStartup } from "./startup-preference.ts";
 
@@ -10,11 +10,13 @@ const workspaceIO = { readWorkspaceStartup, saveWorkspaceStartup, listStartupMod
 interface SettingsSource {
   readonly modelsPath?: string;
   readonly io?: typeof workspaceIO;
+  /** Where personal preferences live (tests); the process environment by default. */
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 /** Owner-only callbacks. These are not tools and never change a live session's model. */
 export function terminalSettings(role: HostIdentity["role"], root: string | undefined, corral: string,
-  { modelsPath, io = workspaceIO }: SettingsSource = {}): SettingsControl {
+  { modelsPath, io = workspaceIO, env = process.env }: SettingsSource = {}): SettingsControl {
   let startup: WorkspaceStartup | undefined;
   let bareModel: string | null | undefined;
   let generation = 0;
@@ -24,7 +26,7 @@ export function terminalSettings(role: HostIdentity["role"], root: string | unde
   return {
     async read() {
       const reading = ++generation;
-      const personal = readPersonalPreferences();
+      const personal = readPersonalPreferences(env);
       let workspace: WorkspaceSettings;
       if (!canSetStartup) {
         workspace = { editable: false, reason: "This session's model is assigned by its profile." };
@@ -43,7 +45,7 @@ export function terminalSettings(role: HostIdentity["role"], root: string | unde
           workspace = { editable: false, reason: error instanceof Error ? error.message : "Cannot read the workspace startup model." };
         }
       }
-      return { personal, workspace };
+      return { personal, reading: readingPreferences(personal), workspace };
     },
     listStartupModels: choices,
     async setStartupModel(selector) {
@@ -56,8 +58,8 @@ export function terminalSettings(role: HostIdentity["role"], root: string | unde
         throw new Error("This model is not available for new sessions here. Sign in or choose another model.");
       }
       if (personalStartup) {
-        if (readPersonalPreferences().startupModel !== expectedBare) throw new Error("The startup model changed elsewhere; reopen Settings.");
-        savePersonalPreference("startupModel", selector);
+        if (readPersonalPreferences(env).startupModel !== expectedBare) throw new Error("The startup model changed elsewhere; reopen Settings.");
+        savePersonalPreference("startupModel", selector, env);
         if (saving === generation) bareModel = selector;
       } else if (root && expected) {
         const saved = await io.saveWorkspaceStartup(root, corral, expected, selector);
@@ -65,10 +67,20 @@ export function terminalSettings(role: HostIdentity["role"], root: string | unde
       }
     },
     async setPersonal(patch) {
-      if (patch.appearance !== undefined) savePersonalPreference("appearance", patch.appearance);
-      if (patch.density !== undefined) savePersonalPreference("density", patch.density);
-      if (patch.motion !== undefined) savePersonalPreference("motion", patch.motion);
-      if (patch.bell !== undefined) savePersonalPreference("bell", patch.bell);
+      if (patch.appearance !== undefined) savePersonalPreference("appearance", patch.appearance, env);
+      if (patch.density !== undefined) savePersonalPreference("density", patch.density, env);
+      if (patch.motion !== undefined) savePersonalPreference("motion", patch.motion, env);
+      if (patch.bell !== undefined) savePersonalPreference("bell", patch.bell, env);
+    },
+    async setLook(look, saved) {
+      // Each changed field is its own personal file; workspace and daemon configuration are never written.
+      if (look.appearance !== saved.appearance) savePersonalPreference("appearance", look.appearance, env);
+      if (look.reading.markdown !== saved.reading.markdown) savePersonalPreference("markdown", look.reading.markdown, env);
+      if (look.reading.reviewCues !== saved.reading.reviewCues) savePersonalPreference("reviewCues", look.reading.reviewCues ? "on" : "off", env);
+      const phrases = look.reading.phrases;
+      if (phrases.length !== saved.reading.phrases.length || phrases.some((phrase, i) => phrase !== saved.reading.phrases[i])) {
+        savePersonalPreference("phrases", [...phrases], env);
+      }
     },
   };
 }

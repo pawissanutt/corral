@@ -93,8 +93,9 @@ test("leaving the SDK Settings selector guards a rapid second Esc from interrupt
     scheduler: { now: () => now, every: () => () => {} },
     settings: {
       read: async () => ({ workspace: { editable: false, reason: "profile" },
-        personal: { appearance: "dark", density: "comfortable", motion: "animate", bell: "off" } }),
-      listStartupModels: async () => [], setStartupModel: async () => {}, setPersonal: async () => {},
+        personal: { appearance: "dark", density: "comfortable", motion: "animate", bell: "off" },
+        reading: { markdown: "colorful", reviewCues: true, phrases: [] } }),
+      listStartupModels: async () => [], setStartupModel: async () => {}, setPersonal: async () => {}, setLook: async () => {},
     },
   });
   try {
