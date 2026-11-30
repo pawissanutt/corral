@@ -329,7 +329,7 @@ export class AppearanceEditor {
       const room = Math.max(3, budget - 1), first = Math.max(0, Math.min(APPEARANCE_CHOICES.length - room, mode.index - Math.floor(room / 2)));
       APPEARANCE_CHOICES.slice(first, first + room).forEach((choice, i) => {
         const index = first + i, mark = choice.value === canonicalAppearance(mode.before) ? `${PANEL_BLUE}●${PANEL_TEXT}` : muted("○");
-        lines.push(listRow(`${mark} ${index === mode.index ? bold(choice.label) : choice.label}`, choice.note ? muted(choice.note) : "",
+        lines.push(listRow(`${mark} ${index === mode.index ? bold(choice.label) : choice.label}`, choice.note && width >= 48 ? muted(choice.note) : "",
           index === mode.index, width, true));
       });
       return lines;
@@ -360,10 +360,22 @@ export class AppearanceEditor {
     const w = Math.max(1, width), wide = w >= WIDE;
     const controlsWidth = wide ? Math.max(CONTROLS_MIN, Math.min(CONTROLS_MAX, Math.floor(w * 0.42))) : w;
     const budget = rows > 0 ? rows : Number.POSITIVE_INFINITY;
-    const controls = this.listRows(controlsWidth, Math.min(budget, 14));
-    for (const note of this.limits()) controls.push(...wrap(muted(note), controlsWidth));
-    if (this.status) controls.push(...wrap(TONE[this.status.tone]() + this.status.text + PANEL_TEXT, controlsWidth));
-    controls.push(...wrap(muted("Saved on this device only; never in a workspace or the daemon."), controlsWidth));
+    let list = this.listRows(controlsWidth, Math.min(budget, 14));
+    // A short pane keeps the selected row in view, and narrow, a row for "Tab shows the preview".
+    const listRoom = Math.max(1, wide ? budget : budget - 1);
+    if (list.length > listRoom) {
+      const at = Math.max(0, list.findIndex(line => line.includes("▌")));
+      const first = Math.max(0, Math.min(list.length - listRoom, at - Math.floor(listRoom / 2)));
+      list = list.slice(first, first + listRoom);
+    }
+    // The outcome first, then what this terminal cannot show, then where Apply saves.
+    const extras: string[] = [];
+    if (this.status) extras.push(...wrap(TONE[this.status.tone]() + this.status.text + PANEL_TEXT, controlsWidth));
+    for (const note of this.limits()) extras.push(...wrap(muted(note), controlsWidth));
+    extras.push(...wrap(muted("Saved on this device only; never in a workspace or the daemon."), controlsWidth));
+    const fitsPreview = wide || budget - list.length - extras.length - 2 >= 2;
+    const tab = fitsPreview ? [] : [muted(truncateToWidth("Tab shows the preview.", controlsWidth, "…"))];
+    const controls = [...list, ...tab, ...(fitsPreview ? extras : extras.slice(0, Math.max(0, budget - list.length - tab.length)))];
     const previewWidth = wide && !this.previewOnly ? Math.max(1, w - controlsWidth - 3) : w;
     const head = rule("PREVIEW · sample review", previewWidth);
     const drawn = (this.options.preview ?? defaultPreview)(SAMPLE_REVIEW, previewWidth);
@@ -384,8 +396,7 @@ export class AppearanceEditor {
       for (let row = 0; row < height; row++) lines.push(pad(controls[row] ?? "", controlsWidth) + ` ${PANEL_LINE}│${PANEL_TEXT} ` + (right[row] ?? ""));
     } else {
       lines.push(...controls);
-      if (room >= 2) lines.push("", head, ...preview);
-      else lines.push(muted("Tab shows the preview."));
+      if (fitsPreview) lines.push("", head, ...preview);
     }
     return lines.map(line => truncateToWidth(line, w, "…"));
   }

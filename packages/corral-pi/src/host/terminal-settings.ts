@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import type { HostIdentity } from "../roles/types.ts";
 import type { SettingsControl, WorkspaceSettings } from "../ui/settings-view.ts";
-import { readingPreferences, readPersonalPreferences, savePersonalPreference } from "./preferences.ts";
+import { readingPreferences, readPersonalPreferences, savePersonalPreference, type PersonalPreferences } from "./preferences.ts";
 import { listStartupModels } from "./startup-model.ts";
 import { readWorkspaceStartup, saveWorkspaceStartup, type WorkspaceStartup } from "./startup-preference.ts";
 
@@ -73,13 +73,29 @@ export function terminalSettings(role: HostIdentity["role"], root: string | unde
       if (patch.bell !== undefined) savePersonalPreference("bell", patch.bell, env);
     },
     async setLook(look, saved) {
-      // Each changed field is its own personal file; workspace and daemon configuration are never written.
-      if (look.appearance !== saved.appearance) savePersonalPreference("appearance", look.appearance, env);
-      if (look.reading.markdown !== saved.reading.markdown) savePersonalPreference("markdown", look.reading.markdown, env);
-      if (look.reading.reviewCues !== saved.reading.reviewCues) savePersonalPreference("reviewCues", look.reading.reviewCues ? "on" : "off", env);
+      // Each changed field is its own personal file; workspace and daemon configuration are never written. A failed
+      // write puts back the files this Apply already wrote, so "Not saved" leaves the saved look as it was.
+      const writes: (() => void)[] = [], undo: (() => void)[] = [];
+      const change = <K extends "appearance" | "markdown" | "reviewCues" | "phrases">(key: K, next: PersonalPreferences[K], before: PersonalPreferences[K]) => {
+        writes.push(() => savePersonalPreference(key, next, env));
+        undo.push(() => savePersonalPreference(key, before, env));
+      };
+      if (look.appearance !== saved.appearance) change("appearance", look.appearance, saved.appearance);
+      if (look.reading.markdown !== saved.reading.markdown) change("markdown", look.reading.markdown, saved.reading.markdown);
+      const cues = (on: boolean) => on ? "on" as const : "off" as const;
+      if (look.reading.reviewCues !== saved.reading.reviewCues) change("reviewCues", cues(look.reading.reviewCues), cues(saved.reading.reviewCues));
       const phrases = look.reading.phrases;
       if (phrases.length !== saved.reading.phrases.length || phrases.some((phrase, i) => phrase !== saved.reading.phrases[i])) {
-        savePersonalPreference("phrases", [...phrases], env);
+        change("phrases", [...phrases], [...saved.reading.phrases]);
+      }
+      let done = 0;
+      try {
+        for (const write of writes) { write(); done++; }
+      } catch (error) {
+        for (const restore of undo.slice(0, done).reverse()) {
+          try { restore(); } catch { /* report the original failure */ }
+        }
+        throw error;
       }
     },
   };

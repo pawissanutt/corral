@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
@@ -151,4 +151,27 @@ test("Tab shows the preview alone in a short pane; a pasted line break is refuse
   expect(now().reading.phrases).toEqual(["flaky", "retry budget"]);
   lines = page.render(36, 0, "Chat");
   for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(36);
+});
+
+test("a failed Apply puts back the files it already wrote", async () => {
+  const home = mkdtempSync(join(tmpdir(), "pi-look-"));
+  const env = { HOME: home };
+  try {
+    savePersonalPreference("appearance", "dark", env);
+    mkdirSync(join(home, ".local/share/corral/corral-pi/preferences/phrases.json"));
+    const control = terminalSettings("worker", undefined, "", { env });
+    const saved: Look = { appearance: "dark", reading: DEFAULT_READING };
+    await expect(control.setLook({ appearance: "nord-dark", reading: { ...DEFAULT_READING, phrases: ["flaky"] } }, saved)).rejects.toThrow();
+    expect(readPersonalPreferences(env).appearance).toBe("dark");
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("a very short pane keeps the selected Apply row in view", async () => {
+  const { page } = editor({ colors: "terminal-default", appearance: "dark" });
+  await flush();
+  page.handleInput(ENTER);
+  for (let i = 0; i < 5; i++) page.handleInput(DOWN);
+  const lines = plain(page.render(32, 6, "Chat")).split("\n");
+  expect(lines.length).toBeLessThanOrEqual(6);
+  expect(lines.some(line => line.includes("▌") && line.includes("Apply"))).toBeTrue();
 });
