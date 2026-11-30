@@ -129,3 +129,26 @@ test("Apply writes only the changed personal files; earlier preferences survive 
       reviewCues: "off", phrases: ["retry budget"] });
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+test("Tab shows the preview alone in a short pane; a pasted line break is refused whole", async () => {
+  const { page, now } = editor();
+  await flush();
+  page.handleInput(ENTER);
+  expect(plain(page.render(36, 12, "Chat"))).toContain("Tab shows the preview");
+  page.handleInput("\t");
+  let lines = page.render(36, 12, "Chat");
+  expect(lines.length).toBeLessThanOrEqual(12);
+  expect(plain(lines)).toContain("Review: retry budget");
+  page.handleInput(DOWN);
+  expect(now().reading.markdown).toBe("quiet");
+  page.handleInput("\t");
+  for (let i = 0; i < 3; i++) page.handleInput(DOWN);
+  page.handleInput(ENTER); page.handleInput(ENTER);
+  page.handleInput("\x1b[200~retry\nbudget\x1b[201~");
+  expect(plain(page.render(60, 0, "Chat"))).toContain("one line of text");
+  page.handleInput("\x1b[200~retry budget\x1b[201~");
+  page.handleInput(ENTER);
+  expect(now().reading.phrases).toEqual(["flaky", "retry budget"]);
+  lines = page.render(36, 0, "Chat");
+  for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(36);
+});

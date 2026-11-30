@@ -58,6 +58,7 @@ type Mode =
 const WIDE = 84;
 const CONTROLS_MIN = 34, CONTROLS_MAX = 46;
 const LABEL = 12;
+const PASTE_START = "\x1b[200~", PASTE_END = "\x1b[201~";
 const STYLE_LABEL: Readonly<Record<MarkdownStyle, string>> = { colorful: "Colorful", quiet: "Quiet" };
 
 const muted = (text: string) => PANEL_MUTED + text + PANEL_TEXT;
@@ -95,6 +96,8 @@ export class AppearanceEditor {
   private live = true;
   /** First preview row shown when the preview is taller than its room (PgUp/PgDn). */
   private scroll = 0;
+  /** Tab: the preview alone fills the area (a short or narrow pane), until Tab or Esc. */
+  private previewOnly = false;
 
   constructor(private readonly options: AppearanceEditorOptions) {
     this.original = options.look.current();
@@ -123,6 +126,7 @@ export class AppearanceEditor {
     };
     const confirm = piKey("tui.select.confirm") ?? "enter", cancel = piKey("tui.select.cancel") ?? "escape";
     const mode = this.mode.kind;
+    if (this.previewOnly) return [...hint("tab", "controls"), ...hint("down", "scroll", "↑↓")];
     if (mode === "input") return [...hint(confirm, "add"), ...hint(cancel, "back")];
     if (mode === "palette") return [...hint(confirm, "keep"), ...hint(cancel, "back"), ...hint("down", "preview", "↑↓")];
     if (mode === "phrases") {
@@ -132,7 +136,7 @@ export class AppearanceEditor {
       : this.field === "palette" || this.field === "phrases" ? "open" : "change";
     return [...hint(confirm, enter), ...hint(cancel, "cancel"), ...hint("down", "select", "↑↓"),
       ...(this.field === "palette" || this.field === "markdown" || this.field === "cues" ? hint("right", "change", "←→") : []),
-      ...hint("pageDown", "preview", "PgDn")];
+      ...hint("tab", "preview only"), ...hint("pageDown", "scroll preview", "PgDn")];
   }
 
   /** One key; Apply and Cancel finish through `done`. */
@@ -140,6 +144,11 @@ export class AppearanceEditor {
     if (!this.live) return;
     const keys = getKeybindings();
     const is = (binding: string, key: string) => keys.matches(data, binding as never) || matchesKey(data, key as never);
+    if (this.mode.kind !== "input" && matchesKey(data, "tab")) { this.previewOnly = !this.previewOnly; return; }
+    if (this.previewOnly && (keys.matches(data, "tui.select.cancel") || matchesKey(data, "escape"))) { this.previewOnly = false; return; }
+    if (this.previewOnly && (keys.matches(data, "tui.select.up") || matchesKey(data, "up"))) { this.scroll = Math.max(0, this.scroll - 1); return; }
+    if (this.previewOnly && (keys.matches(data, "tui.select.down") || matchesKey(data, "down"))) { this.scroll += 1; return; }
+    if (this.previewOnly) return;
     if (is("tui.select.pageDown", "pageDown")) { this.scroll += 5; return; }
     if (is("tui.select.pageUp", "pageUp")) { this.scroll = Math.max(0, this.scroll - 5); return; }
     const cancel = is("tui.select.cancel", "escape"), confirm = is("tui.select.confirm", "enter") || data === "\r" || data === "\n";
@@ -149,8 +158,15 @@ export class AppearanceEditor {
       if (cancel) { this.mode = { kind: "phrases", index: 0 }; return; }
       if (confirm) { this.addPhrase(mode.text); return; }
       if (matchesKey(data, "backspace")) { mode.text = [...mode.text].slice(0, -1).join(""); return; }
-      const text = decodeKittyPrintable(data) ?? data;
-      if (text && !text.startsWith("\x1b") && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text)) mode.text += text;
+      // Typed or pasted text is added whole or not at all: a line break or control character is said, not dropped.
+      const pasted = data.startsWith(PASTE_START);
+      const text = pasted ? data.slice(PASTE_START.length).replace(PASTE_END, "") : decodeKittyPrintable(data) ?? data;
+      if (!text || (!pasted && text.startsWith("\x1b"))) return;
+      if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text)) {
+        this.status = { tone: "warning", text: "A phrase is one line of text; nothing was added to it." };
+        return;
+      }
+      mode.text += text;
       return;
     }
     if (mode.kind === "palette") {
@@ -348,10 +364,10 @@ export class AppearanceEditor {
     for (const note of this.limits()) controls.push(...wrap(muted(note), controlsWidth));
     if (this.status) controls.push(...wrap(TONE[this.status.tone]() + this.status.text + PANEL_TEXT, controlsWidth));
     controls.push(...wrap(muted("Saved on this device only; never in a workspace or the daemon."), controlsWidth));
-    const previewWidth = wide ? Math.max(1, w - controlsWidth - 3) : w;
+    const previewWidth = wide && !this.previewOnly ? Math.max(1, w - controlsWidth - 3) : w;
     const head = rule("PREVIEW · sample review", previewWidth);
     const drawn = (this.options.preview ?? defaultPreview)(SAMPLE_REVIEW, previewWidth);
-    const room = wide ? budget - 1 : budget - controls.length - 2;
+    const room = this.previewOnly ? budget - 1 : wide ? budget - 1 : budget - controls.length - 2;
     let preview = drawn;
     if (Number.isFinite(room) && drawn.length > room) {
       const show = Math.max(1, room - 1);
@@ -359,12 +375,17 @@ export class AppearanceEditor {
       preview = [...drawn.slice(this.scroll, this.scroll + show), muted(`PgUp/PgDn · rows ${this.scroll + 1}–${Math.min(drawn.length, this.scroll + show)} of ${drawn.length}`)];
     } else this.scroll = 0;
     const lines: string[] = [];
+    if (this.previewOnly) {
+      const only = rule("PREVIEW · sample review · Tab returns", w);
+      return [only, ...preview].map(line => truncateToWidth(line, w, "…"));
+    }
     if (wide) {
       const right = [head, ...preview], height = Math.max(controls.length, right.length);
       for (let row = 0; row < height; row++) lines.push(pad(controls[row] ?? "", controlsWidth) + ` ${PANEL_LINE}│${PANEL_TEXT} ` + (right[row] ?? ""));
     } else {
       lines.push(...controls);
       if (room >= 2) lines.push("", head, ...preview);
+      else lines.push(muted("Tab shows the preview."));
     }
     return lines.map(line => truncateToWidth(line, w, "…"));
   }
