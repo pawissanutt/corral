@@ -11,31 +11,33 @@ use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 
 const SMALL: &str = "```mermaid\nflowchart LR\n  Ask[Ask] --> Draw[Draw]\n```\n";
+/// The beat after which the reply is recorded.
+const RECORDED: usize = 5;
 
-/// The reply as it stands after `step` beats: words, a flowchart still open, then closed, then
-/// a Rust fence, a citation and the saved artifact's processes fence (its groups, two-way and
-/// dashed links), then a pie chart the app does not draw. The last step is the recorded reply,
-/// no longer streaming.
+/// The reply as it stands after `step` beats: words and a flowchart still open; its closing
+/// fence alone; the next words; a Rust fence, a citation and the saved artifact's processes
+/// fence (its groups, two-way and dashed links) still open; then closed, with a pie chart the
+/// app does not draw. From [`RECORDED`] on it is the recorded reply, no longer streaming.
 fn reply(step: usize) -> (String, bool) {
     let processes = &fixture::fences(fixture::VIRSIST)[0];
-    let open = "Here is the flow:\n\n```mermaid\nflowchart LR\n  Ask[Ask] --> Draw";
     let words = match step {
-        0 => open.to_owned(),
-        1 => format!("Here is the flow:\n\n{SMALL}\nAnd th"),
-        2 => format!(
+        0 => "Here is the flow:\n\n```mermaid\nflowchart LR\n  Ask[Ask] --> Draw".to_owned(),
+        1 => format!("Here is the flow:\n\n{SMALL}"),
+        2 => format!("Here is the flow:\n\n{SMALL}\nAnd th"),
+        3 => format!(
             "Here is the flow:\n\n{SMALL}\nAnd then the code, per T-12:\n\n```rust\nfn main() {{}}\n```\n\n```mermaid\n{processes}"
         ),
         _ => format!(
             "Here is the flow:\n\n{SMALL}\nAnd then the code, per T-12:\n\n```rust\nfn main() {{}}\n```\n\n```mermaid\n{processes}```\n\n```mermaid\npie title Share\n  \"a\" : 1\n```\n\nDone."
         ),
     };
-    (words, step < 4)
+    (words, step < RECORDED)
 }
 
-#[component]
-fn MermaidFixture() -> impl IntoElement {
+/// The reply from beat `first`, a press on `advance` bringing the next.
+fn fixture_from(first: usize) -> impl IntoElement {
     let app = AppState::install(Form::Desktop);
-    let step = signal(0_usize);
+    let step = signal(first);
     let shown = computed(move || {
         let mut page = crate::model::session::transcript::transcript(
             &Id::from("fixture"),
@@ -60,6 +62,31 @@ fn MermaidFixture() -> impl IntoElement {
         .child(transcript(app, &Reader::new(app), shown))
 }
 
+#[component]
+fn MermaidFixture() -> impl IntoElement {
+    fixture_from(0)
+}
+
+/// The conversation opened again later: the recorded reply, mounted afresh.
+#[component]
+fn ReplayFixture() -> impl IntoElement {
+    fixture_from(RECORDED)
+}
+
+fn start(config: EngineConfig) -> Headless {
+    let mut config = config;
+    config.environment.os = nsh_core::platform::Os::Web;
+    config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    // Tall enough that the whole reply shows: both diagrams and the words after them.
+    app.set_viewport(nsh_core::Size::new(
+        nsh_core::Points(1200.0),
+        nsh_core::Points(6000.0),
+    ))
+    .unwrap();
+    app
+}
+
 fn diagrams(app: &mut Headless) -> Vec<nsh_core::NodeId> {
     app.screen()
         .layout_nodes()
@@ -71,24 +98,21 @@ fn diagrams(app: &mut Headless) -> Vec<nsh_core::NodeId> {
 
 #[test]
 fn a_streamed_mermaid_fence_draws_in_the_reply_on_closing_and_again_on_replay() {
-    let mut config = EngineConfig::new(Root::of::<MermaidFixture>());
-    config.environment.os = nsh_core::platform::Os::Web;
-    config.environment.idiom = nsh_core::platform::Idiom::Desktop;
-    let mut app = Headless::start(config).unwrap();
-    // Tall enough that the whole reply shows: both diagrams and the words after them.
-    app.set_viewport(nsh_core::Size::new(
-        nsh_core::Points(1200.0),
-        nsh_core::Points(6000.0),
-    ))
-    .unwrap();
+    let mut app = start(EngineConfig::new(Root::of::<MermaidFixture>()));
     // Open: the source reads as code, nothing is drawn or refused.
     app.wait_for("text:/Ask\\[Ask\\] --> Draw/").unwrap();
     assert!(diagrams(&mut app).is_empty());
     assert_eq!(app.screen().count("id:mermaid-source").unwrap(), 0);
-    // Closed while words still arrive: drawn in place.
+    // Its closing fence alone: drawn in place; the owner opens its source.
     app.press("id:advance").unwrap();
     app.wait_for("id:mermaid-diagram >> id:lens-node-1")
         .unwrap();
+    app.press("id:btn-mermaid-source").unwrap();
+    app.wait_for("id:mermaid-code").unwrap();
+    // The next words: the diagram and its open source stay.
+    app.press("id:advance").unwrap();
+    app.wait_for("text:/And th/").unwrap();
+    assert_eq!(app.screen().count("id:mermaid-code").unwrap(), 1);
     let first = diagrams(&mut app);
     assert_eq!(first.len(), 1);
     // The next open fence streams as source; the drawn one stays the same view.
@@ -107,24 +131,26 @@ fn a_streamed_mermaid_fence_draws_in_the_reply_on_closing_and_again_on_replay() 
         both[0], first[0],
         "closing another fence rebuilt the first diagram"
     );
-    let streamed = app.screen().count("id:lens-node-12").unwrap();
-    assert_eq!(streamed, 1, "the processes fence draws its 13 boxes");
-    // Recorded: the same words draw the same diagrams once each, beside the Rust code.
-    app.press("id:advance").unwrap();
-    app.wait_for("id:mermaid-diagram").unwrap();
-    assert_eq!(diagrams(&mut app).len(), 2);
-    assert_eq!(app.screen().count("id:lens-node-12").unwrap(), streamed);
+    assert_eq!(
+        app.screen().count("id:lens-node-12").unwrap(),
+        1,
+        "the processes fence draws its 13 boxes"
+    );
     // The pie chart reads as its source with why, never as a blank card.
     app.wait_for("id:mermaid-source >> text:/pie title Share/")
         .unwrap();
-    assert_eq!(app.screen().count("id:mermaid-source").unwrap(), 1);
-    assert!(app.screen().count("text:/fn main/").unwrap() > 0);
-    // View source shows the fence as written; Copy copies it.
-    app.press("id:btn-mermaid-copy >> nth=0").unwrap();
+
+    // Opened again later: the same words draw the same diagrams once each, beside the Rust code.
+    let mut again = start(EngineConfig::new(Root::of::<ReplayFixture>()));
+    again.wait_for("text:Done.").unwrap();
+    assert_eq!(diagrams(&mut again).len(), 2);
+    assert_eq!(again.screen().count("id:lens-node-12").unwrap(), 1);
+    assert_eq!(again.screen().count("id:mermaid-source").unwrap(), 1);
+    assert!(again.screen().count("text:/fn main/").unwrap() > 0);
+    // Copy puts the fence as written on the clipboard.
+    again.press("id:btn-mermaid-copy >> nth=0").unwrap();
     assert_eq!(
-        app.screen().clipboard(),
+        again.screen().clipboard(),
         Some("flowchart LR\n  Ask[Ask] --> Draw[Draw]")
     );
-    app.press("id:btn-mermaid-source >> nth=0").unwrap();
-    app.wait_for("id:mermaid-code").unwrap();
 }

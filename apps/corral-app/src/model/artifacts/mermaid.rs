@@ -57,6 +57,7 @@ pub fn parse(source: &str) -> Result<Diagram, String> {
     let diagram = match kind {
         "graph" | "flowchart" => {
             built.drawing.across = options.iter().any(|d| matches!(*d, "LR" | "RL"));
+            built.drawing.reversed = options.iter().any(|d| matches!(*d, "BT" | "RL"));
             let mut read = flow::Flow::default();
             let mut last = first;
             for (number, line) in std::iter::once((first, tail)).chain(lines) {

@@ -433,8 +433,11 @@ pub(crate) fn chat_markdown_streaming(
             for note in &mut document.footnotes {
                 diagram_nodes(&mut note.children);
             }
-            if streaming.get() && markdown.with(|source| fence::open_at_end(source)) {
-                fence::reopen_last(&mut document.blocks, DIAGRAM);
+            if streaming.get()
+                && let Some(open) =
+                    markdown.with(|source| fence::open_at_end(source, |text| parse(text, false)))
+            {
+                fence::reopen(&mut document, &open, DIAGRAM);
             }
             tables::apply(&mut document, &plan.get());
             document
@@ -548,14 +551,18 @@ pub(crate) fn diagram_nodes(blocks: &mut [Block]) {
 
 /// A [`DIAGRAM`] node drawn as its diagram (or its source where it cannot be), any other custom
 /// node as its text in a code block.
-fn diagram_or_code(app: AppState, node: &CustomNode) -> AnyElement {
+fn diagram_or_code(
+    app: AppState,
+    node: &CustomNode,
+    opened: &super::mermaid::Opened,
+) -> AnyElement {
     let language = node
         .attributes
         .get("language")
         .map(String::as_str)
         .filter(|language| !language.is_empty());
     if node.name == DIAGRAM {
-        super::mermaid::block(app, &node.text, language)
+        super::mermaid::block(app, &node.text, language, opened)
     } else {
         plain_code(app, language, &node.text)
     }
@@ -573,6 +580,8 @@ fn shown(
     origin: Option<Memo<Option<Origin>>>,
 ) -> AnyElement {
     install_link_selection_tracking();
+    let opened = super::mermaid::Opened::default();
+    let also = opened.clone();
     let pressed = origin;
     let words = words
         .selectable(true)
@@ -615,13 +624,13 @@ fn shown(
                 {
                     return table;
                 }
-                diagram_or_code(app, node)
+                diagram_or_code(app, node, &opened)
             })
             .into_element()
     } else {
         words
             .render_code_block(move |code: &CodeBlock| code_block(app, code))
-            .render_custom(move |node: &CustomNode| diagram_or_code(app, node))
+            .render_custom(move |node: &CustomNode| diagram_or_code(app, node, &also))
             .into_element()
     };
     if app.form == Form::Terminal {

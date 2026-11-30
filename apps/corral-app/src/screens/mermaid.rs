@@ -6,6 +6,8 @@
 //! test ids: "mermaid-diagram", "mermaid-source", "btn-mermaid-source", "btn-mermaid-copy",
 //! "mermaid-code".
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
@@ -21,8 +23,17 @@ use crate::ui::kit::text::dim;
 const ELSEWHERE: &str =
     "A Mermaid diagram, drawn in the desktop, web and phone app; its source follows.";
 
+/// Which drawn diagrams of one text view show their source, by their code: the text view may
+/// make a diagram's row again (when a block follows it), and the choice outlives that.
+pub(crate) type Opened = Rc<RefCell<BTreeSet<String>>>;
+
 /// The fence's `code` drawn: its diagram, else a note and its source as a code block.
-pub(crate) fn block(app: AppState, code: &str, language: Option<&str>) -> AnyElement {
+pub(crate) fn block(
+    app: AppState,
+    code: &str,
+    language: Option<&str>,
+    opened: &Opened,
+) -> AnyElement {
     let language = language.map(str::to_owned);
     let source = {
         let (code, language) = (code.to_owned(), language.clone());
@@ -30,7 +41,7 @@ pub(crate) fn block(app: AppState, code: &str, language: Option<&str>) -> AnyEle
     };
     let note = match (app.form, mermaid::parse(code)) {
         (Form::Desktop | Form::Phone, Ok(diagram)) => {
-            return drawn(app, diagram, code.to_owned(), source);
+            return drawn(app, diagram, code.to_owned(), source, opened.clone());
         }
         (_, Ok(_)) => ELSEWHERE.to_owned(),
         (_, Err(why)) => format!("This Mermaid diagram is not drawn: {why}. Its source follows."),
@@ -49,15 +60,17 @@ fn drawn(
     diagram: crate::model::system::lens::Diagram,
     code: String,
     source: impl Fn() -> AnyElement + 'static,
+    opened: Opened,
 ) -> AnyElement {
     let shown = computed(move || Some(diagram.clone()));
     let picked = computed(|| None);
-    let open = signal(false);
+    let open = signal(opened.borrow().contains(&code));
     let copy = crate::ui::composer::copier(app);
     let compact = ButtonOptions {
         compact: true,
         ..ButtonOptions::default()
     };
+    let remembered = code.clone();
     let toggle = dynamic(move || {
         let label = if open.get() {
             "Hide source"
@@ -71,7 +84,16 @@ fn drawn(
                 ButtonKind::Quiet,
                 compact,
                 "btn-mermaid-source",
-                move || open.update(|open| *open = !*open),
+                {
+                    let (opened, code) = (opened.clone(), remembered.clone());
+                    move || {
+                        open.update(|open| *open = !*open);
+                        let mut opened = opened.borrow_mut();
+                        if !opened.remove(&code) {
+                            opened.insert(code.clone());
+                        }
+                    }
+                },
             )
         }))
     });

@@ -68,7 +68,7 @@ pub(super) fn groups(mut p: Painter, layout: &LensLayout, d: &Diagram) -> Painte
             .line_width(1.0)
             .stroke()
             .line_dash(&[]);
-        let caption = group.label.lines().collect::<Vec<_>>().join(" · ");
+        let caption = group.caption();
         p = p
             .font(&css(Font::Label))
             .fill_color(look.text.map_or(ink(Token::Ink2), hex))

@@ -13,7 +13,7 @@ use super::layout::{Font, Measure, Rect};
 use super::lens::Diagram;
 use super::lens_layout::{
     Arrow, LOOP, LensLayout, NodeBox, PAD, clear, in_lane, label_size, middle, node_height,
-    node_width, node_words, widest,
+    node_width, node_words,
 };
 
 /// Room inside a group's frame around what it holds.
@@ -21,8 +21,15 @@ const GROUP_PAD: f32 = 12.0;
 /// A group's caption row.
 const CAPTION: f32 = 20.0;
 
-/// A link's index, its points, and whether only its bends are kept (an end was a group).
-type Route = (usize, Vec<(f32, f32)>, bool);
+/// A link's route at the level where its ends part.
+#[derive(Default)]
+struct Route {
+    edge: usize,
+    points: Vec<(f32, f32)>,
+    /// For a link with an end in a group at that level: the group of each end (none for a box
+    /// placed there itself) and its lane; only the route's bends are kept.
+    bridged: Option<(Option<usize>, Option<usize>, usize)>,
+}
 
 /// What one level holds, placed from its own top left.
 #[derive(Default)]
@@ -41,8 +48,8 @@ impl Level {
             r.x += dx;
             r.y += dy;
         }
-        for (_, points, _) in &mut self.routes {
-            for p in points {
+        for route in &mut self.routes {
+            for p in &mut route.points {
                 p.0 += dx;
                 p.1 += dy;
             }
@@ -66,7 +73,38 @@ pub fn graph(diagram: &Diagram, room: f32, measure: Measure) -> LensLayout {
             placed = down;
         }
     }
+    if diagram.drawing.reversed {
+        mirror(&mut placed);
+    }
     placed
+}
+
+/// The drawing turned end for end along its flow: what ran down runs up, right runs left.
+fn mirror(placed: &mut LensLayout) {
+    let (across, w, h) = (placed.across, placed.width, placed.height);
+    let flip = |r: &mut Rect| {
+        if across {
+            r.x = w - r.x - r.w;
+        } else {
+            r.y = h - r.y - r.h;
+        }
+    };
+    for n in &mut placed.nodes {
+        flip(&mut n.rect);
+    }
+    for (_, r) in &mut placed.groups {
+        flip(r);
+    }
+    for a in &mut placed.arrows {
+        flip(&mut a.label);
+        for p in &mut a.points {
+            if across {
+                p.0 = w - p.0;
+            } else {
+                p.1 = h - p.1;
+            }
+        }
+    }
 }
 
 fn place(diagram: &Diagram, room: f32, measure: Measure, across: bool) -> LensLayout {
@@ -137,15 +175,36 @@ fn place(diagram: &Diagram, room: f32, measure: Measure, across: bool) -> LensLa
             ];
             (points, (x + reach + 6.0 + w / 2.0, cy))
         } else {
-            let Some((_, route, bridged)) = top.routes.iter().find(|(i, ..)| *i == edge) else {
+            let Some(Route {
+                points: route,
+                bridged,
+                ..
+            }) = top.routes.iter().find(|r| r.edge == edge)
+            else {
                 continue;
             };
             let (Some(ra), Some(rb)) = (rects.get(a), rects.get(b)) else {
                 continue;
             };
             let count = pairs.get(&(a.min(b), a.max(b))).copied().unwrap_or(1);
-            let points = if *bridged {
-                bridge(route, *ra, *rb, across)
+            let frame = |g: Option<usize>| {
+                let g = g?;
+                out.groups.iter().find(|(i, _)| *i == g).map(|(_, r)| *r)
+            };
+            let points = if let Some((ga, gb, lane)) = *bridged {
+                let others: Vec<Rect> = rects
+                    .iter()
+                    .enumerate()
+                    .filter(|(n, _)| *n != a && *n != b)
+                    .map(|(_, r)| *r)
+                    .collect();
+                let ends = Ends {
+                    a: *ra,
+                    b: *rb,
+                    fa: frame(ga),
+                    fb: frame(gb),
+                };
+                bridge(route, &ends, lane, &others, across)
             } else if across {
                 // Lanes spread across the flow: sideways links spread up and down.
                 let turn = |p: &(f32, f32)| (p.1, p.0);
@@ -229,7 +288,7 @@ fn level(
             continue;
         }
         let sub = level(diagram, Some(g), sizes, room, across, measure);
-        let caption = widest(Font::Label, &group.label, measure) + 2.0 * GROUP_PAD;
+        let caption = measure(Font::Label, &group.caption()) + 2.0 * GROUP_PAD;
         let w = sub.w.max(caption) + 2.0 * GROUP_PAD;
         let h = sub.h + CAPTION + 2.0 * GROUP_PAD;
         items.push(Item::Group(g));
@@ -330,7 +389,11 @@ fn level(
             (Some(Item::Node(_)), Some(Item::Node(_)))
         );
         if direct {
-            out.routes.push((edge, points, false));
+            out.routes.push(Route {
+                edge,
+                points,
+                bridged: None,
+            });
             continue;
         }
         let pair = (link.a.min(link.b), link.a.max(link.b));
@@ -357,22 +420,106 @@ fn level(
                 }
             })
             .collect();
-        out.routes.push((edge, bends, true));
+        let group = |at: usize| match items.get(at) {
+            Some(Item::Group(g)) => Some(*g),
+            _ => None,
+        };
+        out.routes.push(Route {
+            edge,
+            points: bends,
+            bridged: Some((group(link.a), group(link.b), k)),
+        });
     }
     out
 }
 
+/// A bridged link's boxes and the frames of the groups that hold them at the level it parts.
+struct Ends {
+    a: Rect,
+    b: Rect,
+    fa: Option<Rect>,
+    fb: Option<Rect>,
+}
+
 /// A link between boxes in different groups: from the side of its box facing its first bend
 /// (else the other box), through its bends, to the side of the other box facing its last.
-fn bridge(bends: &[(f32, f32)], a: Rect, b: Rect, across: bool) -> Vec<(f32, f32)> {
+/// Where that would run over another box (a member below it in its own group), it leaves its
+/// group's frame sideways instead and runs outside it, in its lane, and enters the other
+/// group's frame the same way, so it never reads as a link from a box it passes.
+fn bridge(
+    bends: &[(f32, f32)],
+    ends: &Ends,
+    lane: usize,
+    others: &[Rect],
+    across: bool,
+) -> Vec<(f32, f32)> {
     let centre = |r: Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
-    let start = side(a, bends.first().copied().unwrap_or(centre(b)), across);
-    let end = side(b, bends.last().copied().unwrap_or(centre(a)), across);
-    let mut points = Vec::with_capacity(bends.len() + 2);
-    points.push(start);
-    points.extend_from_slice(bends);
-    points.push(end);
-    points
+    let (a, b) = (ends.a, ends.b);
+    let mut direct = Vec::with_capacity(bends.len() + 2);
+    direct.push(side(a, bends.first().copied().unwrap_or(centre(b)), across));
+    direct.extend_from_slice(bends);
+    direct.push(side(b, bends.last().copied().unwrap_or(centre(a)), across));
+    if !crosses(&direct, others) {
+        return direct;
+    }
+    // Worked out top-down; a left-to-right drawing turns into it and back.
+    let p = |p: (f32, f32)| if across { (p.1, p.0) } else { p };
+    let r = |r: Rect| {
+        if across {
+            Rect {
+                x: r.y,
+                y: r.x,
+                w: r.h,
+                h: r.w,
+            }
+        } else {
+            r
+        }
+    };
+    let (a, b) = (r(a), r(b));
+    let gap = 8.0 + 6.0 * lane as f32;
+    let down = b.y + b.h / 2.0 >= a.y + a.h / 2.0;
+    let mut out = Vec::with_capacity(bends.len() + 6);
+    match ends.fa.map(r) {
+        Some(f) => {
+            let x = f.x + f.w + gap;
+            out.push((a.x + a.w, a.y + a.h / 2.0));
+            out.push((x, a.y + a.h / 2.0));
+            out.push((x, if down { f.y + f.h + gap } else { f.y - gap }));
+        }
+        None => out.push(side(a, centre(b), false)),
+    }
+    out.extend(bends.iter().map(|q| p(*q)));
+    match ends.fb.map(r) {
+        Some(f) => {
+            let x = f.x - gap;
+            out.push((x, if down { f.y - gap } else { f.y + f.h + gap }));
+            out.push((x, b.y + b.h / 2.0));
+            out.push((b.x, b.y + b.h / 2.0));
+        }
+        None => {
+            let from = out.last().copied().unwrap_or(centre(a));
+            out.push(side(b, from, false));
+        }
+    }
+    out.into_iter().map(p).collect()
+}
+
+/// Whether the polyline through `points` runs over any of `boxes`.
+fn crosses(points: &[(f32, f32)], boxes: &[Rect]) -> bool {
+    let inside = |(x, y): (f32, f32)| {
+        boxes
+            .iter()
+            .any(|r| x > r.x + 2.0 && x < r.x + r.w - 2.0 && y > r.y + 2.0 && y < r.y + r.h - 2.0)
+    };
+    points.windows(2).any(|pair| {
+        let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+        let steps = ((x1 - x0).abs().max((y1 - y0).abs()) / 6.0).ceil().max(1.0) as usize;
+        (0..=steps).any(|i| {
+            let t = i as f32 / steps as f32;
+            inside((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))
+        })
+    })
 }
 
 /// The middle of the side of `r` that faces `toward`, along the flow's axis.

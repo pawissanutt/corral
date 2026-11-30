@@ -438,14 +438,10 @@ fn link_run(text: &str) -> usize {
         .unwrap_or(text.len())
 }
 
-/// A circle or cross head (`--o`, `--x`) right after a link's line.
+/// A circle or cross head (`--o`, `--x`) right after a link's line: Mermaid reads `A---oB` as
+/// a circle-headed link to `B`, never an open link to `oB`.
 fn headed(line: &str, after: &str) -> bool {
-    line.ends_with(['-', '='])
-        && after.starts_with(['o', 'x'])
-        && after[1..]
-            .chars()
-            .next()
-            .is_none_or(|c| !c.is_alphanumeric())
+    line.ends_with(['-', '=']) && after.starts_with(['o', 'x'])
 }
 
 /// The link at the start of `rest` and its words (`-->`, `<-->`, `-.->`, `==>`, `---`,
@@ -460,7 +456,9 @@ fn arrow(rest: &mut &str) -> Result<Option<(String, Link)>, String> {
     }
     let mut after = &text[run..];
     if headed(body, after) || body.contains('~') {
-        return Err(not_drawn(&text[..(run + 1).min(text.len())]));
+        // The head is the character after the line, which need not be one byte.
+        let head = after.chars().next().map_or(0, char::len_utf8);
+        return Err(not_drawn(&text[..run + head]));
     }
     let mut words = String::new();
     let opener = body.trim_start_matches('<');

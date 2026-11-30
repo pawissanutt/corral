@@ -214,8 +214,15 @@ pub fn sequence(diagram: &Diagram, _room: f32, measure: Measure) -> LensLayout {
                     (frame.lo, frame.hi) = (at, at);
                 }
                 let pad = FRAME_PAD + FRAME_STEP * frame.inner as f32;
-                let heading =
-                    measure(Font::Label, &frame.kind) + measure(Font::Sub, &frame.label) + 40.0;
+                // The heading and every part's words fit inside the box.
+                let heading = frame
+                    .parts
+                    .iter()
+                    .map(|(_, words)| measure(Font::Sub, words) + 32.0)
+                    .fold(
+                        measure(Font::Label, &frame.kind) + measure(Font::Sub, &frame.label) + 40.0,
+                        f32::max,
+                    );
                 let lo = frame.lo - pad;
                 let hi = (frame.hi + pad).max(lo + heading);
                 let rect = Rect {

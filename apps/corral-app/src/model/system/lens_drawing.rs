@@ -85,6 +85,13 @@ pub struct Group {
     pub look: Look,
 }
 
+impl Group {
+    /// The caption on one line, as its frame shows it.
+    pub fn caption(&self) -> String {
+        self.label.lines().collect::<Vec<_>>().join(" · ")
+    }
+}
+
 /// A step of a sequence, in file order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
@@ -118,6 +125,8 @@ pub enum Side {
 pub struct Drawing {
     /// Whether a flowchart runs left to right (`LR`, `RL`) rather than down.
     pub across: bool,
+    /// Whether it runs against that way (`BT`, `RL`): its boxes placed from the bottom or right.
+    pub reversed: bool,
     pub groups: Vec<Group>,
     /// Each node's group, by index in `Diagram.nodes`; none at the top or for a lens.
     pub member: Vec<Option<usize>>,

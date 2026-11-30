@@ -222,3 +222,43 @@ fn the_roadmap_fence_keeps_its_status_groups_and_classes() {
     let placed = layout(&d, 700.0, &measure);
     groups_hold_their_members(&d, &placed);
 }
+
+/// A link out of a group must not run over the group's other members: `A --> Z` drawn down
+/// through B and C read as `C --> Z`.
+#[test]
+fn a_link_leaving_a_group_runs_clear_of_its_other_members() {
+    let d = parse("flowchart TD\nsubgraph S\nA --> B --> C\nend\nA --> Z\n").unwrap();
+    let placed = layout(&d, 700.0, &measure);
+    let out = edge(&d, "A", "Z");
+    let points = &placed.arrows.iter().find(|a| a.edge == out).unwrap().points;
+    for member in ["B", "C"] {
+        let r = placed.nodes[node(&d, member)].rect;
+        let over = points.windows(2).any(|pair| {
+            let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+            (0..=20).any(|i| {
+                let t = i as f32 / 20.0;
+                let (x, y) = (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+                x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h
+            })
+        });
+        assert!(!over, "A → Z runs over {member}: {points:?}");
+    }
+}
+
+/// An `else` part's words must fit inside its block's box, however short its messages.
+#[test]
+fn a_blocks_box_holds_its_longest_part() {
+    let words = "the owner holds to allow for half a second, speech refused";
+    let d = parse(&format!(
+        "sequenceDiagram\nalt ok\nA->>B: x\nelse {words}\nA->>B: y\nend\n"
+    ))
+    .unwrap();
+    let placed = layout(&d, 700.0, &measure);
+    let frame = &placed.frames[0];
+    assert!(
+        frame.rect.w >= measure(Font::Sub, words),
+        "{:?}",
+        frame.rect
+    );
+    assert!(frame.rect.x + frame.rect.w <= placed.width);
+}
