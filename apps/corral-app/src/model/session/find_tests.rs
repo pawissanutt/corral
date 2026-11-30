@@ -45,6 +45,8 @@ pub(super) fn tool(summary: &str) -> MessageItem {
         more: More::Whole,
         action: None,
         fold: Default::default(),
+        more_output: None,
+        raw: None,
     })
 }
 
