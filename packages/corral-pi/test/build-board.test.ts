@@ -73,7 +73,7 @@ test("filed readback shares refreshes, follows short pages, and does not trust s
   const values = [
     { id: "T-1", title: "Edited", status: "done", size: "s", difficulty: "hard", tags: ["ui"] },
     { id: "T-2", title: "Internal and external waits", status: "ready", depends_on: ["T-1", "T-4"] },
-    { id: "T-3", title: "Repeated dependency", project: "web", status: "ready", depends_on: ["T-4"] },
+    { id: "T-3", title: "Repeated and unresolved dependency", project: "web", status: "ready", depends_on: ["T-4", "missing-alias"] },
   ];
   let round = 0, updates = 0;
   const calls: string[][] = [];
@@ -98,7 +98,8 @@ test("filed readback shares refreshes, follows short pages, and does not trust s
       ["board-status", "--", "T-1", "T-2", "T-3"], ["board-status", "--", "T-3"],
       ["board-status", "--status-only", "--", "T-4"],
     ]);
-    expect(board.tasks().map(row => row.phase)).toEqual(["landed", "queued", "queued"]);
+    expect(board.tasks().map(row => row.phase)).toEqual(["landed", "queued", "waiting"]);
+    expect(board.tasks()[2]?.detail).toBe("Waiting for missing-alias.");
     expect(board.tasks()[0]).toMatchObject({ key: "key-0", project: "app", title: "Edited", size: "s", difficulty: "hard", tags: ["ui"] });
     expect(board.tasks()[2]?.project).toBe("web");
 
@@ -106,12 +107,12 @@ test("filed readback shares refreshes, follows short pages, and does not trust s
     await board.refresh();
     expect(board.tasks()[0]).toMatchObject({ phase: "failed", status: "done", title: "Edited", detail: "task T-1 does not exist" });
     expect(board.tasks()[1]).toMatchObject({ phase: "waiting", detail: "Waiting for T-1, T-4." });
-    expect(board.tasks()[2]).toMatchObject({ phase: "waiting", detail: "Waiting for T-4." });
+    expect(board.tasks()[2]).toMatchObject({ phase: "waiting", detail: "Waiting for T-4, missing-alias." });
     expect(calls.slice(3)).toEqual([["board-status", "--", "T-1", "T-2", "T-3"], ["board-status", "--status-only", "--", "T-4"]]);
 
     round++;
     await board.refresh();
-    expect(board.tasks().map(row => row.phase)).toEqual(["landed", "queued", "queued"]);
+    expect(board.tasks().map(row => row.phase)).toEqual(["landed", "queued", "waiting"]);
   } finally { board.close(); rmSync(root, { recursive: true, force: true }); }
 });
 

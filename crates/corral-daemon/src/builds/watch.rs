@@ -1,6 +1,6 @@
 //! Read-only Build watch resolution: a Pi host can prove its identity and return both rings
 //! on one connection. Other callers keep the standalone Build lifecycle resolution.
-use super::{Hello, Path, PathBuf, Result, Session, Shared, disconnected, ensure, probe};
+use super::{Hello, Path, PathBuf, Result, Session, Shared, disconnected, probe};
 use corral_engine::runner::pi::PiRefusal;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -27,12 +27,16 @@ pub(crate) struct WatchRings<L, R> {
     pub live: R,
 }
 
+// None: ordinary two-ring reads. A failed combined page stays separate from
+// the identity that selects the transcript and authenticates the host.
+pub(crate) type WatchedRings<L, R> = Option<Result<WatchRings<L, R>>>;
+
 pub(crate) fn resolve_watch<L: DeserializeOwned, R: DeserializeOwned, A: Serialize>(
     shared: &Shared,
     id: &str,
     legacy_socket: &mut Option<PathBuf>,
     args: impl FnOnce(&Path) -> A,
-) -> Result<(Session, Option<WatchRings<L, R>>)> {
+) -> Result<(Session, WatchedRings<L, R>)> {
     let build = super::require(shared, id)?;
     if let Some(session) = build.acp_session() {
         return Ok((session, None));
@@ -62,19 +66,27 @@ pub(crate) fn resolve_watch<L: DeserializeOwned, R: DeserializeOwned, A: Seriali
                 *legacy_socket = Some(socket.clone().into_owned());
                 return build.observe(&socket, probe(&socket, "hello", json!({})));
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                // A malformed page need not mean the host is unreachable. Recover
+                // the verified journal identity without consuming either cursor.
+                let observed = build.observe(&socket, probe(&socket, "hello", json!({})))?;
+                if observed.is_some() {
+                    rings = Some(Err(error));
+                }
+                return Ok(observed);
+            }
         };
         *legacy_socket = None;
         let observed = build.observe(&socket, Ok(reply.hello))?;
         if observed.is_some() {
-            ensure!(
-                !reply.instance.is_empty() && reply.instance.len() <= 128,
-                "invalid Pi watch instance"
-            );
-            rings = Some(WatchRings {
-                instance: reply.instance,
-                lifecycle: reply.lifecycle,
-                live: reply.live,
+            rings = Some(if reply.instance.is_empty() || reply.instance.len() > 128 {
+                Err(anyhow::anyhow!("invalid Pi watch instance"))
+            } else {
+                Ok(WatchRings {
+                    instance: reply.instance,
+                    lifecycle: reply.lifecycle,
+                    live: reply.live,
+                })
             });
         }
         Ok(observed)

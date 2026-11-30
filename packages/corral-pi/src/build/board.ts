@@ -265,7 +265,9 @@ export function createBoard(options: {
       if ("error" in row) errors.set(row.id, row.error);
       else if ("title" in row) {
         values.set(row.id, row);
-        for (const id of row.depends_on ?? []) if (!filed.has(id)) dependencies.add(id);
+        // Task edits can name nonexistent aliases. They remain unresolved on their
+        // own row; never let one invalid argument reject a page of valid dependencies.
+        for (const id of row.depends_on ?? []) if (!filed.has(id) && /^T-\d{1,10}$/.test(id)) dependencies.add(id);
       }
     }
     if (closed) return;

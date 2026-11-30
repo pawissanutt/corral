@@ -35,7 +35,7 @@ pub(crate) use operations::remove_with;
 pub(crate) use operations::{
     acp_host_available, relaunch, remove, resume_code, start, start_code, terminate,
 };
-pub(crate) use watch::{WatchRings, resolve_watch};
+pub(crate) use watch::{WatchRings, WatchedRings, resolve_watch};
 
 pub(crate) fn reject_code(code: bool) -> Result<()> {
     if code {

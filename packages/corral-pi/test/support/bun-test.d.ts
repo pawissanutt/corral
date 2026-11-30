@@ -25,6 +25,10 @@ declare module "bun:test" {
   export namespace test {
     function skipIf(condition: boolean): (name: string, run: () => unknown, timeout?: number) => void;
   }
+  export function spyOn<T, K extends keyof T>(object: T, method: K): {
+    mockImplementation(fn: T[K]): { mockRestore(): void };
+    mockRestore(): void;
+  };
   export function describe(name: string, run: () => void): void;
   export function beforeAll(run: () => unknown, timeout?: number): void;
   export function afterAll(run: () => unknown, timeout?: number): void;

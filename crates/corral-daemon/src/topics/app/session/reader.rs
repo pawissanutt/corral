@@ -24,7 +24,7 @@ use super::{
     lock,
 };
 use crate::{
-    builds::{WatchRings, resolve_watch},
+    builds::{WatchRings, WatchedRings, resolve_watch},
     sessions::{children, forward::connect, is_build},
     state::Shared,
     views::json_len as json_bytes,
@@ -256,7 +256,7 @@ impl LiveReader {
     fn read_resolved(
         &mut self,
         resolved: &crate::sessions::Session,
-        watch: Option<WatchRings<RingPage, HostPage>>,
+        watch: WatchedRings<RingPage, HostPage>,
     ) -> Result<LivePage> {
         self.open = None;
         if resolved.is_empty_quick() {
@@ -281,7 +281,9 @@ impl LiveReader {
                 state: None,
             });
         }
-        let live = self.read_host(resolved, watch);
+        let live = watch
+            .transpose()
+            .and_then(|rings| self.read_host(resolved, rings));
         if let Some(acp) = &resolved.acp {
             return match live {
                 Ok(page) => Ok(page),

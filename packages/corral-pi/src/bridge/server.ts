@@ -215,8 +215,11 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
       throw new BridgeRefusal("shutting_down", "the session is moving to a terminal");
     }
     switch (frame.command) {
-      case "hello": return { ...host.hello(), ...(host.handoverWork ? { handover_instance: handoverInstance } : {}),
-        ...(liveEvents ? { watch_since: true } : {}) };
+      case "hello": {
+        const hello = host.hello();
+        return { ...hello, ...(host.handoverWork ? { handover_instance: handoverInstance } : {}),
+          ...(hello.role === "build" && liveEvents ? { watch_since: true } : {}) };
+      }
       case "get_state": return host.state();
       case "submit_input": return submit(host, frame);
       case "submit_input_manifest": return submit(host, frame, "manifest");

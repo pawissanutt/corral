@@ -156,6 +156,14 @@ fn build_watch_one_visit_per_pass_across_fast_restart() {
     assert_eq!((page.generation, page.next), (Some(2), 2));
     assert_eq!(page.events.len(), 2);
 
+    // A bad combined page must not displace the live host's journal with
+    // the retained record's path or advance either ring. Revalidate hello.
+    let mut malformed = fixture.watch([3, 2], "second", lifecycle(3), live(3, 3));
+    malformed.2["result"]["live"]["events"] = json!(false);
+    let hello = Exchange::result("hello", json!({}), fixture.hello.clone());
+    assert!(fixture.visit(&mut reader, vec![malformed, hello]).is_err());
+    assert_eq!(reader.cursors.live, 2);
+
     let mut wrong = fixture.watch([3, 2], "second", lifecycle(3), live(3, 3));
     wrong.2["result"]["hello"]["session_id"] = json!("B-other");
     assert!(fixture.visit(&mut reader, vec![wrong]).is_err());

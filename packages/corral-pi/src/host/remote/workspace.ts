@@ -29,7 +29,7 @@ export class WorkspaceGit {
   private readonly abort = new AbortController();
   private pending: Promise<void> | undefined;
   private scheduled: ReturnType<typeof setTimeout> | undefined;
-  private readAgain = false;
+  private next: Promise<void> | undefined;
   worktree: string | undefined;
   branch: string | undefined;
 
@@ -47,22 +47,23 @@ export class WorkspaceGit {
   refresh(): Promise<void> {
     // Settlement and explicit context reads flush the batch. If a tool finished during
     // an older probe, its change still needs to be observed after that probe completes.
-    if (this.scheduled) {
-      clearTimeout(this.scheduled);
-      this.scheduled = undefined;
-      this.readAgain = true;
+    const dirty = this.scheduled !== undefined;
+    clearTimeout(this.scheduled);
+    this.scheduled = undefined;
+    if (dirty && this.pending && !this.next) {
+      // Queue at most one additional probe. Each caller waits for its batch, not
+      // for the entire tool stream to go quiet.
+      this.next = this.pending.then(() => {
+        this.next = undefined;
+        return this.probe();
+      });
     }
-    if (this.abort.signal.aborted) return Promise.resolve();
-    return this.pending ??= this.drain();
+    return this.next ?? this.probe();
   }
 
-  private async drain(): Promise<void> {
-    try {
-      do {
-        this.readAgain = false;
-        await this.read();
-      } while (this.readAgain && !this.abort.signal.aborted);
-    } finally { this.pending = undefined; }
+  private probe(): Promise<void> {
+    if (this.abort.signal.aborted) return Promise.resolve();
+    return this.pending ??= this.read().finally(() => { this.pending = undefined; });
   }
 
   private async read(): Promise<void> {

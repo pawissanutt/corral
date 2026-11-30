@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import * as panelGit from "../src/ui/panels-git.ts";
 import { RemoteRegistry } from "../src/host/remote/registry.ts";
 import { contextPart, registerWorkspace, WorkspaceGit, type WorkspaceInputs } from "../src/host/remote/workspace.ts";
 import { TodoLedger } from "../src/ui/todo.ts";
@@ -24,6 +25,44 @@ test("the plan part reports a stale ledger instead of an empty plan", async () =
     await expect(ledger.restore()).rejects.toThrow();
     expect(await plan({})).toEqual({ ...current, stale: true });
   } finally { git.close(); }
+});
+
+test("a context read waits for its own Git refresh, not later tool batches", async () => {
+  const started = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+  const branches = Array.from({ length: 3 }, () => Promise.withResolvers<string>());
+  const root = spyOn(panelGit, "repositoryRoot").mockImplementation(async () => "/workspace");
+  let calls = 0;
+  const branch = spyOn(panelGit, "panelGit").mockImplementation(() => {
+    const index = calls++;
+    started[index]!.resolve();
+    return branches[index]!.promise;
+  });
+  const seen: string[] = [];
+  const workspace = new WorkspaceGit("/workspace", () => { seen.push(workspace.branch!); });
+  try {
+    const first = workspace.refresh();
+    await started[0]!.promise;
+    workspace.afterTool(); workspace.afterTool();
+    const second = workspace.refresh();
+    expect(workspace.refresh()).toBe(second);
+    branches[0]!.resolve("main");
+    await started[1]!.promise;
+    workspace.afterTool();
+    const third = workspace.refresh();
+    expect(second).not.toBe(third);
+    branches[1]!.resolve("feature");
+    await Promise.all([first, second, started[2]!.promise]);
+    expect(seen).toEqual(["main", "feature"]);
+    workspace.close();
+    branches[2]!.resolve("late");
+    await third;
+    expect(workspace.branch).toBe("feature");
+    expect(calls).toBe(3);
+  } finally {
+    workspace.close();
+    for (const b of branches) b.resolve("");
+    branch.mockRestore(); root.mockRestore();
+  }
 });
 
 test("workspace context exposes MCP state without transport or error details", () => {
