@@ -31,6 +31,7 @@ impl Origin {
     /// which file it is; an unrecorded version asks first whether to read the current one.
     pub fn target(&self, mention: &Mention) -> FileTarget {
         let (version, ask) = match &self.version {
+            None if mention.bare() => (Version::Head, Some(Ask::VersionThenName)),
             None => (Version::Head, Some(Ask::Version)),
             Some(version) => (version.clone(), mention.bare().then_some(Ask::Name)),
         };
@@ -66,12 +67,14 @@ pub fn session_origin(feed: &crate::model::daemon::Feed, scope: &str) -> Option<
 pub struct Mention {
     pub path: String,
     pub lines: Option<(u32, u32)>,
+    /// Written from the root (`./lib.rs`): that exact path, not any file of its name.
+    pub rooted: bool,
 }
 
 impl Mention {
     /// A file name without a folder (`lib.rs`): which of the project's files it is, is asked.
     pub fn bare(&self) -> bool {
-        !self.path.contains('/')
+        !self.rooted && !self.path.contains('/')
     }
 
     /// Its link in laid-out Markdown.
@@ -81,7 +84,12 @@ impl Mention {
             Some((start, end)) => format!("#L{start}-L{end}"),
             None => String::new(),
         };
-        format!("{SCHEME}{}{lines}", self.path)
+        let root = if self.rooted && !self.path.contains('/') {
+            "./"
+        } else {
+            ""
+        };
+        format!("{SCHEME}{root}{}{lines}", self.path)
     }
 
     /// The mention a link made by [`Mention::url`] names.
@@ -118,7 +126,7 @@ const CLOSE: &[char] = &[
 /// Every file mention in `text`, each once, in order, at most [`MAX`].
 pub fn mentions_in(text: &str) -> Vec<Mention> {
     let mut found: Vec<Mention> = Vec::new();
-    for word in text.split(char::is_whitespace) {
+    for word in text.split(|c: char| c.is_whitespace() || c == ',') {
         if found.len() >= MAX {
             break;
         }
@@ -142,16 +150,18 @@ pub fn core(word: &str) -> (&str, &str, &str) {
 /// The mention one word or inline code span is, its sentence punctuation aside.
 pub fn mention(word: &str) -> Option<Mention> {
     let (_, word, _) = core(word);
-    // A URL, an email or host path, an escape or a home folder is not a repository path.
+    let rooted = word.starts_with("./");
+    let word = word.strip_prefix("./").unwrap_or(word);
+    // A URL, an email or host path, an escape or a home folder is not a repository path; a
+    // dot folder (`.github/…`) is, a parent (`../`) is not.
     if word.is_empty()
         || word.contains("://")
-        || word.starts_with(['/', '~', '-', '.'])
+        || word.starts_with(['/', '~', '-'])
         || word.contains(['@', '\\', '$', '%', '=', '&', '|', '<', '>', '"', '\''])
     {
         return None;
     }
     let (path, lines) = split_lines(word)?;
-    let path = path.strip_prefix("./").unwrap_or(path);
     let segments: Vec<&str> = path.split('/').collect();
     if segments
         .iter()
@@ -160,14 +170,16 @@ pub fn mention(word: &str) -> Option<Mention> {
         return None;
     }
     let name = segments.last()?;
+    // A folder path with a line (`scripts/install:18`) names a file even without an extension.
     let file = if segments.len() == 1 {
-        NAMED.contains(name) || extension(name).is_some_and(|ext| SOURCE.contains(&ext))
+        NAMED.contains(name) || extension(name).is_some_and(|ext| rooted || SOURCE.contains(&ext))
     } else {
-        NAMED.contains(name) || extension(name).is_some()
+        NAMED.contains(name) || extension(name).is_some() || lines.is_some()
     };
     file.then(|| Mention {
         path: path.to_owned(),
         lines,
+        rooted,
     })
 }
 
@@ -202,9 +214,15 @@ fn split_lines(word: &str) -> Option<(&str, Option<(u32, u32)>)> {
     };
     let (start, end) = match rest.split_once('-') {
         Some((start, end)) => (start, end),
-        // `:18:5` is line 18, column 5.
+        // `:18:5` is line 18, column 5; anything else after the line is not a line form.
         None => {
-            let line = rest.split_once(':').map_or(rest, |(line, _)| line);
+            let line = match rest.split_once(':') {
+                Some((line, column)) => {
+                    column.parse::<u32>().ok()?;
+                    line
+                }
+                None => rest,
+            };
             (line, line)
         }
     };

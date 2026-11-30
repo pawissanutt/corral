@@ -54,7 +54,7 @@ pub fn read_target(target: &FileTarget) -> Option<VersionedFileTarget> {
 /// Whether the target reads anything before the owner answers: a version the text does not
 /// record is not read at all until the owner asks for the current one.
 pub fn reads(target: &FileTarget) -> bool {
-    target.ask != Some(Ask::Version)
+    !target.unrecorded()
 }
 
 /// The exact version an unresolved target resolved to, once corrald has answered.
@@ -173,7 +173,7 @@ pub fn preview(feed: &Feed, target: &FileTarget) -> Preview {
     let pinned = version.source().is_some() && target.ask.is_none();
     let current = (pinned && feed.capable(VERSIONED_FILES_V1)).then(|| target.at(Version::Head));
     let version_hint = match version {
-        _ if target.ask == Some(Ask::Version) => {
+        _ if target.unrecorded() => {
             "The text this came from does not record which version it meant.".into()
         }
         Version::Commit(sha) => format!("Commit {sha}: these bytes do not change."),
@@ -187,7 +187,7 @@ pub fn preview(feed: &Feed, target: &FileTarget) -> Preview {
         }
     };
     let read = read(target);
-    let unrecorded = target.ask == Some(Ask::Version);
+    let unrecorded = target.unrecorded();
     let body = if unrecorded {
         self::unrecorded(target)
     } else {
@@ -221,7 +221,7 @@ pub fn preview(feed: &Feed, target: &FileTarget) -> Preview {
 /// A text without a recorded version: what that means, and the one step to read it as it is
 /// now, which goes on to ask which file a bare name is.
 fn unrecorded(target: &FileTarget) -> Body {
-    let named = (!target.path.contains('/')).then_some(Ask::Name);
+    let named = (target.ask == Some(Ask::VersionThenName)).then_some(Ask::Name);
     Body::Unrecorded {
         words: format!(
             "{}{} is named in text that records no version of {}. The current version may \

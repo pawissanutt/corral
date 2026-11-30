@@ -238,17 +238,13 @@ fn body_of(
     if drawn {
         super::diagram::diagram(app, graph)
     } else {
-        // An artifact records no source revision: its file mentions say so when opened.
-        let owner = preview.task.clone();
-        let origin = computed(move || {
-            app.feed.with(|feed| {
-                mention::task_origin(feed, owner.as_str()).or_else(|| {
-                    feed.projects
-                        .contains_key(owner.as_str())
-                        .then(|| mention::Origin::new(owner.as_str(), None))
-                })
-            })
-        });
+        // An artifact records no source revision: its file mentions say so when opened, in
+        // the project the artifact belongs to.
+        let origin = preview
+            .project
+            .as_deref()
+            .map(|project| mention::Origin::new(project, None));
+        let origin = computed(move || origin.clone());
         let content_of = preview.content.clone();
         with_origin(origin, move || content(app, &content_of))
     }

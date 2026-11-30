@@ -12,7 +12,8 @@ fn found(text: &str) -> Vec<(String, Option<(u32, u32)>)> {
 #[test]
 fn paths_and_line_forms_are_told_from_urls_citations_and_words() {
     let text = "Fixed (src/lib.rs:18), see `crates/a/src/x.rs#L18-L24`; docs/guide.md#usage. \
-                Also src/main.rs:7:3 and lib.rs. Not https://a.test/src/b.rs, /etc/hosts.conf, \
+                Also src/main.rs:7:3, ./src/root.rs:2, .github/ci.yml,scripts/install:9 and \
+                lib.rs. Not src/x.rs:4:y, https://a.test/src/b.rs, /etc/hosts.conf, \
                 T-12:3, T-12:3#goal, v0.4.0, e.g. and/or, ../up.rs or 1.5/2.0.";
     assert_eq!(
         found(text),
@@ -21,6 +22,9 @@ fn paths_and_line_forms_are_told_from_urls_citations_and_words() {
             ("crates/a/src/x.rs".to_owned(), Some((18, 24))),
             ("docs/guide.md".to_owned(), None),
             ("src/main.rs".to_owned(), Some((7, 7))),
+            ("src/root.rs".to_owned(), Some((2, 2))),
+            (".github/ci.yml".to_owned(), None),
+            ("scripts/install".to_owned(), Some((9, 9))),
             ("lib.rs".to_owned(), None),
         ]
     );
@@ -32,6 +36,12 @@ fn paths_and_line_forms_are_told_from_urls_citations_and_words() {
 fn the_origin_decides_what_is_asked_before_a_file_shows() {
     let path = mention("src/lib.rs:18").unwrap();
     let bare = mention("lib.rs").unwrap();
+    let rooted = mention("./lib.rs").unwrap();
+    assert!(!rooted.bare() && Mention::from_url(&rooted.url()) == Some(rooted));
+    assert_eq!(
+        Origin::new("corral", None).target(&bare).ask,
+        Some(Ask::VersionThenName)
+    );
     let unrecorded = Origin::new("corral", None);
     assert_eq!(unrecorded.target(&path).ask, Some(Ask::Version));
     let live = Origin::new("corral", Some(Version::Worktree("T-1_R1".into())));

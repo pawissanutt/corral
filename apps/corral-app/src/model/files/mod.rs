@@ -147,6 +147,8 @@ pub fn short(sha: &str) -> &str {
 pub enum Ask {
     /// The text records no version: say so, and read the current one only when asked.
     Version,
+    /// The same for a file name, which then asks which file of that name it is.
+    VersionThenName,
     /// A file name, or a path not at the version: which of the files of that name it is.
     Name,
 }
@@ -155,6 +157,7 @@ impl Ask {
     fn word(self) -> &'static str {
         match self {
             Ask::Version => "version",
+            Ask::VersionThenName => "version-name",
             Ask::Name => "name",
         }
     }
@@ -182,6 +185,11 @@ impl FileTarget {
             lines: lines.map(|(start, end)| (start.max(1), end.max(start.max(1)))),
             ask: None,
         }
+    }
+
+    /// Whether the text it came from records no version, still to be asked about.
+    pub fn unrecorded(&self) -> bool {
+        matches!(self.ask, Some(Ask::Version | Ask::VersionThenName))
     }
 
     /// The same file with `ask` asked before it shows.
@@ -296,6 +304,7 @@ impl FileTarget {
             .find_map(|pair| pair.strip_prefix("ask="))
             .and_then(|word| match word {
                 "version" => Some(Ask::Version),
+                "version-name" => Some(Ask::VersionThenName),
                 "name" => Some(Ask::Name),
                 _ => None,
             });

@@ -423,7 +423,7 @@ pub(crate) fn chat_markdown_streaming(
                 }
             });
             if linking {
-                mentions::link_blocks(&mut document.blocks);
+                mentions::link_document(&mut document);
             }
             tables::apply(&mut document, &plan.get());
             document
@@ -450,7 +450,7 @@ fn laid_out(
 ) -> AnyElement {
     let mut document = document(app, markdown, streaming, images, open);
     if origin.is_some() {
-        mentions::link_blocks(&mut document.blocks);
+        mentions::link_document(&mut document);
     }
     if !diagrams {
         return shown(app, text_view().document(document), None, origin);

@@ -617,6 +617,8 @@ pub struct Preview {
     /// The same facts on one line: kind, size, task (and run), project, when, the hash's start.
     pub summary: String,
     pub content: Content,
+    /// The project the artifact belongs to, as `project_of` reads it.
+    pub project: Option<String>,
     /// The button that opens its task; none for a project's library artifact.
     pub open_task: Option<String>,
     /// What Download saves: the whole artifact's bytes, checked against its catalog row.
@@ -786,7 +788,7 @@ fn preview(feed: &Feed, artifact: &Artifact, form: Form, full: bool, state: &Sta
     if let Some(run) = &artifact.run {
         facts.push(("Run", run.clone()));
     }
-    if let Some(project) = project {
+    if let Some(project) = project.clone() {
         facts.push(("Project", project));
     }
     facts.push(("Added", added));
@@ -821,6 +823,7 @@ fn preview(feed: &Feed, artifact: &Artifact, form: Form, full: bool, state: &Sta
         facts,
         summary,
         content,
+        project,
         html: is_html(feed, artifact),
         save: Save {
             reference: artifact.reference(),

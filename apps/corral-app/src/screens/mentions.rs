@@ -40,9 +40,17 @@ pub(crate) fn scope() -> Option<Memo<Option<Origin>>> {
     use_context::<Scope>().map(|scope| scope.0)
 }
 
+/// Every file mention of `document`, in its blocks and its footnotes, as a link to it.
+pub(crate) fn link_document(document: &mut nsh_base::text_view::Document) {
+    link_blocks(&mut document.blocks);
+    for note in &mut document.footnotes {
+        link_blocks(&mut note.children);
+    }
+}
+
 /// Every file mention among `blocks` as a link to it; inside an existing link (a citation or a
 /// URL) nothing changes, and inline code that is exactly a mention becomes a link around it.
-pub(crate) fn link_blocks(blocks: &mut [Block]) {
+fn link_blocks(blocks: &mut [Block]) {
     for block in blocks {
         match block {
             Block::Paragraph { content } | Block::Heading { content, .. } => {
@@ -114,7 +122,10 @@ fn link_text(text: &str, out: &mut Vec<Inline>) {
         let blank = rest.len() - rest.trim_start().len();
         words.push_str(&rest[..blank]);
         rest = &rest[blank..];
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        // A comma ends a word too: `src/a.rs:1,src/b.rs:2` names two files.
+        let end = rest
+            .find(|c: char| c.is_whitespace() || c == ',')
+            .map_or(rest.len(), |at| at.max(1));
         let word = &rest[..end];
         rest = &rest[end..];
         let Some(found) = mention::mention(word) else {

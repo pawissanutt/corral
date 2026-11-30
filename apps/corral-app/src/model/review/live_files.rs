@@ -16,20 +16,35 @@ use super::live::{Shown, file_ref};
 use super::view::{ButtonStyle, DiffView, FileBody, FileView, HunkView, button, hunk_content};
 use super::{Action, Layout, State};
 
-/// The commits a review's lines are read at: the candidate's base and its submitted head, as
-/// corrald recorded them, in the task's project. None where one is not recorded.
+/// The commits a file's patch is read at: the base and head corrald attached to that patch as
+/// its candidate's coordinates (none once landing may have rewritten them), else for added
+/// lines the submission the stored diff was recorded with. The base side reads the file's
+/// path before a rename. None where a side is not recorded.
 struct Sides {
     project: Option<String>,
     base: Option<String>,
     head: Option<String>,
+    old_path: Option<String>,
 }
 
 impl Sides {
-    fn of(shown: &Shown, review: &ReviewDetail) -> Sides {
+    fn of(shown: &Shown, patch: &corral_protocol::detail::PatchPage, notes: &[String]) -> Sides {
+        // The head the shown patch was stored with; its base only while corrald still attaches
+        // that very submission's coordinates to it.
+        let head = patch.head.clone();
+        let base = patch
+            .candidate
+            .as_ref()
+            .filter(|candidate| head.as_deref() == Some(candidate.head.as_str()))
+            .map(|candidate| candidate.base.clone());
         Sides {
             project: shown.task.row.task.project.clone(),
-            base: review.run.as_ref().map(|run| run.base_sha.clone()),
-            head: review.head.clone(),
+            base,
+            head,
+            old_path: notes
+                .iter()
+                .find_map(|note| note.strip_prefix("rename from "))
+                .map(str::to_owned),
         }
     }
 
@@ -40,6 +55,10 @@ impl Sides {
         lines: &[NumberedLine],
         kind: LineKind,
     ) -> Option<crate::model::files::FileTarget> {
+        let path = match kind {
+            LineKind::Del => self.old_path.as_deref().unwrap_or(path),
+            _ => path,
+        };
         let numbers = lines
             .iter()
             .filter(|line| line.kind == kind)
@@ -70,7 +89,6 @@ fn file_view(
     shown: &Shown,
     file: &ReviewFile,
     layout: Layout,
-    sides: &Sides,
 ) -> FileView {
     let id = shown.id();
     let heading = vec![
@@ -122,6 +140,7 @@ fn file_view(
         },
         ButtonStyle::Quiet,
     ));
+    let sides = Sides::of(shown, patch, &parsed.notes);
     let mut notes = parsed.notes;
     if parsed.hunks.is_empty() && notes.is_empty() {
         notes.push("No textual changes are served for this file.".into());
@@ -154,7 +173,6 @@ pub(super) fn diff(
     layout: Layout,
     env: Env,
 ) -> DiffView {
-    let sides = Sides::of(shown, review);
     DiffView {
         layout,
         notice: (env.form == Form::Phone)
@@ -162,7 +180,7 @@ pub(super) fn diff(
         files: review
             .files
             .iter()
-            .map(|file| file_view(state, feed, shown, file, layout, &sides))
+            .map(|file| file_view(state, feed, shown, file, layout))
             .collect(),
         empty: review.files.is_empty().then(|| {
             if review.run.is_none() {
