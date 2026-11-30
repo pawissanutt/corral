@@ -4,13 +4,16 @@
 //! its own legend at its foot (it counts events and does not narrow with the range), then the
 //! gaps worth a look, on every form. A daemon session and the explicit sample preview draw
 //! the same recorded spans from their feed (`shown`), with loading, stale and failed states said
-//! in place.
+//! in place. Over the lanes, on every form, their filters and zoom (`timeline/lens.rs`); the
+//! graphical forms read an instant with the time guide (`timeline/guide.rs`).
 
 mod cells;
 mod chart;
 mod edges;
+mod guide;
 mod headers;
 mod inspector;
+mod lens;
 mod scope;
 mod shown;
 
@@ -101,6 +104,7 @@ fn desktop(app: AppState, data: Memo<Shown>) -> AnyElement {
     let content = view()
         .flex_col()
         .child(status(app, data))
+        .child(view().px(px(18.0)).pt(px(10.0)).child(lens::bar(app, data)))
         .child(
             view()
                 .pt(px(12.0))
@@ -147,6 +151,7 @@ fn phone(app: AppState, data: Memo<Shown>) -> AnyElement {
                 .children(page.grouping.map(|options| grouping_switch(app, options))),
         )
         .child(status(app, data))
+        .child(view().px(px(14.0)).pb(px(10.0)).child(lens::bar(app, data)))
         .child(
             view()
                 .px(px(14.0))
@@ -180,6 +185,8 @@ fn terminal(app: AppState, data: Memo<Shown>) -> AnyElement {
         .child(text(LIVE_SUBTITLE).text_color(color(Token::Ink3)))
         .child(status(app, data))
         .child(term::blank())
+        .child(lens::bar(app, data))
+        .child(term::blank())
         .child(cells::lanes(app, data))
         .child(inspector::below(app, data, width))
         .child(legend_row(app))
@@ -205,9 +212,17 @@ fn terminal(app: AppState, data: Memo<Shown>) -> AnyElement {
 /// What the recorded spans' request is doing when it is not simply shown: loading, kept from
 /// before a lost connection, failed, or answered with no lanes.
 fn status(app: AppState, data: Memo<Shown>) -> AnyElement {
-    let state = computed(move || data.with(|shown| (shown.status.clone(), shown.lanes_empty())));
+    let state = computed(move || {
+        data.with(|shown| {
+            (
+                shown.status.clone(),
+                shown.lanes_empty(),
+                shown.lens.clone(),
+            )
+        })
+    });
     dynamic(move || {
-        let (status, lanes_empty) = state.get();
+        let (status, lanes_empty, lens) = state.get();
         untracked(move || {
             let pad = |element: AnyElement| match app.form {
                 Form::Terminal => element,
@@ -224,6 +239,19 @@ fn status(app: AppState, data: Memo<Shown>) -> AnyElement {
                     "corral recorded no run or task event here yet.",
                     None,
                 )),
+                // Lanes recorded, none shown: the filters or the zoom left them out.
+                Status::Ready | Status::Stale if lens.is_some() && !lanes_empty => {
+                    let lensed = lens.as_ref().and_then(|lens| lens::emptiness(app, lens));
+                    match (status, lensed) {
+                        (Status::Stale, lensed) => Some(
+                            view()
+                                .children(lensed)
+                                .child(stale(app, pad))
+                                .into_element(),
+                        ),
+                        (_, lensed) => lensed,
+                    }
+                }
                 Status::Ready => None,
                 Status::Loading => Some(pad(notice(
                     app,
@@ -231,14 +259,7 @@ fn status(app: AppState, data: Memo<Shown>) -> AnyElement {
                     &vec![span("Loading recorded runs and events from corrald…")],
                     None,
                 ))),
-                Status::Stale => Some(pad(notice(
-                    app,
-                    Hue::Held,
-                    &vec![span(
-                        "Showing the last runs and events received; they may be out of date until corrald answers again.",
-                    )],
-                    None,
-                ))),
+                Status::Stale => Some(stale(app, pad)),
                 Status::Failed(message) => Some(error(
                     app,
                     &vec![span("Timeline unavailable: ").bold(), span(message)],
@@ -249,6 +270,18 @@ fn status(app: AppState, data: Memo<Shown>) -> AnyElement {
         })
     })
     .into_element()
+}
+
+/// Said while the spans shown are the last received.
+fn stale(app: AppState, pad: impl Fn(AnyElement) -> AnyElement) -> AnyElement {
+    pad(notice(
+        app,
+        Hue::Held,
+        &vec![span(
+            "Showing the last runs and events received; they may be out of date until corrald answers again.",
+        )],
+        None,
+    ))
 }
 
 /// Today / 7 days: runs the model's `set_range`; the pressed option is the model's selection.

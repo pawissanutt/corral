@@ -2,12 +2,16 @@
 //! plot's own clock; horizontal coordinates include the label column.
 
 mod inspect;
+mod lens;
 mod live;
 mod plans;
 mod scope;
 mod words;
 
 pub use inspect::{Inspector, Link, inspect};
+pub use lens::{
+    FILTER_LABEL, FILTER_SCOPE, Lens, PHASES, Reading, filter, lens, read, zoom as zoom_plot,
+};
 pub use live::{
     LIVE_GAPS_NOTE, Window, burnup_series, empty_gaps_line, gaps as live_gaps, plot as live_plot,
     request, window,
@@ -56,13 +60,24 @@ pub struct State {
     pub selected: Option<String>,
     /// The plan groups folded to their header (a plan's id, or [`UNPLANNED`]).
     pub folded: BTreeSet<String>,
+    /// Words every shown lane's id or title holds (`lens.rs`).
+    pub search: String,
+    /// The recorded phases shown; empty shows every phase.
+    pub phases: BTreeSet<Kind>,
+    /// The zoomed interval in plot minutes; none fits the whole range.
+    pub zoom: Option<(i64, i64)>,
+    /// The instant the keyboard or a touch pinned, in plot minutes.
+    pub cursor: Option<i64>,
 }
 impl State {
     /// Select a range without navigating away. The selection goes with the range: a lane of the
     /// other range is another stretch of work, so it needs a press of its own.
     pub fn set_range(&mut self, range: Range) -> Vec<Effect> {
         if self.range != range {
+            // Another range has other bounds: its zoom and pinned instant start afresh.
             self.selected = None;
+            self.zoom = None;
+            self.cursor = None;
         }
         self.range = range;
         Vec::new()
@@ -116,7 +131,7 @@ impl State {
 }
 
 /// A timeline segment's semantic state, including the hatched variants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     /// A worker run.
     Run,
@@ -138,6 +153,14 @@ pub enum Kind {
     Held,
 }
 impl Kind {
+    /// Its name in a test id: `seg-phase-<slug>`.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Ask => "blocked",
+            Self::Held => "awaiting",
+            other => other.label(),
+        }
+    }
     /// Name used in the segment's accessible label.
     pub fn label(self) -> &'static str {
         match self {
@@ -186,6 +209,12 @@ pub struct PlotSegment {
     pub end: i64,
     /// Hover and screen-reader description.
     pub label: String,
+    /// What it was, without the lane or the times: `R1 worker · pi · landed`.
+    pub what: String,
+    /// Still open: it runs to now.
+    pub open: bool,
+    /// It began before the window, so `start` is the window's start.
+    pub before: bool,
 }
 /// What pressing a lane opens: its task, or a live run's session terminal; and the words that
 /// name the press.
@@ -321,8 +350,62 @@ pub struct Layout {
     pub header_height: f32,
     /// The edges drawn: out-of-order ones and the selected lane's.
     pub edges: Vec<PlacedEdge>,
-    pub now: Line,
+    /// The now line; none while the zoomed interval ends before now.
+    pub now: Option<Line>,
     pub accessible_label: String,
+    /// The plot's first and last minute, at `label_width` and `label_width + plot_width`.
+    pub start: i64,
+    pub end: i64,
+}
+/// Plot minutes `start..=end` drawn from x `left` for `width` points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scale {
+    pub start: i64,
+    pub end: i64,
+    pub left: f32,
+    pub width: f32,
+}
+impl Scale {
+    /// The whole plot minute at `x`: none left of the plot, the nearest edge past it.
+    pub fn minute_at(self, x: f32) -> Option<i64> {
+        if x < self.left || self.width <= 0.0 {
+            return None;
+        }
+        let span = (self.end - self.start) as f32;
+        let at = self.start + ((x - self.left) / self.width * span).round() as i64;
+        Some(at.clamp(self.start, self.end))
+    }
+}
+impl Layout {
+    /// The x of plot minute `at`.
+    pub fn x_of(&self, at: i64) -> f32 {
+        let span = (self.end - self.start).max(1) as f32;
+        self.label_width + (at - self.start) as f32 / span * self.plot_width
+    }
+    /// The whole plot minute at `x`: none left of the plot, the nearest edge past it.
+    pub fn minute_at(&self, x: f32) -> Option<i64> {
+        self.scale().minute_at(x)
+    }
+    /// The plot's time across its x, apart from the rest of the layout.
+    pub fn scale(&self) -> Scale {
+        Scale {
+            start: self.start,
+            end: self.end,
+            left: self.label_width,
+            width: self.plot_width,
+        }
+    }
+    /// How many minutes `points` of the plot cover, at least one.
+    pub fn minutes_in(&self, points: f32) -> i64 {
+        let span = (self.end - self.start) as f32;
+        ((points / self.plot_width.max(1.0)) * span).ceil().max(1.0) as i64
+    }
+    /// The lane drawn at `y`.
+    pub fn lane_at(&self, y: f32) -> Option<&PlacedLane> {
+        self.lanes
+            .iter()
+            .find(|lane| (lane.y..lane.y + self.lane_height).contains(&y))
+    }
 }
 /// Lay out a plot at the given total canvas width. Phone suppresses minor tick labels and moves
 /// labels above the tracks.
@@ -446,11 +529,15 @@ pub fn layout(plot: &Plot, width: f32, phone: bool, view: LaneView) -> Layout {
         headers,
         header_height,
         edges,
-        now: Line {
-            x: x(plot.now.at),
-            label: plot.now.label.clone(),
-        },
+        now: (plot.start..=plot.end)
+            .contains(&plot.now.at)
+            .then(|| Line {
+                x: x(plot.now.at),
+                label: plot.now.label.clone(),
+            }),
         accessible_label: plot.accessible_label.clone(),
+        start: plot.start,
+        end: plot.end,
     }
 }
 

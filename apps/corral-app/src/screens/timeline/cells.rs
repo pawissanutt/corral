@@ -234,7 +234,7 @@ fn spoken<'a>((name, title): (&str, &str), parts: impl Iterator<Item = &'a str>)
 pub fn lanes(app: AppState, data: Memo<Shown>) -> AnyElement {
     let width = signal(0.0_f32);
     let focus: Focus = signal(None);
-    let plot = computed(move || data.with(|shown| shown.plot.clone()));
+    let plot = computed(move || data.with(|shown| shown.drawn.clone()));
     let chosen = computed(move || {
         app.timeline
             .with(|state| (state.selected.clone(), state.folded.clone()))
@@ -557,7 +557,9 @@ fn grid(app: (AppState, Focus), layout: Layout, columns: usize) -> AnyElement {
     }
 
     let mut foot = Track::new(track, &layout);
-    foot.text_end(layout.now.x, &layout.now.label, Ink::Hue(Hue::Neutral));
+    if let Some(now) = &layout.now {
+        foot.text_end(now.x, &now.label, Ink::Hue(Hue::Neutral));
+    }
     rows.push(still(line(blank(), &foot.cells, Voice::Text)));
 
     view()

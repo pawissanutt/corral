@@ -12,10 +12,12 @@ use std::f32::consts::{SQRT_2, TAU};
 use nsh_core::canvas::CanvasTextAlign;
 use nsh_core::prelude::*;
 
+use std::rc::Rc;
+
 use super::shown::Shown;
-use super::{edges, headers};
+use super::{edges, guide, headers};
 use crate::model::Live;
-use crate::model::timeline::{self, Burnup, BurnupSeries, Kind, LaneView, Layout};
+use crate::model::timeline::{self, Burnup, BurnupSeries, Kind, LaneView, Layout, Scale};
 use crate::model::{Form, Hue};
 use crate::state::AppState;
 use crate::ui::chart::{grid, ink, mono_font, now, text_font, tip};
@@ -66,32 +68,43 @@ const IDLE_ALPHA: f32 = 0.55;
 /// and lays out again when that or the plot changes; desktop keeps the 190 pt label column, the
 /// phone puts labels above the bars and labels every other tick. Screen readers hear the plot's
 /// description and then each segment's own label.
+/// The lanes drawn are the filtered ones over the zoomed interval (`Shown::drawn`); the time
+/// guide over them (`guide.rs`) reads the instant pointed at, pinned or reached with the keys.
 pub fn lanes(app: AppState, data: Memo<Shown>) -> AnyElement {
     let form = app.form;
     let phone = form == Form::Phone;
     let width = signal(0.0_f32);
-    let plot = computed(move || data.with(|shown| shown.plot.clone()));
+    let plot = computed(move || data.with(|shown| shown.drawn.clone()));
     let chosen = computed(move || {
         app.timeline
             .with(|state| (state.selected.clone(), state.folded.clone()))
     });
-    view()
+    let laid: Memo<Option<Rc<Layout>>> = computed(move || {
+        let room = width.get();
+        let plot = plot.get()?;
+        let (selected, folded) = chosen.get();
+        let view = LaneView {
+            selected: selected.as_deref(),
+            folded: Some(&folded),
+        };
+        (room > 0.0).then(|| Rc::new(timeline::layout(&plot, room, phone, view)))
+    });
+    let chart = view()
         .w_full()
-        .on_layout(move |frame: &Bounds<Points>| width.set(frame.size.width.0))
+        .on_layout(move |frame: &Bounds<Points>| {
+            if width.get_untracked() != frame.size.width.0 {
+                width.set(frame.size.width.0);
+            }
+        })
         .child(dynamic(move || {
-            let room = width.get();
-            let plot = plot.get()?;
-            let (selected, folded) = chosen.get();
-            let view = LaneView {
-                selected: selected.as_deref(),
-                folded: Some(&folded),
-            };
-            (room > 0.0).then(|| drawn_lanes(app, timeline::layout(&plot, room, phone, view)))
-        }))
-        .into_element()
+            let layout = laid.get()?;
+            Some(untracked(|| drawn_lanes(app, &layout)))
+        }));
+    guide::frame(app, data, laid, chart.into_element())
 }
 
-fn drawn_lanes(app: AppState, layout: Layout) -> AnyElement {
+fn drawn_lanes(app: AppState, layout: &Layout) -> AnyElement {
+    let layout = layout.clone();
     let phone = app.form == Form::Phone;
     let (width, height) = (layout.width, layout.height);
     let spoken = layout.accessible_label.clone();
@@ -510,7 +523,9 @@ fn paint_lanes(layout: &Layout, phone: bool) -> Painter {
     p = edges::paint(p, layout, phone);
 
     let strong = ink(Token::Ink);
-    let current = &layout.now;
+    let Some(current) = &layout.now else {
+        return p;
+    };
     p.stroke_color(strong)
         .line_width(1.2)
         .begin_path()
@@ -553,6 +568,32 @@ pub(super) fn press(app: AppState, lane: &str, live: &Live) {
     app.act(app.timeline, move |state, _| state.press(&lane, live));
 }
 
+/// A pointer's press on a lane at plot minute `at`, when the press reads one (a phone's tap).
+fn press_at(app: AppState, lane: &str, live: &Live, at: Option<i64>) {
+    let (lane, live) = (lane.to_owned(), live.clone());
+    let phone = app.form == Form::Phone;
+    app.act(app.timeline, move |state, _| {
+        state.press_at(&lane, live, at, phone)
+    });
+}
+
+/// What a box's press does: press `lane`, reading the instant under a tap on `reads`' plot;
+/// `tip` keeps the desktop's hover hint where the time guide does not read the box.
+pub(super) struct Pressed<'a> {
+    pub app: AppState,
+    pub lane: &'a str,
+    pub live: &'a Live,
+    pub reads: Option<Scale>,
+    pub tip: bool,
+}
+
+/// The plot minute a pointer's press in a box at `left` reads; none from the keyboard, whose
+/// presses have no place.
+fn tapped(reads: Option<Scale>, left: f32, event: &PressEvent) -> Option<i64> {
+    let scale = reads.filter(|_| event.clicks > 0)?;
+    scale.minute_at(left + event.position.x.0)
+}
+
 /// The transparent boxes over the action dots, each lane's row and every segment. A lane's row
 /// box (over its label on desktop, the whole lane on the phone) is the lane's button and stop of
 /// the keyboard focus; its segments and wait take the pointer's press to the same place without
@@ -587,8 +628,16 @@ fn hit_boxes(app: AppState, layout: &Layout) -> Vec<AnyElement> {
             )
         };
         let cut = form == Form::Desktop && label_cut(layout, phone, lane, reserve);
-        boxes.push(row_button(app, row, lane, cut));
-        let press = Some((app, lane.id.as_str(), &lane.opens.live));
+        // The phone reads the instant a tap lands on; the desktop's hover guide reads them all.
+        let reads = phone.then(|| layout.scale());
+        boxes.push(row_button(app, row, lane, (cut, reads)));
+        let pressed = |tip| Pressed {
+            app,
+            lane: lane.id.as_str(),
+            live: &lane.opens.live,
+            reads,
+            tip,
+        };
         for segment in &lane.segments {
             let area = segment_rect(top, segment);
             // An instant is a 2 pt mark; its box is a fingertip wide around it.
@@ -597,7 +646,8 @@ fn hit_boxes(app: AppState, layout: &Layout) -> Vec<AnyElement> {
             } else {
                 area
             };
-            boxes.push(hit(form, area, &segment.accessible_label, press));
+            let spoken = &segment.accessible_label;
+            boxes.push(hit(form, area, spoken, Some(pressed(false))));
         }
         // The row's wait in full, wherever it was cut to fit.
         if let Some(wait) = &lane.wait {
@@ -607,7 +657,8 @@ fn hit_boxes(app: AppState, layout: &Layout) -> Vec<AnyElement> {
                 let (x, room) = trail_start(layout, lane);
                 Rect::new(x, top, room, BAR)
             };
-            boxes.push(hit(form, area, &format!("{} {wait}", lane.id), press));
+            let words = format!("{} {wait}", lane.id);
+            boxes.push(hit(form, area, &words, Some(pressed(true))));
         }
     }
     boxes.extend(edges::boxes(app, layout, phone));
@@ -616,7 +667,12 @@ fn hit_boxes(app: AppState, layout: &Layout) -> Vec<AnyElement> {
 
 /// A lane's button (`lane-<id>`): named by what it opens and the lane, the full label as its
 /// hover hint where the canvas cut it, the focus ring while the keyboard is on it.
-fn row_button(app: AppState, area: Rect, lane: &timeline::PlacedLane, cut: bool) -> AnyElement {
+fn row_button(
+    app: AppState,
+    area: Rect,
+    lane: &timeline::PlacedLane,
+    (cut, reads): (bool, Option<Scale>),
+) -> AnyElement {
     let form = app.form;
     let live = lane.opens.live.clone();
     let id = lane.id.clone();
@@ -636,7 +692,7 @@ fn row_button(app: AppState, area: Rect, lane: &timeline::PlacedLane, cut: bool)
             selected: lane.selected,
             ..AccessibilityState::default()
         })
-        .on_press(move || press(app, &id, &live))
+        .on_press(move |event: &PressEvent| press_at(app, &id, &live, tapped(reads, area.x, event)))
         .focus_visible(|s| {
             s.outline(px(RING))
                 .outline_color(color(Token::Focus))
@@ -646,16 +702,12 @@ fn row_button(app: AppState, area: Rect, lane: &timeline::PlacedLane, cut: bool)
         .into_element()
 }
 
-/// A box over a mark that a screen reader names and the desktop hints; with `pressed`, the
-/// pointer's press is a press on its lane.
-pub(super) fn hit(
-    form: Form,
-    area: Rect,
-    spoken: &str,
-    pressed: Option<(AppState, &str, &Live)>,
-) -> AnyElement {
+/// A box over a mark that a screen reader names and the desktop hints (unless the time guide
+/// reads it); with `pressed`, the pointer's press is a press on its lane.
+pub(super) fn hit(form: Form, area: Rect, spoken: &str, pressed: Option<Pressed>) -> AnyElement {
     let spoken = SharedString::from(spoken.to_owned());
-    let pressed = pressed.map(|(app, lane, live)| (app, lane.to_owned(), live.clone()));
+    let hinted = pressed.as_ref().is_none_or(|pressed| pressed.tip);
+    let pressed = pressed.map(|p| (p.app, p.lane.to_owned(), p.live.clone(), p.reads));
     view()
         .absolute()
         .left(px(area.x))
@@ -665,11 +717,13 @@ pub(super) fn hit(
         .accessible(true)
         .role(AccessibilityRole::Image)
         .label(spoken.clone())
-        .when(form == Form::Desktop, |v| v.tooltip(tip(spoken)))
-        .when_some(pressed, |v, (app, lane, live)| {
+        .when(form == Form::Desktop && hinted, |v| v.tooltip(tip(spoken)))
+        .when_some(pressed, |v, (app, lane, live, reads)| {
             v.cursor_pointer()
                 .focusable(false)
-                .on_press(move || press(app, &lane, &live))
+                .on_press(move |event: &PressEvent| {
+                    press_at(app, &lane, &live, tapped(reads, area.x, event))
+                })
         })
         .into_element()
 }

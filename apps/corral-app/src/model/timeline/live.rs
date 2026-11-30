@@ -87,7 +87,7 @@ impl Window {
     }
 }
 
-fn weekday(local: &Zoned) -> &'static str {
+pub(super) fn weekday(local: &Zoned) -> &'static str {
     use jiff::civil::Weekday;
     match local.weekday() {
         Weekday::Monday => "Mon",
@@ -236,6 +236,7 @@ impl Clock<'_> {
             };
             format!("{from_words} · {state} · {}", duration(end - start))
         });
+        let before = self.window.minutes(from) < 0;
         let Some(lane) = self.lanes.get_mut(id) else {
             return;
         };
@@ -246,6 +247,9 @@ impl Clock<'_> {
             start,
             end,
             label,
+            what: what.to_owned(),
+            open: to.is_none(),
+            before,
         });
     }
 

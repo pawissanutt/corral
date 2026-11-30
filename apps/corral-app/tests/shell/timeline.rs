@@ -1,0 +1,117 @@
+//! Activity › Timeline's filters, zoom and time guide on the sample preview.
+
+use std::time::Duration;
+
+use nsh_core::prelude::*;
+use nsh_testing::Headless;
+
+use super::{desktop, phone, preview};
+
+/// What `id` reads, all its texts joined.
+fn text_of(app: &Headless, id: &str) -> String {
+    app.screen()
+        .layout_nodes()
+        .iter()
+        .filter(|node| node.test_id.as_deref() == Some(id))
+        .filter_map(|node| node.text.as_ref().map(|text| text.text.text.to_string()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn bounds_of(app: &Headless, id: &str) -> Bounds<Points> {
+    app.screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some(id))
+        .unwrap_or_else(|| panic!("id:{id} is laid out"))
+        .bounds
+}
+
+/// The guide's card stands a gap beside the instant pointed at: right of it, or left of it
+/// when the plot has no room on the right.
+fn assert_card_beside(app: &Headless, pointer: Point<Points>) {
+    let card = bounds_of(app, "timeline-annotation");
+    let right = (card.origin.x.0 - 12.0 - pointer.x.0).abs();
+    let left = (card.origin.x.0 + card.size.width.0 + 12.0 - pointer.x.0).abs();
+    // The guide stands at the whole minute nearest the pointer: within a few points of it.
+    assert!(
+        right.min(left) < 4.0,
+        "card {card:?} is not beside the pointer at {pointer:?}"
+    );
+}
+
+/// The journey: narrow the lanes by words and a phase, point at the plot and read the guide,
+/// zoom and read it again at the new scale, leave the plot, then fit and clear.
+#[test]
+fn timeline_filters_zoom_and_the_hover_guide_stay_aligned_then_reset() {
+    let mut app = preview(desktop(), &[("corral.destination", "timeline")]);
+    // The sample follows the real clock: seven days hold its lanes just after midnight too.
+    app.press("id:seg-range-1").unwrap();
+    app.wait_for("id:lane-T-15").unwrap();
+    app.wait_for("id:lane-T-11").unwrap();
+    app.type_text("id:field-timeline", "T-11").unwrap();
+    app.wait_for_gone("id:lane-T-15", Duration::from_secs(5))
+        .unwrap();
+    app.wait_for("id:lane-T-11").unwrap();
+    assert!(text_of(&app, "timeline-filters").contains("“T-11”"));
+    // A phase no lane of T-11 recorded leaves no lanes, which says so apart from no data.
+    app.press("id:seg-phase-dropped").unwrap();
+    app.wait_for("text:No lanes match these filters").unwrap();
+    app.press("id:seg-phase-dropped").unwrap();
+    app.wait_for("id:lane-T-11").unwrap();
+
+    let plot = bounds_of(&app, "timeline-plot");
+    app.hover("id:timeline-plot").unwrap();
+    app.wait_for("id:timeline-annotation").unwrap();
+    assert_card_beside(&app, plot.center());
+    let before = text_of(&app, "timeline-readout");
+    assert!(before.contains(':'), "the readout gives the time: {before}");
+
+    app.press("id:btn-timeline-zoom-in").unwrap();
+    app.wait_for("id:timeline-interval").unwrap();
+    assert!(text_of(&app, "timeline-interval").contains(" of "));
+    let typed = app.screen().input_text("id:field-timeline").unwrap();
+    assert_eq!(typed, Some("T-11"), "zoom kept the words");
+    assert!(
+        text_of(&app, "timeline-filters").contains("“T-11”"),
+        "zoom kept the filters"
+    );
+    app.hover("id:timeline-plot").unwrap();
+    app.wait_for("id:timeline-annotation").unwrap();
+    assert_card_beside(&app, bounds_of(&app, "timeline-plot").center());
+
+    // Leaving the plot drops the guide's card.
+    app.hover("id:page-title").unwrap();
+    app.wait_for_gone("id:timeline-annotation", Duration::from_secs(5))
+        .unwrap();
+
+    app.press("id:btn-timeline-fit").unwrap();
+    app.wait_for("text:/the whole range/").unwrap();
+    app.press("id:btn-timeline-clear").unwrap();
+    app.wait_for("id:lane-T-15").unwrap();
+}
+
+/// A phone has no hover: a tap on a lane reads that instant on it and selects it, a second tap
+/// reads another instant rather than leaving the page, and Unpin lets the instant go while the
+/// lane stays selected.
+#[test]
+fn timeline_phone_taps_pin_an_instant_on_the_lane() {
+    let mut app = preview(phone(), &[]);
+    app.press("id:tab-activity").unwrap();
+    app.press("id:nav-timeline").unwrap();
+    app.press("id:seg-range-1").unwrap();
+    app.wait_for("id:lane-T-11").unwrap();
+    app.press_at("id:lane-T-11", point(px(200.0), px(30.0)))
+        .unwrap();
+    app.wait_for("id:btn-guide-unpin").unwrap();
+    let first = text_of(&app, "timeline-readout");
+    assert!(first.contains("T-11"), "{first}");
+    app.press_at("id:lane-T-11", point(px(120.0), px(30.0)))
+        .unwrap();
+    assert_eq!(app.screen().count("id:task-page").unwrap(), 0);
+    assert_ne!(text_of(&app, "timeline-readout"), first);
+    app.press("id:btn-guide-unpin").unwrap();
+    app.wait_for_gone("id:btn-guide-unpin", Duration::from_secs(5))
+        .unwrap();
+    app.wait_for("id:inspector").unwrap();
+}

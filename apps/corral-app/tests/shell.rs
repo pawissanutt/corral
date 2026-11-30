@@ -20,6 +20,8 @@ mod links;
 mod pane;
 #[path = "shell/places.rs"]
 mod places;
+#[path = "shell/timeline.rs"]
+mod timeline;
 #[path = "shell/work.rs"]
 mod work;
 

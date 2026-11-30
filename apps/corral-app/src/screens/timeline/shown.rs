@@ -8,7 +8,7 @@ use jiff::tz::TimeZone;
 use nsh_core::prelude::*;
 
 use crate::model::daemon::{DetailCache, Feed};
-use crate::model::timeline::{self, BurnupSeries, Gap, Inspector, Plot};
+use crate::model::timeline::{self, BurnupSeries, Gap, Inspector, Lens, Plot, Window};
 use crate::state::AppState;
 
 /// Where a recorded detail stands.
@@ -24,7 +24,14 @@ pub enum Status {
 /// Everything the page draws.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
+    /// The reply's lanes, whole: what the selection and the inspector go by.
     pub plot: Option<Plot>,
+    /// The lanes the filters keep, over the whole range: what the gaps and the hover read.
+    pub filtered: Option<Plot>,
+    /// The kept lanes over the zoomed interval: what the chart draws.
+    pub drawn: Option<Plot>,
+    pub lens: Option<Lens>,
+    pub window: Option<Window>,
     pub status: Status,
     pub gaps_title: &'static str,
     pub gaps: Vec<Gap>,
@@ -81,6 +88,7 @@ pub fn shown(app: AppState) -> Shown {
     app.feed.with(|feed| {
         let now = minute(feed);
         let window = timeline::window(state.range, now, &zone(feed));
+        let mut lensed = None;
         let (plot, status, gaps, inspector) = match &window {
             Some(window) => {
                 let cache = feed.detail(&timeline::request(&state, window));
@@ -91,9 +99,17 @@ pub fn shown(app: AppState) -> Shown {
                         _ => None,
                     });
                 let plot = page.map(|page| timeline::live_plot(page, window, state.grouping, feed));
-                let gaps = plot
+                lensed = plot.as_ref().map(|plot| {
+                    let filtered = timeline::filter(plot, &state);
+                    let visible = state.visible((plot.start, plot.end));
+                    let drawn = timeline::zoom_plot(&filtered, visible, window, feed);
+                    let lens = timeline::lens(&state, (plot, &filtered, &drawn), window, feed);
+                    (filtered, drawn, lens)
+                });
+                // The gaps worth a look follow the filters, not the zoom.
+                let gaps = lensed
                     .as_ref()
-                    .map(|plot| timeline::live_gaps(plot, window, feed))
+                    .map(|(filtered, ..)| timeline::live_gaps(filtered, window, feed))
                     .unwrap_or_default();
                 let inspector = page.zip(plot.as_ref()).and_then(|(page, plot)| {
                     let lane = state.selected.as_deref()?;
@@ -103,12 +119,20 @@ pub fn shown(app: AppState) -> Shown {
             }
             None => (None, Status::Loading, Vec::new(), None),
         };
+        let (filtered, drawn, lens) = match lensed {
+            Some((filtered, drawn, lens)) => (Some(filtered), Some(drawn), Some(lens)),
+            None => (None, None, None),
+        };
         let (burnup, burnup_status) = burnup_parts(feed, &timeline::burnup_request(&state), now);
         Shown {
             gaps_empty: plot
                 .is_some()
                 .then(|| timeline::empty_gaps_line(state.range)),
             plot,
+            filtered,
+            drawn,
+            lens,
+            window,
             status,
             gaps_title: timeline::gaps_title(state.range),
             gaps,
