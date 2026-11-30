@@ -180,7 +180,7 @@ index e2a21e415faac531300d9793b603524a77a13848..0ea71cbb7070499d0b898c1352290239
       * Render a table with width-aware cell wrapping.
       * Cells that don't fit are wrapped to multiple lines.
 diff --git a/dist/components/markdown.js b/dist/components/markdown.js
-index 59d44185a90b5fc6b74a049aee2006a93909d6ae..649440a271ee7c0f09b79af1ccc1df5c988c2e73 100644
+index 59d44185a90b5fc6b74a049aee2006a93909d6ae..b5b046a10223f15a29bdc40043f15f9715865762 100644
 --- a/dist/components/markdown.js
 +++ b/dist/components/markdown.js
 @@ -2,7 +2,7 @@ import { Marked, Tokenizer } from "marked";
@@ -649,7 +649,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..649440a271ee7c0f09b79af1ccc1df5c
                  }
                  case "escape":
 -                    result += applyTextWithNewlines(this.options.preserveBackslashEscapes ? token.raw : token.text);
-+                    result += this.markedText(token, this.options.preserveBackslashEscapes ? token.raw : token.text, applyTextWithNewlines);
++                    result += this.markedText(token, this.options.preserveBackslashEscapes ? token.raw : token.text, applyTextWithNewlines, stylePrefix);
                      break;
                  case "text":
                      // Text tokens in list items can have nested tokens for inline formatting
@@ -658,19 +658,20 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..649440a271ee7c0f09b79af1ccc1df5c
                      }
                      else {
 -                        result += applyTextWithNewlines(token.text);
-+                        result += this.markedText(token, token.text, applyTextWithNewlines);
++                        result += this.markedText(token, token.text, applyTextWithNewlines, stylePrefix);
                      }
                      break;
                  case "paragraph":
-@@ -708,6 +1035,28 @@ export class Markdown {
+@@ -708,6 +1035,29 @@ export class Markdown {
          }
          return result;
      }
 +    /**
 +     * A text token's text with its reading marks (theme.inlineMarks): each marked range is styled inside the
-+     * surrounding style, which resumes after it. The characters themselves never change.
++     * surrounding style, which resumes after it (`stylePrefix` restores a quote's or heading's style). The characters
++     * themselves never change.
 +     */
-+    markedText(token, text, applyText) {
++    markedText(token, text, applyText, stylePrefix = "") {
 +        const marks = this.blockMarks?.get(token);
 +        if (!marks || marks.length === 0 || text !== token.text) {
 +            return applyText(text);
@@ -683,7 +684,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..649440a271ee7c0f09b79af1ccc1df5c
 +            if (start > at)
 +                result += applyText(text.slice(at, start));
 +            if (end > start)
-+                result += applyText(mark.style(text.slice(start, end)));
++                result += applyText(mark.style(text.slice(start, end))) + stylePrefix;
 +            at = end;
 +        }
 +        return result + (at < text.length ? applyText(text.slice(at)) : "");
@@ -691,7 +692,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..649440a271ee7c0f09b79af1ccc1df5c
      getOrderedListMarker(item) {
          const match = /^(?: {0,3})(\d{1,9}[.)])[ \t]+/.exec(item.raw);
          return match ? `${match[1]} ` : undefined;
-@@ -748,7 +1097,7 @@ export class Markdown {
+@@ -748,7 +1098,7 @@ export class Markdown {
                  }
                  const itemLines = this.renderToken(itemToken, itemWidth, undefined, styleContext);
                  for (const line of itemLines) {
@@ -700,7 +701,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..649440a271ee7c0f09b79af1ccc1df5c
                          const linePrefix = renderedAnyLine ? continuationPrefix : firstPrefix;
                          lines.push(linePrefix + wrappedLine);
                          renderedAnyLine = true;
-@@ -781,17 +1130,70 @@ export class Markdown {
+@@ -781,17 +1131,70 @@ export class Markdown {
      /**
       * Wrap a table cell to fit into a column.
       *
@@ -773,7 +774,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..649440a271ee7c0f09b79af1ccc1df5c
      /**
       * Render a table with width-aware cell wrapping.
       * Cells that don't fit are wrapped to multiple lines.
-@@ -802,6 +1204,13 @@ export class Markdown {
+@@ -802,6 +1205,13 @@ export class Markdown {
          if (numCols === 0) {
              return lines;
          }

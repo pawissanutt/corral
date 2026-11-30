@@ -39,6 +39,14 @@ test("Colorful paints Markdown and fence syntax roles, cue labels and personal p
   expect(rows.get("const name = \"corral\";")).toContain(ansi(canvasInk("corral-dark", "syntax_string")));
 });
 
+test("a quote's ink resumes after a mark inside it", () => {
+  paint(DARK, "colorful");
+  const quote = reply("> Blocker: none, review done.").get("│ Blocker: none, review done.")!;
+  const ink = ansi(canvasInk("corral-dark", "markdown_quote"));
+  expect(quote).toContain(`Blocker:\x1b[39m${ink}`);
+  expect(quote).toContain(`review\x1b[39;49m${ink}`);
+});
+
 test("Quiet reads headings and code in body ink but keeps cues and personal marks", () => {
   paint(DARK, "quiet");
   const rows = reply(REPLY);
