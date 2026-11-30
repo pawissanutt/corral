@@ -3,6 +3,8 @@ import * as sdk from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 // The theme global the SDK components read; the package does not export its setter.
 import { setThemeInstance } from "../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+// What the TUI writes for a rendered row (tabs drawn as three columns); the package does not export it.
+import { normalizeTerminalOutput } from "../../node_modules/@earendil-works/pi-tui/dist/utils.js";
 import { ansi, resolvePalette, type PanelPalette } from "./appearance.ts";
 import { panelTheme } from "./panels-theme.ts";
 import { canvasInk, DEFAULT_READING, installReadingHooks, setReading, setReadingPalette, type MarkdownStyle } from "./reading-theme.ts";
@@ -161,4 +163,24 @@ test("indentation keeps its block meaning: a reply opening with tab-indented cod
   const cue = ansi(canvasInk("corral-dark", "review_decision"));
   expect(reply("\tDecision: review").join("\n")).not.toContain(cue);
   expect(reply("-  \tDecision: review").join("\n")).toContain(`${cue}Decision:`);
+});
+
+test("a blank quote line settles the quoted paragraph while streaming; a soft line end in the quote does not", () => {
+  paint(DARK, "colorful");
+  const cue = ansi(canvasInk("corral-dark", "review_decision"));
+  expect(reply("> Decision: review\n>\n", 60, true).join("\n")).toContain(`${cue}Decision:`);
+  expect(reply("> - Decision: review\n>", 60, true).join("\n")).toContain(`${cue}Decision:`);
+  expect(reply("> Decision: review\n", 60, true).join("\n")).not.toContain(cue);
+});
+
+test("tabs mean indentation only in a line's block structure: CR line ends count, an inline tab stays a tab", () => {
+  paint(DARK, "colorful");
+  const decision = ansi(canvasInk("corral-dark", "review_decision")), next = ansi(canvasInk("corral-dark", "review_next_step"));
+  expect(reply("Intro\r\r\tDecision: review").join("\n")).not.toContain(decision);
+  expect(reply("Intro\n\n\tDecision: review").join("\n")).not.toContain(decision);
+  const tabbed = reply("   Next\tstep: review").join("\n");
+  expect(tabbed).not.toContain(`${next}Next`);
+  expect(stripTerminalSequences(normalizeTerminalOutput(tabbed))).toContain("Next   step: review");
+  expect(tabbed).toContain(`${ansi(roles.personal_mark_text)}review`);
+  expect(reply("   Next step: review").join("\n")).toContain(`${next}Next step:`);
 });
