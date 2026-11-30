@@ -192,7 +192,7 @@ index e2a21e415faac531300d9793b603524a77a13848..e017d2faeba565082ab9a8b6d6a28254
       * Render a table with width-aware cell wrapping.
       * Cells that don't fit are wrapped to multiple lines.
 diff --git a/dist/components/markdown.js b/dist/components/markdown.js
-index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904581df771 100644
+index 59d44185a90b5fc6b74a049aee2006a93909d6ae..dc375281aa21bc4cd666248843099c26b0fbac0f 100644
 --- a/dist/components/markdown.js
 +++ b/dist/components/markdown.js
 @@ -2,7 +2,7 @@ import { Marked, Tokenizer } from "marked";
@@ -204,7 +204,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
  const STRICT_STRIKETHROUGH_REGEX = /^(~~)(?=[^\s~])((?:\\.|[^\\])*?(?:\\.|[^\s~\\]))\1(?=[^~]|$)/;
  class MarkdownTokenizer extends Tokenizer {
      url(src) {
-@@ -210,6 +210,236 @@ markdownParser.use({
+@@ -210,6 +210,238 @@ markdownParser.use({
      tokenizer: { emStrong: markedCjkFriendly().tokenizer?.emStrong },
      extensions: [...LATEX_MARKDOWN_EXTENSIONS],
  });
@@ -380,8 +380,8 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
 +}
 +/**
 + * The deepest last block of `tokens` (through the last list item and quote), before hidden blocks are removed: an HTML
-+ * comment there, a quote whose last line is blank, or a heading (which its line end completes), tells reading marks the
-+ * source's last prose is settled. The parser drops a quote's trailing blank line from its children, so its raw says so.
++ * comment there, a quote whose last line is blank, or a heading or blank quote line that a line end completes, tells
++ * reading marks the source's last prose is settled. The parser drops a quote's trailing blank line from its children, so its raw says so.
 + */
 +function lastLeafKind(tokens) {
 +    let list = tokens;
@@ -399,8 +399,10 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
 +        if (token.type === "list")
 +            list = token.items[token.items.length - 1]?.tokens ?? [];
 +        else if (token.type === "blockquote") {
-+            if (/(?:^|\n)[ \t]{0,3}>[ \t>]*$/.test(token.raw))
-+                return "blank";
++            // A blank quote line ends the paragraph only once its line ends: `>` alone may still become `> more`.
++            const blankLine = /(?:^|\n)[ \t]{0,3}>[ \t>]*(\n?)$/.exec(token.raw);
++            if (blankLine)
++                return blankLine[1] ? "blank" : "line";
 +            list = token.tokens ?? [];
 +        }
 +        else
@@ -441,7 +443,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
  export class Markdown {
      text;
      paddingX; // Left/right padding
-@@ -233,6 +463,8 @@ export class Markdown {
+@@ -233,6 +465,8 @@ export class Markdown {
      blocks;
      // Highlighted code of the block being rendered, only set while renderBlock runs.
      blockHighlightedCode;
@@ -450,7 +452,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
      constructor(text, paddingX, paddingY, theme, defaultTextStyle, options) {
          this.text = text;
          this.paddingX = paddingX;
-@@ -245,6 +477,15 @@ export class Markdown {
+@@ -245,6 +479,15 @@ export class Markdown {
          this.text = text;
          this.clearRenderCache();
      }
@@ -466,7 +468,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
      invalidate() {
          this.clearRenderCache();
          // The theme may have changed, which changes every styled line and the default style's prefix.
-@@ -267,6 +508,7 @@ export class Markdown {
+@@ -267,6 +510,7 @@ export class Markdown {
          // Don't render anything if there's no actual text
          if (!text || text.trim() === "") {
              this.blocks = undefined;
@@ -474,7 +476,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
              const result = [];
              // Update cache
              this.cachedText = this.text;
-@@ -275,16 +517,18 @@ export class Markdown {
+@@ -275,16 +519,18 @@ export class Markdown {
              return result;
          }
          // Replace tabs with 3 spaces for consistent rendering
@@ -495,7 +497,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
          // A reference link resolves through a definition anywhere in the text, so blocks with the same source can render
          // differently; such texts are rare in practice and render without reusing blocks.
          const reuseBlocks = Object.keys(tokens.links).length === 0;
-@@ -292,20 +536,40 @@ export class Markdown {
+@@ -292,20 +538,40 @@ export class Markdown {
          const blocks = new Map();
          this.blocks = new WeakRef(blocks);
          const contentLines = [];
@@ -506,9 +508,9 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
 +        while (tail >= 0 && tokens[tail].type === "space")
 +            tail--;
 +        // The tail is settled when a blank line followed it (its owner trimmed it before setText) or later content did,
-+        // when a hidden block (an HTML comment) or a blank quote line followed it, or when a line end completed a heading.
++        // when a hidden block (an HTML comment) followed it, or when a line end completed a heading or a blank quote line.
 +        const end = this.sourceEnd;
-+        const tailSettled = /\n[ \t]*\n/.test(end) || leaf === "hidden" || leaf === "blank" || (leaf === "heading" && end.includes("\n"));
++        const tailSettled = /\n[ \t]*\n/.test(end) || leaf === "hidden" || leaf === "blank" || ((leaf === "heading" || leaf === "line") && end.includes("\n"));
          for (let i = 0; i < tokens.length; i++) {
              const token = tokens[i];
              const nextTokenType = tokens[i + 1]?.type;
@@ -538,7 +540,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
          // Add top/bottom padding (empty lines)
          const bgFn = this.defaultTextStyle?.bgColor;
          const emptyLine = " ".repeat(width);
-@@ -323,6 +587,137 @@ export class Markdown {
+@@ -323,6 +589,137 @@ export class Markdown {
          this.cachedLines = result;
          return result.length > 0 ? result : [""];
      }
@@ -676,7 +678,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
      /** Render one top-level block to output lines: wrapped, with margins, and padded or backgrounded to the width. */
      renderBlock(block, token, nextTokenType, width, contentWidth) {
          this.blockHighlightedCode = block.highlightedCode;
-@@ -337,7 +732,7 @@ export class Markdown {
+@@ -337,7 +734,7 @@ export class Markdown {
                  lines.push(line);
                  continue;
              }
@@ -685,7 +687,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
                  const lineWithMargins = leftMargin + wrappedLine + rightMargin;
                  if (bgFn) {
                      lines.push(applyBackgroundToLine(lineWithMargins, width, bgFn));
-@@ -483,27 +878,7 @@ export class Markdown {
+@@ -483,27 +880,7 @@ export class Markdown {
                  break;
              }
              case "code": {
@@ -714,7 +716,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
                  if (nextTokenType && nextTokenType !== "space") {
                      lines.push(""); // Add spacing after code blocks (unless space token follows)
                  }
-@@ -567,7 +942,7 @@ export class Markdown {
+@@ -567,7 +944,7 @@ export class Markdown {
                  }
                  for (const quoteLine of renderedQuoteLines) {
                      const styledLine = applyQuoteStyle(quoteLine);
@@ -723,7 +725,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
                      for (const wrappedLine of wrappedLines) {
                          lines.push(this.theme.quoteBorder("│ ") + wrappedLine);
                      }
-@@ -601,6 +976,51 @@ export class Markdown {
+@@ -601,6 +978,51 @@ export class Markdown {
          }
          return lines;
      }
@@ -775,7 +777,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
      renderInlineTokens(tokens, styleContext) {
          let result = "";
          const resolvedStyleContext = styleContext ?? this.getDefaultInlineStyleContext();
-@@ -628,7 +1048,7 @@ export class Markdown {
+@@ -628,7 +1050,7 @@ export class Markdown {
                      break;
                  }
                  case "escape":
@@ -784,7 +786,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
                      break;
                  case "text":
                      // Text tokens in list items can have nested tokens for inline formatting
-@@ -636,7 +1056,7 @@ export class Markdown {
+@@ -636,7 +1058,7 @@ export class Markdown {
                          result += this.renderInlineTokens(token.tokens, resolvedStyleContext);
                      }
                      else {
@@ -793,7 +795,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
                      }
                      break;
                  case "paragraph":
-@@ -708,6 +1128,29 @@ export class Markdown {
+@@ -708,6 +1130,29 @@ export class Markdown {
          }
          return result;
      }
@@ -823,7 +825,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
      getOrderedListMarker(item) {
          const match = /^(?: {0,3})(\d{1,9}[.)])[ \t]+/.exec(item.raw);
          return match ? `${match[1]} ` : undefined;
-@@ -748,7 +1191,7 @@ export class Markdown {
+@@ -748,7 +1193,7 @@ export class Markdown {
                  }
                  const itemLines = this.renderToken(itemToken, itemWidth, undefined, styleContext);
                  for (const line of itemLines) {
@@ -832,7 +834,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
                          const linePrefix = renderedAnyLine ? continuationPrefix : firstPrefix;
                          lines.push(linePrefix + wrappedLine);
                          renderedAnyLine = true;
-@@ -781,17 +1224,70 @@ export class Markdown {
+@@ -781,17 +1226,70 @@ export class Markdown {
      /**
       * Wrap a table cell to fit into a column.
       *
@@ -905,7 +907,7 @@ index 59d44185a90b5fc6b74a049aee2006a93909d6ae..73ceda5357d3191acd2c08d807a40904
      /**
       * Render a table with width-aware cell wrapping.
       * Cells that don't fit are wrapped to multiple lines.
-@@ -802,6 +1298,13 @@ export class Markdown {
+@@ -802,6 +1300,13 @@ export class Markdown {
          if (numCols === 0) {
              return lines;
          }

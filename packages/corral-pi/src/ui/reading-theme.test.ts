@@ -169,8 +169,14 @@ test("a blank quote line settles the quoted paragraph while streaming; a soft li
   paint(DARK, "colorful");
   const cue = ansi(canvasInk("corral-dark", "review_decision"));
   expect(reply("> Decision: review\n>\n", 60, true).join("\n")).toContain(`${cue}Decision:`);
-  expect(reply("> - Decision: review\n>", 60, true).join("\n")).toContain(`${cue}Decision:`);
+  expect(reply("> - Decision: review\n>\n", 60, true).join("\n")).toContain(`${cue}Decision:`);
   expect(reply("> Decision: review\n", 60, true).join("\n")).not.toContain(cue);
+  // One reply streamed token by token: an unfinished `>` line may still continue the paragraph.
+  const message = (text: string) => ({ stopReason: "stop" as const, content: [{ type: "text" as const, text }] });
+  const component = new sdk.AssistantMessageComponent(message(""), false, sdk.getMarkdownTheme(), "", 1, []);
+  const marked = (text: string) => { component.updateContent(message(text), true); return component.render(60).join("\n").includes(cue); };
+  expect(["> Decision: review\n", "> Decision: review\n>", "> Decision: review\n> more", "> Decision: review\n> more\n>\n"]
+    .map(marked)).toEqual([false, false, false, true]);
 });
 
 test("tabs mean indentation only in a line's block structure: CR line ends count, an inline tab stays a tab", () => {
