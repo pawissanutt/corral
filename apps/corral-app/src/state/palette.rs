@@ -26,11 +26,14 @@ pub(super) fn load() -> Palettes {
 /// one is drawn exactly as before.
 pub(super) fn install(app: AppState) {
     // NSH's terminal platform draws every app colour as one of the terminal's own 16 colour
-    // meanings over the terminal's own ground, never as RGB, so a catalog's pairs cannot be
-    // painted there. The catalog's rule for that case is the terminal's default ink and
-    // ground, with glyphs, markers and signs for status, focus, selection and diff lines,
-    // which the terminal form draws whatever the palette.
-    let catalog_colors = app.form != Form::Terminal;
+    // meanings over the terminal's own ground, never as RGB, at any colour depth, so a
+    // catalog's pairs cannot be painted there. A named palette there takes the catalog's rule
+    // for that case: the terminal's default ink and ground.
+    let look = if app.form == Form::Terminal {
+        palette::Look::TerminalDefault
+    } else {
+        palette::Look::Catalog
+    };
     // What the app launched with: the original theme as this build's root supplies it.
     let launched = untracked(tokens);
     let replaced = stored(false);
@@ -39,7 +42,7 @@ pub(super) fn install(app: AppState) {
         // Storage refusal only loses the choice for the next launch.
         let _ = Storage::set_item(LIGHT_KEY, palette::slot_slug(palettes.light.as_deref()));
         let _ = Storage::set_item(DARK_KEY, palette::slot_slug(palettes.dark.as_deref()));
-        match palette::theme(&palettes, catalog_colors) {
+        match palette::theme(&palettes, look) {
             // The embedded theme and catalog are read in tests, so an unreadable result
             // keeps the tokens drawn rather than blanking the app.
             Some(json) => {

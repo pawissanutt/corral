@@ -147,11 +147,13 @@ pub(crate) fn viewer(
     marks: Memo<String>,
     pick: std::rc::Rc<dyn Fn(String)>,
 ) -> AnyElement {
-    // The data's marker comes before the bundle's in the page, and each is replaced once, so a
-    // label can name neither.
-    let page = VIEW
-        .replacen("/*G6-BUNDLE*/", G6, 1)
-        .replacen("<!--DATA-->", &payload, 1);
+    // The look's marker comes before the data's and the data's before the bundle's in the page,
+    // and each is replaced once, so a label can name none of them.
+    let page = move |look: &str| {
+        VIEW.replacen("<!--LOOK-->", look, 1)
+            .replacen("/*G6-BUNDLE*/", G6, 1)
+            .replacen("<!--DATA-->", &payload, 1)
+    };
     let handle = element_ref();
     let ready = signal(false);
     let status = signal(VIEWER_OPENING.to_owned());
@@ -182,30 +184,40 @@ pub(crate) fn viewer(
                 .border_1()
                 .border_color(color(Token::Rule))
                 .overflow_hidden()
-                .child(
-                    web_view_html(page, None)
-                        .element_ref(&handle)
-                        .test_id("diagram-webview")
-                        .label("Recipe diagram")
-                        .w_full()
-                        .h(px(GRAPH_HEIGHT))
-                        .scrollable(false)
-                        .on_message(move |message: &str| match message {
-                            "ready" => {
-                                status.set(VIEWER_READY.into());
-                                ready.set(true);
-                            }
-                            "failed" => status.set(VIEWER_FAILED.into()),
-                            message => {
-                                if let Some(element) = diagram::picked(message, &ids) {
-                                    pick(element);
+                // Loaded again over the app's appearance and palette when either changes.
+                .child(dynamic(move || {
+                    let look = crate::model::palette::viewer_look(&app.palettes.get(), dark());
+                    let ids = ids.clone();
+                    let pick = std::rc::Rc::clone(&pick);
+                    let page = page.clone();
+                    untracked(move || {
+                        ready.set(false);
+                        status.set(VIEWER_OPENING.to_owned());
+                        web_view_html(page(&look), None)
+                            .element_ref(&handle)
+                            .test_id("diagram-webview")
+                            .label("Recipe diagram")
+                            .w_full()
+                            .h(px(GRAPH_HEIGHT))
+                            .scrollable(false)
+                            .on_message(move |message: &str| match message {
+                                "ready" => {
+                                    status.set(VIEWER_READY.into());
+                                    ready.set(true);
                                 }
-                            }
-                        })
-                        .on_error(move |why: &str| {
-                            status.set(format!("{NO_VIEWER} ({why})"));
-                        }),
-                ),
+                                "failed" => status.set(VIEWER_FAILED.into()),
+                                message => {
+                                    if let Some(element) = diagram::picked(message, &ids) {
+                                        pick(element);
+                                    }
+                                }
+                            })
+                            .on_error(move |why: &str| {
+                                status.set(format!("{NO_VIEWER} ({why})"));
+                            })
+                            .into_element()
+                    })
+                })),
         )
         .into_element()
 }

@@ -86,7 +86,84 @@ const ROLES: &[(&str, &str)] = &[
     ("shell-you", "shell_text"),
     ("shell-fail", "error_background"),
     ("shell-on-fail", "text"),
+    // The ring of a control on the shell; the original theme keeps its body focus there.
+    ("shell-control-focus", "shell_focus"),
+    // A diff's changed word: the original theme tints it with its row's ink, which a palette
+    // checks only on the row's fill, so a palette leaves it untinted and underlined instead
+    // (the underline is transparent in the original theme).
+    ("diff-add-word", CLEAR),
+    ("diff-del-word", CLEAR),
+    ("diff-add-mark", "diff_added_text"),
+    ("diff-del-mark", "diff_removed_text"),
+    // An artifact's or a document's diff preview: the line's fill under its ink, clear in the
+    // original theme, which draws those lines in their status ink alone.
+    ("diff-line-add", "diff_added_background"),
+    ("diff-line-del", "diff_removed_background"),
 ];
+
+/// A literal, fully transparent colour in place of a role.
+const CLEAR: &str = "#00000000";
+
+/// The fills of `theme.json`: grounds, surfaces, bands and status washes. Under a terminal's
+/// default colours each is the terminal's own ground, so nothing is filled.
+const FILLS: &[&str] = &[
+    "background",
+    "card",
+    "popover",
+    "primary",
+    "secondary",
+    "muted",
+    "accent",
+    "sidebar",
+    "sidebar-accent",
+    "selection",
+    "bg-sunk",
+    "surface",
+    "surface-2",
+    "shell",
+    "shell-sel",
+    "sel",
+    "hover",
+    "you-bg",
+    "corral-bg",
+    "worker-bg",
+    "held-bg",
+    "fail-bg",
+    "ok-bg",
+    "diff-add",
+    "diff-del",
+    "shell-fail",
+    "diff-add-word",
+    "diff-del-word",
+    "diff-line-add",
+    "diff-line-del",
+];
+
+/// The quiet inks and rules: a fade of the terminal's own foreground under its default colours.
+const QUIET: &[&str] = &[
+    "muted-foreground",
+    "border",
+    "input",
+    "sidebar-border",
+    "shell-ink-2",
+    "shell-rule",
+    "rule",
+    "rule-2",
+    "ink-3",
+    "ink-4",
+];
+
+/// How a named palette is drawn on this form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    /// The catalog's colours, painted as they are (desktop, web, phone).
+    Catalog,
+    /// The terminal's own default ink and ground, the catalog's rule wherever its pairs cannot
+    /// be painted (NSH 0.7.2 draws a terminal's colours as its 16 colour meanings, never RGB):
+    /// every ink the foreground or a fade of it, every fill the terminal's ground, so status,
+    /// focus, selection and diff lines are told by their glyphs, markers and signs.
+    TerminalDefault,
+}
 
 /// The preset chosen for each appearance slot, as stored: `None` is the original theme. A
 /// stored ID is kept as written, even one this build does not know, so a newer build's choice
@@ -165,13 +242,9 @@ pub fn choices(appearance: Appearance) -> Vec<(Option<&'static str>, &'static st
 }
 
 /// The theme file for `palettes`: `None` when both slots draw the original theme (the app
-/// keeps the tokens it launched with), else `theme.json` with each named slot's colours in
-/// place of that appearance's. `catalog_colors` is false where the catalog's colours cannot be
-/// painted, so the original theme draws there.
-pub fn theme(palettes: &Palettes, catalog_colors: bool) -> Option<String> {
-    if !catalog_colors {
-        return None;
-    }
+/// keeps the tokens it launched with), else `theme.json` with each named slot's colours, as
+/// `look` draws them, in place of that appearance's.
+pub fn theme(palettes: &Palettes, look: Look) -> Option<String> {
     let light = drawn(palettes.light.as_deref(), Appearance::Light);
     let dark = drawn(palettes.dark.as_deref(), Appearance::Dark);
     if light.is_none() && dark.is_none() {
@@ -179,9 +252,15 @@ pub fn theme(palettes: &Palettes, catalog_colors: bool) -> Option<String> {
     }
     let mut base: Value = serde_json::from_str(BASE_THEME).ok()?;
     let vars = base.get_mut("cssVars")?;
-    for (slot, preset) in [("light", light), ("dark", dark)] {
+    for (slot, appearance, preset) in [
+        ("light", Appearance::Light, light),
+        ("dark", Appearance::Dark, dark),
+    ] {
         if let (Some((_, preset)), Some(Value::Object(colors))) = (preset, vars.get_mut(slot)) {
-            overlay(colors, preset);
+            match look {
+                Look::Catalog => overlay(colors, preset),
+                Look::TerminalDefault => terminal_default(colors, appearance),
+            }
         }
     }
     serde_json::to_string(&base).ok()
@@ -189,10 +268,56 @@ pub fn theme(palettes: &Palettes, catalog_colors: bool) -> Option<String> {
 
 fn overlay(colors: &mut Map<String, Value>, preset: &Preset) {
     for (token, role) in ROLES {
-        if let Some(value) = preset.roles.get(*role) {
-            colors.insert((*token).to_owned(), Value::String(value.clone()));
+        let value = if role.starts_with('#') {
+            Some((*role).to_owned())
+        } else {
+            preset.roles.get(*role).cloned()
+        };
+        if let Some(value) = value {
+            colors.insert((*token).to_owned(), Value::String(value));
         }
     }
+}
+
+/// The ink, fade and ground a terminal's default colours are drawn from in `appearance`: NSH
+/// draws a colour matching the page's foreground as the terminal's own foreground, a mid grey
+/// as a fade of it, and a fill the colour of the page as no fill at all.
+pub const fn terminal_default_colours(appearance: Appearance) -> [&'static str; 3] {
+    match appearance {
+        Appearance::Light => ["#000000", "#808080", "#ffffff"],
+        Appearance::Dark => ["#ffffff", "#808080", "#000000"],
+    }
+}
+
+fn terminal_default(colors: &mut Map<String, Value>, appearance: Appearance) {
+    let [ink, quiet, ground] = terminal_default_colours(appearance);
+    for (key, value) in colors.iter_mut() {
+        let key = key.as_str();
+        let colour = if FILLS.contains(&key) {
+            ground
+        } else if QUIET.contains(&key) {
+            quiet
+        } else {
+            ink
+        };
+        *value = Value::String(colour.to_owned());
+    }
+}
+
+/// What the diagram viewer's page is told to draw with (`screens/artifacts/diagram/view.html`):
+/// the app's appearance, so it matches the app whatever the device shows, and the roles of
+/// that slot's palette, or `null` while the slot draws the original theme (the viewer's own
+/// colours then).
+pub fn viewer_look(palettes: &Palettes, dark: bool) -> String {
+    let appearance = if dark {
+        Appearance::Dark
+    } else {
+        Appearance::Light
+    };
+    let roles = drawn(palettes.slot(appearance), appearance)
+        .and_then(|(_, preset)| serde_json::to_value(&preset.roles).ok())
+        .unwrap_or(Value::Null);
+    serde_json::json!({ "dark": dark, "roles": roles }).to_string()
 }
 
 #[cfg(test)]

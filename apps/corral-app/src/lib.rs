@@ -23,7 +23,7 @@ use nsh_core::prelude::*;
 
 use crate::model::Form;
 use crate::state::AppState;
-use crate::ui::tokens::{Token, color};
+use crate::ui::tokens::{Token, color, redrawn};
 
 /// The app's UI set (`nsh.json` `"rust"`): its root component and the files of `assets/`, whose
 /// fonts the engine registers before the first render.
@@ -81,18 +81,12 @@ pub fn App() -> impl IntoElement {
 
 /// The shell of `form` over the app's state, inside the main window.
 fn frame(app: AppState, form: Form) -> impl IntoElement {
-    // Views read most colours once, as they are built. A named palette replaces the tokens
-    // while the app runs (`state::palette`), so the shell is built again over the new ones;
-    // what it shows lives in `AppState`, so the open page and its place stay. The original
-    // theme never replaces them, so it is built once.
-    let frame = dynamic(move || {
-        let _ = tokens();
-        untracked(move || match form {
-            Form::Desktop => shell::desktop::shell(app),
-            Form::Phone => shell::phone::shell(app),
-            Form::Terminal => shell::terminal::shell(app),
-        })
-    });
+    // The phone keeps its stack of pages across a palette's redraw itself.
+    let frame = match form {
+        Form::Desktop => redrawn(move || shell::desktop::shell(app)),
+        Form::Phone => shell::phone::shell(app),
+        Form::Terminal => redrawn(move || shell::terminal::shell(app)),
+    };
     view()
         .flex_1()
         .element_ref(&app.focus_root)

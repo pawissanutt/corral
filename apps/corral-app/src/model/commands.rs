@@ -324,11 +324,7 @@ pub fn commands(
     for (appearance, slot) in [
         (crate::model::theme_catalog::Appearance::Light, "Light"),
         (crate::model::theme_catalog::Appearance::Dark, "Dark"),
-    ]
-    .into_iter()
-    // A terminal draws in its own colours (`state::palette`).
-    .filter(|_| form != Form::Terminal)
-    {
+    ] {
         rows.extend(
             crate::model::palette::choices(appearance)
                 .into_iter()

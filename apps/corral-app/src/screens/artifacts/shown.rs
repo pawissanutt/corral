@@ -19,7 +19,7 @@ use crate::screens::markdown::{artifact_markdown, provide_styles};
 use crate::screens::mentions::with_origin;
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
-use crate::ui::kit::marks::hue_ink;
+use crate::ui::kit::marks::{hue_ink, preview_line};
 use crate::ui::kit::page::{body, head, measure};
 use crate::ui::kit::table::kv;
 use crate::ui::kit::text::{dim, mono, plain};
@@ -261,7 +261,8 @@ fn content(app: AppState, content: &Content) -> AnyElement {
                 .child(artifact_markdown(app, words))
                 .into_element()
         }
-        Body::Diff(lines) | Body::Log(lines) => code(app, lines),
+        Body::Diff(lines) => code(app, lines, true),
+        Body::Log(lines) => code(app, lines, false),
         Body::Text(words) => code(
             app,
             &words
@@ -271,6 +272,7 @@ fn content(app: AppState, content: &Content) -> AnyElement {
                     hue: crate::model::Hue::Neutral,
                 })
                 .collect::<Vec<_>>(),
+            false,
         ),
         Body::Image(uri) => picture(uri.clone()),
     };
@@ -288,17 +290,13 @@ fn content(app: AppState, content: &Content) -> AnyElement {
 
 /// Lines in mono, each in its colour: on the sunk ground with a hairline on desktop and phone,
 /// scrolling sideways rather than wrapping a long line; a terminal sets them as they are.
-fn code(app: AppState, lines: &[Line]) -> AnyElement {
+fn code(app: AppState, lines: &[Line], diff: bool) -> AnyElement {
     let mut spans = Vec::with_capacity(lines.len() * 2);
     for (at, line) in lines.iter().enumerate() {
         if at > 0 {
             spans.push(text("\n"));
         }
-        let ink = match line.hue {
-            crate::model::Hue::Neutral => color(Token::Ink),
-            hue => hue_ink(hue),
-        };
-        spans.push(text(line.text.clone()).text_color(ink));
+        spans.push(preview_line(line.text.clone(), line.hue, diff));
     }
     let words = text("").text_color(color(Token::Ink)).children(spans);
     if app.form == Form::Terminal {

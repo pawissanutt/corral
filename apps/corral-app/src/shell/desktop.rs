@@ -806,6 +806,6 @@ fn content(app: AppState) -> AnyElement {
 /// The ring of a control on the shell: the shell's own focus colour, which reads on its ground.
 fn focus_ring(s: StyleRefinement) -> StyleRefinement {
     s.outline(px(FOCUS_RING))
-        .outline_color(color(Token::ShellFocus))
+        .outline_color(color(Token::ShellControlFocus))
         .outline_offset(px(1.0))
 }

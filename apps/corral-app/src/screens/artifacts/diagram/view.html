@@ -2,14 +2,15 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <style>
-html{color-scheme:light dark}body{margin:0;font:13px system-ui,sans-serif;background:var(--bg);color:var(--ink);--bg:#f7f8fa;--ink:#1d2733;--rule:#c9d1db;--dot:#dfe4ea}
+html{color-scheme:light dark}body{margin:0;font:13px system-ui,sans-serif;background:var(--bg);color:var(--ink);--bg:#f7f8fa;--ink:#1d2733;--rule:#c9d1db;--dot:#dfe4ea;--focus:#2aa198}
 @media (prefers-color-scheme:dark){body{--bg:#141b23;--ink:#eaf0f6;--rule:#3a4756;--dot:#2c3742}}
 #graph{height:calc(100vh - 37px);background:radial-gradient(circle,var(--dot) 1px,transparent 1px) 0 0/19px 19px}
 header{height:36px;display:flex;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid var(--rule)}header span{margin-right:auto;opacity:.75}
-button{color:inherit;background:transparent;border:1px solid var(--rule);border-radius:6px;padding:3px 10px;font:inherit}button:focus-visible{outline:2px solid #2aa198}
+button{color:inherit;background:transparent;border:1px solid var(--rule);border-radius:6px;padding:3px 10px;font:inherit}button:focus-visible{outline:2px solid var(--focus)}
 </style>
 <header><span>Drag to pan · scroll to zoom</span><button id="fit" type="button">Fit</button></header>
 <div id="graph"></div>
+<script id="diagram-look" type="application/json"><!--LOOK--></script>
 <script id="diagram-data" type="application/json"><!--DATA--></script>
 <script>/*G6-BUNDLE*/</script>
 <script>
@@ -20,19 +21,36 @@ const VERSION = 1;
 const input = JSON.parse(document.getElementById('diagram-data').textContent);
 const ids = new Set([...input.nodes, ...input.edges, ...(input.groups ?? [])].map(e => e.id));
 const notify = value => window.nsh?.postMessage(value);
-const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-const ink = dark ? '#eaf0f6' : '#1d2733';
-const card = dark ? '#202b37' : '#ffffff';
-const quiet = dark ? '#8398ad' : '#7a8896';
-const pick = dark ? '#83e2d6' : '#0f8a7e';
-const pickGround = dark ? '#23474a' : '#dcf3ef';
-const stroke = {step: quiet, decision: dark ? '#eac982' : '#b7862a', end: dark ? '#83e2d6' : '#2a8d84'};
+// The app's appearance and, under a named palette, its catalog roles; without a palette the
+// viewer's own colours in the app's appearance (the device's when the app does not say).
+const look = (() => {
+  try { return JSON.parse(document.getElementById('diagram-look').textContent) ?? {}; } catch { return {}; }
+})();
+const told = typeof look.dark === 'boolean';
+const dark = told ? look.dark : matchMedia('(prefers-color-scheme: dark)').matches;
+const R = look.roles && typeof look.roles === 'object' ? look.roles : null;
+const shade = (light, inDark) => dark ? inDark : light;
+const ink = R ? R.text : shade('#1d2733', '#eaf0f6');
+const card = R ? R.surface : shade('#ffffff', '#202b37');
+const quiet = R ? R.secondary_text : shade('#7a8896', '#8398ad');
+const pick = R ? R.accent : shade('#0f8a7e', '#83e2d6');
+const pickGround = R ? R.selection_background : shade('#dcf3ef', '#23474a');
+const stroke = {step: quiet, decision: R ? R.warning : shade('#b7862a', '#eac982'), end: R ? R.success : shade('#2a8d84', '#83e2d6')};
+if (told) {
+  document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+  const vars = {
+    bg: R ? R.background : shade('#f7f8fa', '#141b23'), ink,
+    rule: R ? R.border : shade('#c9d1db', '#3a4756'), dot: R ? R.border : shade('#dfe4ea', '#2c3742'),
+    focus: R ? R.focus : '#2aa198',
+  };
+  for (const [name, value] of Object.entries(vars)) document.body.style.setProperty('--' + name, value);
+}
 // A comparison's marks: how an element's bound source changed. The list beside the graph says
 // the same in words, so colour and dash are never the only signal.
 const MARKS = ['changed', 'moved', 'removed', 'added', 'unknown', 'failed'];
 const markInk = {
-  changed: dark ? '#f0b35e' : '#b8650a', moved: dark ? '#8fb8ff' : '#2f62c4',
-  removed: dark ? '#ff8a80' : '#c23a2f', added: dark ? '#9be28a' : '#2f8a2a', unknown: quiet, failed: dark ? '#ff8a80' : '#c23a2f',
+  changed: R ? R.warning : shade('#b8650a', '#f0b35e'), moved: R ? R.info : shade('#2f62c4', '#8fb8ff'),
+  removed: R ? R.error : shade('#c23a2f', '#ff8a80'), added: R ? R.success : shade('#2f8a2a', '#9be28a'), unknown: quiet, failed: R ? R.error : shade('#c23a2f', '#ff8a80'),
 };
 const markNode = m => ({stroke: markInk[m], lineWidth: 2.6, lineDash: m === 'removed' || m === 'unknown' ? [4, 3] : 0, halo: true, haloStroke: markInk[m], haloLineWidth: 6, haloStrokeOpacity: 0.25});
 const markEdge = m => ({stroke: markInk[m], lineWidth: 2.6, lineDash: m === 'removed' || m === 'unknown' ? [4, 3] : 0});

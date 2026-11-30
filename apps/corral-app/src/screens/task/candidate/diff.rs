@@ -344,8 +344,17 @@ fn tint(kind: LineKind) -> AdaptiveColor {
 
 fn word_fill(kind: LineKind) -> AdaptiveColor {
     match kind {
-        LineKind::Add => color(Token::DiffAddInk).opacity(WORD_ALPHA),
-        LineKind::Del => color(Token::DiffDelInk).opacity(WORD_ALPHA),
+        LineKind::Add => color(Token::DiffAddWord).opacity(WORD_ALPHA),
+        LineKind::Del => color(Token::DiffDelWord).opacity(WORD_ALPHA),
+        LineKind::Context => AdaptiveColor::TRANSPARENT,
+    }
+}
+
+/// The changed word's underline: clear in the original theme, which tints the word instead.
+fn word_mark(kind: LineKind) -> AdaptiveColor {
+    match kind {
+        LineKind::Add => color(Token::DiffAddMark),
+        LineKind::Del => color(Token::DiffDelMark),
         LineKind::Context => AdaptiveColor::TRANSPARENT,
     }
 }
@@ -397,10 +406,6 @@ fn sign(form: Form, line: &NumberedLine) -> AnyElement {
 /// running down beside it, each side of a split row wrapping on its own.
 fn code_cell(app: AppState, line: &NumberedLine) -> AnyElement {
     let form = app.form;
-    // A named palette checks the row's ink on the row's fill only; its ink blended into a
-    // word's fill would fall under it, so there the changed word is underlined instead. The
-    // shell is built again when the palette changes (`lib.rs`), so this is read as built.
-    let underline = untracked(|| app.palettes.with(|palettes| !palettes.original()));
     let (before, word, after) = pieces(line);
     view()
         .flex_1()
@@ -420,12 +425,13 @@ fn code_cell(app: AppState, line: &NumberedLine) -> AnyElement {
                 }))
                 .child(before.to_owned())
                 .children(word.map(|word| {
-                    let word = text(word.to_owned());
-                    if underline {
-                        word.underline()
-                    } else {
-                        word.bg(word_fill(line.kind)).rounded(px(2.0))
-                    }
+                    // A named palette checks the row's ink on the row's fill only, so its
+                    // slot clears the tint and draws the underline (`model::palette`).
+                    text(word.to_owned())
+                        .bg(word_fill(line.kind))
+                        .rounded(px(2.0))
+                        .underline()
+                        .text_decoration_color(word_mark(line.kind))
                 }))
                 .child(after.to_owned()),
         )

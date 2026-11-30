@@ -551,3 +551,31 @@ fn a_palette_redraws_the_open_page_and_original_restores_it() {
     })
     .unwrap();
 }
+
+/// A palette redraws the phone without taking it back to the root of its tab: Settings ›
+/// General, where the palette was picked, stays open over the Settings list.
+#[test]
+fn a_palette_picked_on_the_phone_keeps_its_page_open() {
+    let storage = MemoryStorage::new([("corral.theme".to_owned(), "dark".to_owned())]);
+    let mut config = phone();
+    config.storage = Some(storage.clone());
+    let mut app = Headless::start(config).unwrap();
+    for selector in [
+        "id:nav-settings",
+        "id:settings-general",
+        "text:Dracula Dark",
+    ] {
+        app.wait_for(selector).unwrap();
+        app.press(selector).unwrap();
+    }
+    app.wait_until("the stored palette", Duration::from_secs(5), |_| {
+        storage
+            .entries()
+            .get("corral.palette.dark")
+            .map(String::as_str)
+            == Some("dracula-dark")
+    })
+    .unwrap();
+    app.wait(Duration::from_millis(500)).unwrap();
+    app.wait_for("id:seg-palette-dark-0").unwrap();
+}

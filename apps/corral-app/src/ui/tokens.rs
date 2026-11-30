@@ -58,6 +58,16 @@ pub enum Token {
     ShellYou,
     ShellFail,
     ShellOnFail,
+    /// The ring of a control on the shell (the body's focus in the original theme).
+    ShellControlFocus,
+    /// A diff's changed word: its fill (with the row's ink's alpha) and its underline.
+    DiffAddWord,
+    DiffDelWord,
+    DiffAddMark,
+    DiffDelMark,
+    /// The fill under an added or removed line of an artifact's or a document's diff preview.
+    DiffLineAdd,
+    DiffLineDel,
 }
 
 impl Token {
@@ -110,6 +120,13 @@ impl Token {
             Token::ShellYou => "shell-you",
             Token::ShellFail => "shell-fail",
             Token::ShellOnFail => "shell-on-fail",
+            Token::ShellControlFocus => "shell-control-focus",
+            Token::DiffAddWord => "diff-add-word",
+            Token::DiffDelWord => "diff-del-word",
+            Token::DiffAddMark => "diff-add-mark",
+            Token::DiffDelMark => "diff-del-mark",
+            Token::DiffLineAdd => "diff-line-add",
+            Token::DiffLineDel => "diff-line-del",
         }
     }
 }
@@ -120,6 +137,19 @@ impl Token {
 pub fn color(token: Token) -> AdaptiveColor {
     let theme = nsh_base::theme();
     theme.color(token.key()).unwrap_or(theme.foreground)
+}
+
+/// `build`'s views, built again whenever the tokens change. Views read most colours once, as
+/// they are built, and a named palette replaces the tokens while the app runs
+/// (`state::palette`), so a shell is drawn again over the new ones; what it shows lives in
+/// `AppState` (or, on the phone, its stack kept outside), so the open page and its place stay.
+/// The original theme never replaces them, so it is built once.
+pub fn redrawn(build: impl Fn() -> AnyElement + 'static) -> AnyElement {
+    dynamic(move || {
+        let _ = tokens();
+        untracked(&build)
+    })
+    .into_element()
 }
 
 pub const FONT_TEXT: &str = asset!("fonts/AtkinsonHyperlegibleNext-Regular.woff2").family;

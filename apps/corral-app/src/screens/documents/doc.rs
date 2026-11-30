@@ -25,7 +25,7 @@ use crate::screens::mentions::with_origin;
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, button};
 use crate::ui::kit::chip::chip;
-use crate::ui::kit::marks::hue_ink;
+use crate::ui::kit::marks::{hue_ink, preview_line};
 use crate::ui::kit::notice::{loading, notice};
 use crate::ui::kit::rows::list_row_tall;
 use crate::ui::kit::text::{dim, h3, label_value, mono, plain};
@@ -325,10 +325,9 @@ fn content(app: AppState, content: &Content) -> AnyElement {
                 .child(artifact_markdown(app, words))
                 .into_element()
         }
-        Body::Diff(lines) | Body::Log(lines) => {
-            code(app, lines.iter().map(|l| (l.text.as_str(), l.hue)))
-        }
-        Body::Text(words) => code(app, words.lines().map(|line| (line, Hue::Neutral))),
+        Body::Diff(lines) => code(app, lines.iter().map(|l| (l.text.as_str(), l.hue)), true),
+        Body::Log(lines) => code(app, lines.iter().map(|l| (l.text.as_str(), l.hue)), false),
+        Body::Text(words) => code(app, words.lines().map(|line| (line, Hue::Neutral)), false),
         Body::Image(uri) => view()
             .max_w(px(IMAGE_MAX))
             .rounded(px(6.0))
@@ -346,17 +345,13 @@ fn content(app: AppState, content: &Content) -> AnyElement {
 }
 
 /// Lines in mono, each in its colour, scrolling sideways rather than wrapping.
-fn code<'a>(app: AppState, lines: impl Iterator<Item = (&'a str, Hue)>) -> AnyElement {
+fn code<'a>(app: AppState, lines: impl Iterator<Item = (&'a str, Hue)>, diff: bool) -> AnyElement {
     let mut spans = Vec::new();
     for (at, (line, hue)) in lines.enumerate() {
         if at > 0 {
             spans.push(text("\n"));
         }
-        let ink = match hue {
-            Hue::Neutral => color(Token::Ink),
-            hue => hue_ink(hue),
-        };
-        spans.push(text(line.to_owned()).text_color(ink));
+        spans.push(preview_line(line.to_owned(), hue, diff));
     }
     let words = text("").text_color(color(Token::Ink)).children(spans);
     if app.form == Form::Terminal {

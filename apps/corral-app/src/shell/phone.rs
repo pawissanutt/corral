@@ -40,7 +40,7 @@ use crate::{
             text::plain,
         },
         palette,
-        tokens::{FONT_TEXT, Token, color},
+        tokens::{FONT_TEXT, Token, color, redrawn},
     },
 };
 
@@ -53,7 +53,13 @@ const TAB_ICON: f32 = 24.0;
 const TAB_LABEL: f32 = 10.5;
 
 pub fn shell(app: AppState) -> AnyElement {
+    // The stack of pages outlives a palette's redraw, so the open page stays open.
     let nav = Nav::start(app);
+    redrawn(move || over(app, nav))
+}
+
+/// The shell over the navigation `nav`.
+fn over(app: AppState, nav: Nav) -> AnyElement {
     let bar = if matches!(os(), Os::Ios | Os::Android) {
         system_tabs(nav)
     } else {

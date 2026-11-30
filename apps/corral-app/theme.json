@@ -70,7 +70,14 @@
       "shell-held": "oklch(0.84 0.13 92)",
       "shell-you": "oklch(0.76 0.15 58)",
       "shell-fail": "oklch(0.70 0.18 25)",
-      "shell-on-fail": "oklch(0.155 0.022 238)"
+      "shell-on-fail": "oklch(0.155 0.022 238)",
+      "shell-control-focus": "oklch(0.50 0.14 245)",
+      "diff-add-word": "oklch(0.50 0.13 152)",
+      "diff-del-word": "oklch(0.53 0.19 27)",
+      "diff-add-mark": "#00000000",
+      "diff-del-mark": "#00000000",
+      "diff-line-add": "#00000000",
+      "diff-line-del": "#00000000"
     },
     "dark": {
       "background": "oklch(0.195 0.012 240)",
@@ -136,7 +143,14 @@
       "shell-held": "oklch(0.84 0.13 92)",
       "shell-you": "oklch(0.76 0.15 58)",
       "shell-fail": "oklch(0.70 0.18 25)",
-      "shell-on-fail": "oklch(0.155 0.022 238)"
+      "shell-on-fail": "oklch(0.155 0.022 238)",
+      "shell-control-focus": "oklch(0.86 0.09 215)",
+      "diff-add-word": "oklch(0.78 0.13 152)",
+      "diff-del-word": "oklch(0.70 0.18 25)",
+      "diff-add-mark": "#00000000",
+      "diff-del-mark": "#00000000",
+      "diff-line-add": "#00000000",
+      "diff-line-del": "#00000000"
     }
   }
 }

@@ -43,6 +43,22 @@ pub fn hue_ink(hue: Hue) -> AdaptiveColor {
     })
 }
 
+/// A line of a diff, log or text preview in its hue's ink. A diff's added or removed line also
+/// sits on its own fill, which the original theme leaves clear, so a palette's checked pair
+/// draws it there (`model::palette`).
+pub fn preview_line(words: String, hue: Hue, diff: bool) -> Text {
+    let line = text(words);
+    match (diff, hue) {
+        (true, Hue::Ok) => line
+            .text_color(color(Token::DiffAddInk))
+            .bg(color(Token::DiffLineAdd)),
+        (true, Hue::Fail) => line
+            .text_color(color(Token::DiffDelInk))
+            .bg(color(Token::DiffLineDel)),
+        (_, hue) => line.text_color(hue_ink(hue)),
+    }
+}
+
 /// The quiet fill behind a chip, notice or band in the hue (`--you-bg` ...); `--surface-2` for
 /// [`Hue::Neutral`]. A terminal draws it as a band where it has bands.
 pub fn hue_fill(hue: Hue) -> AdaptiveColor {

@@ -39,27 +39,22 @@ fn local(app: AppState) -> AnyElement {
         ),
         None,
     )];
-    if form == Form::Terminal {
-        rows.push(row(
-            app,
-            "Palette",
-            cell(app, connect::PALETTE_TERMINAL, Token::Ink3, false).into_element(),
-            None,
-        ));
-    } else {
-        rows.push(row(
-            app,
-            "Light palette",
-            slot(app, Appearance::Light, "seg-palette-light"),
-            None,
-        ));
-        rows.push(row(
-            app,
-            "Dark palette",
-            slot(app, Appearance::Dark, "seg-palette-dark"),
-            Some(connect::PALETTE_NOTE),
-        ));
-    }
+    rows.push(row(
+        app,
+        "Light palette",
+        slot(app, Appearance::Light, "seg-palette-light"),
+        None,
+    ));
+    rows.push(row(
+        app,
+        "Dark palette",
+        slot(app, Appearance::Dark, "seg-palette-dark"),
+        Some(if form == Form::Terminal {
+            connect::PALETTE_TERMINAL
+        } else {
+            connect::PALETTE_NOTE
+        }),
+    ));
     if form != Form::Phone {
         rows.push(row(
             app,
