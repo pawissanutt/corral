@@ -1,6 +1,6 @@
 use crate::{
     as_refusal,
-    model::{Actor, Check, CheckKind, CheckResult, Outcome, Role},
+    model::{Actor, Check, CheckKind, CheckResult, Outcome, Role, Status},
     store::{SCHEMA_VERSION, Store, TaskFilter},
     tests::{run, task},
 };
@@ -93,6 +93,55 @@ fn task_run_check_roundtrips_and_transaction_rollback() {
             .latest_check(&task.id, CheckKind::Gate, "other")
             .unwrap()
             .is_none()
+    );
+}
+
+#[test]
+fn ready_listing_vm_work_does_not_grow_with_closed_tasks() {
+    use rusqlite::{
+        Connection, StatementStatus,
+        trace::{TraceEvent, TraceEventCodes},
+    };
+    // SQLite profiles statements synchronously on the thread running the listing.
+    thread_local! { static STEPS: std::cell::Cell<i32> = const { std::cell::Cell::new(0) }; }
+
+    let [small, larger] = [8, 32].map(|size| {
+        let store = Store {
+            connection: Connection::open_in_memory().unwrap(),
+        };
+        store.connection.execute_batch(super::SCHEMA).unwrap();
+        let mut ready = task("T-001");
+        ready.status = Status::Ready;
+        store.insert_task(&ready).unwrap();
+        for number in 2..=size {
+            let mut closed = task(&format!("T-{number:03}"));
+            closed.status = Status::Dropped;
+            store.insert_task(&closed).unwrap();
+        }
+
+        STEPS.set(0);
+        store.connection.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_PROFILE,
+            Some(|event| {
+                if let TraceEvent::Profile(stmt, _) = event {
+                    STEPS.set(STEPS.get() + stmt.get_status(StatementStatus::VmStep));
+                }
+            }),
+        );
+        let result = store
+            .list_tasks(&TaskFilter {
+                statuses: vec![Status::Ready],
+                ..TaskFilter::default()
+            })
+            .unwrap();
+        assert_eq!(result, [ready]);
+        let steps = STEPS.get();
+        assert!(steps > 0, "no SQLite VM steps recorded");
+        steps
+    });
+    assert_eq!(
+        small, larger,
+        "Ready listing VM steps grew with closed tasks"
     );
 }
 

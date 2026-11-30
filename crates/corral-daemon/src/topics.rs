@@ -19,7 +19,7 @@ use crate::{
     conn::{Conn, PendingOperations},
     state::Shared,
     views::SystemFeatures,
-    wake::Waker,
+    wake::{RowWatch, Waker},
 };
 
 pub(crate) struct Subscriptions<'a> {
@@ -33,6 +33,7 @@ pub(crate) struct Subscriptions<'a> {
     pub(crate) model_discovery: crate::config::pi_hosted_tool_models::Pending,
     pub(crate) operations: PendingOperations,
     waker: Option<Arc<Waker>>,
+    row_watch: Option<Arc<RowWatch>>,
     acp_settings: bool,
     acp_worker: bool,
     session_acp: bool,
@@ -58,6 +59,7 @@ impl<'a> Subscriptions<'a> {
             model_discovery: Default::default(),
             operations: Default::default(),
             waker: None,
+            row_watch: None,
             acp_settings: false,
             acp_worker: false,
             session_acp: false,
@@ -189,6 +191,11 @@ impl<'a> Subscriptions<'a> {
             ),
             "unsupported topic"
         );
+        // Host samples are timer-driven. Revision-backed topics share one connection watch.
+        if open.topic != Topic::Host && self.row_watch.is_none() {
+            let waker = self.ensure_waker()?;
+            self.row_watch = Some(self.shared.row_wakes.watch(waker));
+        }
         self.rows.retain(|sub| sub.topic != open.topic);
         self.rows
             .push(app::Subscriber::new(self.shared.epoch(), open));
@@ -220,7 +227,7 @@ impl<'a> Subscriptions<'a> {
         }
     }
 
-    /// Ends the connection's wait for input when a session page or operation reply is ready.
+    /// Ends the connection's wait for input when a publisher has work for it.
     pub(crate) fn waker(&self) -> Option<Arc<Waker>> {
         self.waker.clone()
     }
@@ -238,6 +245,9 @@ impl<'a> Subscriptions<'a> {
         // Before the buffers are read: what is published from here on wakes the next wait.
         if let Some(waker) = &self.waker {
             waker.clear();
+            if let Some(watch) = &self.row_watch {
+                watch.rearm();
+            }
             self.operations.flush(self.shared, waker, |id, outcome| {
                 dispatch::respond_op(conn, id, outcome)
             })?;
@@ -274,6 +284,10 @@ impl<'a> Subscriptions<'a> {
             } else {
                 i += 1;
             }
+        }
+        // Drop interest after the last close, reset, or capability removal, before parking.
+        if self.row_watch.is_some() && !self.rows.iter().any(|sub| sub.topic != Topic::Host) {
+            self.row_watch = None;
         }
         self.terminals.flush(self.shared, conn)?;
         self.sessions.flush(

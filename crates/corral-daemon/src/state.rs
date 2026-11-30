@@ -22,6 +22,7 @@ pub(crate) struct Shared {
     devices: Arc<Devices>,
     epoch: u64,
     revision: AtomicU64,
+    pub(crate) row_wakes: crate::wake::RowWakes,
     config_fingerprint: Mutex<Option<[u8; 32]>>,
     pub(crate) latest_seq: AtomicU64,
     pub(crate) row_cache: crate::views::RowCache,
@@ -93,6 +94,7 @@ impl Shared {
             devices: Arc::new(devices),
             epoch,
             revision: AtomicU64::new(1),
+            row_wakes: Default::default(),
             config_fingerprint,
             latest_seq: AtomicU64::new(0),
             row_cache: Default::default(),
@@ -176,6 +178,7 @@ impl Shared {
 
     pub(crate) fn publish(&self) {
         self.revision.fetch_add(1, Ordering::AcqRel);
+        self.row_wakes.notify();
     }
 
     pub(crate) fn config_fingerprint(&self) -> Option<[u8; 32]> {

@@ -5,6 +5,10 @@ use std::{
         fd::{AsFd, BorrowedFd},
         unix::net::UnixStream,
     },
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -44,6 +48,49 @@ impl Waker {
             wait(self.receiver.as_fd(), Some(self), Duration::ZERO).is_ok_and(|ready| ready.woken);
         self.clear();
         woken
+    }
+}
+
+/// Connections observing revision-backed rows, not idle clients or timer-driven topics.
+#[derive(Default)]
+pub(crate) struct RowWakes(Mutex<Vec<Weak<RowWatch>>>);
+
+pub(crate) struct RowWatch {
+    waker: Arc<Waker>,
+    pending: AtomicBool,
+}
+
+impl RowWakes {
+    pub(crate) fn watch(&self, waker: Arc<Waker>) -> Arc<RowWatch> {
+        let watch = Arc::new(RowWatch {
+            waker,
+            pending: AtomicBool::new(false),
+        });
+        let mut watches = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        watches.retain(|weak| weak.strong_count() != 0);
+        watches.push(Arc::downgrade(&watch));
+        watch
+    }
+
+    pub(crate) fn notify(&self) {
+        let mut watches = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        watches.retain(|weak| {
+            let Some(watch) = weak.upgrade() else {
+                return false;
+            };
+            if !watch.pending.swap(true, Ordering::AcqRel) {
+                watch.waker.wake();
+            }
+            true
+        });
+    }
+}
+
+impl RowWatch {
+    /// Called after draining the socket and before reading the revision. Earlier publishes
+    /// are seen by that read; later ones leave the socket readable for the next wait.
+    pub(crate) fn rearm(&self) {
+        self.pending.swap(false, Ordering::AcqRel);
     }
 }
 

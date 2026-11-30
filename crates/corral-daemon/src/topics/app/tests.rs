@@ -64,6 +64,38 @@ fn the_retired_thread_topic_is_not_accepted() {
     assert!(subs.open(open).is_err());
 }
 
+/// A publish after reading the rows, but before parking the connection, must wake its next wait.
+#[test]
+fn publish_during_row_flush_leaves_a_wake_for_the_connection() {
+    struct PublishOnSend<'a>(&'a Shared);
+    impl Conn for PublishOnSend<'_> {
+        fn send_frame(&mut self, _: &Frame) -> Result<()> {
+            self.0.publish();
+            Ok(())
+        }
+    }
+
+    let fixture = Fixture::new();
+    let mut subs = Subscriptions::new(&fixture.shared);
+    subs.open(SubOpen {
+        topic: Topic::Tasks,
+        scope: None,
+        since: None,
+    })
+    .unwrap();
+    subs.flush(&mut PublishOnSend(&fixture.shared)).unwrap();
+    let waker = subs.waker().expect("row subscriber has a connection wake");
+    assert!(waker.take(), "publish was lost between row read and wait");
+
+    subs.close(corral_protocol::subscription::SubClose {
+        topic: Topic::Tasks,
+        scope: None,
+    });
+    assert!(receive(&mut subs).is_none());
+    fixture.shared.publish();
+    assert!(!waker.take(), "closed row subscriber still notified");
+}
+
 #[test]
 fn health_delta_tracks_sync_result() {
     let fixture = Fixture::new();

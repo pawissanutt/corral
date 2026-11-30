@@ -337,12 +337,38 @@ impl Store {
 
     /// Ordered by priority and creation time, then ID, suitable for dispatch.
     pub fn list_tasks(&self, filter: &TaskFilter) -> Result<Vec<Task>> {
-        let statuses = encode(&filter.statuses)?;
-        let mut statement = self.connection.prepare("SELECT document FROM tasks WHERE (?1 IS NULL OR project=?1) AND (?2='[]' OR status IN (SELECT value FROM json_each(?2))) AND (?3 IS NULL OR json_extract(document,'$.parent')=?3) ORDER BY json_extract(document,'$.priority'),rtrim(json_extract(document,'$.created'),'Z'),CAST(substr(id,3) AS INTEGER),id").context("prepare task listing")?;
-        documents(
-            &mut statement,
-            params![filter.project, statuses, filter.parent],
-        )
+        let statuses = if filter.statuses.is_empty() {
+            None
+        } else {
+            Some(encode(&filter.statuses)?)
+        };
+        // Omit absent predicates rather than guarding them with OR, which hides the
+        // project and status constraints from SQLite's index planner.
+        let mut sql = String::from("SELECT document FROM tasks");
+        let mut binds = Vec::new();
+        for (value, predicate) in [
+            (filter.project.as_deref(), "project=?"),
+            (
+                statuses.as_deref(),
+                "status IN (SELECT value FROM json_each(?))",
+            ),
+            (
+                filter.parent.as_deref(),
+                "json_extract(document,'$.parent')=?",
+            ),
+        ] {
+            if let Some(value) = value {
+                sql.push_str(if binds.is_empty() { " WHERE " } else { " AND " });
+                sql.push_str(predicate);
+                binds.push(value);
+            }
+        }
+        sql.push_str(" ORDER BY json_extract(document,'$.priority'),rtrim(json_extract(document,'$.created'),'Z'),CAST(substr(id,3) AS INTEGER),id");
+        let mut statement = self
+            .connection
+            .prepare(&sql)
+            .context("prepare task listing")?;
+        documents(&mut statement, rusqlite::params_from_iter(binds))
     }
 
     /// Find draft aliases without treating an already-retargeted repair as a draft.
