@@ -196,6 +196,7 @@ app-test *args:
 [working-directory('apps/corral-app')]
 app-web:
     nsh package --target web
+    install -m 644 ../../packages/corral-pi/assets/themes/THEME-NOTICES.txt .nsh/out/Corral/
 
 # `app-web`, then copy the site to the directory corral-next-app-web.service serves (port 8890)
 [group('app')]

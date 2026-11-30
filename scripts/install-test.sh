@@ -3,7 +3,9 @@
 # Run: sh scripts/install-test.sh </dev/null
 set -eu
 
-installer=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)/install.sh
+repo=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+installer=$repo/install.sh
+notice=$repo/packages/corral-pi/assets/themes/THEME-NOTICES.txt
 original_path=$PATH
 suite=$(mktemp -d)
 first=
@@ -176,8 +178,13 @@ for revision in 1 2; do
         # shellcheck disable=SC2016
         printf '#!/bin/sh\n[ "$1" = --version ] || exit 98\necho "%s 7.8.%s"\n' "${spec#*|}" "$revision" >"$fixture/$name"
     done
-    tar -czf "$fixture/corral-app-web.tar.gz" -C "$fixture" index.html
-    tar -czf "$fixture/corral-next-x86_64-unknown-linux-gnu.tar.gz" -C "$fixture" corral-next corrald-next corral-pi
+    set --
+    if [ "$revision" = 2 ]; then
+        cp "$notice" "$fixture/THEME-NOTICES.txt"
+        set -- THEME-NOTICES.txt
+    fi
+    tar -czf "$fixture/corral-app-web.tar.gz" -C "$fixture" index.html "$@"
+    tar -czf "$fixture/corral-next-x86_64-unknown-linux-gnu.tar.gz" -C "$fixture" corral-next corrald-next corral-pi "$@"
     (cd "$fixture" && sha256sum corral-app-web.tar.gz >corral-app-web.tar.gz.sha256 &&
         sha256sum corral-next-x86_64-unknown-linux-gnu.tar.gz >corral-next-x86_64-unknown-linux-gnu.tar.gz.sha256)
 done
@@ -392,9 +399,12 @@ new_case
 mkdir "$CORRAL_APP_INSTALL_DIR"
 run
 verify_current 1
+[ ! -e "$CORRAL_INSTALL_DIR/THEME-NOTICES.txt" ]
 : >"$CORRAL_APP_INSTALL_DIR/obsolete"
 TEST_CURRENT_FIXTURE=2 CORRAL_VERSION=v7.8.2 run
 verify_current 2
+cmp "$notice" "$CORRAL_INSTALL_DIR/THEME-NOTICES.txt"
+cmp "$notice" "$CORRAL_APP_INSTALL_DIR/THEME-NOTICES.txt"
 [ ! -e "$CORRAL_APP_INSTALL_DIR/obsolete" ]
 
 # A promotion failure rolls back the runtime and removes the staged site.

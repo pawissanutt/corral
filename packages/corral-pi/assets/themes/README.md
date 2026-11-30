@@ -61,7 +61,8 @@ required roles, references, and WCAG 4.5:1 text contrasts on every supported pai
 The named presets are **Corral adaptations**, not pixel-exact upstream editor themes. Base
 colors and hues come from the sources below; selection/surface tints and some foreground tones
 are adapted for the shared roles and contrast. Ship the accompanying [MIT notices](THEME-NOTICES.txt)
-with distributions of these palettes.
+with distributions of these palettes. The Unix release installer keeps the notice beside the runtime
+binaries; web builds include it at the site root.
 
 - **Corral:** first-party colors; light, dark and high contrast retain the existing Pi workbench
   appearance colors. The sidebar roles are adapted from the Corral app's `theme.json`. The app's

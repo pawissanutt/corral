@@ -274,6 +274,14 @@ prepare_runtime() {
         regular_file "$bin_txn/new/$name" || fail "archive has no regular $name binary"
         chmod 755 "$bin_txn/new/$name"
     done
+    # Older pinned releases predate the catalog. When present, install its notice
+    # in the same backup/promotion transaction as the binaries it accompanies.
+    notice=THEME-NOTICES.txt
+    if path_exists "$bin_txn/new/$notice"; then
+        regular_file "$bin_txn/new/$notice" || fail "archive has no regular $notice notice"
+        chmod 644 "$bin_txn/new/$notice"
+        names="$names $notice"
+    fi
     cli=$("$bin_txn/new/corral-next" --version </dev/null) || fail "corral-next cannot run on this machine; existing install unchanged"
     case "$cli" in
     'corral-next '*) runtime_tag=v${cli#corral-next } ;;
