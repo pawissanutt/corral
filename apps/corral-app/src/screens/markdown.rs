@@ -50,8 +50,8 @@ const TABLE_CELLS: f32 = 54.0;
 /// The app's type for every text view drawn under the calling view: body text in ink at the
 /// form's size, semibold headings a step or two larger, inline code in mono on its fill, links,
 /// quotes behind a rule and list markers, each in its Markdown token (the body's ink under
-/// Quiet Markdown, the palette's accents under Colorful). A terminal keeps its own type. Every
-/// form paints reading marks (`markdown_marks.rs`).
+/// Quiet Markdown, the palette's accents under Colorful). A terminal keeps its own type, with
+/// only Colorful's inks.
 pub(crate) fn provide_styles(app: AppState) {
     provide_styles_with(app, 3.0, 1.5, 0.5);
 }
@@ -63,45 +63,74 @@ pub(crate) fn provide_embedded_styles(app: AppState) {
 }
 
 fn provide_styles_with(app: AppState, h1_add: f32, h2_add: f32, h3_add: f32) {
-    provide_context(MarkdownPlugins::new().with(marks::Painter {
-        terminal: app.form == Form::Terminal,
-    }));
     if app.form == Form::Terminal {
+        terminal_styles(app);
         return;
     }
     let size = text_size(app.form);
+    let parts = TextViewParts::new()
+        .part(Part::Root, move |s| {
+            s.font_family(FONT_TEXT)
+                .text_size(px(size))
+                .line_height(px((size * 1.5).round()))
+                .text_color(color(Token::Ink))
+        })
+        .part(Part::Heading, |s| {
+            s.font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(Token::MdHeading))
+        })
+        .part(Part::Heading1, move |s| s.text_size(px(size + h1_add)))
+        .part(Part::Heading2, move |s| s.text_size(px(size + h2_add)))
+        .part(Part::Heading3, move |s| s.text_size(px(size + h3_add)))
+        .part(Part::Strong, |s| s.font_weight(FontWeight::SEMIBOLD))
+        .part(Part::Code, move |s| {
+            s.font_family(FONT_MONO)
+                .text_size(px(size * 0.93))
+                .bg(color(Token::MdCodeBg))
+                .rounded(px(3.0))
+        })
+        .part(Part::Link, |s| s.text_color(color(Token::MdLink)))
+        .part(Part::Blockquote, |s| {
+            s.border_l(px(2.0))
+                .border_l_color(color(Token::MdQuoteRule))
+                .pl(px(10.0))
+                .text_color(color(Token::MdQuote))
+        })
+        .part(Part::ListMarker, |s| s.text_color(color(Token::MdBullet)));
+    // Quiet leaves inline code the ink around it (a link's, a quote's) and rules NSH's own
+    // hairline, as before reading themes; Colorful gives both their Markdown colours.
+    if colorful(app) {
+        provide_context(
+            parts
+                .part(Part::Code, |s| s.text_color(color(Token::MdCodeInk)))
+                .part(Part::Rule, |s| s.border_color(color(Token::MdRule))),
+        );
+    } else {
+        provide_context(parts);
+    }
+}
+
+/// Whether this device reads Markdown Colorful. Read once as the styles are built: switching
+/// replaces the palette's tokens, which builds the shells again (`ui::tokens::redrawn`).
+fn colorful(app: AppState) -> bool {
+    app.reading
+        .with_untracked(|choice| choice.markdown == crate::model::reading::MarkdownStyle::Colorful)
+}
+
+/// A terminal keeps its own type; under Colorful Markdown its headings, links, quotes, list
+/// markers and inline code take their Markdown inks (a named palette there draws every ink as
+/// the terminal's foreground, so only the original theme shows them).
+fn terminal_styles(app: AppState) {
+    if !colorful(app) {
+        return;
+    }
     provide_context(
         TextViewParts::new()
-            .part(Part::Root, move |s| {
-                s.font_family(FONT_TEXT)
-                    .text_size(px(size))
-                    .line_height(px((size * 1.5).round()))
-                    .text_color(color(Token::Ink))
-            })
-            .part(Part::Heading, |s| {
-                s.font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color(Token::MdHeading))
-            })
-            .part(Part::Heading1, move |s| s.text_size(px(size + h1_add)))
-            .part(Part::Heading2, move |s| s.text_size(px(size + h2_add)))
-            .part(Part::Heading3, move |s| s.text_size(px(size + h3_add)))
-            .part(Part::Strong, |s| s.font_weight(FontWeight::SEMIBOLD))
-            .part(Part::Code, move |s| {
-                s.font_family(FONT_MONO)
-                    .text_size(px(size * 0.93))
-                    .text_color(color(Token::MdCodeInk))
-                    .bg(color(Token::MdCodeBg))
-                    .rounded(px(3.0))
-            })
+            .part(Part::Heading, |s| s.text_color(color(Token::MdHeading)))
+            .part(Part::Code, |s| s.text_color(color(Token::MdCodeInk)))
             .part(Part::Link, |s| s.text_color(color(Token::MdLink)))
-            .part(Part::Blockquote, |s| {
-                s.border_l(px(2.0))
-                    .border_l_color(color(Token::MdQuoteRule))
-                    .pl(px(10.0))
-                    .text_color(color(Token::MdQuote))
-            })
-            .part(Part::ListMarker, |s| s.text_color(color(Token::MdBullet)))
-            .part(Part::Rule, |s| s.border_color(color(Token::MdRule))),
+            .part(Part::Blockquote, |s| s.text_color(color(Token::MdQuote)))
+            .part(Part::ListMarker, |s| s.text_color(color(Token::MdBullet))),
     );
 }
 
@@ -516,7 +545,8 @@ pub(crate) fn chat_markdown_streaming(
             if linking {
                 mentions::link_document(&mut document);
             }
-            marking.with(|marking| marks::apply(&mut document, marking, streaming.get()));
+            let open_tail = streaming.get() && markdown.with(|source| open_tail(source));
+            marking.with(|marking| marks::apply(&mut document, marking, open_tail));
             diagram_nodes(&mut document.blocks);
             for note in &mut document.footnotes {
                 diagram_nodes(&mut note.children);
@@ -549,12 +579,20 @@ fn laid_out(
     marking: &Marking,
     origin: Option<Memo<Option<Origin>>>,
 ) -> AnyElement {
-    let mut document = document(markdown, shape.streaming, shape.images, open);
+    let mut document = document(markdown, shape.streaming, open);
     if origin.is_some() {
         mentions::link_document(&mut document);
     }
-    // Marks read the tables' own cells, before a narrow form makes them records.
-    marks::apply(&mut document, marking, shape.streaming);
+    // Marks read the tables' own cells, before a narrow form makes them records, and an image
+    // as one opaque character, before a note shows it as its alt text.
+    marks::apply(
+        &mut document,
+        marking,
+        shape.streaming && open_tail(markdown),
+    );
+    if !shape.images {
+        without_images(&mut document);
+    }
     as_records(app, &mut document);
     if !shape.diagrams {
         return shown(app, text_view().document(document), None, origin);
@@ -588,13 +626,25 @@ fn parse(markdown: &str, streaming: bool) -> Document {
         .markdown(markdown)
 }
 
-/// `markdown` read as the app shows it: images as their alt text unless `images`, the
-/// citations among `open` as links.
-fn document(markdown: &str, streaming: bool, images: bool, open: &[String]) -> Document {
+/// Whether `source`, still streaming, ends inside a block rather than on a blank line that
+/// settles it.
+fn open_tail(source: &str) -> bool {
+    let Some(before) = source
+        .trim_end_matches([' ', '\t', '\r'])
+        .strip_suffix('\n')
+    else {
+        return true;
+    };
+    // A blank line, also one inside a quote (`>` alone), ends the block above it.
+    let last = before.rsplit('\n').next().unwrap_or_default();
+    !last
+        .trim_matches(|c: char| c.is_whitespace() || c == '>')
+        .is_empty()
+}
+
+/// `markdown` read as the app shows it, the citations among `open` as links.
+fn document(markdown: &str, streaming: bool, open: &[String]) -> Document {
     let mut document = parse(markdown, streaming);
-    if !images {
-        without_images(&mut document);
-    }
     if !open.is_empty() {
         link_blocks(&mut document.blocks, open);
     }
@@ -673,6 +723,10 @@ fn shown(
     origin: Option<Memo<Option<Origin>>>,
 ) -> AnyElement {
     install_link_selection_tracking();
+    // Every Markdown view paints its reading marks, whether or not it gave its own type.
+    provide_context(MarkdownPlugins::new().with(marks::Painter {
+        terminal: app.form == Form::Terminal,
+    }));
     let opened = super::mermaid::Opened::default();
     let also = opened.clone();
     let pressed = origin;

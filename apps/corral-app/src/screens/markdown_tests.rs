@@ -41,7 +41,7 @@ fn marked_app() -> AppState {
         choice.phrases = vec!["dry run".to_owned()];
         choice.markdown = crate::model::reading::MarkdownStyle::Colorful;
     });
-    provide_styles(app);
+    // No `provide_styles`: every Markdown view paints its marks on its own.
     app
 }
 

@@ -10,7 +10,7 @@ type Found = (usize, usize, usize, String);
 fn read_back(document: &mut Document) -> (Vec<String>, Vec<Found>) {
     let mut blocks = Vec::new();
     let mut marks = Vec::new();
-    visit(&mut document.blocks, &mut |content, _| {
+    visit(&mut document.blocks, &mut |content, _: Leaf| {
         let block = blocks.len();
         let mut text = String::new();
         let mut at = 0;
@@ -133,4 +133,54 @@ fn marking_keeps_the_documents_text() {
         plain.plain_text().contains("dry run now"),
         "a soft break reads as a space again"
     );
+}
+
+/// What the parser keeps for the matcher never shows: a soft break inside a link's label reads
+/// as a space again, and raw HTML, shown as its literal text, is opaque: an inline tag is one
+/// object character (the words between tags are prose), an HTML block is no prose at all.
+#[test]
+fn soft_breaks_in_links_flow_and_raw_html_is_opaque() {
+    let source = "[first\nsecond](https://x.test) <b>review</b>\n\n<div>\nreview\n</div>";
+    let mut document = super::super::parse(source, false);
+    let phrases = ["review".to_owned(), "b".to_owned(), "div".to_owned()];
+    apply(&mut document, &Marking::new(true, &phrases), false);
+    let text = document.plain_text();
+    assert!(
+        text.contains("first second") && text.contains("<b>review</b>"),
+        "{text:?}"
+    );
+    let (_, marks) = read_back(&mut document);
+    assert_eq!(marks, [(0, 14, 20, "personal".to_owned())]);
+}
+
+/// A linked image is one opaque character, so a word right after it still starts a match.
+#[test]
+fn a_linked_image_is_one_object_character() {
+    let mut document = super::super::parse("[![shot](/pic)](https://x.test) review", false);
+    apply(
+        &mut document,
+        &Marking::new(true, &["review".to_owned()]),
+        false,
+    );
+    let (_, marks) = read_back(&mut document);
+    assert_eq!(marks, [(0, 2, 8, "personal".to_owned())]);
+}
+
+/// While a table streams, its last row's cells are still being written and stay unmarked, also
+/// inside a list; a blank line settles the block above it.
+#[test]
+fn a_streaming_tables_last_row_stays_unmarked() {
+    let source = "- item\n\n  | a | b |\n  | - | - |\n  | review | review |\n  | review | review";
+    let mut document = super::super::parse(source, true);
+    apply(
+        &mut document,
+        &Marking::new(true, &["review".to_owned()]),
+        true,
+    );
+    let (_, marks) = read_back(&mut document);
+    let blocks: Vec<usize> = marks.iter().map(|mark| mark.0).collect();
+    assert_eq!(blocks, [3, 4], "{marks:?}");
+    assert!(super::super::open_tail("Review\nagain"));
+    assert!(!super::super::open_tail("Review\r\n \r\n"));
+    assert!(!super::super::open_tail("> Review\n>\n"));
 }
