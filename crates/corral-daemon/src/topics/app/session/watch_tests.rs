@@ -162,7 +162,7 @@ fn build_watch_one_visit_per_pass_across_fast_restart() {
     // A bad page or EOF on an established connection must not displace the live
     // host's journal with the retained record's path, or advance either ring.
     for eof in [false, true] {
-        let mut malformed = fixture.watch([3, 2], "second", lifecycle(3), live(3, 3));
+        let mut malformed = fixture.watch([3, 2], "second", lifecycle(4), live(3, 3));
         if eof {
             malformed.2 = Value::Null;
         } else {
