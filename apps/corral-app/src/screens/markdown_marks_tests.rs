@@ -10,7 +10,7 @@ type Found = (usize, usize, usize, String);
 fn read_back(document: &mut Document) -> (Vec<String>, Vec<Found>) {
     let mut blocks = Vec::new();
     let mut marks = Vec::new();
-    visit(&mut document.blocks, &mut |content, _: Leaf| {
+    walk(document, &mut |content, _: Leaf| {
         let block = blocks.len();
         let mut text = String::new();
         let mut at = 0;
@@ -71,9 +71,12 @@ fn the_shared_span_examples_mark_as_the_contract_says() {
             .map(|phrase| phrase.as_str().unwrap().to_owned())
             .collect();
         let marking = Marking::new(case["cues"].as_bool().unwrap(), &phrases);
-        let mut document = super::super::parse(case["source"].as_str().unwrap(), false);
+        let source = case["source"].as_str().unwrap();
         let provisional = case.get("openBlock").is_some();
-        apply(&mut document, &marking, provisional);
+        // A streaming case takes the chat's path: its parse, then the probe of what is open.
+        let mut document = super::super::parse(source, provisional);
+        let settled = provisional.then(|| settled(source, &document));
+        apply(&mut document, &marking, settled.as_deref());
         // Soft breaks are spaces again in the drawn document; the contract's projection keeps
         // them as line feeds, which only the matcher saw.
         let (blocks, marks) = read_back(&mut document);
@@ -116,12 +119,12 @@ fn the_shared_span_examples_mark_as_the_contract_says() {
 fn marking_keeps_the_documents_text() {
     let source = "**Warning:** review the *dry run*\nnow, then `review` [review](https://x.test).\n\n| a | review |\n|---|---|\n| b | c |";
     let mut plain = super::super::parse(source, false);
-    apply(&mut plain, &Marking::default(), false);
+    apply(&mut plain, &Marking::default(), None);
     let mut marked = super::super::parse(source, false);
     apply(
         &mut marked,
         &Marking::new(true, &["review".to_owned(), "dry run now".to_owned()]),
-        false,
+        None,
     );
     assert_eq!(marked.plain_text(), plain.plain_text());
     assert!(
@@ -143,7 +146,7 @@ fn soft_breaks_in_links_flow_and_raw_html_is_opaque() {
     let source = "[first\nsecond](https://x.test) <b>review</b>\n\n<div>\nreview\n</div>";
     let mut document = super::super::parse(source, false);
     let phrases = ["review".to_owned(), "b".to_owned(), "div".to_owned()];
-    apply(&mut document, &Marking::new(true, &phrases), false);
+    apply(&mut document, &Marking::new(true, &phrases), None);
     let text = document.plain_text();
     assert!(
         text.contains("first second") && text.contains("<b>review</b>"),
@@ -160,31 +163,77 @@ fn a_linked_image_is_one_object_character() {
     apply(
         &mut document,
         &Marking::new(true, &["review".to_owned()]),
-        false,
+        None,
     );
     let (_, marks) = read_back(&mut document);
     assert_eq!(marks, [(0, 2, 8, "personal".to_owned())]);
 }
 
+/// The marks of `source` as a chat draws it while it still streams, with `phrases`.
+fn streamed(source: &str, phrases: &[&str]) -> Vec<Found> {
+    let phrases: Vec<String> = phrases.iter().map(|phrase| (*phrase).to_owned()).collect();
+    let mut document = super::super::parse(source, true);
+    let settled = settled(source, &document);
+    apply(&mut document, &Marking::new(true, &phrases), Some(&settled));
+    read_back(&mut document).1
+}
+
+/// While a message streams, only the text block still being written stays unmarked: one a
+/// fence, a definition or a line ending settles is marked, at the root and in a quote alike, and
+/// a paragraph a newline (or the parser's closing) only pauses is not.
+#[test]
+fn a_streaming_message_withholds_only_the_block_being_written() {
+    let cue = |start| {
+        vec![
+            (0, start, start + 8, "warning".to_owned()),
+            (0, start + 9, start + 15, "personal".to_owned()),
+        ]
+    };
+    for source in [
+        "Warning: review\n\n```rust\nfn run() {}",
+        "> Warning: review\n> ```rust\n> fn run() {}",
+        "- Warning: review\n\n  ```text\n  x",
+        "Warning: review\n\n[ref]: /x",
+        "Warning: review\n\n",
+    ] {
+        assert_eq!(streamed(source, &["review"]), cue(0), "{source:?}");
+    }
+    for source in [
+        "Warning: review",
+        "Warning: review\n",
+        "Warning: review\n\u{a0}\n",
+    ] {
+        assert_eq!(streamed(source, &["review"]), [], "{source:?}");
+    }
+    let heading = vec![(0, 2, 8, "personal".to_owned())];
+    assert_eq!(streamed("# A review\n", &["review"]), heading);
+    assert_eq!(streamed("# A review", &["review"]), []);
+}
+
 /// While a table streams, its last row's cells are still being written and stay unmarked, also
-/// inside a list; a blank line settles the block above it.
+/// inside a list.
 #[test]
 fn a_streaming_tables_last_row_stays_unmarked() {
     let source = "- item\n\n  | a | b |\n  | - | - |\n  | review | review |\n  | review | review";
-    let mut document = super::super::parse(source, true);
+    let blocks: Vec<usize> = streamed(source, &["review"])
+        .iter()
+        .map(|mark| mark.0)
+        .collect();
+    assert_eq!(blocks, [3, 4]);
+}
+
+/// A raw HTML block shows its literal text but is no block of prose: the paragraph after it is
+/// the first block.
+#[test]
+fn a_raw_html_block_is_not_a_prose_block() {
+    let mut document = super::super::parse("<div>\nreview\n</div>\n\nreview", false);
     apply(
         &mut document,
         &Marking::new(true, &["review".to_owned()]),
-        true,
+        None,
     );
-    let (_, marks) = read_back(&mut document);
-    let blocks: Vec<usize> = marks.iter().map(|mark| mark.0).collect();
-    assert_eq!(blocks, [3, 4], "{marks:?}");
-    assert!(super::super::open_tail("Review\nagain"));
-    assert!(!super::super::open_tail("Review\r\n \r\n"));
-    assert!(!super::super::open_tail("> Review\n>\n"));
-    assert!(
-        super::super::open_tail("Review\n\u{a0}\n"),
-        "NBSP is not a blank line"
-    );
+    assert!(document.plain_text().contains("<div>"));
+    let (blocks, marks) = read_back(&mut document);
+    assert_eq!(blocks, ["review"]);
+    assert_eq!(marks, [(0, 0, 6, "personal".to_owned())]);
 }

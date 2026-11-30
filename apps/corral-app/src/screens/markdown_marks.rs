@@ -20,6 +20,12 @@ pub(super) const MARK: &str = "corral-mark";
 
 /// The name of raw HTML shown as its literal text: opaque to marks, drawn as plain text.
 pub(super) const LITERAL: &str = "corral-literal";
+/// The name of a raw HTML block's line: drawn as [`LITERAL`] text, its paragraph no prose
+/// block at all (it takes no place in the blocks marks count).
+const HTML_BLOCK: &str = "corral-html-block";
+
+/// What a streaming source is probed with: it lengthens whatever text block is still open.
+const PROBE: &str = " \u{e000}";
 
 /// Read while parsing, so the matcher sees what the contract projects: a text with a soft line
 /// break keeps its line break, which the parser would make a space, so no phrase matches across
@@ -41,7 +47,7 @@ impl MarkdownPlugin for SoftBreaks {
             if !content.is_empty() {
                 content.push(Inline::Break);
             }
-            content.push(literal(line));
+            content.push(Inline::Custom(CustomNode::new(HTML_BLOCK).with_text(line)));
         }
         Some(Block::Paragraph { content })
     }
@@ -73,7 +79,7 @@ impl MarkdownPlugin for Painter {
     }
 
     fn render(&self, node: &CustomNode) -> Option<AnyElement> {
-        if node.name == LITERAL {
+        if node.name == LITERAL || node.name == HTML_BLOCK {
             return Some(text(node.text.clone()).into_element());
         }
         if node.name != MARK {
@@ -105,57 +111,69 @@ impl MarkdownPlugin for Painter {
     }
 }
 
-/// `document` marked as `marking` says, every soft line break a space again. While
-/// `provisional`, the text still being written (the last text block of the document's last
-/// block, every cell of a table's last row) stays unmarked until a block boundary or the
-/// stream's end settles it; the caller says whether the source already ends on a boundary.
-pub(super) fn apply(document: &mut Document, marking: &Marking, provisional: bool) {
-    let last = document.blocks.len().checked_sub(1);
-    for (at, block) in document.blocks.iter_mut().enumerate() {
-        let open = if provisional && Some(at) == last {
-            // The last leaf with, for a table cell, the rest of its row.
-            let mut leaves: Vec<Option<usize>> = Vec::new();
-            visit(std::slice::from_mut(block), &mut |_, leaf| {
-                leaves.push(leaf.row)
-            });
-            let tail = match leaves.last() {
-                Some(Some(row)) => leaves
-                    .iter()
-                    .rev()
-                    .take_while(|other| **other == Some(*row))
-                    .count(),
-                _ => 1,
-            };
-            leaves.len().saturating_sub(tail)
-        } else {
-            usize::MAX
-        };
-        let mut seen = 0;
-        visit(std::slice::from_mut(block), &mut |content, leaf| {
-            let settled = seen < open;
-            seen += 1;
-            mark(content, marking, leaf.cue_start, settled);
-        });
+/// `document` marked as `marking` says, every soft line break a space again. With `settled`
+/// (a streaming source's, from [`settled`]), a text block it does not settle stays unmarked.
+pub(super) fn apply(document: &mut Document, marking: &Marking, settled: Option<&[bool]>) {
+    let mut seen = 0;
+    walk(document, &mut |content, leaf| {
+        let open = settled.is_some_and(|settled| !settled.get(seen).copied().unwrap_or(false));
+        seen += 1;
+        mark(content, marking, leaf.cue_start, !open);
+    });
+}
+
+/// Which text blocks of `parsed` (the streaming parse of `source`, in [`walk`]'s order) are
+/// settled. A block is open when more text would change it: `source` is parsed again with
+/// [`PROBE`] after it, so the paragraph or heading being written (also one a parser closes only
+/// for now, or one inside a quote or list) changes and every block an actual boundary ended,
+/// or that a fence or definition followed, does not. A table row is written whole, so every
+/// cell of a row with an open cell is open.
+pub(super) fn settled(source: &str, parsed: &Document) -> Vec<bool> {
+    let before = leaves(&mut parsed.clone());
+    let after = leaves(&mut super::parse(&format!("{source}{PROBE}"), true));
+    let mut settled: Vec<bool> = before
+        .iter()
+        .enumerate()
+        .map(|(at, (text, _))| after.get(at).is_some_and(|(probed, _)| probed == text))
+        .collect();
+    let open_rows: Vec<usize> = before
+        .iter()
+        .zip(&settled)
+        .filter_map(|((_, row), settled)| row.filter(|_| !settled))
+        .collect();
+    for ((_, row), settled) in before.iter().zip(&mut settled) {
+        if row.is_some_and(|row| open_rows.contains(&row)) {
+            *settled = false;
+        }
     }
+    settled
+}
+
+/// Each text block's projection and table row, in [`walk`]'s order.
+fn leaves(document: &mut Document) -> Vec<(Vec<Scalar>, Option<usize>)> {
+    let mut out = Vec::new();
+    walk(document, &mut |content, leaf| {
+        out.push((project(content), leaf.row))
+    });
+    out
+}
+
+/// Every text block of `document`: its blocks', then its footnotes'.
+fn walk(document: &mut Document, f: &mut dyn FnMut(&mut Vec<Inline>, Leaf)) {
+    let mut rows = 0;
+    visit_rows(&mut document.blocks, f, &mut rows);
     for note in &mut document.footnotes {
-        visit(&mut note.children, &mut |content, leaf| {
-            mark(content, marking, leaf.cue_start, true);
-        });
+        visit_rows(&mut note.children, f, &mut rows);
     }
 }
 
-/// A text block as [`visit`] finds it.
+/// A text block as [`walk`] finds it.
 #[derive(Clone, Copy)]
 struct Leaf {
     /// A cue may lead it: a paragraph's (a heading, cell or summary never).
     cue_start: bool,
     /// The table row it is a cell of, numbered in reading order.
     row: Option<usize>,
-}
-
-/// Every text block among `blocks` in reading order.
-fn visit(blocks: &mut [Block], f: &mut dyn FnMut(&mut Vec<Inline>, Leaf)) {
-    visit_rows(blocks, f, &mut 0);
 }
 
 fn visit_rows(blocks: &mut [Block], f: &mut dyn FnMut(&mut Vec<Inline>, Leaf), rows: &mut usize) {
@@ -165,6 +183,8 @@ fn visit_rows(blocks: &mut [Block], f: &mut dyn FnMut(&mut Vec<Inline>, Leaf), r
     };
     for block in blocks {
         match block {
+            // A raw HTML block shows its literal text and is no prose block.
+            Block::Paragraph { content } if is_html_block(content) => {}
             Block::Paragraph { content } => f(content, leaf(true)),
             Block::Heading { content, .. } => f(content, leaf(false)),
             Block::Blockquote { children, .. } => visit_rows(children, f, rows),
@@ -211,6 +231,10 @@ pub(super) fn project(content: &[Inline]) -> Vec<Scalar> {
     let mut out = Vec::new();
     project_into(content, &mut out);
     out
+}
+
+fn is_html_block(content: &[Inline]) -> bool {
+    matches!(content.first(), Some(Inline::Custom(node)) if node.name == HTML_BLOCK)
 }
 
 /// An image or inline raw HTML: one opaque object replacement character.

@@ -519,6 +519,12 @@ pub(crate) fn chat_markdown_streaming(
     });
     let parsed = computed(move || markdown.with(|source| parse(source, streaming.get())));
     let marking = marking(app);
+    // Which blocks a beat has settled, on the parse before links: a probe parse per beat.
+    let settled = computed(move || {
+        streaming.get().then(|| {
+            markdown.with(|source| parsed.with(|document| marks::settled(source, document)))
+        })
+    });
     let terminal = app.form == Form::Terminal;
     let minimums = computed(move || {
         if terminal {
@@ -543,8 +549,9 @@ pub(crate) fn chat_markdown_streaming(
             if linking {
                 mentions::link_document(&mut document);
             }
-            let open_tail = streaming.get() && markdown.with(|source| open_tail(source));
-            marking.with(|marking| marks::apply(&mut document, marking, open_tail));
+            settled.with(|settled| {
+                marking.with(|marking| marks::apply(&mut document, marking, settled.as_deref()));
+            });
             diagram_nodes(&mut document.blocks);
             for note in &mut document.footnotes {
                 diagram_nodes(&mut note.children);
@@ -583,11 +590,10 @@ fn laid_out(
     }
     // Marks read the tables' own cells, before a narrow form makes them records, and an image
     // as one opaque character, before a note shows it as its alt text.
-    marks::apply(
-        &mut document,
-        marking,
-        shape.streaming && open_tail(markdown),
-    );
+    let settled = shape
+        .streaming
+        .then(|| marks::settled(markdown, &parse(markdown, true)));
+    marks::apply(&mut document, marking, settled.as_deref());
     if !shape.images {
         without_images(&mut document);
         // Link the alt text's citations and mentions; linked words and marks stay as they are.
@@ -629,21 +635,6 @@ fn parse(markdown: &str, streaming: bool) -> Document {
         .options(options)
         .plugin(marks::SoftBreaks)
         .markdown(markdown)
-}
-
-/// Whether `source`, still streaming, ends inside a block rather than on a blank line that
-/// settles it.
-fn open_tail(source: &str) -> bool {
-    let Some(before) = source
-        .trim_end_matches([' ', '\t', '\r'])
-        .strip_suffix('\n')
-    else {
-        return true;
-    };
-    // A blank line (spaces and tabs only), also one inside a quote (`>` alone), ends the block
-    // above it.
-    let last = before.rsplit('\n').next().unwrap_or_default();
-    !last.trim_matches([' ', '\t', '\r', '>']).is_empty()
 }
 
 /// `markdown` read as the app shows it, the citations among `open` as links.
@@ -727,7 +718,11 @@ fn shown(
     origin: Option<Memo<Option<Origin>>>,
 ) -> AnyElement {
     install_link_selection_tracking();
-    // Every Markdown view paints its reading marks, whether or not it gave its own type.
+    // A reader that gave no type of its own takes the app's, so Quiet and Colorful reach it,
+    // and every Markdown view paints its reading marks.
+    if use_context::<TextViewParts>().is_none() {
+        provide_styles(app);
+    }
     provide_context(MarkdownPlugins::new().with(marks::Painter {
         terminal: app.form == Form::Terminal,
     }));

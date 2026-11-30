@@ -191,3 +191,26 @@ fn a_note_without_images_keeps_no_image_url_in_its_body_or_footnotes() {
     assert!(!json.contains("example.invalid"), "{json}");
     assert!(json.contains("pixel") && json.contains("shot"), "{json}");
 }
+
+#[component]
+fn UnstyledNote() -> impl IntoElement {
+    let app = marked_app();
+    view().child(markdown_without_images(app, "# Title\n\nPlain words."))
+}
+
+/// A reader that installs no type of its own (the SKILL.md preview's note) still draws the app's
+/// Markdown roles: under Colorful its heading is in the heading accent, larger than the words.
+#[test]
+fn a_reader_without_its_own_styles_takes_the_apps_markdown_roles() {
+    let mut app = Headless::start(EngineConfig::new(nsh_testing::root::windowed_root::<
+        UnstyledNote,
+    >()))
+    .unwrap();
+    app.wait_for("text:Plain words.").unwrap();
+    let screen = app.screen();
+    let heading = screen.span_style("text:Title").unwrap();
+    let words = screen.span_style("text:Plain words.").unwrap();
+    assert_ne!(heading.color, words.color);
+    assert!(heading.font_size > words.font_size);
+    assert_eq!(heading.font_weight, 600);
+}
