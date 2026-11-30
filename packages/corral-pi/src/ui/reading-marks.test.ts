@@ -92,6 +92,11 @@ describe("reading marks in Pi's Markdown", () => {
   test("an empty link still divides words and precedes no cue", () => {
     expect(render("re[](#)view. [](#)Warning: x", settings, false).lines[0]?.replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, "")).toBe("review. Warning: x");
   });
+  test("a mark inside a decoded reference paints the whole reference; autolink labels stay literal", () => {
+    expect(render("x &NotEqualTilde; y", { cues: false, phrases: ["\u0338"] }, false).lines[0]).toBe("x «personal:&NotEqualTilde;» y");
+    const autolink = render("<https://example.com/?q=&alpha;>review", settings, false).lines[0] ?? "";
+    expect(autolink.replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, "")).toBe("https://example.com/?q=&alpha;«personal:review»");
+  });
   test("a settled paragraph before a fence still streaming in the same quote is marked", () => {
     const { lines } = render("> Decision: review.\n>\n> ```ts\n> const x =", settings, true);
     expect(lines[0]).toContain("«decision:Decision:» «personal:review».");

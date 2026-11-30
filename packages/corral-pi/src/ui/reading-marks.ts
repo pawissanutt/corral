@@ -20,9 +20,11 @@ export interface MarkSettings {
 
 /**
  * One run of a block's visible text, entity references decoded. `token` is set for markable text: the parser token the
- * renderer styles. `map` takes each decoded offset to the offset in the text the renderer draws, where they differ.
+ * renderer styles. `map` takes each decoded offset, as a range's start or end, to the text the renderer draws.
  */
-interface Segment { readonly text: string; readonly token?: object; readonly map?: readonly number[] }
+interface Segment { readonly text: string; readonly token?: object; readonly map?: OffsetMap }
+/** Drawn offsets of decoded ones: inside a decoded reference, a start moves to its start and an end to its end. */
+interface OffsetMap { readonly start: readonly number[]; readonly end: readonly number[] }
 /** A projected prose block: its runs in order, and whether a review cue may start it. */
 export interface ProseBlock { readonly segments: readonly Segment[]; readonly cue: boolean }
 /** A half-open range in UTF-16 code units of a block's text. */
@@ -45,26 +47,27 @@ const ENTITY = /&(?:#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31})
 
 /**
  * `text` with its character references decoded, as CommonMark reads text, and the offset map back to `text`. A range
- * that ends inside a decoded reference covers the whole reference.
+ * that starts or ends inside a decoded reference covers the whole reference.
  */
-export function decodeEntities(text: string): { text: string; map?: number[] } {
+export function decodeEntities(text: string): { text: string; map?: OffsetMap } {
   if (!text.includes("&")) return { text };
   let out = "", from = 0;
-  const map: number[] = [];
+  const start: number[] = [], end: number[] = [];
+  const both = (offset: number) => { start.push(offset); end.push(offset); };
   for (const match of text.matchAll(ENTITY)) {
     const decoded = decodeHTMLStrict(match[0]);
     if (decoded === match[0]) continue;
     const at = match.index;
-    for (let i = from; i < at; i++) map.push(i);
+    for (let i = from; i < at; i++) both(i);
     out += text.slice(from, at);
-    map.push(at);
-    for (let i = 1; i < decoded.length; i++) map.push(at + match[0].length);
+    both(at);
+    for (let i = 1; i < decoded.length; i++) { start.push(at); end.push(at + match[0].length); }
     out += decoded;
     from = at + match[0].length;
   }
   if (from === 0) return { text };
-  for (let i = from; i <= text.length; i++) map.push(i);
-  return { text: out + text.slice(from), map };
+  for (let i = from; i <= text.length; i++) both(i);
+  return { text: out + text.slice(from), map: { start, end } };
 }
 
 /** A block's visible text, as the contract projects it. */
@@ -95,7 +98,8 @@ function inline(tokens: readonly Token[] | undefined, out: Segment[]): void {
       case "strong": case "em": case "del": inline(token.tokens, out); break;
       // Opaque: their visible text counts for offsets and boundaries, but no mark starts in or crosses them.
       case "codespan": out.push({ text: token.text ?? "" }); break;
-      case "link": out.push({ text: plainText(token.tokens) }); break;
+      // An autolink's label is its literal destination text: CommonMark decodes no references there.
+      case "link": out.push({ text: token.raw?.startsWith("[") ? plainText(token.tokens) : token.text ?? "" }); break;
       case "image": out.push({ text: OPAQUE }); break;
       // Inline raw HTML (a comment too, though the renderer hides it) is one opaque barrier.
       case "html": out.push({ text: OPAQUE }); break;
@@ -309,8 +313,8 @@ export function tokenMarks<S>(token: unknown, settings: MarkSettings, open: bool
           if (start >= end) continue;
           const list = result.get(segment.token) ?? [], map = segment.map;
           // Offsets into the text the renderer draws, which may still spell an entity out.
-          const local = (offset: number) => map ? map[offset - at] ?? offset - at : offset - at;
-          list.push({ start: local(start), end: local(end), style: style(mark.kind) });
+          const local = (offsets: readonly number[] | undefined, offset: number) => offsets?.[offset - at] ?? offset - at;
+          list.push({ start: local(map?.start, start), end: local(map?.end, end), style: style(mark.kind) });
           result.set(segment.token, list);
         }
       }

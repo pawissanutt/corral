@@ -145,3 +145,20 @@ test("terminal default colours underline marks instead of painting catalog colou
   expect(cue).toContain("\x1b[4mreview\x1b[24m");
   expect(cue).not.toMatch(/\x1b\[(?:38|48);2;/);
 });
+
+test("streamed boundaries follow CommonMark: CR line ends, a completed heading, a hidden block in a quote", () => {
+  paint(DARK, "colorful");
+  const cue = ansi(canvasInk("corral-dark", "review_decision")), fill = ansi(roles.personal_mark_background, true);
+  expect(reply("Decision: review\r\ncontinued", 60, true).join("\n")).not.toContain(cue);
+  expect(reply("Decision: review\r\r", 60, true).join("\n")).toContain(cue);
+  expect(reply("> Decision: review\n>\n> <!-- hidden -->", 60, true).join("\n")).toContain(cue);
+  expect(reply("# review\n", 60, true).join("\n")).toContain(fill);
+  expect(reply("# review", 60, true).join("\n")).not.toContain(fill);
+});
+
+test("indentation keeps its block meaning: a reply opening with tab-indented code, a tab after a list marker", () => {
+  paint(DARK, "colorful");
+  const cue = ansi(canvasInk("corral-dark", "review_decision"));
+  expect(reply("\tDecision: review").join("\n")).not.toContain(cue);
+  expect(reply("-  \tDecision: review").join("\n")).toContain(`${cue}Decision:`);
+});
