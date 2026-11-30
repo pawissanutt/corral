@@ -119,8 +119,8 @@ fn a_terminal_draws_a_named_slot_in_its_own_default_colours() {
     }
 }
 
-/// The diagram viewer is told the app's appearance always, and a slot's palette only when
-/// that slot draws one, so the original theme keeps the viewer's own colours.
+/// The diagram viewer is told the app's appearance and roles only while the app's slot draws
+/// a palette; under the original theme it is told nothing, so it follows the device as before.
 #[test]
 fn the_diagram_viewer_is_told_only_a_named_slots_roles() {
     let palettes = Palettes {
@@ -128,8 +128,9 @@ fn the_diagram_viewer_is_told_only_a_named_slots_roles() {
         dark: Some("nord-dark".to_owned()),
     };
     let light: Value = serde_json::from_str(&viewer_look(&palettes, false)).unwrap();
-    assert_eq!(light, serde_json::json!({ "dark": false, "roles": null }));
+    assert_eq!(light, serde_json::json!({}));
     let dark: Value = serde_json::from_str(&viewer_look(&palettes, true)).unwrap();
     let nord = drawn(Some("nord-dark"), Appearance::Dark).unwrap().1;
+    assert_eq!(dark["dark"], true);
     assert_eq!(dark["roles"]["accent"], nord.roles["accent"]);
 }

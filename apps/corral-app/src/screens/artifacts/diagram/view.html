@@ -21,8 +21,8 @@ const VERSION = 1;
 const input = JSON.parse(document.getElementById('diagram-data').textContent);
 const ids = new Set([...input.nodes, ...input.edges, ...(input.groups ?? [])].map(e => e.id));
 const notify = value => window.nsh?.postMessage(value);
-// The app's appearance and, under a named palette, its catalog roles; without a palette the
-// viewer's own colours in the app's appearance (the device's when the app does not say).
+// Under a named palette, the app's appearance and its catalog roles; under the original theme
+// the app says nothing, and the viewer keeps its own colours in the device's appearance.
 const look = (() => {
   try { return JSON.parse(document.getElementById('diagram-look').textContent) ?? {}; } catch { return {}; }
 })();

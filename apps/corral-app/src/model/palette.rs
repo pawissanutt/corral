@@ -302,19 +302,22 @@ fn terminal_default(colors: &mut Map<String, Value>, appearance: Appearance) {
 }
 
 /// What the diagram viewer's page is told to draw with (`screens/artifacts/diagram/view.html`):
-/// the app's appearance, so it matches the app whatever the device shows, and the roles of
-/// that slot's palette, or `null` while the slot draws the original theme (the viewer's own
-/// colours then).
+/// while the app's slot names a palette, the app's appearance and that palette's roles; while
+/// it draws the original theme, nothing (`{}`), so the viewer keeps its own colours in the
+/// device's appearance exactly as before palettes.
 pub fn viewer_look(palettes: &Palettes, dark: bool) -> String {
     let appearance = if dark {
         Appearance::Dark
     } else {
         Appearance::Light
     };
-    let roles = drawn(palettes.slot(appearance), appearance)
+    drawn(palettes.slot(appearance), appearance)
         .and_then(|(_, preset)| serde_json::to_value(&preset.roles).ok())
-        .unwrap_or(Value::Null);
-    serde_json::json!({ "dark": dark, "roles": roles }).to_string()
+        .map_or_else(
+            || serde_json::json!({}),
+            |roles| serde_json::json!({ "dark": dark, "roles": roles }),
+        )
+        .to_string()
 }
 
 #[cfg(test)]
