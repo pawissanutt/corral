@@ -23,6 +23,23 @@ No Corral MCP servers, client filesystem tools or client terminals are provided.
 
 For a workspace using the `herdr` runner, merge the desired tables from [pane-profiles.toml](pane-profiles.toml) into `.corral-next/corral.toml`, then run `corral-next config check`. Do not replace an existing workspace config. Choose `agy-pane` or `opencode-pane` when dispatching a real worker. `{prompt_ref}` gives the TUI an instruction to read the task's generated prompt. These are ordinary terminal sessions, not Pi hosts or structured ACP sessions. No profiles are installed automatically.
 
+## Provider-free interactive smoke (Linux)
+
+From the repo root, build and pass absolute paths to the candidate binaries. The smoke uses a private temporary board and a scripted peer, without herdr or provider credentials.
+
+```sh
+RUSTC_WRAPPER= cargo build -p corral-next -p corral-daemon --bin corral-next --bin corrald-next
+(cd packages/corral-pi && bun install --frozen-lockfile)
+candidate=$(mktemp -d)
+bun build packages/corral-pi/src/cli.ts --compile --no-compile-autoload-dotenv \
+  --no-compile-autoload-bunfig --outfile "$candidate/corral-pi"
+python3 tools/acp-pilot/interactive-smoke.py \
+  --corral-next "$PWD/target/debug/corral-next" --corrald-next "$PWD/target/debug/corrald-next" \
+  --corral-pi "$candidate/corral-pi" --workbench
+```
+
+Omit `--workbench` to run only the Build and Code checkout and retained-transcript checks. The flag adds one Build turn covering the harness command and text upload, one-shot question, plan, context observation (not billable usage), checkout edit, and a client without workbench opt-in.
+
 ## Reproduce the live fixture checks
 
 Run these opt-in commands only with installed, already-authenticated harnesses and `corral-next` on `PATH`. They may consume inference quota. They do not install anything or use the owner's board, and they suppress provider diagnostics and model text.
