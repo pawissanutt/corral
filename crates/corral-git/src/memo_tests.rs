@@ -10,7 +10,7 @@ use crate::work::invocations;
 
 const CHILD_DIR: &str = "CORRAL_MEMO_TEST_CHILD_DIR";
 const CHILD_REPO: &str = "CORRAL_MEMO_TEST_CHILD_REPO";
-const CHILD_PAIR: &str = "CORRAL_MEMO_TEST_CHILD_PAIR";
+const CHILD_PAIRS: &str = "CORRAL_MEMO_TEST_CHILD_PAIRS";
 
 /// A history of additions and a modification, all memoizable; returns every commit.
 fn history(repo: &Path) -> Vec<String> {
@@ -342,15 +342,14 @@ fn name_only(repo: &Path, a: &str, b: &str) -> Vec<Vec<u8>> {
     names
 }
 
-/// Every pair's memoized facts equal the uncached ones and landed paths equal the original command.
-fn assert_current(memo: &Memo, repo: &Path, commits: &[String], step: &str) {
-    for (i, a) in commits.iter().enumerate() {
-        for b in &commits[i + 1..] {
-            let uncached = facts(&Memo::disabled(), repo, a, b);
-            assert_eq!(facts(memo, repo, a, b), uncached, "{step}: {a} {b}");
-            assert_eq!(uncached.landed, name_only(repo, a, b), "{step}: {a} {b}");
-        }
-    }
+type Pair<'a> = (&'a str, &'a str);
+
+/// Memoized facts agree with uncached facts, and landed paths agree with the original command.
+fn assert_current(memo: &Memo, repo: &Path, (a, b): Pair<'_>, step: &str) -> Facts4 {
+    let uncached = facts(&Memo::disabled(), repo, a, b);
+    assert_eq!(facts(memo, repo, a, b), uncached, "{step}: {a} {b}");
+    assert_eq!(uncached.landed, name_only(repo, a, b), "{step}: {a} {b}");
+    uncached
 }
 
 fn set(repo: &Path, key: &str, value: Option<&str>) {
@@ -360,19 +359,22 @@ fn set(repo: &Path, key: &str, value: Option<&str>) {
     }
 }
 
-/// Fills the memo, then changes every kind of setting that can alter a diff of the same SHAs,
-/// in both directions, and requires memoized facts to equal uncached facts in this long-lived
-/// process and in a fresh process after each change.
+/// Warm representative pairs, then vary settings that can change a diff of the same SHAs.
+/// Check affected pairs in this process and after reloading the same memo in a fresh process.
 #[test]
 fn settings_changes_never_serve_facts_computed_under_other_settings() {
-    if let (Some(dir), Some(repo), Some(commits)) = (
+    if let (Some(dir), Some(repo), Some(pairs)) = (
         std::env::var_os(CHILD_DIR),
         std::env::var_os(CHILD_REPO),
-        std::env::var(CHILD_PAIR).ok(),
+        std::env::var(CHILD_PAIRS).ok(),
     ) {
-        let commits: Vec<_> = commits.split(' ').map(str::to_owned).collect();
+        let shas: Vec<_> = pairs.split(' ').collect();
+        let (pairs, remainder) = shas.as_chunks::<2>();
+        assert!(remainder.is_empty(), "each child pair has two SHAs");
         let memo = Memo::new(PathBuf::from(dir));
-        assert_current(&memo, Path::new(&repo), &commits, "fresh process");
+        for &[a, b] in pairs {
+            assert_current(&memo, Path::new(&repo), (a, b), "fresh process");
+        }
         return;
     }
     let (tmp, repo) = init();
@@ -406,15 +408,23 @@ fn settings_changes_never_serve_facts_computed_under_other_settings() {
     commits.push(rev_sha(&repo, "HEAD").unwrap());
     sh(&repo, &["branch", "filtered"]);
 
+    let pair = |a: usize, b: usize| (commits[a].as_str(), commits[b].as_str());
+    let (add, rename, gitlink, modify, crlf_rename) =
+        (pair(0, 1), pair(1, 2), pair(2, 3), pair(3, 4), pair(5, 6));
     let dir = tmp.path().join("memo");
     let memo = Memo::new(&dir);
-    let fresh_process = |checkout: &Path, step: &str| {
+    let check = |checkout: &Path, step: &str, pairs: &[Pair<'_>]| {
+        let current: Vec<_> = pairs
+            .iter()
+            .map(|&pair| assert_current(&memo, checkout, pair, step))
+            .collect();
+        let shas: Vec<_> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
         let status = Command::new(std::env::current_exe().unwrap())
             .args(["memo_tests::settings_changes_never_serve_facts_computed_under_other_settings"])
             .args(["--exact", "--nocapture", "--test-threads=1"])
             .env(CHILD_DIR, &dir)
             .env(CHILD_REPO, checkout)
-            .env(CHILD_PAIR, commits.join(" "))
+            .env(CHILD_PAIRS, shas.join(" "))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .status()
@@ -423,47 +433,72 @@ fn settings_changes_never_serve_facts_computed_under_other_settings() {
             status.success(),
             "{step}: a fresh process serves only current facts"
         );
+        current
     };
-    let check = |checkout: &Path, step: &str| {
-        assert_current(&memo, checkout, &commits, step);
-        fresh_process(checkout, step);
+    let check_gitlink = |checkout: &Path, step: &str, expected: &[&str]| {
+        assert_eq!(
+            check(checkout, step, &[gitlink])[0].paths.as_slice(),
+            expected,
+            "{step}: gitlink visibility"
+        );
     };
-    check(&repo, "default");
-    let rename_pair = facts(&Memo::disabled(), &repo, &commits[1], &commits[2]);
-    assert_eq!(rename_pair.landed, [b"new.rs".to_vec()]);
+    let check_crlf = |step: &str, expected: Vec<Vec<u8>>| {
+        assert_eq!(
+            check(&repo, step, &[crlf_rename])[0].landed,
+            expected,
+            "{step}: CRLF-to-LF rename detection"
+        );
+    };
+
+    // Cover all change shapes once, including a mixed range, then revisit only affected pairs.
+    let baseline = check(
+        &repo,
+        "default",
+        &[add, rename, gitlink, modify, crlf_rename, pair(1, 6)],
+    );
+    assert_eq!(baseline[1].landed, [b"new.rs".to_vec()]);
+    assert_eq!(baseline[2].paths, ["submodule"]);
+    assert_eq!(
+        baseline[3].paths,
+        ["a.txt"],
+        "the gitlink is unchanged after it lands"
+    );
+    assert_eq!(baseline[4].landed, [b"new.txt".to_vec()]);
 
     set(&repo, "diff.renames", Some("false"));
-    check(&repo, "diff.renames=false");
-    let rename_pair = facts(&Memo::disabled(), &repo, &commits[1], &commits[2]);
-    assert_eq!(rename_pair.landed, [b"new.rs".to_vec(), b"old.rs".to_vec()]);
+    assert_eq!(
+        check(&repo, "diff.renames=false", &[rename])[0].landed,
+        [b"new.rs".to_vec(), b"old.rs".to_vec()]
+    );
     set(&repo, "diff.ignoreSubmodules", Some("all"));
-    check(&repo, "diff.ignoreSubmodules=all");
+    check_gitlink(&repo, "diff.ignoreSubmodules=all", &[]);
     set(&repo, "diff.ignoreSubmodules", None);
     set(&repo, "diff.renames", None);
-    check(&repo, "local settings removed");
+    let restored = check(&repo, "local settings removed", &[rename, gitlink]);
+    assert_eq!(restored[0], baseline[1]);
+    assert_eq!(restored[1], baseline[2]);
 
     let gitmodules =
         "[submodule \"submodule\"]\n\tpath = submodule\n\turl = ./other\n\tignore = all\n";
     fs::write(repo.join(".gitmodules"), gitmodules).unwrap();
-    let hidden = facts(&Memo::disabled(), &repo, &commits[2], &commits[3]);
-    assert!(
-        !hidden.paths.contains(&"submodule".to_owned()),
-        "the setting applies"
-    );
-    check(&repo, ".gitmodules ignore=all");
+    check_gitlink(&repo, ".gitmodules ignore=all", &[]);
     fs::remove_file(repo.join(".gitmodules")).unwrap();
-    check(&repo, ".gitmodules removed");
+    check_gitlink(&repo, ".gitmodules removed", &["submodule"]);
 
     let target = tmp.path().join("target.cfg");
     let link = tmp.path().join("link.cfg");
     fs::write(&target, "[diff]\n\tignoreSubmodules = none\n").unwrap();
     std::os::unix::fs::symlink(&target, &link).unwrap();
     set(&repo, "include.path", Some(link.to_str().unwrap()));
-    check(&repo, "symlinked include, none");
+    check_gitlink(&repo, "symlinked include, none", &["submodule"]);
     fs::write(&target, "[diff]\n\tignoreSubmodules = all\n").unwrap();
-    check(&repo, "symlinked include target rewritten to all");
+    check_gitlink(&repo, "symlinked include target rewritten to all", &[]);
     fs::write(&target, "[diff]\n\tignoreSubmodules = none\n").unwrap();
-    check(&repo, "symlinked include target rewritten to none");
+    check_gitlink(
+        &repo,
+        "symlinked include target rewritten to none",
+        &["submodule"],
+    );
     set(&repo, "include.path", None);
 
     let branch_cfg = tmp.path().join("branch.cfg");
@@ -473,11 +508,11 @@ fn settings_changes_never_serve_facts_computed_under_other_settings() {
         "includeIf.onbranch:filtered.path",
         branch_cfg.to_str(),
     );
-    check(&repo, "onbranch include on main");
+    check_gitlink(&repo, "onbranch include on main", &["submodule"]);
     sh(&repo, &["checkout", "-q", "filtered"]);
-    check(&repo, "onbranch include on filtered");
+    check_gitlink(&repo, "onbranch include on filtered", &[]);
     sh(&repo, &["checkout", "-q", "main"]);
-    check(&repo, "onbranch include back on main");
+    check_gitlink(&repo, "onbranch include back on main", &["submodule"]);
 
     let hostile = [
         ("diff.external", "false"),
@@ -491,43 +526,44 @@ fn settings_changes_never_serve_facts_computed_under_other_settings() {
     for (key, value) in hostile {
         set(&repo, key, Some(value));
     }
-    check(&repo, "hostile diff drivers, abbreviation and rename limit");
+    // First compute the settings-free CRLF addition under hostile settings, and also
+    // exercise the settings-sensitive inexact rename.
+    let hostile_pairs = [pair(4, 5), crlf_rename];
+    check(
+        &repo,
+        "hostile diff drivers, abbreviation and rename limit",
+        &hostile_pairs,
+    );
     for (key, _) in hostile {
         set(&repo, key, None);
     }
     fs::remove_file(repo.join(".gitattributes")).unwrap();
-    check(&repo, "hostile settings removed");
+    check(&repo, "hostile settings removed", &hostile_pairs);
 
-    let (crlf, lf) = (&commits[5], &commits[6]);
-    let landed = |repo: &Path| Memo::disabled().landed_paths(repo, crlf, lf).unwrap();
+    let binary_paths = || vec![b"new.txt".to_vec(), b"old.txt".to_vec()];
+    let text_paths = || vec![b"new.txt".to_vec()];
     fs::write(repo.join(".gitattributes"), "* -diff\n").unwrap();
-    assert_eq!(
-        landed(&repo).len(),
-        2,
-        "binary classification hides the rename"
-    );
-    check(&repo, ".gitattributes * -diff");
+    check_crlf(".gitattributes * -diff", binary_paths());
     fs::remove_file(repo.join(".gitattributes")).unwrap();
-    assert_eq!(
-        landed(&repo),
-        [b"new.txt".to_vec()],
-        "text classification finds it"
-    );
-    check(&repo, ".gitattributes removed");
+    check_crlf(".gitattributes removed", text_paths());
     let info = repo.join(".git/info/attributes");
     fs::create_dir_all(info.parent().unwrap()).unwrap();
     fs::write(&info, "* -diff\n").unwrap();
-    check(&repo, "info/attributes * -diff");
+    check_crlf("info/attributes * -diff", binary_paths());
     fs::remove_file(&info).unwrap();
-    check(&repo, "info/attributes removed");
+    check_crlf("info/attributes removed", text_paths());
     fs::write(repo.join(".gitattributes"), "* diff=custom\n").unwrap();
-    for binary in ["true", "false", "true"] {
+    for (binary, expected) in [
+        ("true", binary_paths()),
+        ("false", text_paths()),
+        ("true", binary_paths()),
+    ] {
         set(&repo, "diff.custom.binary", Some(binary));
-        check(&repo, &format!("diff.custom.binary={binary}"));
+        check_crlf(&format!("diff.custom.binary={binary}"), expected);
     }
     set(&repo, "diff.custom.binary", None);
     fs::remove_file(repo.join(".gitattributes")).unwrap();
-    check(&repo, "custom driver removed");
+    check_crlf("custom driver removed", text_paths());
 
     let worktree = tmp.path().join("linked");
     sh(
@@ -547,24 +583,22 @@ fn settings_changes_never_serve_facts_computed_under_other_settings() {
         memo.file_for(&repo),
         "one shared memo file"
     );
-    check(&worktree, "linked worktree with .gitmodules ignore=all");
-    check(&repo, "main worktree without .gitmodules");
-
-    let modify = facts(&Memo::disabled(), &repo, &commits[3], &commits[4]);
-    assert_eq!(
-        modify.paths,
-        ["a.txt"],
-        "the gitlink is unchanged after it lands"
+    check_gitlink(
+        &worktree,
+        "linked worktree with .gitmodules ignore=all",
+        &[],
     );
+    check_gitlink(&repo, "main worktree without .gitmodules", &["submodule"]);
+
     let served = invocations();
-    for (a, b) in [(0, 1), (3, 4)] {
-        facts(&memo, &repo, &commits[a], &commits[b]);
+    for (a, b) in [add, modify] {
+        facts(&memo, &repo, a, b);
     }
     assert_eq!(
         invocations(),
         served,
         "settings-free pairs are served from the memo"
     );
-    facts(&memo, &repo, &commits[2], &commits[3]);
+    facts(&memo, &repo, gitlink.0, gitlink.1);
     assert!(invocations() > served, "a gitlink pair is always computed");
 }

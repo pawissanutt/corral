@@ -649,7 +649,8 @@ with open({str(self.repo / "bun.jsonl")!r}, "a") as log:
         # failing tests, and a passing same-named test in beta:
         _ = self.quick_workspace([], [], [])
         self.write(".config/nextest.toml",
-                   "[profile.quick]\ndefault-filter = 'not test(=slowpoke)'\n")
+                   "[profile.quick]\ndefault-filter = 'not test(=slowpoke)'\n"
+                   "[profile.quick.junit]\npath = 'junit.xml'\n")
         for name, binary_tests in (("alpha", '("weird,name)", true), ("back\\\\slash", true), '
                                              '("plain", false), ("slowpoke", false)'),
                                    ("beta", '("weird,name)", false)')):
@@ -696,23 +697,32 @@ fn main() {{
         only_weird = r"binary_id(=alpha::odd) and test(=weird\,name\))"
         # (changed paths, declared tests, expected failures, exit status, tests that ran)
         cases: list[tuple[list[str], list[str], list[str], int, set[str]]] = [
+            # The first scoped build must not even compile beta's unrelated tests.
+            (alpha, [], both, 0, {"alpha::odd plain"}),
             # Declared tests ignore the slow group; the module selection leaves it out.
             (alpha, ["package(alpha)", "package(beta)"], [*both, "gamma::odd plain"], 0,
              {"alpha::odd plain", "alpha::odd slowpoke", r"beta::odd weird,name)"}),
-            (alpha, [], both, 0, {"alpha::odd plain"}),
             (alpha, ["package(alpha)", "package(beta)"], both[:1], 100, set()),
             # Approved exclusions cover the whole declared or touched-crate selection.
             (alpha, [only_weird], both[:1], 0, set()),
-            (beta, [], [r"beta::odd weird,name)"], 0, set()),
+            # Quarantine outside the only touched package must still run when no
+            # ordinary tests remain (configured below for this case).
+            (beta, [], [r"beta::odd weird,name)"], 0, {"alpha::odd plain"}),
             # A declared selection that matches nothing still fails as an empty run.
             (alpha, ["test(=missing)"], both[:1], 4, set()),
         ]
+        unrelated = self.repo / "crates/beta/tests/unselected.rs"
+        unrelated.write_text('compile_error!("unselected beta test target was built");\n')
         for changed, tests, expected, status, executed in cases:
             with self.subTest(changed=changed, tests=tests, expected=expected):
                 ran.unlink(missing_ok=True)
+                quarantine = ('[{binary="alpha::odd",test="plain",fix="T-2",reason="flake"}]'
+                              if changed == beta else '[]')
+                self.write(".config/gate-quarantine.toml", f"tests = {quarantine}\n")
                 env = self.quick_workspace(changed, tests, expected)
                 # When real fmt, Clippy and nextest run the quick tier:
                 result = self.quick_gate({**env, **cargo_env}, timeout=600)
+                unrelated.unlink(missing_ok=True)
                 # Then exactly the matching expected failures are skipped, beta's same-named
                 # test still runs, and the unmatched ID is only logged.
                 self.assertEqual(result.returncode, status, result.stderr)

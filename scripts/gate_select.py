@@ -110,6 +110,11 @@ def plan(path: str) -> None:
     selection = " or ".join(f"({test})" for test in tests) if tests else "all()"
     print(f"packages=({' '.join(map(shlex.quote, sorted(packages)))})")
     print(f"workspace={int(workspace)}")
+    # Declarations use nextest's full filter DSL. Quarantine also runs independently
+    # of the touched modules. Keep all binaries available for either kind of run.
+    workspace_binaries = workspace or bool(tests) or (
+        bool(packages) and bool(tomllib.loads(Path('.config/gate-quarantine.toml').read_text())['tests']))
+    print(f"workspace_binaries={int(workspace_binaries)}")
     pi = pi_touched(context["changed_paths"])
     print(f"pi_touched={int(pi)}")
     print(f"pi_tests=({' '.join(map(shlex.quote, pi_selection(context["changed_paths"])))})")

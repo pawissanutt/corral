@@ -121,9 +121,12 @@ class SelectTests(unittest.TestCase):
         context = {"schema_version": 1, "tests": [], "expected_failures": [],
                    "changed_paths": ["apps/corral-app/src/lib.rs", "crates/alpha/src/a.rs"]}
         (self.repo / "context.json").write_text(json.dumps(context))
+        (self.repo / ".config").mkdir()
+        (self.repo / ".config/gate-quarantine.toml").write_text("tests = []\n")
         result = subprocess.run([sys.executable, str(SELECT), "plan", "context.json"],
                                 cwd=self.repo, capture_output=True, text=True, check=True)
         self.assertIn("packages=(alpha)", result.stdout)
+        self.assertIn("workspace_binaries=0", result.stdout)
         self.assertIn("nsh-app-corral", result.stderr)
 
     def test_a_changed_module_selects_its_unit_tests_and_the_targets_that_name_it(self) -> None:

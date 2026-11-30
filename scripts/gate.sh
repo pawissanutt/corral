@@ -184,14 +184,14 @@ if [[ $tier == quick ]]; then
   # Quarantine runs whenever Rust tests are in scope. A candidate that touches no crate and
   # declares no tests builds no test binaries: neither run could observe its change.
   if ((declared || ${#scope[@]})); then
+    build_scope=("${scope[@]}")
+    ((workspace_binaries)) && build_scope=(--workspace)
     profile=(--profile quick)
-    list_args=(--workspace "${profile[@]}")
-    if ((declared)); then
-      profile+=(--ignore-default-filter)
-      list_args=(--workspace "${profile[@]}" -E "$selection")
-    fi
+    ((declared)) && profile+=(--ignore-default-filter)
+    list_args=("${build_scope[@]}" "${profile[@]}")
+    ((declared)) && list_args+=(-E "$selection")
     begin_step "CORRAL_HERDR_SESSION=corral-test cargo nextest list ${list_args[*]}"
-    prepare_test_binaries --workspace || on_error
+    prepare_test_binaries "${build_scope[@]}" || on_error
     reuse=(--cargo-metadata "$CORRAL_GATE_CARGO_METADATA" --binaries-metadata "$CORRAL_GATE_BINARIES_METADATA")
     actual_list=("${profile[@]}" "${reuse[@]}")
     ((declared)) && actual_list+=(-E "$selection")

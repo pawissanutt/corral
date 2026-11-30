@@ -50,7 +50,10 @@ build/preparation and total wall. Load/core is sampled before, during and after 
 busy/unknown phases remain identified, not timing qualification. No timer terminates a
 command for slowness. Cancellation still forwards to owned child groups.
 
-Nextest compiles candidate binaries once and reuses fresh metadata. Pi cross-lane Rust
+Nextest compiles candidate test binaries once and reuses fresh metadata for listing and
+execution. Quick prepares only the touched packages unless a workspace input changed,
+tests were declared, or the quarantine is nonempty; those cases retain workspace preparation.
+Full always prepares the workspace. Pi cross-lane Rust
 helpers are prebuilt before Bun timing; install/typecheck are preparation. Quick Clippy
 checks touched production targets; full retains all-target Clippy. Linked worktrees keep
 local targets unless explicitly overridden, avoiding cross-candidate CLI overwrites.
