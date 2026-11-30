@@ -52,8 +52,8 @@ struct Guide {
 }
 
 /// Whether the latest input over the chart was a finger (a tap then reads without opening),
-/// and the plot's handle, which a click gives the keys.
-pub(super) type Input = (Signal<bool>, ElementRef);
+/// and how often a click on a lane asked to give the plot the keys.
+pub(super) type Input = (Signal<bool>, Signal<u32>);
 
 /// What the frame reads: the page's content, the layout drawn, how often the page scrolled and
 /// the chart's input.
@@ -79,7 +79,7 @@ fn drop_when<T: PartialEq + 'static>(
 /// keys, with the readout line over it and the guide over the lanes.
 pub(super) fn frame(
     app: AppState,
-    (data, laid, scrolled, (touch, handle)): Sources,
+    (data, laid, scrolled, (touch, asked)): Sources,
     chart: AnyElement,
 ) -> AnyElement {
     let hover: Signal<Option<(f32, f32)>> = signal(None);
@@ -107,6 +107,16 @@ pub(super) fn frame(
     ]
     .into_iter()
     .filter_map(|key| Keystroke::parse_with(key, false).ok());
+    let handle = element_ref();
+    // A lane's box is drawn anew by the press it takes, so the plot, which stays, takes the
+    // keys for it.
+    let first = std::cell::Cell::new(true);
+    effect(move || {
+        asked.get();
+        if !first.replace(false) {
+            handle.focus();
+        }
+    });
     let plot = view()
         .element_ref(&handle)
         .test_id("timeline-plot")
@@ -127,9 +137,14 @@ pub(super) fn frame(
             }
         })
         .on_mouse_leave(move |_: &MouseEvent| hover.set(None))
-        .on_touch(move |_: &TouchEvent| {
-            if !touch.get_untracked() {
-                touch.set(true);
+        // A mouse's presses come as touches too: only a finger's count.
+        .on_touch(move |event: &TouchEvent| {
+            let finger = event
+                .points
+                .iter()
+                .any(|point| point.pointer_type == PointerType::Touch);
+            if touch.get_untracked() != finger {
+                touch.set(finger);
             }
         })
         // A click on the plot pins the instant pointed at, for the zoom controls to keep, and

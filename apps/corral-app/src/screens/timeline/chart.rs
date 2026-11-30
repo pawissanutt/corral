@@ -74,7 +74,7 @@ pub fn lanes(app: AppState, data: Memo<Shown>, scrolled: Signal<u32>) -> AnyElem
     let form = app.form;
     let phone = form == Form::Phone;
     let width = signal(0.0_f32);
-    let input: guide::Input = (signal(false), element_ref());
+    let input: guide::Input = (signal(false), signal(0));
     let plot = computed(move || data.with(|shown| shown.drawn.clone()));
     let chosen = computed(move || {
         app.timeline
@@ -592,7 +592,7 @@ fn press_at(app: AppState, (lane, live): (&str, &Live), reads: Reads, event: &Pr
     let touch = app.form == Form::Phone || reads.input.0.get_untracked();
     // A click hands the plot the keys, which then act on the instant it pinned.
     if at.is_some() && !touch {
-        reads.input.1.focus();
+        reads.input.1.update(|asked| *asked = asked.wrapping_add(1));
     }
     app.act(app.timeline, move |state, _| {
         state.press_at(&lane, live, at, touch)
