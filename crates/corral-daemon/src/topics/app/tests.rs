@@ -85,7 +85,20 @@ fn publish_during_row_flush_leaves_a_wake_for_the_connection() {
     .unwrap();
     subs.flush(&mut PublishOnSend(&fixture.shared)).unwrap();
     let waker = subs.waker().expect("row subscriber has a connection wake");
-    assert!(waker.take(), "publish was lost between row read and wait");
+    use std::{io::Write, os::fd::AsFd, os::unix::net::UnixStream, time::Duration};
+    let (socket, mut peer) = UnixStream::pair().unwrap();
+    peer.write_all(b"ack").unwrap();
+    let ready = || crate::wake::wait(socket.as_fd(), Some(&waker), Duration::ZERO).unwrap();
+    assert!(ready().woken, "publish was lost between row read and wait");
+    assert!(
+        ready().read(),
+        "row publications must not starve ready ACKs"
+    );
+    waker.wake();
+    assert!(
+        !ready().read(),
+        "a simultaneous queued push still goes first"
+    );
 
     subs.close(corral_protocol::subscription::SubClose {
         topic: Topic::Tasks,

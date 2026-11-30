@@ -18,6 +18,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 pub(crate) struct Waker {
     sender: UnixStream,
     receiver: UnixStream,
+    push_pending: AtomicBool,
 }
 
 impl Waker {
@@ -25,11 +26,20 @@ impl Waker {
         let (sender, receiver) = UnixStream::pair()?;
         sender.set_nonblocking(true)?;
         receiver.set_nonblocking(true)?;
-        Ok(Self { sender, receiver })
+        Ok(Self {
+            sender,
+            receiver,
+            push_pending: AtomicBool::new(false),
+        })
+    }
+
+    pub(crate) fn wake(&self) {
+        self.push_pending.store(true, Ordering::Release);
+        self.signal();
     }
 
     /// A full socket already holds a pending wake, so a refused write loses nothing.
-    pub(crate) fn wake(&self) {
+    fn signal(&self) {
         let _ = (&self.sender).write(&[0]);
     }
 
@@ -39,6 +49,7 @@ impl Waker {
     pub(crate) fn clear(&self) {
         let mut bytes = [0; 64];
         while matches!((&self.receiver).read(&mut bytes), Ok(read) if read == bytes.len()) {}
+        self.push_pending.store(false, Ordering::Release);
     }
 
     /// Whether a wake was pending, taking it.
@@ -79,7 +90,9 @@ impl RowWakes {
                 return false;
             };
             if !watch.pending.swap(true, Ordering::AcqRel) {
-                watch.waker.wake();
+                // A revision is an invalidation, not a queued page. Wake a parked socket,
+                // but let readable ACKs/EOF progress even under continuous publication.
+                watch.waker.signal();
             }
             true
         });
@@ -101,13 +114,13 @@ pub(crate) struct Ready {
     pub(crate) input: bool,
     /// A wake is pending: it stays so until the loop clears it.
     pub(crate) woken: bool,
+    push_pending: bool,
 }
 
 impl Ready {
-    /// Whether to read the input now. A pending wake goes first: the input may be only part
-    /// of a frame, and the page the loop was woken for would wait for the rest of it.
+    /// A ready push goes before even a partial input frame; a row-only invalidation does not.
     pub(crate) fn read(self) -> bool {
-        self.input && !self.woken
+        self.input && !(self.woken && self.push_pending)
     }
 }
 
@@ -131,6 +144,7 @@ pub(crate) fn wait(
     Ok(Ready {
         input: !fds[0].revents().is_empty(),
         woken: waker.is_some() && !fds[1].revents().is_empty(),
+        push_pending: waker.is_some_and(|waker| waker.push_pending.load(Ordering::Acquire)),
     })
 }
 

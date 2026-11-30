@@ -101,9 +101,8 @@ impl Read for Bounded {
         }
         if let Some(waker) = &self.waker {
             let ready = wake::wait(self.stream.as_fd(), Some(waker), timeout)?;
-            // As a read slice that ran out: the caller flushes its topics and reads again. A
-            // wake goes first even with the peer's bytes ready, which stay in the socket:
-            // they may be only part of a frame, and the page would wait for the rest.
+            // As a read slice that ran out: the caller flushes and reads again. A queued push
+            // goes before a partial peer frame; a row invalidation yields to readable input.
             if !ready.read() {
                 return Err(io::ErrorKind::WouldBlock.into());
             }
