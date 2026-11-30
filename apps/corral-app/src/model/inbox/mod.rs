@@ -436,5 +436,26 @@ pub fn page(state: &State, feed: &Feed, scope: &Scope) -> Page {
     }
 }
 
+/// An item's artifact references as the inspector shows them: task artifacts as citations,
+/// which are kept resolved and name their title and kind; anything the citation grammar does
+/// not read (a project library's `<project>:<n>`) as a reference opened directly, in order.
+/// Only a reference that is wholly one citation is one: a library address whose project name
+/// holds something citation-shaped (`docs-T-2:3`) is opened as named, never as `T-2:3`.
+pub fn artifact_links(refs: &[String]) -> (Vec<crate::model::cite::Cite>, Vec<String>) {
+    let mut cites: Vec<crate::model::cite::Cite> = Vec::new();
+    let mut direct = Vec::new();
+    for reference in refs {
+        let whole = crate::model::cite::cites(reference)
+            .into_iter()
+            .find(|cite| &cite.text == reference);
+        match whole {
+            Some(cite) if !cites.contains(&cite) => cites.push(cite),
+            Some(_) => {}
+            None => direct.push(reference.clone()),
+        }
+    }
+    (cites, direct)
+}
+
 #[cfg(test)]
 mod tests;

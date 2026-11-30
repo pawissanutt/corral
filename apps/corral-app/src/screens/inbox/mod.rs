@@ -6,7 +6,8 @@
 //!
 //! Test ids: "page-title", "btn-inbox-refresh", "btn-inbox-retry", "seg-inbox-<0|1>",
 //! "field-inbox", "inbox", "inbox-<id>", "inspector", "inspector-title", "btn-inbox-ack",
-//! "btn-inbox-answer", "btn-inbox-unread", "btn-inbox-task", an artifact's `cite-<reference>`; a
+//! "btn-inbox-answer", "btn-inbox-unread", "btn-inbox-task", a task artifact's `cite-<reference>`,
+//! a project library artifact's "inbox-artifact-<reference>"; a
 //! placement's in `placement.rs`.
 
 mod inspector;

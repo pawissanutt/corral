@@ -258,3 +258,15 @@ fn a_refused_redirect_is_not_resent_without_a_fresh_review() {
         "{again:?}"
     );
 }
+
+/// A handoff may carry a project library artifact (`corral:3`), which the citation grammar does
+/// not read: it must still be offered, not dropped with the task artifacts' citation rows, and a
+/// project name holding something citation-shaped must not become another task's citation.
+#[test]
+fn a_library_artifact_is_kept_beside_task_citations() {
+    let refs = ["T-2:6", "corral:3", "docs-T-2:3", "T-2:3"].map(str::to_owned);
+    let (cites, direct) = artifact_links(&refs);
+    let cited: Vec<&str> = cites.iter().map(|cite| cite.text.as_str()).collect();
+    assert_eq!(cited, ["T-2:6", "T-2:3"]);
+    assert_eq!(direct, ["corral:3", "docs-T-2:3"]);
+}

@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use crate::model::inbox::{self, Answer, Inspector};
 use crate::model::session::Asked;
 use crate::model::work::Press;
-use crate::model::{Form, Id, Live};
+use crate::model::{Effect, Form, Id, Live};
 use crate::screens::task::{decision, keeper};
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, button};
@@ -59,18 +59,48 @@ fn title(app: AppState, shown: &Inspector) -> AnyElement {
         .into_element()
 }
 
-/// The item's artifacts as citation rows: each is kept resolved while it shows, so a press opens
-/// it (a bare `open_cite` against an unread citation only says "looking up") and the row names
-/// its title and kind, telling a report from its logs.
+/// The item's artifacts: a task artifact as a citation row, kept resolved while it shows, so a
+/// press opens it (a bare `open_cite` against an unread citation only says "looking up") and the
+/// row names its title and kind, telling a report from its logs; a project library's reference,
+/// which is no citation, as a button that opens it in the finder as named.
 fn artifacts(app: AppState, refs: &[String]) -> Vec<AnyElement> {
-    let cites = crate::model::cite::cites_in(refs.iter().map(String::as_str));
-    if cites.is_empty() {
+    if refs.is_empty() {
         return Vec::new();
     }
-    vec![
-        h3(app, inbox::ARTIFACTS, None),
-        untracked(|| crate::screens::cites::rows(app, cites)),
-    ]
+    let (cites, direct) = inbox::artifact_links(refs);
+    let mut parts = vec![h3(app, inbox::ARTIFACTS, None)];
+    if !cites.is_empty() {
+        parts.push(untracked(|| crate::screens::cites::rows(app, cites)));
+    }
+    let buttons: Vec<AnyElement> = direct
+        .into_iter()
+        .map(|reference| {
+            let open = reference.clone();
+            button(
+                app,
+                reference.clone(),
+                ButtonKind::Ghost,
+                format!("inbox-artifact-{reference}"),
+                move || {
+                    app.run(vec![Effect::OpenArtifact {
+                        reference: open.clone(),
+                        section: None,
+                    }])
+                },
+            )
+        })
+        .collect();
+    if !buttons.is_empty() {
+        parts.push(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(8.0))
+                .children(buttons)
+                .into_element(),
+        );
+    }
+    parts
 }
 
 /// What the item offers: acknowledge, the task's answer path, Mark unread, or nothing.
