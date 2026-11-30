@@ -1,10 +1,11 @@
 use corral_protocol::app::ACP_WORKBENCH_V1;
 use corral_protocol::detail::{CardKind, CardQuestion};
 use corral_protocol::session_state::{Capability, SessionState};
+use corral_types::Refusal;
 use serde_json::json;
 
 use crate::model::Id;
-use crate::model::daemon::{Feed, Link, Operation};
+use crate::model::daemon::{ClientError, Feed, Link, Operation};
 use crate::model::effect::Effect;
 use crate::model::session::questions_tests::{
     SESSION, answers, card, dock_of, feed_with, option, question,
@@ -169,6 +170,153 @@ fn an_overlong_typed_answer_is_not_sent() {
     let sent = answers(&state.act(send.action, &feed));
     assert_eq!(sent[0].answers[0].text.as_deref(), Some("teal"));
     assert!(sent[0].answers[0].options.is_empty());
+}
+
+/// A words-only harness question whose asker bounded the answer's length (in characters).
+fn bounded(min_chars: Option<u32>, max_chars: Option<u32>) -> Feed {
+    let mut asked = question(Vec::new(), true);
+    asked.min_chars = min_chars;
+    asked.max_chars = max_chars;
+    asking(CARD, CardKind::Question, vec![asked], true)
+}
+
+/// Types `text` as the answer: whether Send is ready, its note, and its action.
+fn typed(state: &mut State, feed: &Feed, text: &str) -> (bool, Option<String>, Action) {
+    let words = dock_of(feed, state)
+        .answer
+        .unwrap()
+        .question
+        .unwrap()
+        .words
+        .unwrap();
+    state.act(words.with(text.into()), feed);
+    let send = dock_of(feed, state).answer.unwrap().send.unwrap();
+    (send.ready, send.note, send.action)
+}
+
+/// The reply to each answer sent in `effects`: corrald's typed refusal (nothing was taken), or
+/// an outcome it could not confirm.
+fn failed(feed: &mut Feed, effects: &[Effect], refused: bool) {
+    for effect in effects {
+        if let Effect::SessionCardAnswer { key, .. } = effect {
+            let reason = "Invalid or unavailable ACP action";
+            feed.operations.insert(
+                key.clone(),
+                Operation {
+                    method: "session.card.answer".into(),
+                    loading: false,
+                    value: None,
+                    error: Some(ClientError {
+                        code: if refused { "refused" } else { "unavailable" }.into(),
+                        message: reason.into(),
+                    }),
+                    refusal: refused.then(|| Refusal {
+                        reason: reason.into(),
+                        next: Vec::new(),
+                        problems: None,
+                    }),
+                },
+            );
+        }
+    }
+}
+
+/// A typed answer shorter than the asker's minimum is never sent (the host would refuse it and
+/// still hold the question); it stays answerable, and the corrected answer goes.
+#[test]
+fn a_typed_answer_under_the_askers_minimum_is_not_sent() {
+    let feed = bounded(Some(3), None);
+    let mut state = State::default();
+    bring(&mut state, &feed, CARD);
+    let (ready, note, send) = typed(&mut state, &feed, "ab");
+    assert!(!ready);
+    assert!(note.unwrap().contains("At least 3 characters"));
+    assert!(answers(&state.act(send, &feed)).is_empty());
+
+    let (ready, note, send) = typed(&mut state, &feed, "abc");
+    assert!(ready);
+    assert!(note.is_none());
+    let sent = answers(&state.act(send, &feed));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].answers[0].text.as_deref(), Some("abc"));
+}
+
+/// The asker's bounds count Unicode scalar values, not bytes.
+#[test]
+fn length_bounds_count_characters_not_bytes() {
+    let feed = bounded(Some(3), Some(4));
+    let mut state = State::default();
+    bring(&mut state, &feed, CARD);
+    assert!(!typed(&mut state, &feed, "éé").0, "2 characters, 4 bytes");
+    assert!(
+        typed(&mut state, &feed, "日本語").0,
+        "3 characters, 9 bytes"
+    );
+    assert!(
+        typed(&mut state, &feed, "🦀🦀🦀🦀").0,
+        "4 characters, 16 bytes"
+    );
+    let (ready, note, send) = typed(&mut state, &feed, "日本語です");
+    assert!(!ready);
+    assert!(note.unwrap().contains("At most 4 characters"));
+    assert!(answers(&state.act(send, &feed)).is_empty());
+    let (ready, _, send) = typed(&mut state, &feed, "  ab🦀  ");
+    assert!(ready, "the trimmed answer is what is counted and sent");
+    let sent = answers(&state.act(send, &feed));
+    assert_eq!(sent[0].answers[0].text.as_deref(), Some("ab🦀"));
+}
+
+/// corrald's typed refusal of an answer means nothing was taken and the question still waits:
+/// the owner can correct the answer or decline, once each in flight.
+#[test]
+fn a_refused_answer_can_be_corrected_or_declined() {
+    let mut feed = bounded(None, None);
+    let mut state = State::default();
+    bring(&mut state, &feed, CARD);
+    let (_, _, send) = typed(&mut state, &feed, "teal");
+    let effects = state.act(send.clone(), &feed);
+    assert_eq!(answers(&effects).len(), 1);
+    assert!(
+        answers(&state.act(send.clone(), &feed)).is_empty(),
+        "one answer in flight"
+    );
+    failed(&mut feed, &effects, true);
+    state.settle(&feed);
+
+    let (ready, _, send) = typed(&mut state, &feed, "teal blue");
+    assert!(ready);
+    let effects = state.act(send, &feed);
+    let sent = answers(&effects);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].answers[0].text.as_deref(), Some("teal blue"));
+    failed(&mut feed, &effects, true);
+    state.settle(&feed);
+
+    let decline = dock_of(&feed, &state).answer.unwrap().decline.unwrap();
+    let sent = answers(&state.act(decline, &feed));
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].dismiss);
+}
+
+/// An outcome corrald could not confirm may have reached the harness: nothing is sent again.
+#[test]
+fn an_unconfirmed_answer_stays_settled() {
+    let mut feed = bounded(None, None);
+    let mut state = State::default();
+    bring(&mut state, &feed, CARD);
+    let (_, _, send) = typed(&mut state, &feed, "teal");
+    let effects = state.act(send.clone(), &feed);
+    assert_eq!(answers(&effects).len(), 1);
+    failed(&mut feed, &effects, false);
+    state.settle(&feed);
+
+    assert!(answers(&state.act(send, &feed)).is_empty());
+    let decline = Action::Dock(DockAction::Dismiss {
+        session: Id::from(SESSION),
+        card: CARD.into(),
+    });
+    assert!(answers(&state.act(decline, &feed)).is_empty());
+    assert!(dock_of(&feed, &state).answer.unwrap().inert.is_some());
 }
 
 /// A question the host's live state no longer briefs cannot be answered from a card body still

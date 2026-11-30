@@ -60,6 +60,7 @@ pub(in crate::model::session) fn settle(ui: &mut Ui, scope: &str, feed: &Feed) {
         };
         match pending {
             Pending::Card { card } => {
+                super::acp::answered(ui, &card, operation);
                 let kind = kind(feed, scope, &card);
                 let why = refusal(operation);
                 if let Some(why) = why.as_ref().filter(|why| approval_wait(kind, why)) {

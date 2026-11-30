@@ -416,9 +416,11 @@ fn read_card(
         unanswered: open.len(),
     });
     let left = open.len();
-    // A harness takes at most 1 KiB of typed answer; a longer one is never cut short silently.
-    let too_long = dock::acp::governed(cx.feed, cx.id.as_str(), &card.id)
-        && draft.text(0).trim().len() > dock::acp::MAX_TEXT;
+    // A harness takes typed answers of at most 1 KiB and within the length its asker set; one
+    // outside them is never sent (the host would refuse it) nor cut short silently.
+    let bound = dock::acp::governed(cx.feed, cx.id.as_str(), &card.id)
+        .then(|| dock::acp::text_bound(card, draft))
+        .flatten();
     AnswerCard {
         id: format!("dock-{}", card.id),
         card: card.id.clone(),
@@ -436,12 +438,8 @@ fn read_card(
             } else {
                 format!("Go to the first unanswered · {left} left")
             },
-            note: if too_long {
-                Some("Longer than 1 KiB; shorten it to send".into())
-            } else {
-                (left > 0).then(|| format!("{left} unanswered, not sent"))
-            },
-            ready: left == 0 && enabled && !too_long,
+            ready: left == 0 && enabled && bound.is_none(),
+            note: bound.or_else(|| (left > 0).then(|| format!("{left} unanswered, not sent"))),
             action: Action::Dock(DockAction::Submit {
                 session: cx.id.clone(),
                 card: card.id.clone(),

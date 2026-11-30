@@ -9,11 +9,11 @@
 use std::collections::BTreeSet;
 
 use corral_protocol::app::ACP_WORKBENCH_V1;
-use corral_protocol::detail::{CardKind, SessionCard};
+use corral_protocol::detail::{CardKind, CardQuestion, SessionCard};
 use corral_protocol::session_host::CardAnswer;
 
 use crate::model::Id;
-use crate::model::daemon::{Feed, Link};
+use crate::model::daemon::{Feed, Link, Operation};
 use crate::model::effect::Effect;
 use crate::model::hue::Hue;
 use crate::model::session::{Cx, Host, State, Ui};
@@ -101,8 +101,43 @@ pub(in crate::model::session) fn unavailable(cx: &Cx<'_>, id: &str) -> Option<St
     }
 }
 
-/// The one answer the draft gives: one offered choice, or nonempty text of at most 1 KiB.
-fn answer(card: &SessionCard, draft: &CardDraft) -> Result<CardAnswer, &'static str> {
+/// Why typed `text` (as sent, trimmed and nonempty) is outside what the host takes for
+/// `question`: at most 1 KiB, and within the asker's bounds in Unicode scalar values (at least
+/// one when it set no minimum). None when the host takes it.
+fn out_of_bounds(question: &CardQuestion, text: &str) -> Option<String> {
+    if text.len() > MAX_TEXT {
+        return Some("Longer than 1 KiB; shorten it to send".into());
+    }
+    let chars = text.chars().count();
+    let count = |bound: u32| usize::try_from(bound).unwrap_or(usize::MAX);
+    let least = question.min_chars.unwrap_or(1).max(1);
+    if chars < count(least) {
+        return Some(format!("At least {least} characters; add more to send"));
+    }
+    match question.max_chars {
+        Some(most) if chars > count(most) => {
+            Some(format!("At most {most} characters; shorten it to send"))
+        }
+        _ => None,
+    }
+}
+
+/// Why the draft's typed answer to the harness question `card` would not be taken by the host,
+/// so Send stays off: none for a choice, no text yet, or text the host takes.
+pub(in crate::model::session) fn text_bound(
+    card: &SessionCard,
+    draft: &CardDraft,
+) -> Option<String> {
+    let question = card.questions.first()?;
+    let text = draft.text(0).trim();
+    (draft.picks(0).is_empty() && question.free_text && !text.is_empty())
+        .then(|| out_of_bounds(question, text))
+        .flatten()
+}
+
+/// The one answer the draft gives: one offered choice, or nonempty text the host takes
+/// ([`out_of_bounds`]).
+fn answer(card: &SessionCard, draft: &CardDraft) -> Result<CardAnswer, String> {
     let question = card.questions.first().ok_or("the question is not here")?;
     let picks = draft.picks(0);
     let text = draft.text(0).trim();
@@ -115,15 +150,25 @@ fn answer(card: &SessionCard, draft: &CardDraft) -> Result<CardAnswer, &'static 
                 options: vec![pick.clone()],
                 text: None,
             })
-            .ok_or("that choice is no longer offered"),
-        [] if question.free_text && text.len() > MAX_TEXT => {
-            Err("the answer is longer than 1 KiB; shorten it")
-        }
-        [] if question.free_text && !text.is_empty() => Ok(CardAnswer {
-            options: Vec::new(),
-            text: Some(text.to_owned()),
-        }),
-        _ => Err("choose one answer first"),
+            .ok_or_else(|| "that choice is no longer offered".into()),
+        [] if question.free_text && !text.is_empty() => match out_of_bounds(question, text) {
+            Some(why) => Err(why),
+            None => Ok(CardAnswer {
+                options: Vec::new(),
+                text: Some(text.to_owned()),
+            }),
+        },
+        _ => Err("choose one answer first".into()),
+    }
+}
+
+/// Reads the settled reply to this device's answer to card `id`. Only a harness question that
+/// corrald or the host definitively refused (a typed refusal: nothing was taken, the question
+/// still waits) is answerable again, so the owner can correct the answer or decline; a reply,
+/// or an outcome that is unconfirmed or unknown, keeps it settled and nothing is sent again.
+pub(in crate::model::session) fn answered(ui: &mut Ui, id: &str, operation: &Operation) {
+    if question_id(id) && operation.refusal.is_some() {
+        ui.dock.permission_settled.remove(id);
     }
 }
 
@@ -162,9 +207,7 @@ pub(in crate::model::session) fn respond(
         None => match card(feed, session.as_str(), id) {
             Some(card) => {
                 let draft = ui.dock.drafts.get(id).cloned().unwrap_or_default();
-                answer(card, &draft)
-                    .map(|answer| vec![answer])
-                    .map_err(str::to_owned)
+                answer(card, &draft).map(|answer| vec![answer])
             }
             None => Err("the question is not read yet".to_owned()),
         },
