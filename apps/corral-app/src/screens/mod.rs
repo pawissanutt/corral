@@ -19,6 +19,7 @@ pub mod host;
 pub mod landing;
 pub(crate) mod markdown;
 mod markdown_links;
+pub(crate) mod mentions;
 pub(crate) mod mermaid;
 pub mod sessions;
 pub mod settings;

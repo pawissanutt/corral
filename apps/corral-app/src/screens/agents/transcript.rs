@@ -254,7 +254,16 @@ pub(crate) fn transcript(
     reader: &Reader,
     shown: Memo<Option<Transcript>>,
 ) -> AnyElement {
-    retained::render(app, reader, shown)
+    // A task run's mentions open its own worktree as it is now; another session names none.
+    let origin = computed(move || {
+        shown.with(|page| {
+            let scope = page.as_ref().map(|page| page.scope.clone())?;
+            app.feed
+                .with(|feed| crate::model::files::mention::session_origin(feed, &scope))
+        })
+    });
+    let reader = reader.clone();
+    crate::screens::mentions::with_origin(origin, move || retained::render(app, &reader, shown))
 }
 
 /// One item of a message, numbered `n` across the page, drawn at `spot` when it is keyed.

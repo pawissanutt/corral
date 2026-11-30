@@ -88,6 +88,10 @@ pub enum DiffContent {
 pub struct HunkView {
     pub header: String,
     pub content: DiffContent,
+    /// Its deleted lines in the file at the candidate's base commit, when it deletes any.
+    pub base: Option<crate::model::files::FileTarget>,
+    /// Its added lines in the file at the submitted candidate commit, when it adds any.
+    pub candidate: Option<crate::model::files::FileTarget>,
 }
 
 /// A file body.

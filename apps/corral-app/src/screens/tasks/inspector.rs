@@ -124,9 +124,19 @@ fn sections(app: AppState, id: Id, facts: Memo<Option<tasks::TaskFacts>>) -> Any
     });
     let body = computed(move || facts.with(|facts| facts.as_ref().and_then(|f| f.body.clone())));
     provide_styles(app);
-    let description = dynamic(move || {
-        body.get()
-            .map(|body| block(app, page::DESCRIPTION, None, markdown(app, &body, false)))
+    let origin = {
+        let id = id.clone();
+        computed(move || {
+            app.feed
+                .with(|feed| crate::model::files::mention::task_origin(feed, id.as_str()))
+        })
+    };
+    let description = crate::screens::mentions::with_origin(origin, move || {
+        dynamic(move || {
+            body.get()
+                .map(|body| block(app, page::DESCRIPTION, None, markdown(app, &body, false)))
+        })
+        .into_element()
     });
     view()
         .child(fact_rows)

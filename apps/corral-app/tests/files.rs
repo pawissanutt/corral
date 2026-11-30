@@ -121,3 +121,65 @@ fn a_phone_link_opens_the_file_full_screen_and_back_returns() {
         .unwrap();
     app.wait_for(LINK).unwrap();
 }
+
+const RECORDED: &str = "id:file-mention-src/artifacts/title.rs#L18";
+const UNRECORDED: &str = "id:file-mention-src/artifacts/title.rs#L18-L19";
+const AMBIGUOUS: &str = "id:file-mention-title.rs";
+const MISSING: &str = "id:file-mention-src/missing.rs#L3";
+
+/// Paths written in words on the phone: a submission's mention opens the commit it recorded at
+/// its line and Back returns to it; a comment that records no version asks before the current
+/// one shows; a bare file name lists every file of that name rather than picking one; a missing
+/// file says so and finds nothing of its name.
+#[test]
+fn a_phone_tap_on_a_mentioned_path_opens_its_recorded_revision_and_back_returns() {
+    let mut app = web(Idiom::Phone);
+    app.press(RECORDED).unwrap();
+    app.wait_for("text:/return filename;/").unwrap();
+    assert!(app.screen().matches("id:file-line-18").unwrap());
+    assert!(app.browser().url().is_some_and(|url| url.contains(LINKED)));
+    app.browser().back().unwrap();
+    app.wait_for(RECORDED).unwrap();
+
+    // No recorded version: nothing is read until the current version is asked for.
+    app.press(UNRECORDED).unwrap();
+    app.wait_for("id:file-unrecorded").unwrap();
+    assert!(!app.screen().matches("id:file-source").unwrap());
+    app.press("id:btn-file-unrecorded").unwrap();
+    app.wait_for("text:/untitled/").unwrap();
+    app.browser().back().unwrap();
+    app.wait_for(UNRECORDED).unwrap();
+
+    app.press(AMBIGUOUS).unwrap();
+    app.press("id:btn-file-unrecorded").unwrap();
+    app.wait_for("id:file-choose").unwrap();
+    app.wait_for("text:/2 files named title.rs/").unwrap();
+    app.press("id:file-choice-1").unwrap();
+    app.wait_for("text:/archive importer/").unwrap();
+    app.browser().back().unwrap();
+    app.wait_for(AMBIGUOUS).unwrap();
+
+    app.press(MISSING).unwrap();
+    app.press("id:btn-file-unrecorded").unwrap();
+    app.wait_for("text:/missing.rs does not exist/").unwrap();
+    app.press("id:btn-file-offer").unwrap();
+    app.wait_for("text:/No file named missing.rs/").unwrap();
+    app.browser().back().unwrap();
+    app.wait_for(MISSING).unwrap();
+}
+
+/// A path written as inline code in a task's description is a link: it opens beside the page,
+/// saying the description records no version, and Escape returns to the description.
+#[test]
+fn a_description_mention_is_linked_in_place() {
+    let mut app = web(Idiom::Desktop);
+    app.press("id:tab-task-0").unwrap();
+    app.press("text:src/artifacts/title.rs:18").unwrap();
+    app.wait_for("id:file-unrecorded").unwrap();
+    app.press("id:btn-file-unrecorded").unwrap();
+    app.wait_for("text:/untitled/").unwrap();
+    assert!(app.screen().matches("id:task-overview").unwrap());
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:file-preview", Duration::from_secs(5))
+        .unwrap();
+}

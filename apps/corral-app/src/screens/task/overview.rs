@@ -137,6 +137,13 @@ fn metadata(app: AppState, id: Id) -> AnyElement {
 
 /// The body's Markdown, exactly as the engine stores it, kept to a readable line on desktop.
 fn description(app: AppState, id: Id) -> AnyElement {
+    let origin = {
+        let id = id.clone();
+        computed(move || {
+            app.feed
+                .with(|feed| crate::model::files::mention::task_origin(feed, id.as_str()))
+        })
+    };
     let body = computed(move || {
         app.feed
             .with(|feed| tasks::facts(feed, id.as_str()).and_then(|facts| facts.body))
@@ -156,7 +163,9 @@ fn description(app: AppState, id: Id) -> AnyElement {
             .when(app.form == Form::Desktop, |prose| {
                 prose.max_w(px(MEASURE_PROSE))
             })
-            .child(markdown(app, &body, false))
+            .child(crate::screens::mentions::with_origin(origin, move || {
+                markdown(app, &body, false)
+            }))
             .into_element();
         // What the body cites, under it: the keyboard's and a narrow screen's way to each.
         let cited = (!cites.is_empty()).then(|| {

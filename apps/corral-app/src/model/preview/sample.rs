@@ -161,7 +161,7 @@ const SEEDS: &[Seed] = &[
         CORRAL,
         None,
         (2 * DAY + 12 * HOUR, 30 * MINUTE),
-        "The Usage page says what its totals cover and why some runs have no records.",
+        "The Usage page says what its totals cover and why some runs have no records. Untitled artifacts fall back in `src/artifacts/title.rs:18`.",
     ),
     Seed {
         priority: Priority::P1,

@@ -9,10 +9,60 @@ use crate::model::hue::Hue;
 use crate::model::nav::Form;
 use crate::model::text::span;
 
-use super::diff::parse_patch;
+use crate::model::board::LineKind;
+
+use super::diff::{NumberedLine, parse_patch};
 use super::live::{Shown, file_ref};
 use super::view::{ButtonStyle, DiffView, FileBody, FileView, HunkView, button, hunk_content};
 use super::{Action, Layout, State};
+
+/// The commits a review's lines are read at: the candidate's base and its submitted head, as
+/// corrald recorded them, in the task's project. None where one is not recorded.
+struct Sides {
+    project: Option<String>,
+    base: Option<String>,
+    head: Option<String>,
+}
+
+impl Sides {
+    fn of(shown: &Shown, review: &ReviewDetail) -> Sides {
+        Sides {
+            project: shown.task.row.task.project.clone(),
+            base: review.run.as_ref().map(|run| run.base_sha.clone()),
+            head: review.head.clone(),
+        }
+    }
+
+    /// The lines of `kind` a hunk holds, in the file at that side's commit.
+    fn open(
+        &self,
+        path: &str,
+        lines: &[NumberedLine],
+        kind: LineKind,
+    ) -> Option<crate::model::files::FileTarget> {
+        let numbers = lines
+            .iter()
+            .filter(|line| line.kind == kind)
+            .filter_map(|line| match kind {
+                LineKind::Del => line.old,
+                _ => line.new,
+            });
+        let (first, last) = numbers.fold(None, |range: Option<(u32, u32)>, n| {
+            Some(range.map_or((n, n), |(a, b)| (a.min(n), b.max(n))))
+        })?;
+        let sha = match kind {
+            LineKind::Del => self.base.as_ref(),
+            _ => self.head.as_ref(),
+        }
+        .filter(|sha| matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        Some(crate::model::files::FileTarget::new(
+            self.project.as_deref()?,
+            crate::model::files::Version::Commit(sha.to_ascii_lowercase()),
+            path,
+            Some((first, last)),
+        ))
+    }
+}
 
 fn file_view(
     state: &State,
@@ -20,6 +70,7 @@ fn file_view(
     shown: &Shown,
     file: &ReviewFile,
     layout: Layout,
+    sides: &Sides,
 ) -> FileView {
     let id = shown.id();
     let heading = vec![
@@ -80,6 +131,8 @@ fn file_view(
             .hunks
             .into_iter()
             .map(|hunk| HunkView {
+                base: sides.open(&file.path, &hunk.lines, LineKind::Del),
+                candidate: sides.open(&file.path, &hunk.lines, LineKind::Add),
                 header: hunk.header,
                 content: hunk_content(hunk.lines, layout),
             })
@@ -101,6 +154,7 @@ pub(super) fn diff(
     layout: Layout,
     env: Env,
 ) -> DiffView {
+    let sides = Sides::of(shown, review);
     DiffView {
         layout,
         notice: (env.form == Form::Phone)
@@ -108,7 +162,7 @@ pub(super) fn diff(
         files: review
             .files
             .iter()
-            .map(|file| file_view(state, feed, shown, file, layout))
+            .map(|file| file_view(state, feed, shown, file, layout, &sides))
             .collect(),
         empty: review.files.is_empty().then(|| {
             if review.run.is_none() {

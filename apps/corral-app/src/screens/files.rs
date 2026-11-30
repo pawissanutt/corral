@@ -11,6 +11,7 @@ use nsh_core::prelude::*;
 
 use crate::model::Form;
 use crate::model::files::FileTarget;
+use crate::model::files::mention::{Mention, Origin, SCHEME};
 use crate::model::files::preview::{self, Body, Line, Offer, Preview};
 use crate::model::hue::Hue;
 use crate::state::AppState;
@@ -109,6 +110,37 @@ pub fn links(app: AppState, files: Vec<FileTarget>) -> AnyElement {
     }
 }
 
+/// A row per file a plain text mentions (`file-mention-<path>`): its path and lines, and where
+/// it opens: the version the text recorded, or that it recorded none. Nothing is read until one
+/// is pressed.
+pub fn mentions(app: AppState, origin: Origin, found: Vec<Mention>) -> AnyElement {
+    let rows: Vec<AnyElement> = found
+        .into_iter()
+        .map(|mention| {
+            let target = origin.target(&mention);
+            let shown = format!("{}{}", mention.path, target.line_suffix());
+            let at = match &origin.version {
+                Some(version) => format!("{} · {}", origin.project, version.label()),
+                None => format!("{} · version not recorded", origin.project),
+            };
+            crate::screens::task::parts::link_row(
+                app,
+                format!("file-mention-{}", mention.url().trim_start_matches(SCHEME)),
+                format!("Open {shown} in {at}"),
+                vec![crate::screens::task::parts::mono_words(app, shown)],
+                at,
+                "file".into(),
+                move || app.open_file(target.clone()),
+            )
+        })
+        .collect();
+    let list = view().children(rows);
+    match app.form {
+        Form::Terminal => list.pl(term::cells(2.0)).into_element(),
+        Form::Desktop | Form::Phone => list.pt(px(4.0)).into_element(),
+    }
+}
+
 /// Where a visit's own read of moving bytes stands.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Visit {
@@ -126,6 +158,10 @@ enum Visit {
 /// a resolution cached from an earlier visit or answered to a read sent before it.
 fn keep(app: AppState, target: &FileTarget) {
     use crate::model::DataState;
+    // A version the text does not record is read only once the owner asks for one.
+    if !preview::reads(target) {
+        return;
+    }
     let read = preview::read(target);
     let moving = target.version.mutable();
     let (cached, loading) = untracked(|| {
@@ -245,6 +281,8 @@ fn drawn(app: AppState, preview: &Preview, beside: bool) -> AnyElement {
                 .children(words.as_deref().map(|words| note(app, words)))
                 .into_element(),
             Body::Unavailable { words, offer } => unavailable(app, words, offer.clone()),
+            Body::Unrecorded { words, current } => unrecorded(app, words, current.clone()),
+            Body::Choose { words, choices } => choose(app, words, choices),
         })
         .child(actions(app, preview))
         .into_element()
@@ -409,7 +447,9 @@ fn unavailable(app: AppState, words: &str, offer: Option<Offer>) -> AnyElement {
             ButtonKind::Ghost,
             "btn-file-offer",
             move || match offer.clone() {
-                Offer::Current(target) | Offer::FromStart(target) => app.open_file(target),
+                Offer::Current(target) | Offer::FromStart(target) | Offer::Find(target) => {
+                    app.open_file(target)
+                }
                 Offer::Retry(read) => app.refresh(read),
             },
         )
@@ -425,6 +465,62 @@ fn unavailable(app: AppState, words: &str, offer: Option<Offer>) -> AnyElement {
                 .into_element(),
         )
         .children(offered)
+        .into_element()
+}
+
+/// A mention whose text records no version: why nothing is shown yet, and the explicit step
+/// to the current version (`btn-file-unrecorded`).
+fn unrecorded(app: AppState, words: &str, current: FileTarget) -> AnyElement {
+    view()
+        .test_id("file-unrecorded")
+        .flex_col()
+        .items_start()
+        .gap(px(8.0))
+        .child(
+            text(words.to_owned())
+                .text_color(color(Token::Ink))
+                .into_element(),
+        )
+        .child(button(
+            app,
+            "Open current version",
+            ButtonKind::Ghost,
+            "btn-file-unrecorded",
+            move || app.open_file(current.clone()),
+        ))
+        .into_element()
+}
+
+/// The files of a mentioned name, one row each (`file-choice-<n>`), for the owner to choose:
+/// the file opens in the chooser's place, so Back still returns to the text.
+fn choose(app: AppState, words: &str, choices: &[FileTarget]) -> AnyElement {
+    let rows: Vec<AnyElement> = choices
+        .iter()
+        .enumerate()
+        .map(|(n, choice)| {
+            let choice = choice.clone();
+            let shown = format!("{}{}", choice.path, choice.line_suffix());
+            crate::screens::task::parts::link_row(
+                app,
+                format!("file-choice-{n}"),
+                format!("Open {shown}"),
+                vec![crate::screens::task::parts::mono_words(app, shown)],
+                choice.version.label(),
+                "file".into(),
+                move || app.open_file(choice.clone()),
+            )
+        })
+        .collect();
+    view()
+        .test_id("file-choose")
+        .flex_col()
+        .gap(px(6.0))
+        .child(
+            text(words.to_owned())
+                .text_color(color(Token::Ink))
+                .into_element(),
+        )
+        .child(view().flex_col().children(rows))
         .into_element()
 }
 

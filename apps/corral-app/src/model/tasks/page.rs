@@ -358,6 +358,10 @@ pub struct EventLine {
     pub cites: Vec<crate::model::cite::Cite>,
     /// The project files its free text links (`/file/…`), each opened in place.
     pub files: Vec<crate::model::files::FileLink>,
+    /// The repository paths its free text mentions, and where they resolve: the commit the
+    /// event recorded (a submission's `sha`), else the project with no version recorded.
+    pub mentions: Vec<crate::model::files::mention::Mention>,
+    pub origin: Option<crate::model::files::mention::Origin>,
 }
 
 /// The free-text fields of an event's detail a citation can stand in.
@@ -395,12 +399,33 @@ pub fn history(feed: &Feed, id: &str) -> Vec<EventLine> {
                     files.push(target);
                 }
             }
+            let mut mentions = Vec::new();
+            for found in texts().flat_map(crate::model::files::mention::mentions_in) {
+                if !mentions.contains(&found) {
+                    mentions.push(found);
+                }
+            }
+            let project = event
+                .project
+                .clone()
+                .or_else(|| task_at(feed, id).and_then(|task| task.row.task.project.clone()));
+            let recorded = event
+                .detail
+                .get("sha")
+                .and_then(|sha| sha.as_str())
+                .filter(|sha| {
+                    matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+                .map(|sha| crate::model::files::Version::Commit(sha.to_ascii_lowercase()));
             EventLine {
                 at: work::when_at(event.ts, feed),
                 text: work::event_text(event),
                 by: actor_word(event.actor),
                 cites: crate::model::cite::cites_in(texts()),
                 files,
+                origin: project
+                    .map(|project| crate::model::files::mention::Origin::new(&project, recorded)),
+                mentions,
             }
         })
         .collect()

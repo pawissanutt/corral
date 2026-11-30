@@ -146,7 +146,16 @@ fn hunk(cx: &Ctx, part: &HunkView) -> AnyElement {
     };
     if app.form == Form::Terminal {
         return crate::ui::composer::terminal_selectable(app, view().selectable(true))
-            .child(clip(term::quiet(part.header.clone())))
+            .child(
+                view()
+                    .flex_row()
+                    .child(
+                        view()
+                            .flex_1()
+                            .child(clip(term::quiet(part.header.clone()))),
+                    )
+                    .children(sides(app, part)),
+            )
             .children(rows)
             .into_element();
     }
@@ -163,12 +172,38 @@ fn hunk(cx: &Ctx, part: &HunkView) -> AnyElement {
                 .bg(color(Token::BgSunk))
                 .border_b(px(1.0))
                 .border_color(color(Token::Rule))
-                .child(clip(
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(view().flex_1().min_w(px(0.0)).child(clip(
                     code(app, part.header.clone()).text_color(color(Token::Ink3)),
-                )),
+                )))
+                .children(sides(app, part)),
         )
         .children(rows)
         .into_element()
+}
+
+/// Open the hunk's deleted lines at the base commit and its added lines at the candidate
+/// commit (`btn-hunk-base-<path:lines>`, `btn-hunk-candidate-<path:lines>`).
+fn sides(app: AppState, part: &HunkView) -> Vec<AnyElement> {
+    [
+        ("Base", "base", &part.base),
+        ("Candidate", "candidate", &part.candidate),
+    ]
+    .into_iter()
+    .filter_map(|(label, slug, target)| {
+        let target = target.clone()?;
+        let id = format!("btn-hunk-{slug}-{}{}", target.path, target.line_suffix());
+        Some(crate::ui::kit::button::button(
+            app,
+            format!("{label}{}", target.line_suffix()),
+            crate::ui::kit::button::ButtonKind::Quiet,
+            &id,
+            move || app.open_file(target.clone()),
+        ))
+    })
+    .collect()
 }
 
 fn unified_rows(app: AppState, rows: &[UnifiedRow]) -> Vec<AnyElement> {

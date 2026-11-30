@@ -146,6 +146,11 @@ fn quoted(app: AppState, quote: &ReviewQuote) -> AnyElement {
                 .text_size(px(if form == Form::Phone { 13.0 } else { 12.0 }))
                 .text_color(color(Token::Ink3)),
         )
-        .child(markdown_without_images(app, &quote.text))
+        .child({
+            let words = quote.text.clone();
+            crate::screens::mentions::with_fixed_origin(quote.origin.clone(), move || {
+                markdown_without_images(app, &words)
+            })
+        })
         .into_element()
 }

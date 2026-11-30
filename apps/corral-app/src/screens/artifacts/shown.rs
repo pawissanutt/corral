@@ -15,7 +15,9 @@ use crate::model::artifacts::diagram::Graph;
 use crate::model::artifacts::{
     Action, BACK, Body, Content, LOADING_CONTENT, Line, OPEN_FULL, PREVIEW_LABEL, Page, Preview,
 };
+use crate::model::files::mention;
 use crate::screens::markdown::{artifact_markdown, provide_styles};
+use crate::screens::mentions::with_origin;
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
 use crate::ui::kit::marks::hue_ink;
@@ -236,7 +238,19 @@ fn body_of(
     if drawn {
         super::diagram::diagram(app, graph)
     } else {
-        content(app, &preview.content)
+        // An artifact records no source revision: its file mentions say so when opened.
+        let owner = preview.task.clone();
+        let origin = computed(move || {
+            app.feed.with(|feed| {
+                mention::task_origin(feed, owner.as_str()).or_else(|| {
+                    feed.projects
+                        .contains_key(owner.as_str())
+                        .then(|| mention::Origin::new(owner.as_str(), None))
+                })
+            })
+        });
+        let content_of = preview.content.clone();
+        with_origin(origin, move || content(app, &content_of))
     }
 }
 

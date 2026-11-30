@@ -1,0 +1,42 @@
+use super::*;
+
+fn found(text: &str) -> Vec<(String, Option<(u32, u32)>)> {
+    mentions_in(text)
+        .into_iter()
+        .map(|mention| (mention.path, mention.lines))
+        .collect()
+}
+
+/// The line forms agents write, with the sentence's punctuation beside them, are read as the
+/// path and lines; URLs, host paths, citations, versions and abbreviations are not paths.
+#[test]
+fn paths_and_line_forms_are_told_from_urls_citations_and_words() {
+    let text = "Fixed (src/lib.rs:18), see `crates/a/src/x.rs#L18-L24`; docs/guide.md#usage. \
+                Also src/main.rs:7:3 and lib.rs. Not https://a.test/src/b.rs, /etc/hosts.conf, \
+                T-12:3, T-12:3#goal, v0.4.0, e.g. and/or, ../up.rs or 1.5/2.0.";
+    assert_eq!(
+        found(text),
+        [
+            ("src/lib.rs".to_owned(), Some((18, 18))),
+            ("crates/a/src/x.rs".to_owned(), Some((18, 24))),
+            ("docs/guide.md".to_owned(), None),
+            ("src/main.rs".to_owned(), Some((7, 7))),
+            ("lib.rs".to_owned(), None),
+        ]
+    );
+}
+
+/// A text without a recorded version opens nothing until asked; a bare name asks which file;
+/// a path at a recorded version opens as written.
+#[test]
+fn the_origin_decides_what_is_asked_before_a_file_shows() {
+    let path = mention("src/lib.rs:18").unwrap();
+    let bare = mention("lib.rs").unwrap();
+    let unrecorded = Origin::new("corral", None);
+    assert_eq!(unrecorded.target(&path).ask, Some(Ask::Version));
+    let live = Origin::new("corral", Some(Version::Worktree("T-1_R1".into())));
+    let opened = live.target(&path);
+    assert_eq!((opened.ask, opened.lines), (None, Some((18, 18))));
+    assert_eq!(live.target(&bare).ask, Some(Ask::Name));
+    assert_eq!(Mention::from_url(&path.url()), Some(path));
+}

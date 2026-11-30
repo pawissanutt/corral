@@ -5,17 +5,24 @@
 
 use corral_protocol::app::VERSIONED_FILES_V1;
 use corral_protocol::detail::{
-    DetailBody, DetailRef, FileUnavailable, TextFilePreview, VersionedFileDetail,
-    VersionedFileOperation, VersionedFileTarget,
+    DetailBody, DetailRef, FILE_SEARCH_LIMIT_MAX, FileUnavailable, SessionFileSearch,
+    TextFilePreview, VersionedFileDetail, VersionedFileOperation, VersionedFileTarget,
 };
 
-use super::{FileTarget, Version};
+use super::{Ask, FileTarget, Version};
 use crate::model::daemon::Feed;
 
 /// The first read a preview needs: the version's resolution while it is unresolved, else the
 /// lines around the requested ones at the exact source.
 pub fn read(target: &FileTarget) -> DetailRef {
     match (target.version.selection(), read_target(target)) {
+        (_, Some(exact)) if target.ask == Some(Ask::Name) => DetailRef::VersionedFile {
+            target: exact,
+            operation: VersionedFileOperation::Search {
+                query: target.name().to_owned(),
+                limit: FILE_SEARCH_LIMIT_MAX,
+            },
+        },
         (_, Some(exact)) => DetailRef::VersionedFile {
             target: exact,
             operation: VersionedFileOperation::Preview,
@@ -28,14 +35,26 @@ pub fn read(target: &FileTarget) -> DetailRef {
     }
 }
 
-/// The exact read of a pinned target: the lines around the requested ones at its source.
+/// The exact read of a pinned target: the lines around the requested ones at its source, or
+/// for a file name to choose by, the files of that name.
 pub fn read_target(target: &FileTarget) -> Option<VersionedFileTarget> {
+    let named = target.ask == Some(Ask::Name);
     Some(VersionedFileTarget {
         project: target.project.clone(),
         source: target.version.source()?,
-        path: target.path.clone(),
-        lines: target.context(),
+        path: if named {
+            String::new()
+        } else {
+            target.path.clone()
+        },
+        lines: if named { None } else { target.context() },
     })
+}
+
+/// Whether the target reads anything before the owner answers: a version the text does not
+/// record is not read at all until the owner asks for the current one.
+pub fn reads(target: &FileTarget) -> bool {
+    target.ask != Some(Ask::Version)
 }
 
 /// The exact version an unresolved target resolved to, once corrald has answered.
@@ -80,6 +99,16 @@ pub enum Body {
         words: String,
         offer: Option<Offer>,
     },
+    /// The text records no version: in words, and the explicit step to the current one.
+    Unrecorded {
+        words: String,
+        current: FileTarget,
+    },
+    /// The files of the mentioned name to choose from, and what the search could not say.
+    Choose {
+        words: String,
+        choices: Vec<FileTarget>,
+    },
 }
 
 /// The one explicit step an unavailable preview offers.
@@ -91,6 +120,8 @@ pub enum Offer {
     FromStart(FileTarget),
     /// The same read again.
     Retry(DetailRef),
+    /// The files of this name at the same version, to choose from.
+    Find(FileTarget),
 }
 
 impl Offer {
@@ -99,6 +130,7 @@ impl Offer {
             Offer::Current(_) => "Open current version",
             Offer::FromStart(_) => "Show from the first line",
             Offer::Retry(_) => "Try again",
+            Offer::Find(_) => "Find files of this name",
         }
     }
 }
@@ -137,9 +169,13 @@ pub struct Preview {
 
 pub fn preview(feed: &Feed, target: &FileTarget) -> Preview {
     let version = &target.version;
-    let pinned = version.source().is_some();
+    // Nothing to link or switch from while the owner is still asked.
+    let pinned = version.source().is_some() && target.ask.is_none();
     let current = (pinned && feed.capable(VERSIONED_FILES_V1)).then(|| target.at(Version::Head));
     let version_hint = match version {
+        _ if target.ask == Some(Ask::Version) => {
+            "The text this came from does not record which version it meant.".into()
+        }
         Version::Commit(sha) => format!("Commit {sha}: these bytes do not change."),
         Version::Live { session, .. } => {
             format!("{session}'s worktree as it is now: its files may change while the run works.")
@@ -151,12 +187,22 @@ pub fn preview(feed: &Feed, target: &FileTarget) -> Preview {
         }
     };
     let read = read(target);
-    let body = body(feed, target, &read);
-    let reread = matches!(version, Version::Live { .. }).then(|| read.clone());
+    let unrecorded = target.ask == Some(Ask::Version);
+    let body = if unrecorded {
+        self::unrecorded(target)
+    } else {
+        body(feed, target, &read)
+    };
+    let reread =
+        (matches!(version, Version::Live { .. }) && target.ask.is_none()).then(|| read.clone());
     Preview {
         project: target.project.clone(),
-        version: version.label(),
-        live: version.mutable(),
+        version: if unrecorded {
+            "version not recorded".into()
+        } else {
+            version.label()
+        },
+        live: version.mutable() && !unrecorded,
         version_hint,
         name: target.name().to_owned(),
         folder: target.folder().to_owned(),
@@ -169,6 +215,60 @@ pub fn preview(feed: &Feed, target: &FileTarget) -> Preview {
         current,
         reread,
         target: target.clone(),
+    }
+}
+
+/// A text without a recorded version: what that means, and the one step to read it as it is
+/// now, which goes on to ask which file a bare name is.
+fn unrecorded(target: &FileTarget) -> Body {
+    let named = (!target.path.contains('/')).then_some(Ask::Name);
+    Body::Unrecorded {
+        words: format!(
+            "{}{} is named in text that records no version of {}. The current version may \
+             differ from what was written.",
+            target.path,
+            target.line_suffix(),
+            target.project
+        ),
+        current: target.at(Version::Head).asking(named),
+    }
+}
+
+/// The files the search found whose name is the mentioned one: the exact path first, then
+/// those whose path ends as written, then the rest. Never one picked for the owner.
+fn choose(target: &FileTarget, found: &SessionFileSearch) -> Body {
+    let name = target.name();
+    let tail = format!("/{}", target.path);
+    let rank = |path: &str| {
+        if path == target.path {
+            0
+        } else if path.ends_with(&tail) {
+            1
+        } else {
+            2
+        }
+    };
+    let mut paths: Vec<&String> = found
+        .paths
+        .iter()
+        .filter(|path| path.rsplit('/').next() == Some(name))
+        .collect();
+    paths.sort_by_key(|path| (rank(path), path.len(), path.as_str()));
+    paths.dedup();
+    let version = target.version.label();
+    let bound = if found.truncated {
+        " The search reached its bound: files of this name may be missing."
+    } else {
+        ""
+    };
+    let words = match paths.len() {
+        0 => format!("No file named {name} at {version}.{bound}"),
+        1 => format!("One file named {name} at {version}.{bound}"),
+        n => format!("{n} files named {name} at {version}: choose one.{bound}"),
+    };
+    Body::Choose {
+        words,
+        choices: paths.into_iter().map(|path| target.chosen(path)).collect(),
     }
 }
 
@@ -223,6 +323,9 @@ fn served(feed: &Feed, target: &FileTarget, read: &DetailRef) -> Body {
     match cache.body() {
         Some(DetailBody::VersionedFile(VersionedFileDetail::Preview { preview, .. })) => {
             lines(target, preview)
+        }
+        Some(DetailBody::VersionedFile(VersionedFileDetail::Search { matches, .. })) => {
+            choose(target, matches)
         }
         Some(DetailBody::VersionedFile(VersionedFileDetail::Unavailable { reason })) => {
             unavailable(target, *reason, read)
@@ -308,6 +411,11 @@ fn unavailable(target: &FileTarget, reason: FileUnavailable, read: &DetailRef) -
         FileUnavailable::VersionBusy => (
             "The worktree is changing hands between runs. Try this exact version again.".into(),
             Some(Offer::Retry(read.clone())),
+        ),
+        // A file of that name elsewhere is found only when asked, never opened in its place.
+        FileUnavailable::MissingPath if target.ask.is_none() => (
+            format!("{path} does not exist at {version}."),
+            Some(Offer::Find(target.asking(Some(Ask::Name)))),
         ),
         FileUnavailable::MissingPath => (format!("{path} does not exist at {version}."), current()),
         FileUnavailable::UnsupportedPreview => (

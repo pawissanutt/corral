@@ -17,9 +17,11 @@ use crate::model::documents::{
     Action, CONTENT, DocView, EVIDENCE, LENSES, LOADING_DOCUMENT, OPEN_SOURCE, Page, RELATED,
     REVISIONS, RevisionRow, SOURCE, STALE, Status, TASKS, unavailable,
 };
+use crate::model::files::mention::Origin;
 use crate::model::text::span;
 use crate::model::{Destination, Form, Hue};
 use crate::screens::markdown::{artifact_markdown, provide_styles};
+use crate::screens::mentions::with_origin;
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, button};
 use crate::ui::kit::chip::chip;
@@ -72,11 +74,21 @@ pub(super) fn folder(app: AppState, data: Memo<Page>) -> AnyElement {
 /// The open document, rebuilt only when what it shows changes.
 pub(super) fn document(app: AppState, data: Memo<Page>) -> AnyElement {
     let shown = computed(move || data.with(|page| page.document.clone()));
-    dynamic(move || {
-        let document = shown.get()?;
-        Some(untracked(|| document_view(app, document)))
+    // A document records no source revision: its file mentions say so when opened.
+    let origin = computed(move || {
+        data.with(|page| {
+            page.project
+                .as_deref()
+                .map(|project| Origin::new(project, None))
+        })
+    });
+    with_origin(origin, move || {
+        dynamic(move || {
+            let document = shown.get()?;
+            Some(untracked(|| document_view(app, document)))
+        })
+        .into_element()
     })
-    .into_element()
 }
 
 fn document_view(app: AppState, doc: DocView) -> AnyElement {

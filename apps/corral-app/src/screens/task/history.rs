@@ -52,6 +52,11 @@ pub(crate) fn history(app: AppState, id: Id) -> AnyElement {
                                 .collect();
                             (!files.is_empty()).then(|| crate::screens::files::links(app, files))
                         })
+                        .children(line.origin.clone().and_then(|origin| {
+                            (!line.mentions.is_empty()).then(|| {
+                                crate::screens::files::mentions(app, origin, line.mentions.clone())
+                            })
+                        }))
                         .into_element()
                 })
                 .collect()

@@ -18,6 +18,7 @@ use nsh_core::prelude::*;
 use crate::model::Form;
 use crate::model::artifacts::mermaid;
 use crate::model::cite;
+use crate::model::files::mention::{self, Mention, Origin};
 use crate::screens::cites::{keep_cited, link_blocks};
 use crate::screens::markdown_links::{
     activate_link, install_link_selection_tracking, link_press_is_selection,
@@ -27,6 +28,7 @@ use crate::screens::markdown_links::{
     clear_selection_gesture, pointer_moved, selection_change_state, selection_changed_now,
     take_selection_gesture,
 };
+use crate::screens::mentions;
 use crate::state::AppState;
 use crate::ui::term;
 use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color, text_size};
@@ -355,16 +357,17 @@ fn cited(
     images: bool,
     diagrams: bool,
 ) -> AnyElement {
+    let origin = mentions::scope();
     let cites = cite::cites(markdown);
     if cites.is_empty() {
-        return laid_out(app, markdown, streaming, images, diagrams, &[]);
+        return laid_out(app, markdown, streaming, images, diagrams, &[], origin);
     }
     keep_cited(app, &cites);
     let open = computed(move || app.feed.with(|feed| cite::opening(feed, &cites)));
     let markdown = markdown.to_owned();
     dynamic(move || {
         let open = open.get();
-        untracked(|| laid_out(app, &markdown, streaming, images, diagrams, &open))
+        untracked(|| laid_out(app, &markdown, streaming, images, diagrams, &open, origin))
     })
     .into_element()
 }
@@ -378,6 +381,8 @@ pub(crate) fn chat_markdown_streaming(
     markdown: Memo<String>,
     streaming: Memo<bool>,
 ) -> AnyElement {
+    let origin = mentions::scope();
+    let linking = origin.is_some();
     let cites = computed(move || markdown.with(|markdown| cite::cites(markdown)));
     let open = computed(move || {
         cites.with(|cites| {
@@ -417,10 +422,14 @@ pub(crate) fn chat_markdown_streaming(
                     link_blocks(&mut document.blocks, open);
                 }
             });
+            if linking {
+                mentions::link_blocks(&mut document.blocks);
+            }
             tables::apply(&mut document, &plan.get());
             document
         }),
         None,
+        origin,
     );
     view()
         .min_w(px(0.0))
@@ -437,10 +446,14 @@ fn laid_out(
     images: bool,
     diagrams: bool,
     open: &[String],
+    origin: Option<Memo<Option<Origin>>>,
 ) -> AnyElement {
     let mut document = document(app, markdown, streaming, images, open);
+    if origin.is_some() {
+        mentions::link_blocks(&mut document.blocks);
+    }
     if !diagrams {
-        return shown(app, text_view().document(document), None);
+        return shown(app, text_view().document(document), None, origin);
     }
     diagram_nodes(&mut document.blocks);
     for note in &mut document.footnotes {
@@ -452,7 +465,7 @@ fn laid_out(
     } else {
         Rc::from([])
     };
-    shown(app, text_view().document(document), Some(tables))
+    shown(app, text_view().document(document), Some(tables), origin)
 }
 
 /// `markdown` as the parser reads it, its open ends closed while `streaming`.
@@ -527,8 +540,14 @@ pub(crate) fn diagram_nodes(blocks: &mut [Block]) {
 /// links open what they cite, its code blocks are the app's (for an artifact, with its lifted
 /// `tables`, a Mermaid fence is its diagram, other fences keep the text view's highlighted code
 /// blocks, and each lifted table is the app's grid).
-fn shown(app: AppState, words: TextViewElement, artifact: Option<Rc<[Table]>>) -> AnyElement {
+fn shown(
+    app: AppState,
+    words: TextViewElement,
+    artifact: Option<Rc<[Table]>>,
+    origin: Option<Memo<Option<Origin>>>,
+) -> AnyElement {
     install_link_selection_tracking();
+    let pressed = origin;
     let words = words
         .selectable(true)
         .on_link_press(move |press: &TextViewLinkPressEvent| {
@@ -540,6 +559,16 @@ fn shown(app: AppState, words: TextViewElement, artifact: Option<Rc<[Table]>>) -
                 && link.opens_here(app.page_origin().as_deref())
             {
                 app.open_file(link.target);
+                return;
+            }
+            // A file the text mentions opens where the text was written against; a mention is
+            // linked only where the text names that origin.
+            if press.url.starts_with(mention::SCHEME) {
+                let origin = pressed.and_then(|origin| untracked(|| origin.get()));
+                match (origin, Mention::from_url(&press.url)) {
+                    (Some(origin), Some(found)) => app.open_file(origin.target(&found)),
+                    _ => app.toast("This text names no project to open the file in"),
+                }
                 return;
             }
             activate_link(
@@ -555,7 +584,7 @@ fn shown(app: AppState, words: TextViewElement, artifact: Option<Rc<[Table]>>) -
             .render_custom(move |node: &CustomNode| {
                 if node.name == grid::TABLE
                     && let Some(table) = grid::table(&tables, node, |document, classes| {
-                        grid::cell(app, document, classes)
+                        grid::cell(app, document, classes, origin)
                     })
                 {
                     return table;

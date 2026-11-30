@@ -14,6 +14,17 @@ pub const LINKED: &str = "3f9d2e17c5a04b8e9d61f0a2b7c4e5d6a8b9c0d1";
 pub const HEAD: &str = "8b32c4a9e1d7f6b5a4c3d2e1f0a9b8c7d6e5f4a3";
 pub const PROJECT: &str = "corral";
 pub const TITLE: &str = "src/artifacts/title.rs";
+/// A second file of the same name, so a bare `title.rs` is ambiguous.
+pub const LEGACY_TITLE: &str = "crates/legacy/src/artifacts/title.rs";
+/// Every path the sample holds at some version, which a search walks.
+const PATHS: [&str; 6] = [
+    TITLE,
+    LEGACY_TITLE,
+    "README.md",
+    "NOTES.md",
+    "assets/logo.png",
+    "data/events.json",
+];
 
 const TITLE_LINKED: &str = "//! An artifact's shown title.
 
@@ -86,6 +97,9 @@ fn file(source: &FileSource, path: &str) -> Option<Sample> {
             FileSource::Commit { .. } => TITLE_HEAD,
             FileSource::Worktree { .. } => TITLE_LIVE,
         })),
+        LEGACY_TITLE => Some(Sample::Text(
+            "//! The old title helper, kept for the archive importer.\n\npub fn title() {}\n",
+        )),
         "README.md" => Some(Sample::Text(
             "# corral\n\nA control plane for agentic coding.\n",
         )),
@@ -100,6 +114,10 @@ fn file(source: &FileSource, path: &str) -> Option<Sample> {
 pub(super) fn serve(feed: &mut Feed, target: &DetailRef) -> Option<Result<(), String>> {
     let body = match target {
         DetailRef::FileVersion { project, selection } => resolve(feed, project, selection),
+        DetailRef::VersionedFile {
+            target: file,
+            operation: VersionedFileOperation::Search { query, limit },
+        } => search(file, query, *limit),
         DetailRef::VersionedFile { target: file, .. } => read(file),
         _ => return None,
     };
@@ -135,6 +153,26 @@ fn resolve(feed: &Feed, project: &str, selection: &FileVersionSelection) -> Vers
     VersionedFileDetail::Resolved {
         project: project.to_owned(),
         source,
+    }
+}
+
+/// The paths at the source whose path holds `query`, case aside, as corrald's bounded search.
+fn search(target: &VersionedFileTarget, query: &str, limit: u16) -> VersionedFileDetail {
+    if target.project != PROJECT {
+        return unavailable(FileUnavailable::MissingPath);
+    }
+    let query = query.to_lowercase();
+    let mut paths: Vec<String> = PATHS
+        .iter()
+        .filter(|path| file(&target.source, path).is_some())
+        .filter(|path| path.to_lowercase().contains(&query))
+        .map(|path| (*path).to_owned())
+        .collect();
+    let truncated = paths.len() > usize::from(limit);
+    paths.truncate(usize::from(limit));
+    VersionedFileDetail::Search {
+        target: target.clone(),
+        matches: SessionFileSearch { paths, truncated },
     }
 }
 

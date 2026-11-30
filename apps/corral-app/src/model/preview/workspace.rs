@@ -362,7 +362,13 @@ fn history(feed: &mut Feed, records: &[TaskDetail]) {
         match task.id.as_str() {
             "T-11" => log.push((task.updated, None, EventKind::Ready, Actor::Auto, json!({"sha": record.runs.first().and_then(|run| run.head_sha.clone())}))),
             "T-9" => log.push((record.runs.get(1).map_or(task.updated, |run| run.started), None, EventKind::SentBack, Actor::Auto, json!({"notes": "Keep the paired marker until the stored credential is read.", "round": 1}))),
-            "T-10" => log.push((task.updated, None, EventKind::Commented, Actor::Owner, json!({"text": format!("The title fallback lives here: /file/{}/commit/{}/src/artifacts/title%2Ers?lines=18 Use the filename when the title is empty.", super::versioned_files::PROJECT, super::versioned_files::LINKED)}))),
+            "T-10" => {
+                log.push((task.updated, None, EventKind::Commented, Actor::Owner, json!({"text": format!("The title fallback lives here: /file/{}/commit/{}/src/artifacts/title%2Ers?lines=18 Use the filename when the title is empty.", super::versioned_files::PROJECT, super::versioned_files::LINKED)})));
+                // File mentions in words: a submission that records its commit, and a comment
+                // that records none, naming an ambiguous file name and a missing file.
+                log.push((task.updated, None, EventKind::Done, Actor::Agent, json!({"sha": super::versioned_files::LINKED, "summary": "Kept the filename fallback in src/artifacts/title.rs:18."})));
+                log.push((task.updated, None, EventKind::Commented, Actor::Owner, json!({"text": "Also check (src/artifacts/title.rs#L18-L19), `title.rs` and src/missing.rs:3."})));
+            }
             "T-17" => log.push((task.updated, None, EventKind::Commented, Actor::Owner, json!({"text": "Keep comments and formatting: the daemon writes the TOML document as typed."}))),
             _ => {}
         }

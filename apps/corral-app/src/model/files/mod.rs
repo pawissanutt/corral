@@ -6,6 +6,7 @@
 //! so. A branch or a session's checkout is resolved once when opened and the page is then pinned
 //! to what it resolved to.
 
+pub mod mention;
 pub mod preview;
 
 use corral_protocol::detail::{FileLineRange, FileSource, FileVersionSelection};
@@ -141,6 +142,24 @@ pub fn short(sha: &str) -> &str {
     &sha[..sha.floor_char_boundary(sha.len().min(7))]
 }
 
+/// What a mention leaves to the owner before a file shows: never guessed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Ask {
+    /// The text records no version: say so, and read the current one only when asked.
+    Version,
+    /// A file name, or a path not at the version: which of the files of that name it is.
+    Name,
+}
+
+impl Ask {
+    fn word(self) -> &'static str {
+        match self {
+            Ask::Version => "version",
+            Ask::Name => "name",
+        }
+    }
+}
+
 /// One file of one project at one version, with the lines asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FileTarget {
@@ -150,6 +169,8 @@ pub struct FileTarget {
     pub path: String,
     /// One-based, inclusive.
     pub lines: Option<(u32, u32)>,
+    /// What is asked before the file shows; None shows it.
+    pub ask: Option<Ask>,
 }
 
 impl FileTarget {
@@ -159,7 +180,21 @@ impl FileTarget {
             version,
             path: path.trim_matches('/').to_owned(),
             lines: lines.map(|(start, end)| (start.max(1), end.max(start.max(1)))),
+            ask: None,
         }
+    }
+
+    /// The same file with `ask` asked before it shows.
+    pub fn asking(&self, ask: Option<Ask>) -> FileTarget {
+        FileTarget {
+            ask,
+            ..self.clone()
+        }
+    }
+
+    /// The file `path` names, at this target's version with its lines, shown as it is.
+    pub fn chosen(&self, path: &str) -> FileTarget {
+        FileTarget::new(&self.project, self.version.clone(), path, self.lines)
     }
 
     /// The file's name, its last path segment.
@@ -222,10 +257,18 @@ impl FileTarget {
                 .collect::<Vec<_>>()
                 .join("/")
         );
+        let mut query = Vec::new();
         match self.lines {
-            Some((start, end)) if start == end => path.push_str(&format!("?lines={start}")),
-            Some((start, end)) => path.push_str(&format!("?lines={start}-{end}")),
+            Some((start, end)) if start == end => query.push(format!("lines={start}")),
+            Some((start, end)) => query.push(format!("lines={start}-{end}")),
             None => {}
+        }
+        if let Some(ask) = self.ask {
+            query.push(format!("ask={}", ask.word()));
+        }
+        if !query.is_empty() {
+            path.push('?');
+            path.push_str(&query.join("&"));
         }
         path
     }
@@ -248,11 +291,20 @@ impl FileTarget {
             .split('&')
             .find_map(|pair| pair.strip_prefix("lines="))
             .and_then(parse_lines);
+        let ask = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("ask="))
+            .and_then(|word| match word {
+                "version" => Some(Ask::Version),
+                "name" => Some(Ask::Name),
+                _ => None,
+            });
         Some(FileTarget {
             project,
             version,
             path,
             lines,
+            ask,
         })
     }
 

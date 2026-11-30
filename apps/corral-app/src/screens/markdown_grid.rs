@@ -218,8 +218,18 @@ fn ems(text: &str) -> f32 {
 }
 
 /// A cell's words as an artifact's text view draws them, its paragraph styled by `classes`.
-pub(super) fn cell(app: AppState, document: Document, classes: TextViewClasses) -> AnyElement {
-    super::shown(app, text_view().document(document).classes(classes), None)
+pub(super) fn cell(
+    app: AppState,
+    document: Document,
+    classes: TextViewClasses,
+    origin: Option<Memo<Option<crate::model::files::mention::Origin>>>,
+) -> AnyElement {
+    super::shown(
+        app,
+        text_view().document(document).classes(classes),
+        None,
+        origin,
+    )
 }
 
 #[cfg(test)]
