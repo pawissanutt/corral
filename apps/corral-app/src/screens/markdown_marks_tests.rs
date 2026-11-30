@@ -183,4 +183,8 @@ fn a_streaming_tables_last_row_stays_unmarked() {
     assert!(super::super::open_tail("Review\nagain"));
     assert!(!super::super::open_tail("Review\r\n \r\n"));
     assert!(!super::super::open_tail("> Review\n>\n"));
+    assert!(
+        super::super::open_tail("Review\n\u{a0}\n"),
+        "NBSP is not a blank line"
+    );
 }

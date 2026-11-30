@@ -117,9 +117,8 @@ fn colorful(app: AppState) -> bool {
         .with_untracked(|choice| choice.markdown == crate::model::reading::MarkdownStyle::Colorful)
 }
 
-/// A terminal keeps its own type; under Colorful Markdown its headings, links, quotes, list
-/// markers and inline code take their Markdown inks (a named palette there draws every ink as
-/// the terminal's foreground, so only the original theme shows them).
+/// A terminal keeps its own type; under Colorful Markdown its headings, links, list markers and
+/// inline code take their Markdown inks (shown only under the original theme there).
 fn terminal_styles(app: AppState) {
     if !colorful(app) {
         return;
@@ -129,7 +128,6 @@ fn terminal_styles(app: AppState) {
             .part(Part::Heading, |s| s.text_color(color(Token::MdHeading)))
             .part(Part::Code, |s| s.text_color(color(Token::MdCodeInk)))
             .part(Part::Link, |s| s.text_color(color(Token::MdLink)))
-            .part(Part::Blockquote, |s| s.text_color(color(Token::MdQuote)))
             .part(Part::ListMarker, |s| s.text_color(color(Token::MdBullet))),
     );
 }
@@ -592,6 +590,13 @@ fn laid_out(
     );
     if !shape.images {
         without_images(&mut document);
+        // Link the alt text's citations and mentions; linked words and marks stay as they are.
+        if !open.is_empty() {
+            link_blocks(&mut document.blocks, open);
+        }
+        if origin.is_some() {
+            mentions::link_document(&mut document);
+        }
     }
     as_records(app, &mut document);
     if !shape.diagrams {
@@ -635,11 +640,10 @@ fn open_tail(source: &str) -> bool {
     else {
         return true;
     };
-    // A blank line, also one inside a quote (`>` alone), ends the block above it.
+    // A blank line (spaces and tabs only), also one inside a quote (`>` alone), ends the block
+    // above it.
     let last = before.rsplit('\n').next().unwrap_or_default();
-    !last
-        .trim_matches(|c: char| c.is_whitespace() || c == '>')
-        .is_empty()
+    !last.trim_matches([' ', '\t', '\r', '>']).is_empty()
 }
 
 /// `markdown` read as the app shows it, the citations among `open` as links.
