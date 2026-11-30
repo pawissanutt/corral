@@ -89,9 +89,11 @@ impl Engine {
     /// ordinary edits do not take this slot. Do not queue behind a running transition.
     pub fn try_read_live_task_files<T>(&self, read: impl FnOnce() -> T) -> Result<Option<T>> {
         let conn = &self.store.connection;
-        let timeout: u64 = conn
+        let timeout: i64 = conn
             .pragma_query_value(None, "busy_timeout", |row| row.get(0))
             .context("read checkout observation busy timeout")?;
+        let timeout =
+            u64::try_from(timeout).context("invalid checkout observation busy timeout")?;
         conn.busy_timeout(Duration::ZERO)
             .context("disable wait for checkout observation")?;
         let reservation = Transaction::new_unchecked(conn, TransactionBehavior::Immediate);
