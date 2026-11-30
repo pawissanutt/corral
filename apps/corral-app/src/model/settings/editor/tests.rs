@@ -112,7 +112,7 @@ fn loaded() -> (State, Feed) {
 }
 
 #[test]
-fn a_save_sends_the_edited_document_with_its_comments_and_unknown_tables() {
+fn a_save_preserves_comments_order_and_unknown_tables() {
     let (mut state, _) = loaded();
     let gate = Path::entry("projects", "app", "gate");
     state.edit_config(Edit::List(gate.clone(), ListEdit::Add));
@@ -126,12 +126,10 @@ fn a_save_sends_the_edited_document_with_its_comments_and_unknown_tables() {
     else {
         panic!("one config.put: {effects:?}");
     };
-    assert!(
-        sent.contains("gate = [\"just check\", \"just lint\"]"),
-        "{sent}"
+    assert_eq!(
+        *sent,
+        FILE.replace("[\"just check\"]", "[\"just check\", \"just lint\"]")
     );
-    assert!(sent.contains("# owner notes") && sent.contains("[projects.app] # main repo"));
-    assert!(sent.contains("[unknown_table]\nkept = 1"), "{sent}");
 }
 
 /// The keys came out of the refusal's words, so a problem whose message did not start with
