@@ -1,0 +1,307 @@
+# Unified profiles
+
+Status: **proposal**. No runtime changes in this document.
+
+## Decisions
+
+A profile is the one named answer to "which agent runs": harness, model settings and
+configuration. Everything that starts an agent names a profile, and everything that ran
+records the profile it resolved to.
+
+The owner decided on 2026-11-30:
+
+- **Configuration scope: selection only.** A profile picks which workspace MCP servers,
+  skills and abilities its agent uses. It does not redefine them.
+- **`[build.profiles]` is retired by a one-time migration.** After it, the old table is a
+  config error, not a deprecated alias.
+- **Single-level `extends`.** A profile may extend one other profile.
+
+Not changing: which harness may do which job (ACP reviewers, ACP chat and ACP automation stay
+refused for their recorded reasons), role authority, hosted tool backends, provider
+fallback inventory, and task routing rules.
+
+## 1. What breaks the idea today
+
+**Two namespaces share the word.** `corral.toml [profiles]` has `harness`, `model`,
+`effort`, `args`, `fallback` and `acp_mode` (`crates/corral-engine/src/config/profile.rs`).
+`pi.toml [build.profiles]` has `model`, `effort`, `description`, `role` and `service_tier`
+(`packages/corral-pi/src/build/profiles.ts`). Neither can reference the other. The guides
+have to say "this is a workspace `[profiles]` entry, not a Pi `[build.profiles]` child
+profile" (`docs/guide/external-harnesses.md`).
+
+**The wire contract carries both and mislabels one.** `BuildStart` has `harness_profile`
+(an ACP workspace profile) and `profile`, documented as "a `[build.profiles]` name"
+(`crates/corral-protocol/src/build.rs`). The daemon passes that `profile` to
+`corral-pi --profile`, which looks it up in `corral.toml [profiles]` and requires
+`harness = "pi"` (`buildProfileArgs` in `packages/corral-pi/src/build/profiles.ts`). The
+comment and the behavior disagree.
+
+**One table holds incompatible shapes.** An ACP profile forbids `args` and `fallback`, and
+its `model` and `effort` are opaque agent option IDs, not Pi selectors. A command profile
+needs `model_flag` and `effort_flag` on its harness. Which shape applies is inferred from
+`acp_argv.is_some()` and from the harness being named `"pi"`.
+
+**Eligibility is scattered.** `harness == "pi"` is compared as a string in
+`config/profile.rs` (fallback), `config/automation.rs`, `dispatch.rs`, `review_verdict.rs`
+and `crates/corral-daemon/src/assistant.rs`. ACP is refused separately for reviewers
+(`review/eligibility.rs`), chat (`assistant.rs`) and automation (`config/automation.rs`).
+A user harness that runs `corral-pi` under another name is not treated as Pi.
+
+**Two resolvers.** The engine turns a profile into a command line (`render_command` in
+`config.rs`). The Pi host parses the same table again in TypeScript (`buildProfileArgs`).
+
+**Models are chosen outside profiles.** `[startup].model` (terminal default),
+`[startup].build_model` (app Build default) and `[explore].model` are raw models.
+`[startup].ask_profile` (app Ask default) is a profile name stored in `pi.toml` that points
+into `corral.toml` (`crates/corral-engine/src/pi_startup.rs`,
+`packages/corral-pi/src/build/launch.ts`). Ask defaults to a profile and Build to a model.
+
+**Magic child names.** A child named `default` inherits the parent's model unless
+`[build.profiles.default]` exists (`extensions/fleet/profiles.ts`). `build_review` uses a
+child profile literally named `review` if one exists (`build/tools.ts`).
+
+**Effort means two things.** A `[build.profiles]` entry without `effort` asks Pi for `off`
+(`childThinking`). A `[profiles]` entry without `effort` passes no flag and gets the
+harness default.
+
+**Configuration is not in a profile.** The Pi host derives abilities from the role and from
+whole-workspace `pi.toml` tables: `[web]`, `[mcp]`, `[skills]`, `[bash_rules]`, `[hooks]`,
+`[browser]`, `[expert]` (`workspaceSettings` in `packages/corral-pi/src/host/config.ts`).
+Two profiles on the same harness cannot differ. Four host messages still tell the owner to
+set `agent.capabilities.<role>.*`, the retired engine's naming.
+
+**Records are partial.** A run stores `profile`, `harness`, `model` and `effort`
+(`crates/corral-types/src/lib.rs`), not `args`, `fallback` or mode. The Pi host receives
+flags, never the profile name, and its session record stores neither.
+
+**The word is used for other things too.** `SummaryProfile` (`host/summary.ts`) and
+`ResearchProfile = "code" | "docs"` (`extensions/subagent/research.ts`) are unrelated.
+
+## 2. Model
+
+Three layers, each with one owner:
+
+| Layer | Says | Lives in |
+|---|---|---|
+| Harness | How to launch an agent program and which jobs it can do | `corral.toml [harnesses]` |
+| Profile | Which agent: harness, model settings, selection | `corral.toml [profiles]` |
+| Use site | Where a profile is used | the table that uses it, by name |
+
+`pi.toml` remains the Pi harness's inventory: what exists (MCP server definitions, skill
+directories, provider fallbacks, hosted tool models). It defines no agents.
+
+```toml
+[harnesses.agy]
+kind = "acp"
+acp_argv = ["agy", "acp", "--sandbox"]
+
+[profiles.sol]
+harness = "pi"
+model = "openai-codex/gpt-6.2-sol"
+effort = "medium"
+description = "General non-UI implementation"
+
+[profiles.sol-high]
+extends = "sol"
+effort = "high"
+
+[profiles.trace]
+harness = "pi"
+model = "openai-codex/gpt-6.1-sol"
+effort = "medium"
+service_tier = "priority"
+description = "Read-only execution-path tracing"
+instructions = "Trace the active call path; cite file and line for the enforcing check."
+
+[profiles.trace.use]
+mcp = []
+```
+
+### Harness kind
+
+`kind` is `"pi"`, `"acp"` or `"command"`. It is explicit on new harnesses and inferred for
+existing ones: the built-in `pi` is `pi`, any harness with `acp_argv` is `acp`, the rest are
+`command`. A user harness that wraps `corral-pi` sets `kind = "pi"` and is then treated as Pi
+everywhere.
+
+One table in the engine answers "may this kind do this job", with the refusal text that
+exists today. It encodes current behavior exactly:
+
+| Job | pi | acp | command |
+|---|---|---|---|
+| Task worker | yes | yes | yes |
+| Task reviewer | yes | no | yes |
+| Chat and Ask | yes | no | no |
+| Automation agent | yes | no | no |
+| Build or Code session | yes | yes | no |
+| Child of a Build or worker | yes | no | no |
+
+Every string comparison against `"pi"` and every `uses_acp` branch becomes a lookup in this
+table. Relaxing a cell later is one edit with its own evidence.
+
+### Profile fields
+
+| Field | Applies to | Notes |
+|---|---|---|
+| `harness` | all | Required unless inherited through `extends`. |
+| `extends` | all | One other profile. The parent must not itself extend. |
+| `model`, `effort` | all | A Pi selector for `pi`; an opaque option ID for `acp`. |
+| `mode` | acp | Replaces `acp_mode`. |
+| `fallback`, `service_tier` | pi | `service_tier` keeps its current limit to explore children. |
+| `args` | pi, command | |
+| `description` | all | What the profile is for; shown in pickers and to delegating parents. |
+| `instructions` | pi | Replaces `[build.profiles].role`, which collides with the session role. |
+| `use` | pi | Selection, section 4. |
+
+A field a kind does not accept is a config problem naming the profile and the field, as
+today. `extends` copies the parent's fields and the child overrides them key by key; `use`
+is replaced as a whole, not merged, so a child's selection is readable on its own. A cycle,
+a missing parent or a two-level chain is a config problem.
+
+Absent `effort` means the harness or model default everywhere.
+
+### One resolver
+
+The engine resolves a name to a `ResolvedProfile`: `extends` applied, kind checked against
+the job, fields validated. The Pi host stops parsing `[profiles]` and `[build.profiles]`
+itself and reads resolved profiles from `corral-next profiles resolve --json`, the way it
+already reads the startup setting through `corral-next pi-startup`.
+
+## 3. Use sites
+
+Unchanged: `[defaults].profile`, `[projects.<key>].profile` and `.reviewer`,
+`[[routing]].profile`, `[automation.agents.<id>].profile`, the saved task override, and
+`--profile` on `dispatch`, `retry` and `review`.
+
+Changed:
+
+| Today | After |
+|---|---|
+| `pi.toml [build.profiles.<name>]` | `corral.toml [profiles.<name>]` |
+| child offered because it sits in `[build.profiles]` | `pi.toml [build] children = ["trace", ...]` |
+| child named `default`, or `[build.profiles.default]` | keyword `default`; optional `[build] default_child = "<profile>"` |
+| child named `review` | optional `[build] review_child = "<profile>"` |
+| `[startup].build_model` | `[startup].build_profile` |
+| `[startup].model` | `[startup].profile` |
+| `[explore].model` | `[explore].profile` |
+| `BuildStart.harness_profile` and `.profile` | one `profile`; `model`, `effort`, `mode`, `fallback` stay as overrides |
+
+`[build] children` is the explicit list of profiles a parent may delegate to. It keeps three
+things bounded that membership in `[build.profiles]` bounds today: the list shown to the
+parent, the names a route may use, and the providers a worker loads for its children
+(`childProfileProviders` in `host/capabilities.ts`). Without it, merging the namespaces
+would load every profile's provider, including metered ones, into worker sessions.
+
+A worker's `task` child still requires a named child and refuses `default` and raw models.
+
+Per-launch overrides stay: a model, effort or mode chosen at launch wins over the profile
+for that session and is recorded as an override. Interactive sessions can still switch
+models; the profile is their starting setup.
+
+Hosted tool backends (`[hosted_tools]`) stay raw models. They are not agents.
+
+## 4. Selection
+
+`[profiles.<name>.use]` narrows what the role and the workspace already provide. It cannot
+add anything.
+
+```toml
+[profiles.lean.use]
+mcp = ["docs"]                          # only these [mcp.servers]; [] for none
+skills.disabled = ["frontend"]          # added to the workspace's disabled names
+abilities.disabled = ["web", "browser"] # optional abilities to switch off
+```
+
+Effective setup = role ceiling ∩ workspace inventory ∩ profile selection. An absent key
+selects everything allowed, so a profile without `use` behaves as it does today.
+
+- `mcp` is an allowlist because a server adds tools. An unknown server name is a config
+  problem. Per-project visibility and per-tool `read`/`write` policy still apply.
+- `skills.disabled` follows the workspace switch: by name, and required role procedures
+  cannot be switched off.
+- `abilities.disabled` accepts only abilities `workspaceSettings` treats as optional. The
+  exact list is fixed when this phase is implemented.
+
+`use` is rejected on `acp` and `command` profiles: Corral cannot enforce another harness's
+configuration, and saying so is better than accepting a table that does nothing. Their
+configuration is `mode` and `args`.
+
+A profile never grants authority. A reviewer on any profile stays read-only.
+
+## 5. Records
+
+A run and a session store the profile name and the `ResolvedProfile` used at launch,
+including overrides and selection. The existing `profile`, `harness`, `model` and `effort`
+columns stay as the queryable summary; the snapshot is one nullable JSON column. The Pi
+host receives the profile name and writes it to its session record.
+
+A row shows the name and marks it when today's profile of that name resolves differently
+from the snapshot, so "same name, different agent" is visible.
+
+## 6. Migration
+
+`corral-next config migrate-profiles` prints the edits to both files and applies them with
+`--write` under the current config revisions:
+
+- Each `[build.profiles.<name>]` becomes `[profiles.<name>]` with `harness = "pi"`, and its
+  name joins `[build] children`. `role` becomes `instructions`.
+- A migrated child without `effort` gets `effort = "off"`, preserving what it does today.
+- `[build.profiles.default]` becomes `[profiles.build-default]` with
+  `default_child = "build-default"`. `[build.profiles.review]` becomes
+  `review_child = "review"`.
+- `acp_mode` becomes `mode`. Startup and explore models become profiles named after the
+  model, reusing an existing profile when one resolves identically.
+- A name present in both tables with different content stops the migration and lists both.
+  Nothing is renamed automatically.
+
+After the migration release, `[build.profiles]`, `acp_mode`, `[startup].model`,
+`[startup].build_model` and `[explore].model` are config errors that name this command,
+following the `RemovedModelOption` precedent in `build/profiles.ts`.
+
+## 7. Phases
+
+Each phase lands on its own and leaves the system working.
+
+1. **Kinds, eligibility and the resolver.** Add `kind`, the eligibility table, `extends`,
+   `description` and `ResolvedProfile`. Replace the string comparisons. No config file
+   changes meaning. Check: existing engine and daemon tests pass unchanged; one test per
+   table row that is a refusal today.
+2. **One namespace.** `profiles resolve`, `[build] children`, `default_child`,
+   `review_child`, the migration command and the removal errors. The Pi host drops its two
+   parsers. Check: a migrated fixture resolves every child to the same provider, model,
+   effort and tier as before.
+3. **References and wire.** Startup and explore name profiles; `BuildStart` takes one
+   `profile`, with `harness_profile` accepted as an alias until the app follows.
+4. **Records.** The snapshot column, the profile name in the Pi session record, and the
+   changed-since marker.
+5. **Selection.** `[profiles.<name>.use]`, and the stale `agent.capabilities` messages
+   corrected.
+6. **App.** One Profiles screen showing kind, eligible jobs, what extends what and where
+   each profile is used; every start sheet picks a profile first and offers overrides.
+
+Rename `SummaryProfile` and `ResearchProfile` in whichever phase touches those files.
+
+## 8. Open questions
+
+1. **Bare sessions.** A `corral-pi build` outside a workspace reads `.corral-next/pi.toml`
+   at the Git top level without the `corral-next` binary. With one resolver in the engine
+   it needs that binary to resolve children. Recommended: require it, and a bare session
+   without it offers only `default` and says why. The alternative is a second resolver in
+   TypeScript held to shared test vectors. Whether the two binaries always install together
+   is not confirmed.
+2. **Saving a raw model as a default.** The terminal startup picker saves a catalog model
+   today. With `[startup].profile` it would save a profile. Recommended: the picker lists
+   profiles first, a raw model remains a per-launch override, and "save as profile" creates
+   one. This changes a daily interaction and needs the owner's agreement.
+3. **Selection shape.** `mcp` is an allowlist and the other two are deny lists. That
+   follows what each controls, at the cost of two conventions in one table.
+4. **Built-in profiles.** `omo`, `omp`, `claude`, `pi` and `generic` are profiles named
+   after harnesses, and the built-in default is `omp-sol`. Whether to keep shipping them is
+   separate from this design and not decided here.
+
+## Not audited
+
+The app's Settings panels were checked only at `model/settings/profiles.rs`,
+`harnesses.rs` and `pi_app_startup.rs`; phase 6 needs a full pass. The interaction between
+the saved startup preference outside a workspace (`host/preferences.ts`) and model
+favorites was not traced.
