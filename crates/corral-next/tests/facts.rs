@@ -51,7 +51,6 @@ fn detected_top_level_commands_agree_with_candidate_help() {
         .collect();
     // Hidden commands are still callable and have real source anchors.
     for hidden in [
-        "board-plan",
         "pi-startup",
         "pipeline",
         "takeover-probe",

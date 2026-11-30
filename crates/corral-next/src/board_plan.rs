@@ -14,10 +14,14 @@ use crate::output::Output;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Validate a JSON plan from stdin and preview worker routing without filing.
     Check,
+    /// File a JSON plan from stdin atomically and return its receipt (use --json for the mapping).
     File {
+        /// Filing UUID. Retry with the same UUID, exact stdin bytes, and --start setting.
         #[arg(long)]
         id: String,
+        /// Put new tasks in Ready instead of Backlog. Does not dispatch directly.
         #[arg(long)]
         start: bool,
     },
