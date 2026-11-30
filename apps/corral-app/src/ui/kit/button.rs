@@ -25,6 +25,8 @@ use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color, text_size};
 
 /// The minimum touch target on a phone.
 const TARGET: f32 = 44.0;
+/// A segment option's drawn height on the phone, under its [`TARGET`].
+const SEG_PHONE_HEIGHT: f32 = 32.0;
 const RING: f32 = 2.0;
 
 /// What a button weighs (`.btn`, `.btn.ghost`, `.btn.quiet`).
@@ -333,7 +335,20 @@ pub fn seg<T: Copy + PartialEq + 'static>(
     on_pick: impl Fn(T) + 'static,
     test_id: &str,
 ) -> AnyElement {
-    seg_fitted(app, options, selected, on_pick, test_id, false)
+    seg_fitted(app, options, selected, on_pick, test_id, false, None)
+}
+
+/// [`seg`] named for assistive technology by `label`, the visible words of the field it sets,
+/// rather than by its options' words run together.
+pub fn seg_named<T: Copy + PartialEq + 'static>(
+    app: AppState,
+    label: &'static str,
+    options: &[(T, &'static str)],
+    selected: impl Fn() -> T + 'static,
+    on_pick: impl Fn(T) + 'static,
+    test_id: &str,
+) -> AnyElement {
+    seg_fitted(app, options, selected, on_pick, test_id, false, Some(label))
 }
 
 /// [`seg`] at its words' width on the phone too, for a row it shares, such as a tab row.
@@ -344,7 +359,7 @@ pub fn seg_compact<T: Copy + PartialEq + 'static>(
     on_pick: impl Fn(T) + 'static,
     test_id: &str,
 ) -> AnyElement {
-    seg_fitted(app, options, selected, on_pick, test_id, true)
+    seg_fitted(app, options, selected, on_pick, test_id, true, None)
 }
 
 fn seg_fitted<T: Copy + PartialEq + 'static>(
@@ -354,6 +369,7 @@ fn seg_fitted<T: Copy + PartialEq + 'static>(
     on_pick: impl Fn(T) + 'static,
     test_id: &str,
     compact: bool,
+    label: Option<&'static str>,
 ) -> AnyElement {
     let form = app.form;
     // Past a few options a group wraps at its words' width rather than squeeze each option.
@@ -378,6 +394,9 @@ fn seg_fitted<T: Copy + PartialEq + 'static>(
         Form::Phone if compact => group
             .flex_shrink_0()
             .gap(px(2.0))
+            // Wrapped rows sit far enough apart that each option's reach to its 44 pt target
+            // above and below stays clear of the next row's.
+            .when(many, |group| group.gap_y(px(TARGET - SEG_PHONE_HEIGHT)))
             .p(px(2.0))
             .rounded(px(8.0))
             .bg(color(Token::BgSunk))
@@ -392,20 +411,29 @@ fn seg_fitted<T: Copy + PartialEq + 'static>(
             .border_1()
             .border_color(color(Token::Rule)),
     };
-    group
-        .children(options.iter().enumerate().map(|(index, &(value, label))| {
-            let pick = Rc::clone(&pick);
-            let on = move || current.get() == value;
-            seg_option(
-                form,
-                compact,
-                label,
-                format!("{test_id}-{index}"),
-                on,
-                move || pick(value),
-            )
-        }))
-        .into_element()
+    let group = group.children(options.iter().enumerate().map(|(index, &(value, label))| {
+        let pick = Rc::clone(&pick);
+        let on = move || current.get() == value;
+        seg_option(
+            form,
+            compact,
+            label,
+            format!("{test_id}-{index}"),
+            on,
+            move || pick(value),
+        )
+    }));
+    match label {
+        // A toggle group takes no name of its own, and a named `Toolbar` around it would
+        // move its Tab stop off the pressed option, so the name is a group's around it.
+        Some(label) => view()
+            .min_w(px(0.0))
+            .role(AccessibilityRole::Group)
+            .label(label)
+            .child(group)
+            .into_element(),
+        None => group.into_element(),
+    }
 }
 
 fn seg_option(
@@ -418,8 +446,8 @@ fn seg_option(
 ) -> AnyElement {
     let (height, size, radius, pad) = match form {
         Form::Desktop => (24.0, 12.0, 5.0, 10.0),
-        Form::Phone if compact => (32.0, 12.5, 6.0, 7.0),
-        Form::Phone => (32.0, 13.5, 7.0, 12.0),
+        Form::Phone if compact => (SEG_PHONE_HEIGHT, 12.5, 6.0, 7.0),
+        Form::Phone => (SEG_PHONE_HEIGHT, 13.5, 7.0, 12.0),
         Form::Terminal => (16.0, text_size(form), 0.0, 8.0),
     };
     let words = text(label)

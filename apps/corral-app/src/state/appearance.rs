@@ -2,12 +2,14 @@
 //! `app.reading` at once, so every open view redraws in it, while `prior` keeps what was there
 //! before. Storage is written only when no change is unapplied (`state::palette`,
 //! `state::reading`), so Apply stores the shown look, Cancel puts back the prior one, and a
-//! restart before either keeps what was last applied.
+//! restart before either keeps what was last applied. A Theme choice made meanwhile joins the
+//! edit, and either palette slot can be shown for a look without touching Theme.
 
 use nsh_core::prelude::*;
 
 use super::AppState;
 use crate::model::appearance::{self, Prior};
+use crate::model::nav::ThemeChoice;
 use crate::model::reading::{self, MarkdownStyle};
 use crate::model::theme_catalog::Appearance;
 
@@ -27,6 +29,9 @@ pub struct Editor {
     pub restore: Signal<Option<f32>>,
     /// The control to focus once the editor is built again (`ui::kit::refocus`).
     pub refocus: Signal<Option<String>>,
+    /// The appearance slot drawn for a look in place of the one Theme picks; never stored,
+    /// and dropped by Apply, Cancel and a Theme choice.
+    pub viewing: Signal<Option<Appearance>>,
 }
 
 impl Editor {
@@ -38,6 +43,7 @@ impl Editor {
             offset: signal(0.0),
             restore: signal(None),
             refocus: signal(None),
+            viewing: signal(None),
         }
     }
 
@@ -53,6 +59,7 @@ impl AppState {
         Prior {
             palettes: self.palettes.get_untracked(),
             reading: self.reading.get_untracked(),
+            theme: self.theme.get_untracked(),
         }
     }
 
@@ -75,10 +82,36 @@ impl AppState {
         if next.palettes != now.palettes || next.reading.markdown != now.reading.markdown {
             self.keep_place();
         }
+        self.begin(now);
+        batch(|| self.show(next));
+    }
+
+    /// Keeps `now` as what Cancel puts back, unless an edit is already unapplied.
+    fn begin(&self, now: Prior) {
         if self.appearance.prior.with_untracked(Option::is_none) {
             self.appearance.prior.set(Some(now));
         }
-        batch(|| self.show(next));
+    }
+
+    /// Draws `slot` (None: the one Theme picks) without changing Theme. Showing a slot opens
+    /// an unapplied edit, so Apply and Cancel are there to go back.
+    pub fn view_slot(&self, slot: Option<Appearance>) {
+        if self.appearance.viewing.get_untracked() == slot {
+            return;
+        }
+        self.begin(self.look());
+        self.appearance.viewing.set(slot);
+    }
+
+    /// The Theme choice. While an edit is unapplied it joins that edit: shown at once,
+    /// stored by Apply, put back by Cancel. It ends any slot shown for a look.
+    pub fn set_theme(&self, choice: ThemeChoice) {
+        batch(|| {
+            self.appearance.viewing.set(None);
+            if self.theme.get_untracked() != choice {
+                self.theme.set(choice);
+            }
+        });
     }
 
     pub fn edit_palette(&self, slot: Appearance, id: Option<&str>) {
@@ -119,12 +152,15 @@ impl AppState {
 
     /// Proposes the defaults; like any edit, they are stored only by Apply.
     pub fn reset_appearance(&self) {
-        self.edit(|look| *look = appearance::defaults());
+        self.edit(|look| *look = appearance::defaults(look.theme));
     }
 
     /// Stores what shows now.
     pub fn apply_appearance(&self) {
-        self.appearance.prior.set(None);
+        batch(|| {
+            self.appearance.viewing.set(None);
+            self.appearance.prior.set(None);
+        });
     }
 
     /// Puts back what showed before the first unapplied change, and drops a phrase being typed.
@@ -135,6 +171,7 @@ impl AppState {
         self.keep_place();
         batch(|| {
             self.show(prior);
+            self.appearance.viewing.set(None);
             self.appearance.prior.set(None);
             self.appearance.entry.set(String::new());
             self.appearance.problem.set(None);
@@ -148,6 +185,9 @@ impl AppState {
         }
         if self.reading.with_untracked(|now| *now != look.reading) {
             self.reading.set(look.reading);
+        }
+        if self.theme.get_untracked() != look.theme {
+            self.theme.set(look.theme);
         }
     }
 }

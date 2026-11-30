@@ -5,21 +5,40 @@
 //! An edit shows at once across the whole app, so the preview is the real UI; nothing is
 //! stored until Apply, and Cancel puts the prior look and words back.
 
+use super::nav::ThemeChoice;
 use super::palette::Palettes;
 use super::reading::Reading;
+use super::theme_catalog::Appearance;
 
 /// What this device drew and read before the editor's first unapplied change.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prior {
     pub palettes: Palettes,
     pub reading: Reading,
+    /// The Theme choice, which a change made while an edit is unapplied joins it.
+    pub theme: ThemeChoice,
 }
 
 /// The look a reset proposes: the original theme in both slots, Quiet Markdown, review cues
-/// on and no personal phrases.
-pub fn defaults() -> Prior {
-    Prior::default()
+/// on and no personal phrases. The Theme choice stays as it is.
+pub fn defaults(theme: ThemeChoice) -> Prior {
+    Prior {
+        palettes: Palettes::default(),
+        reading: Reading::default(),
+        theme,
+    }
 }
+
+/// Which appearance slot the app draws while the editor is open: the one Theme picks, or
+/// either slot shown for a look without changing Theme.
+pub const SLOTS: [(Option<Appearance>, &str); 3] = [
+    (None, "As Theme"),
+    (Some(Appearance::Light), "Light"),
+    (Some(Appearance::Dark), "Dark"),
+];
+
+/// Under the slot choice.
+pub const SLOTS_NOTE: &str = "Shows the whole app in that slot's palette for a look; Theme stays as chosen, and Apply or Cancel goes back to it.";
 
 /// A short review as the app shows one: a heading, a review cue, a link, a file name, a
 /// table and a code fence, so every reading choice has something to draw.

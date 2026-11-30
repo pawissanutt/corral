@@ -505,11 +505,33 @@ pub fn body_kept(
         restore.set(None);
     }
     let pending = stored(back);
-    body_scroll(app, test_id, content)
+    let form = app.form;
+    scroll()
+        .test_id(test_id)
+        .flex_1()
+        .min_h(px(0.0))
+        .child(body_inner(app, content))
         .element_ref(&scroller)
-        .on_scroll(move |event: &ScrollEvent| offset.set(event.offset.y.0))
+        .on_scroll(move |event: &ScrollEvent| {
+            // The phone's page head follows this view's scroll as `follow_scroll` reports it.
+            if form == Form::Phone {
+                page_phone::report_scroll(event);
+            }
+            let at = event.offset.y.0;
+            offset.set(at);
+            // The content can still be laid out shorter than the offset asked for, which
+            // clamps the scroll: ask again once it is long enough, until it gets there.
+            if let Some(y) = pending.get() {
+                let end = event.content_size.height.0 - event.size.height.0;
+                if (at - y).abs() < 1.0 {
+                    pending.replace(None);
+                } else if end + 1.0 >= y {
+                    scroller.scroll_to(Point::new(px(0.0), px(y)), false);
+                }
+            }
+        })
         .on_layout(move |_: &Bounds<Points>| {
-            if let Some(y) = pending.replace(None) {
+            if let Some(y) = pending.get() {
                 scroller.scroll_to(Point::new(px(0.0), px(y)), false);
             }
         })
@@ -517,17 +539,20 @@ pub fn body_kept(
 }
 
 fn body_scroll(app: AppState, test_id: &str, content: AnyElement) -> Scroll {
-    let inner = view().child(content);
-    let inner = match app.form {
-        Form::Desktop => inner.px(px(24.0)).pt(px(18.0)).pb(px(30.0)),
-        Form::Phone => inner.pb(px(16.0)),
-        Form::Terminal => inner.px(term::cells(1.0)),
-    };
     page_phone::follow_scroll(app.form, scroll())
         .test_id(test_id)
         .flex_1()
         .min_h(px(0.0))
-        .child(inner)
+        .child(body_inner(app, content))
+}
+
+fn body_inner(app: AppState, content: AnyElement) -> View {
+    let inner = view().child(content);
+    match app.form {
+        Form::Desktop => inner.px(px(24.0)).pt(px(18.0)).pb(px(30.0)),
+        Form::Phone => inner.pb(px(16.0)),
+        Form::Terminal => inner.px(term::cells(1.0)),
+    }
 }
 
 /// The context column (`.side-col`): a scrolling pane on the sunken ground, padding 16 18 24.

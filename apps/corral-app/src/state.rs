@@ -639,11 +639,6 @@ impl AppState {
         }
     }
 
-    /// Changes the persisted appearance and system color scheme.
-    pub fn set_theme(&self, choice: ThemeChoice) {
-        self.theme.set(choice);
-    }
-
     /// Selects the transport or an isolated, explicitly chosen synthetic feed.
     pub fn set_data(&self, state: DataState) {
         if state == self.data.get_untracked() && state != DataState::Fixture {
@@ -852,9 +847,19 @@ impl AppState {
         let settings = computed(move || nav.with(|nav| nav.settings));
         effect(move || remember(SETTINGS_KEY, settings.get().slug()));
         effect(move || {
-            let choice = self.theme.get();
-            set_color_scheme(appearance(choice));
-            remember(THEME_KEY, choice.slug());
+            let scheme = match self.appearance.viewing.get() {
+                Some(crate::model::theme_catalog::Appearance::Light) => Appearance::Light,
+                Some(crate::model::theme_catalog::Appearance::Dark) => Appearance::Dark,
+                None => appearance(self.theme.get()),
+            };
+            set_color_scheme(scheme);
+        });
+        // Stored apart from the scheme: a Theme choice joining an unapplied appearance edit
+        // waits for Apply (`state::appearance`).
+        effect(move || {
+            if !self.appearance.editing() {
+                remember(THEME_KEY, self.theme.get().slug());
+            }
         });
         effect(move || remember(SIDEBAR_KEY, self.sidebar.get().slug()));
         let session = self.session;

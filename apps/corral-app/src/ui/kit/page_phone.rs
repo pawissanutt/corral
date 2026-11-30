@@ -55,17 +55,21 @@ pub fn follow_scroll(form: Form, view: Scroll) -> Scroll {
     if form != Form::Phone {
         return view;
     }
-    view.on_scroll(move |event: &ScrollEvent| {
-        let offset = event.offset.y.0;
-        let end = (event.content_size.height.0 - event.size.height.0).max(0.0);
-        let state = page_scroll();
-        let moved = offset - state.with_untracked(|s| s.offset);
-        if moved.abs() < SCROLL_SLOP {
-            return;
-        }
-        let reading = moved > 0.0 && offset > SCROLL_SLOP && offset < end - SCROLL_SLOP;
-        state.set(PageScroll { offset, reading });
-    })
+    view.on_scroll(report_scroll)
+}
+
+/// What [`follow_scroll`] does with each scroll of a phone page's main content, for a scroll
+/// view that also listens itself.
+pub fn report_scroll(event: &ScrollEvent) {
+    let offset = event.offset.y.0;
+    let end = (event.content_size.height.0 - event.size.height.0).max(0.0);
+    let state = page_scroll();
+    let moved = offset - state.with_untracked(|s| s.offset);
+    if moved.abs() < SCROLL_SLOP {
+        return;
+    }
+    let reading = moved > 0.0 && offset > SCROLL_SLOP && offset < end - SCROLL_SLOP;
+    state.set(PageScroll { offset, reading });
 }
 
 /// A section of a page (`.pband` on the phone): an optional head (caps label, a note at the

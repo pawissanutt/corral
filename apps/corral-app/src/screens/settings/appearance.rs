@@ -9,7 +9,9 @@ use nsh_core::prelude::*;
 
 use super::general::row;
 use super::parts::{button_row, cell};
-use crate::model::appearance::{self, CUES, MARKDOWN, NO_PHRASES, PREVIEW_NOTE, UNAPPLIED};
+use crate::model::appearance::{
+    self, CUES, MARKDOWN, NO_PHRASES, PREVIEW_NOTE, SLOTS, SLOTS_NOTE, UNAPPLIED,
+};
 use crate::model::palette;
 use crate::model::settings::connect;
 use crate::model::theme_catalog::Appearance;
@@ -17,7 +19,7 @@ use crate::model::{Form, Hue};
 use crate::screens::markdown::artifact_markdown;
 use crate::state::AppState;
 use crate::ui::composer::copyable_input;
-use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with, seg};
+use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with, seg_named};
 use crate::ui::kit::entry;
 use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::refocus;
@@ -100,13 +102,13 @@ fn controls(app: AppState) -> AnyElement {
         .child(row(
             app,
             "Light palette",
-            slot(app, Appearance::Light, "seg-palette-light"),
+            slot(app, "Light palette", Appearance::Light, "seg-palette-light"),
             None,
         ))
         .child(row(
             app,
             "Dark palette",
-            slot(app, Appearance::Dark, "seg-palette-dark"),
+            slot(app, "Dark palette", Appearance::Dark, "seg-palette-dark"),
             Some(if form == Form::Terminal {
                 connect::PALETTE_TERMINAL
             } else {
@@ -115,9 +117,28 @@ fn controls(app: AppState) -> AnyElement {
         ))
         .child(row(
             app,
-            "Markdown",
-            seg(
+            "Preview in",
+            seg_named(
                 app,
+                "Preview in",
+                &SLOTS,
+                move || app.appearance.viewing.get(),
+                move |slot| {
+                    if let Some(at) = SLOTS.iter().position(|(item, _)| *item == slot) {
+                        focus_next(app, format!("seg-preview-slot-{at}"));
+                    }
+                    app.view_slot(slot)
+                },
+                "seg-preview-slot",
+            ),
+            Some(SLOTS_NOTE),
+        ))
+        .child(row(
+            app,
+            "Markdown",
+            seg_named(
+                app,
+                "Markdown",
                 &MARKDOWN,
                 move || app.reading.with(|choice| choice.markdown),
                 move |style| {
@@ -133,8 +154,9 @@ fn controls(app: AppState) -> AnyElement {
         .child(row(
             app,
             "Review cues",
-            seg(
+            seg_named(
                 app,
+                "Review cues",
                 &CUES,
                 move || app.reading.with(|choice| choice.cues),
                 move |on| app.edit_cues(on),
@@ -148,10 +170,11 @@ fn controls(app: AppState) -> AnyElement {
 
 /// The preset an appearance slot draws, the original theme first. An unknown or
 /// wrong-appearance stored ID shows the preset drawn in its place.
-fn slot(app: AppState, appearance: Appearance, test_id: &str) -> AnyElement {
+fn slot(app: AppState, label: &'static str, appearance: Appearance, test_id: &str) -> AnyElement {
     let prefix = test_id.to_owned();
-    seg(
+    seg_named(
         app,
+        label,
         &palette::choices(appearance),
         move || {
             app.palettes.with(|palettes| {

@@ -76,13 +76,21 @@ pub fn section_phone(app: AppState, section: SettingsSection) -> PhonePage {
         untracked(move || page(app, section, data))
     })
     .into_element();
+    // General scrolls itself, so a palette that builds the page again keeps its place.
+    let kept = section == SettingsSection::General;
+    let body = if kept {
+        let editor = app.appearance;
+        body_kept(app, "settings-body", body, editor.offset, editor.restore)
+    } else {
+        body
+    };
     PhonePage {
         title: section.label().to_owned(),
         body,
         trailing: None,
         bar: None,
         ask: true,
-        scroll: true,
+        scroll: !kept,
     }
 }
 
