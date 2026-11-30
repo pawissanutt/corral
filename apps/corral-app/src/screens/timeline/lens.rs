@@ -87,7 +87,14 @@ pub(super) fn bar(app: AppState, data: Memo<Shown>) -> AnyElement {
         }))
     });
     let scope = dim(app, FILTER_SCOPE).test_id("timeline-filter-scope");
-    let filters = row(form).child(field).child(phases).child(active);
+    // On the phone each part takes the page's width, so the phases wrap inside it.
+    let filters = match form {
+        Form::Phone => view().flex_col().gap(px(8.0)),
+        Form::Desktop | Form::Terminal => row(form),
+    }
+    .child(field)
+    .child(phases)
+    .child(active);
     view()
         .flex_col()
         .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
