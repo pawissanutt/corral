@@ -1,0 +1,194 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "cue-paragraphs-and-list-items",
+      "kind": "markdown",
+      "source": "Decision: Ship **today**.\n\n**Warning:** Re-run first.\n\n- Blocker: Waiting.\n- **Next step:** Verify.",
+      "cues": true,
+      "phrases": [],
+      "blocks": ["Decision: Ship today.", "Warning: Re-run first.", "Blocker: Waiting.", "Next step: Verify."],
+      "marks": [[0, 0, 9, "decision"], [1, 0, 8, "warning"], [2, 0, 8, "blocker"], [3, 0, 10, "next-step"]]
+    },
+    {
+      "id": "not-cue-starts",
+      "kind": "markdown",
+      "source": "No tests failed. We wrote Warning: as an example.\n\nNo decision: yet.\n\n**Blocker** without a colon.\n\n## Decision: Heading",
+      "cues": true,
+      "phrases": [],
+      "blocks": ["No tests failed. We wrote Warning: as an example.", "No decision: yet.", "Blocker without a colon.", "Decision: Heading"],
+      "marks": []
+    },
+    {
+      "id": "cue-reserved-across-formats",
+      "kind": "markdown",
+      "source": "**decision**: Keep the **Review** queue.",
+      "cues": true,
+      "phrases": ["decision", "decision: keep", "keep", "review"],
+      "blocks": ["decision: Keep the Review queue."],
+      "marks": [[0, 0, 9, "decision"], [0, 10, 14, "personal"], [0, 19, 25, "personal"]]
+    },
+    {
+      "id": "word-boundaries",
+      "kind": "markdown",
+      "source": "REVIEW checklist; review; preReview reviewable review_2 (review).",
+      "cues": true,
+      "phrases": ["review"],
+      "blocks": ["REVIEW checklist; review; preReview reviewable review_2 (review)."],
+      "marks": [[0, 0, 6, "personal"], [0, 18, 24, "personal"], [0, 57, 63, "personal"]]
+    },
+    {
+      "id": "unicode-fold-boundary-and-offsets",
+      "kind": "markdown",
+      "source": "🧪 Préface: CAFÉ; décafé; cafe\u0301; CAFÉ\u0301; café-queue.",
+      "cues": true,
+      "phrases": ["café"],
+      "blocks": ["🧪 Préface: CAFÉ; décafé; cafe\u0301; CAFÉ\u0301; café-queue."],
+      "marks": [[0, 11, 15, "personal"], [0, 39, 43, "personal"]]
+    },
+    {
+      "id": "longest-at-the-same-start-and-exact-spaces",
+      "kind": "markdown",
+      "source": "dry **run** now; dry  run now; dry-run now; run now.",
+      "cues": true,
+      "phrases": ["run now", "dry run", "dry run now"],
+      "blocks": ["dry run now; dry  run now; dry-run now; run now."],
+      "marks": [[0, 0, 11, "personal"], [0, 18, 25, "personal"], [0, 31, 38, "personal"], [0, 40, 47, "personal"]]
+    },
+    {
+      "id": "earlier-start-beats-later-longer-overlap",
+      "kind": "markdown",
+      "source": "red green blue yellow; blue yellow.",
+      "cues": true,
+      "phrases": ["green blue yellow", "red green", "yellow blue"],
+      "blocks": ["red green blue yellow; blue yellow."],
+      "marks": [[0, 0, 9, "personal"]]
+    },
+    {
+      "id": "punctuation-is-literal-and-not-a-regex",
+      "kind": "markdown",
+      "source": "Use a+b, ab, and aab.",
+      "cues": true,
+      "phrases": ["a+b"],
+      "blocks": ["Use a+b, ab, and aab."],
+      "marks": [[0, 4, 7, "personal"]]
+    },
+    {
+      "id": "link-and-inline-code-are-opaque",
+      "kind": "markdown",
+      "source": "[Warning: review](https://example.test/review) review `review`.",
+      "cues": true,
+      "phrases": ["review review", "review"],
+      "blocks": ["Warning: review review review."],
+      "marks": [[0, 16, 22, "personal"]]
+    },
+    {
+      "id": "bare-and-angle-bracket-autolinks-are-opaque",
+      "kind": "markdown",
+      "source": "Review https://example.test/review and <https://example.test/review>.",
+      "cues": true,
+      "phrases": ["review"],
+      "blocks": ["Review https://example.test/review and https://example.test/review."],
+      "marks": [[0, 0, 6, "personal"]]
+    },
+    {
+      "id": "fences-are-not-prose",
+      "kind": "markdown",
+      "source": "```sh\necho 'Warning: review'\n```\n\n```diff\n+Blocker: review\n```\n\n```\nNext step: review\n```\n\nReview outside the fences.",
+      "cues": true,
+      "phrases": ["review"],
+      "blocks": ["Review outside the fences."],
+      "marks": [[0, 0, 6, "personal"]]
+    },
+    {
+      "id": "command-is-not-prose",
+      "kind": "command",
+      "source": "echo 'Decision: review'",
+      "cues": true,
+      "phrases": ["echo", "review"],
+      "blocks": [],
+      "marks": []
+    },
+    {
+      "id": "raw-log-is-not-prose",
+      "kind": "log",
+      "source": "**Warning:** review timed out\nNext step: review output",
+      "cues": true,
+      "phrases": ["review"],
+      "blocks": [],
+      "marks": []
+    },
+    {
+      "id": "raw-diff-is-not-prose",
+      "kind": "diff",
+      "source": "@@ -1 +1 @@\n-Decision: wait\n+Decision: review",
+      "cues": true,
+      "phrases": ["review"],
+      "blocks": [],
+      "marks": []
+    },
+    {
+      "id": "provisional-tail-paragraph",
+      "kind": "markdown",
+      "source": "Decision: Review the patch.\n\nWarning: Review\nagain.",
+      "cues": true,
+      "phrases": ["review again", "review"],
+      "openBlock": 1,
+      "blocks": ["Decision: Review the patch.", "Warning: Review\nagain."],
+      "marks": [[0, 0, 9, "decision"], [0, 10, 16, "personal"]]
+    },
+    {
+      "id": "same-tail-after-settling",
+      "kind": "markdown",
+      "source": "Decision: Review the patch.\n\nWarning: Review\nagain.",
+      "cues": true,
+      "phrases": ["review again", "review"],
+      "blocks": ["Decision: Review the patch.", "Warning: Review\nagain."],
+      "marks": [[0, 0, 9, "decision"], [0, 10, 16, "personal"], [1, 0, 8, "warning"], [1, 9, 15, "personal"]]
+    },
+    {
+      "id": "cues-off-does-not-disable-personal-marks",
+      "kind": "markdown",
+      "source": "Warning: Review.",
+      "cues": false,
+      "phrases": ["warning", "review"],
+      "blocks": ["Warning: Review."],
+      "marks": [[0, 0, 7, "personal"], [0, 9, 15, "personal"]]
+    },
+    {
+      "id": "configured-phrase-in-a-negated-sentence",
+      "kind": "markdown",
+      "source": "No tests failed.",
+      "cues": true,
+      "phrases": ["tests failed"],
+      "blocks": ["No tests failed."],
+      "marks": [[0, 3, 15, "personal"]]
+    }
+  ],
+  "phraseLists": [
+    {
+      "id": "trim-validate-and-keep-first-case-insensitive-duplicate",
+      "input": ["  Café ", "CAFÉ", " ", "line\nbreak", "tab\there", "\u2028", null, "cafe\u0301", "a+b", "\u00a0"],
+      "effective": ["Café", "cafe\u0301", "a+b", "\u00a0"]
+    },
+    {
+      "id": "64-scalars-accepted-65-rejected",
+      "input": [
+        "é1234567_1234567_1234567_1234567_1234567_1234567_1234567_1234567",
+        "é1234567_1234567_1234567_1234567_1234567_1234567_1234567_1234567X"
+      ],
+      "effective": ["é1234567_1234567_1234567_1234567_1234567_1234567_1234567_1234567"]
+    },
+    {
+      "id": "only-first-32-raw-entries-are-inspected",
+      "input": [
+        " ", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15",
+        "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32"
+      ],
+      "effective": [
+        "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15",
+        "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31"
+      ]
+    }
+  ]
+}
