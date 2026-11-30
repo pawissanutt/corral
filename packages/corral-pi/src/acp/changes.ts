@@ -1,9 +1,8 @@
 import { execFile, execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
-import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync, statSync, watch, type BigIntStats, type FSWatcher } from "node:fs";
-import { lstat } from "node:fs/promises";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync, watch, type BigIntStats, type FSWatcher } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { comparisonArgs, untrackedStats, type Comparison } from "../ui/panels-git.ts";
+import { comparisonArgs, type Comparison } from "../ui/panels-git.ts";
 import type { PanelFile } from "../ui/panels-view.ts";
 
 const execute = promisify(execFile);
@@ -13,6 +12,94 @@ const readEnv = () => ({ PATH: process.env.PATH, LC_ALL: "C", GIT_CONFIG_NOSYSTE
   GIT_ATTR_NOSYSTEM: "1", GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_TERMINAL_PROMPT: "0" });
 const gitOptions = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "diff.ignoreSubmodules=all",
   "-c", "status.submoduleSummary=false"];
+const READ_LIMIT = 256 * 1024, UNTRACKED_COUNTED = 100, UNTRACKED_BYTES = 4 * 1024 * 1024;
+const untrackedUnavailable = () => new Error("Untracked path is no longer a regular file inside the checkout.");
+
+/** The only path lookup allowed for untracked contents. Undefined means over budget. */
+function readUntracked(rootFd: number, path: string, limit: number): Buffer | undefined {
+  const parts = path.split("/"), leaf = parts.pop()!;
+  if ([...parts, leaf].some(part => !part || part === "." || part === ".." || part.includes("\0"))) throw untrackedUnavailable();
+  let dir = rootFd;
+  try {
+    for (const part of parts) {
+      // O_NOFOLLOW only protects the last component, so open precisely one at a time.
+      const next = openSync(`/proc/self/fd/${dir}/${part}`, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY);
+      if (dir !== rootFd) closeSync(dir);
+      dir = next;
+    }
+    const name = `/proc/self/fd/${dir}/${leaf}`, listed = lstatSync(name, { bigint: true });
+    if (!listed.isFile()) throw untrackedUnavailable();
+    // Nonblocking in case the regular file is replaced by a FIFO between lstat and open.
+    const fd = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = fstatSync(fd, { bigint: true });
+      if (!stat.isFile() || !same(listed, stat)) throw untrackedUnavailable();
+      if (stat.size > limit) return undefined;
+      const bytes = Buffer.allocUnsafe(Number(stat.size));
+      let offset = 0;
+      while (offset < bytes.length) {
+        const read = readSync(fd, bytes, offset, bytes.length - offset, offset);
+        if (!read) break;
+        offset += read;
+      }
+      return bytes.subarray(0, offset);
+    } finally { closeSync(fd); }
+  } catch { throw untrackedUnavailable(); }
+  finally { if (dir !== rootFd) closeSync(dir); }
+}
+
+const binary = (bytes: Buffer) => bytes.subarray(0, 8000).includes(0);
+const endsWithNewline = (bytes: Buffer) => bytes.at(-1) === 0x0a;
+function countLines(bytes: Buffer) {
+  let lines = bytes.length && !endsWithNewline(bytes) ? 1 : 0;
+  for (const byte of bytes) if (byte === 0x0a) lines++;
+  return lines;
+}
+
+function untrackedStats(rootFd: number, files: readonly PanelFile[], signal: AbortSignal) {
+  const rows = new Map<string, { added: number | null; removed: number | null }>();
+  let remaining = UNTRACKED_BYTES, counted = 0;
+  for (const file of files) {
+    if (signal.aborted || counted >= UNTRACKED_COUNTED) break;
+    if (file.status !== "??") continue;
+    let bytes: Buffer | undefined;
+    try { bytes = readUntracked(rootFd, file.path, Math.min(READ_LIMIT, remaining)); }
+    catch { continue; } // Preserve the listed row, but without counts for a refused file.
+    if (!bytes) continue;
+    counted++;
+    remaining -= bytes.length;
+    rows.set(file.path, binary(bytes) ? { added: null, removed: null } : { added: countLines(bytes), removed: 0 });
+  }
+  return rows;
+}
+
+const escapes: Record<string, string> = { "\x07": "\\a", "\b": "\\b", "\t": "\\t", "\n": "\\n", "\v": "\\v", "\f": "\\f", "\r": "\\r", '"': '\\"', "\\": "\\\\" };
+function quotePath(path: string) {
+  // Match Git's default C quoting, including octal escapes for non-ASCII UTF-8 bytes.
+  const bytes = Buffer.from(path).toString("latin1");
+  const quoted = bytes.replace(/[\x00-\x1f"\\\x7f-\xff]/g, byte => escapes[byte] ?? `\\${byte.charCodeAt(0).toString(8).padStart(3, "0")}`);
+  return bytes === quoted ? path : `"${quoted}"`;
+}
+
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+function untrackedPatch(path: string, bytes: Buffer | undefined) {
+  const from = quotePath(`a/${path}`), to = quotePath(`b/${path}`);
+  const header = `diff --git ${from} ${to}\nnew file mode 100644\n`;
+  // As with a Git binary diff, show metadata but never include the body of an omitted file.
+  const omitted = `${header}Binary files /dev/null and ${to} differ\n`;
+  if (!bytes || binary(bytes)) return omitted;
+  if (!bytes.length) return header;
+  const lines = countLines(bytes);
+  const tail = endsWithNewline(bytes) ? "" : "\n\\ No newline at end of file\n";
+  const tab = to.includes(" ") && !to.startsWith('"') ? "\t" : "";
+  const hunk = `${header}--- /dev/null\n+++ ${to}${tab}\n@@ -0,0 +1${lines === 1 ? "" : `,${lines}`} @@\n`;
+  if (Buffer.byteLength(hunk) + bytes.length + lines + tail.length > READ_LIMIT) return omitted;
+  let text: string;
+  try { text = utf8.decode(bytes); }
+  catch { return omitted; }
+  const body = `+${text.replaceAll("\n", "\n+")}`;
+  return `${hunk}${tail ? body + tail : body.slice(0, -1)}`;
+}
 
 /** Capture the worktree, its Git dir, and shared refs/objects before handing the tree to the provider. */
 export function pinAcpChanges(root: string, base: string, expectedRoot: BigIntStats) {
@@ -41,6 +128,7 @@ export function pinAcpChanges(root: string, base: string, expectedRoot: BigIntSt
   try {
     const workTree = pin(root);
     if (realpathSync(root) !== root || !same(statSync(workTree, { bigint: true }), expectedRoot)) throw changed();
+    const rootFd = pins.get(root)!.fd;
     const env = { ...readEnv(), GIT_CEILING_DIRECTORIES: dirname(root) };
     const command = { cwd: workTree, encoding: "utf8" as const, timeout: 3000 };
     const discover: ExecFileSyncOptionsWithStringEncoding = { ...command, maxBuffer: 32 * 1024, stdio: ["ignore", "pipe", "pipe"] };
@@ -58,9 +146,9 @@ export function pinAcpChanges(root: string, base: string, expectedRoot: BigIntSt
       const observed = lstatSync(gitMarker, { bigint: true });
       if (!same(marker, observed) || marker.isFile() && marker.ctimeNs !== observed.ctimeNs) throw changed();
     };
-    // Git canonicalizes some descriptor paths internally. Watch for namespace moves as well
-    // as verifying dev/ino on both sides of each read. Watch delivery is asynchronous: this
-    // reduces, but cannot eliminate, the window for a swap-and-restore before verification.
+    // Untracked reads use only held directory descriptors. Git can canonicalize the descriptor
+    // root back to a pathname. Asynchronous watches supplement the before/after identity checks,
+    // but can miss a root swap-and-restore between those checks.
     const watched = new Map<string, Set<string>>();
     for (const target of [...pins.keys(), gitMarker]) {
       for (let path = target; dirname(path) !== path; path = dirname(path)) {
@@ -82,24 +170,27 @@ export function pinAcpChanges(root: string, base: string, expectedRoot: BigIntSt
       { ...discover, env: pinnedEnv }).trimEnd() !== base) throw changed();
     verify();
 
-    const git = async (args: readonly string[], signal: AbortSignal, different = false) => {
-      try {
-        return (await execute("git", [...gitOptions, ...args], { ...command, env: pinnedEnv, maxBuffer: 256 * 1024, signal })).stdout;
-      } catch (error) {
-        if (different && error instanceof Error && "code" in error && error.code === 1 &&
-            "stdout" in error && typeof error.stdout === "string") return error.stdout;
-        throw error;
-      }
+    const git = async (args: readonly string[], signal: AbortSignal) =>
+      (await execute("git", [...gitOptions, ...args], { ...command, env: pinnedEnv, maxBuffer: READ_LIMIT, signal })).stdout;
+    // The outer request also verifies identity, but don't touch a closed (possibly reused)
+    // descriptor if the reader was shut down while awaiting the Git enumeration.
+    const checkedRead = <T>(read: () => T) => {
+      verify();
+      try { return read(); }
+      finally { verify(); }
     };
     return {
       root, base, verify, git, close,
-      untrackedStats: (files: readonly PanelFile[], signal: AbortSignal) => untrackedStats(workTree, files, signal),
+      async untrackedStats(files: readonly PanelFile[], signal: AbortSignal) {
+        return checkedRead(() => untrackedStats(rootFd, files, signal));
+      },
       async readPatch(file: PanelFile, signal: AbortSignal, comparison: Comparison, base?: string) {
-        const diff = ["diff", "--no-color", "--no-ext-diff", "--no-textconv"];
         if (file.status === "??") {
-          if ((await lstat(join(workTree, file.path))).isDirectory()) return "Directory entry; choose an individual file.";
-          return await git([...diff, "--no-index", "--", "/dev/null", file.path], signal, true) || "Empty new file.";
+          signal.throwIfAborted();
+          return checkedRead(() => untrackedPatch(file.path, readUntracked(rootFd, file.path, READ_LIMIT)));
         }
+        // Git treats an index entry behind a leading symlink as missing, but does not use our descriptor walk.
+        const diff = ["diff", "--no-color", "--no-ext-diff", "--no-textconv"];
         const compare = comparison === "session" || comparison === "all" ? base ? [base] : ["--cached"] : comparisonArgs(comparison);
         const paths = file.originalPath ? [file.originalPath, file.path] : [file.path];
         return await git([...diff, "--find-renames", ...compare, "--", ...paths], signal) || "No changes in this comparison.";

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BridgeRefusal } from "../bridge/protocol.ts";
 import { RemoteRegistry } from "../host/remote/registry.ts";
+import { pinAcpChanges } from "./changes.ts";
 import { acpCheckoutChanges, prepareAcpCheckout } from "./checkout.ts";
 
 test("ACP refuses a patch when the checkout is replaced during the read", { skip: process.platform !== "linux" }, async () => {
@@ -58,4 +59,68 @@ process.exitCode = child.exitCode;
     checkout?.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+async function withPinnedCheckout(tracked: boolean, check: (fixture: {
+  changes: ReturnType<typeof pinAcpChanges>; path: string; swapAncestor(): void; outsideText: string;
+}) => Promise<void>) {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "acp-checkout-ancestor-"));
+  const cwd = join(root, "checkout"), ancestor = join(cwd, "parent", "child"), outside = join(root, "outside");
+  const path = "parent/child/note.txt", outsideText = "outside content";
+  let changes: ReturnType<typeof pinAcpChanges> | undefined;
+  try {
+    mkdirSync(ancestor, { recursive: true });
+    mkdirSync(outside);
+    writeFileSync(join(outside, "note.txt"), `${outsideText}\nnot part of the checkout\n`);
+    const run = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+    run("init", "-q");
+    if (tracked) {
+      writeFileSync(join(cwd, path), "committed content\n");
+      run("add", "--", path);
+    }
+    run("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base");
+    const base = run("rev-parse", "HEAD").trim();
+    changes = pinAcpChanges(cwd, base, lstatSync(cwd, { bigint: true }));
+    writeFileSync(join(cwd, path), "checkout content\nstill in the checkout");
+    await check({ changes, path, outsideText, swapAncestor() {
+      renameSync(ancestor, join(cwd, "saved-child"));
+      symlinkSync(outside, ancestor, "dir");
+      changes?.verify(); // The pinned root and Git identities did not change.
+    } });
+  } finally {
+    changes?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("ACP untracked counts and patches refuse a symlink ancestor swapped in after enumeration", { skip: process.platform !== "linux" }, async () => {
+  await withPinnedCheckout(false, async ({ changes, path, swapAncestor }) => {
+    const { signal } = new AbortController();
+    assert.equal(await changes.git(["ls-files", "--others", "--exclude-standard", "-z"], signal), `${path}\0`);
+    const file = { path, status: "??" };
+    assert.deepEqual((await changes.untrackedStats([file], signal)).get(path), { added: 2, removed: 0 });
+    assert.equal(await changes.readPatch(file, signal, "session"), [
+      `diff --git a/${path} b/${path}`, "new file mode 100644", "--- /dev/null", `+++ b/${path}`,
+      "@@ -0,0 +1,2 @@", "+checkout content", "+still in the checkout", "\\ No newline at end of file", "",
+    ].join("\n"));
+
+    swapAncestor();
+    const counts = await changes.untrackedStats([file], signal);
+    const [patch] = await Promise.allSettled([changes.readPatch(file, signal, "session")]);
+    assert.deepEqual({ counted: counts.has(path), patch: patch.status }, { counted: false, patch: "rejected" });
+  });
+});
+
+test("ACP tracked patches do not follow a symlink ancestor swapped in after enumeration", { skip: process.platform !== "linux" }, async () => {
+  await withPinnedCheckout(true, async ({ changes, path, outsideText, swapAncestor }) => {
+    const { signal } = new AbortController();
+    assert.equal(await changes.git(["diff", "--name-status", "-z", changes.base], signal), `M\0${path}\0`);
+    const file = { path, status: "M" };
+    assert.match(await changes.readPatch(file, signal, "session", changes.base), /\+checkout content/);
+
+    swapAncestor();
+    const patch = await changes.readPatch(file, signal, "session", changes.base);
+    assert.doesNotMatch(patch, new RegExp(outsideText));
+    assert.match(patch, /deleted file mode 100644/);
+  });
 });
