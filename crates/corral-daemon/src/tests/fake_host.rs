@@ -720,12 +720,37 @@ impl FakeAcp {
                         "submit_input" => {
                             assert_eq!(args["busy_policy"], "follow_up");
                             assert!(args.get("typed_at").is_none());
-                            json!({"request_id":request["id"],"input":args["input_id"],"disposition":"queued"})
+                            let disposition = if args["attachments"][0]["kind"] == "file" {
+                                if args["text"] == "while busy" {
+                                    "rejected"
+                                } else {
+                                    "started"
+                                }
+                            } else {
+                                "queued"
+                            };
+                            json!({"request_id":request["id"],"input":args["input_id"],"disposition":disposition})
                         }
                         "cancel" => {
                             json!({"cancelled":false,"reason":"waiting for confirmation","turn":args["turn"]})
                         }
                         "queue_withdraw" => json!({"outcome":"withdrawn","text":"queued input"}),
+                        "commands" => {
+                            json!({"commands":[{"name":"fixture","description":"Fixture command","source":"host"}]})
+                        }
+                        "card_answer"
+                            if args["card"]
+                                .as_str()
+                                .is_some_and(|id| id.starts_with("acp-question:")) =>
+                        {
+                            assert!(
+                                args["device"]
+                                    .as_str()
+                                    .is_some_and(|actor| actor != "local")
+                            );
+                            assert!(args.get("expected_model").is_none());
+                            json!({"status":if args["dismiss"] == true {"dismissed"} else {"answered"}})
+                        }
                         "shutdown" if worker => json!({"shutting_down":true}),
                         "acp_option" | "card_answer" if controls => {
                             assert!(
@@ -785,6 +810,8 @@ impl FakeAcp {
 
 #[path = "fake_host_acp_tests.rs"]
 mod acp_tests;
+#[path = "fake_host_acp_workbench_tests.rs"]
+mod acp_workbench_tests;
 
 fn private_write(path: &Path, text: &str) {
     use std::os::unix::fs::OpenOptionsExt;

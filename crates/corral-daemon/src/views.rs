@@ -60,13 +60,14 @@ impl std::error::Error for NotFound {}
 
 #[cfg(test)]
 fn detail(shared: &Shared, query: DetailGet) -> Result<DetailReply> {
-    detail_for_client(shared, query, SystemFeatures::default())
+    detail_for_client(shared, query, SystemFeatures::default(), false)
 }
 
 pub(crate) fn detail_for_client(
     shared: &Shared,
     query: DetailGet,
     system_features: SystemFeatures,
+    acp_workbench: bool,
 ) -> Result<DetailReply> {
     if let Some(reply) = system::read(shared, &query, system_features)? {
         return Ok(reply);
@@ -81,7 +82,7 @@ pub(crate) fn detail_for_client(
     if let Some(reply) = session_files::read(shared, &engine, &query)? {
         return Ok(reply);
     }
-    if let Some(reply) = session_parts::read(shared, &engine, &query)? {
+    if let Some(reply) = session_parts::read(shared, &engine, &query, acp_workbench)? {
         return Ok(reply);
     }
     if let Some(reply) = chat::detail(shared, &engine, &query)? {

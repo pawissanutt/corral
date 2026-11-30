@@ -107,6 +107,7 @@ impl JournalAnchor {
 }
 
 pub(super) struct LivePage {
+    pub(super) acp: bool,
     pub(super) generation: Option<u32>,
     pub(super) events: Vec<(SessionLiveEvent, usize)>,
     pub(super) journal: Vec<(u64, u64, JournalAnchor)>,
@@ -250,6 +251,7 @@ impl LiveReader {
             self.cursors = Cursors::default();
             self.replay = false;
             return Ok(LivePage {
+                acp: false,
                 generation: None,
                 events: Vec::new(),
                 journal: Vec::new(),
@@ -268,6 +270,7 @@ impl LiveReader {
                 Err(_) => {
                     self.replay = true;
                     Ok(LivePage {
+                        acp: true,
                         generation: None,
                         events: Vec::new(),
                         journal: Vec::new(),
@@ -298,6 +301,7 @@ impl LiveReader {
                 };
                 self.replay = true;
                 Ok(LivePage {
+                    acp: false,
                     generation: None,
                     events: Vec::new(),
                     journal: Vec::new(),
@@ -333,7 +337,7 @@ impl LiveReader {
         };
         let (lifecycle, live) = if let Some(acp) = &resolved.acp {
             let deadline = Instant::now() + LIVE_IO_TIMEOUT;
-            let (stream, input_ready) = acp.connect_live(socket, deadline)?;
+            let (stream, input_ready, capabilities) = acp.connect_live(socket, deadline)?;
             let lifecycle = Client::request_on(
                 stream.try_clone()?,
                 "events_since",
@@ -352,7 +356,7 @@ impl LiveReader {
             )?;
             live.fleet = None;
             if let Some(state) = live.state.take() {
-                live.state = Some(acp.live_state(state, input_ready));
+                live.state = Some(acp.live_state(state, input_ready, &capabilities));
             }
             (lifecycle, live)
         } else {
@@ -361,13 +365,14 @@ impl LiveReader {
                 request(socket, "live_since", requested.live)?,
             )
         };
-        let page = self.advance(requested, lifecycle, live, rebound, || {
+        let mut page = self.advance(requested, lifecycle, live, rebound, || {
             if resolved.acp.is_some() {
                 None
             } else {
                 children::fleet(resolved)
             }
         })?;
+        page.acp = resolved.acp.is_some();
         self.socket = Some(socket.to_owned());
         self.instance = instance.map(str::to_owned);
         Ok(page)
@@ -397,6 +402,7 @@ impl LiveReader {
             self.cursors = Cursors::default();
             self.generation = generation;
             return Ok(LivePage {
+                acp: false,
                 generation: Some(generation),
                 events: Vec::new(),
                 journal: Vec::new(),
@@ -489,6 +495,7 @@ impl LiveReader {
         self.open = live.open;
         self.generation = generation;
         Ok(LivePage {
+            acp: false,
             generation: Some(generation),
             events,
             journal,

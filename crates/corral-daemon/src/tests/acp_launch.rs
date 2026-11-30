@@ -10,15 +10,6 @@ use corral_protocol::{
 };
 use std::os::unix::fs::PermissionsExt;
 
-fn welcome(client: &mut Client, capable: bool) -> wire::Welcome {
-    let caps: &[&str] = if capable {
-        &[wire::SESSION_ACP_V1]
-    } else {
-        &[]
-    };
-    hello(client, caps)
-}
-
 fn hello(client: &mut Client, caps: &[&str]) -> wire::Welcome {
     client.ok(
         wire::HELLO,
@@ -84,8 +75,28 @@ harness = "missing"
     let sock = fixture.unix_server();
     let mut owner = Client::connect(&sock);
     let mut old = Client::connect(&sock);
-    assert_eq!(welcome(&mut owner, true).caps, [wire::SESSION_ACP_V1]);
-    assert!(welcome(&mut old, false).caps.is_empty());
+    assert_eq!(
+        hello(&mut owner, &[wire::SESSION_ACP_V1]).caps,
+        [wire::SESSION_ACP_V1]
+    );
+    assert!(hello(&mut old, &[wire::ACP_WORKBENCH_V1]).caps.is_empty());
+    let mut workbench = Client::connect(&sock);
+    assert_eq!(
+        hello(
+            &mut workbench,
+            &[
+                wire::SESSION_ACP_V1,
+                wire::app::ACP_SETTINGS_V1,
+                wire::ACP_WORKBENCH_V1
+            ]
+        )
+        .caps,
+        [
+            wire::SESSION_ACP_V1,
+            wire::app::ACP_SETTINGS_V1,
+            wire::ACP_WORKBENCH_V1
+        ]
+    );
     // Composer image uploads reach ACP Build/Code without native Pi Chat.
     let attach = corral_protocol::attachment::ASSISTANT_ATTACH_V1;
     let mut images = Client::connect(&sock);

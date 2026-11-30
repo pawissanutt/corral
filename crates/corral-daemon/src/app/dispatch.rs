@@ -106,8 +106,9 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                                 | app::SESSION_HTML_V1
                                 | app::SESSION_FILE_SEARCH_V1
                         )
-                    || acp_session && cap == wire::SESSION_ACP_V1
-                    // ACP Build/Code take composer images without native Pi Chat.
+                    || acp_session
+                        && matches!(cap.as_str(), wire::SESSION_ACP_V1 | app::ACP_WORKBENCH_V1)
+                    // ACP Build/Code take composer uploads without native Pi Chat.
                     || acp_session && cap == attachment::ASSISTANT_ATTACH_V1
                     || chat
                         && matches!(
@@ -220,6 +221,7 @@ pub(crate) fn serve(
         host::SESSION_SEND => answer!(Ok(sessions::send(
             shared,
             device.as_ref().map_or("local", |device| device.id.as_str()),
+            topics.has_acp_workbench(),
             decode(params)?,
         )?)),
         attachment::ATTACHMENT_BEGIN => answer!(Ok(assistant::attach_begin(
@@ -284,12 +286,19 @@ pub(crate) fn serve(
                 let actor = device_id()?;
                 require_acp_settings(topics)?;
                 Some(actor)
+            } else if request.card.starts_with(sessions::acp::QUESTION_PREFIX) {
+                Some(device_id()?)
             } else {
                 // Do not authenticate legacy answers as ACP decisions. Pi may still
                 // accept the same trusted local fallback as before.
                 device.as_ref().map(|device| device.id.as_str())
             };
-            Ok(forward::card_answer(shared, actor, request)?)
+            Ok(forward::card_answer(
+                shared,
+                actor,
+                topics.has_acp_workbench(),
+                request,
+            )?)
         }),
         host::SESSION_CHILD => answer!(Ok(forward::child(shared, decode(params)?)?)),
         host::SESSION_JOB => answer!(Ok(forward::job(shared, decode(params)?)?)),
@@ -438,6 +447,7 @@ pub(crate) fn serve(
                 shared,
                 query,
                 topics.system_features(),
+                topics.has_acp_workbench(),
             )?)
         }),
         app::CHANGES_PAGE => answer!({

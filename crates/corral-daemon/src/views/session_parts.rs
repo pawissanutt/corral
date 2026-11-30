@@ -1,6 +1,6 @@
 //! Session details are host projections, with the host's own continuation tokens.
 use anyhow::{Context, Result, ensure};
-use corral_engine::Engine;
+use corral_engine::{Engine, refuse};
 use corral_protocol::detail::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
@@ -9,7 +9,8 @@ use super::{details, fingerprint};
 use crate::{
     sessions::{
         self,
-        forward::{HostCall, PartTooLarge, host_call, host_call_on},
+        acp::WORKBENCH_REQUIRED,
+        forward::{HostCall, PartTooLarge, host_call, host_call_on, workbench_read},
     },
     state::Shared,
 };
@@ -128,10 +129,25 @@ fn annotate(config: &corral_engine::Config, board: &mut BuildBoard) {
     }
 }
 
+fn read_part<R: serde::de::DeserializeOwned + Serialize>(
+    shared: &Shared,
+    id: &str,
+    command: &str,
+    args: impl Serialize,
+    acp_workbench: bool,
+) -> Result<R> {
+    let session = sessions::resolve(shared, id)?;
+    if session.acp.is_some() && workbench_read(command) && !acp_workbench {
+        return Err(refuse(WORKBENCH_REQUIRED, vec![]));
+    }
+    host_call_on(&session, command, args, HostCall::Read)
+}
+
 pub(super) fn read(
     shared: &Shared,
     engine: &Engine,
     query: &DetailGet,
+    acp_workbench: bool,
 ) -> Result<Option<DetailReply>> {
     let after = query.page.as_deref();
     let check_after = || {
@@ -148,7 +164,7 @@ pub(super) fn read(
                 "invalid: this session part does not paginate"
             );
             (
-                $body(host_call(shared, $id, $method, $args, HostCall::Read)?),
+                $body(read_part(shared, $id, $method, $args, acp_workbench)?),
                 None,
             )
         }};
@@ -156,7 +172,7 @@ pub(super) fn read(
     macro_rules! paged {
         ($id:expr, $method:literal, $args:expr, $convert:expr) => {{
             check_after()?;
-            let Page { body, next } = host_call(shared, $id, $method, $args, HostCall::Read)?;
+            let Page { body, next } = read_part(shared, $id, $method, $args, acp_workbench)?;
             (($convert)(body), next)
         }};
     }
@@ -169,9 +185,15 @@ pub(super) fn read(
             check_after()?;
             let session = sessions::resolve(shared, id)?;
             let Page { mut body, next }: Page<SessionCards> =
-                host_call_on(&session, "cards", args(), HostCall::Read)?;
+                host_call_on(&session, "cards", args(), HostCall::Cards)?;
             body.cards.retain(|card| match &session.acp {
-                Some(acp) => acp.permission_card(&card.id) && card.permission_choices().is_some(),
+                Some(acp) => match card.kind {
+                    CardKind::Permission => {
+                        acp.permission_card(&card.id) && card.permission_choices().is_some()
+                    }
+                    CardKind::Question => acp_workbench && acp.valid_question_detail(card),
+                    _ => false,
+                },
                 None => card.kind != CardKind::Permission,
             });
             (DetailBody::SessionCards(body), next)

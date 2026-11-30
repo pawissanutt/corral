@@ -241,12 +241,7 @@ pub(crate) fn retain_checked(
                 sha256 == &metadata.sha256,
                 "invalid: attachment digest does not match upload"
             );
-            let bytes = dir.join("bytes");
-            ensure!(
-                size(&bytes)? == metadata.bytes,
-                "invalid: attachment upload is incomplete"
-            );
-            Ok((bytes, metadata))
+            Ok((dir.join("bytes"), metadata))
         })
         .collect::<Result<Vec<_>>>()?;
     check(
@@ -255,6 +250,13 @@ pub(crate) fn retain_checked(
             .map(|(_, metadata)| metadata.clone())
             .collect::<Vec<_>>(),
     )?;
+    // Check the complete batch's limits before inspecting any upload bytes or retaining it.
+    for (bytes, metadata) in &uploads {
+        ensure!(
+            size(bytes)? == metadata.bytes,
+            "invalid: attachment upload is incomplete"
+        );
+    }
     uploads
         .into_iter()
         .enumerate()

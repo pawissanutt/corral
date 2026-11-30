@@ -1,5 +1,44 @@
 use super::*;
 
+#[test]
+fn acp_validates_combined_upload_count_and_text_byte_budget() {
+    let mut request: SessionSend = serde_json::from_value(json!({
+        "id":"build", "cmd_id":"input", "text":"", "policy":"follow_up"
+    }))
+    .unwrap();
+    request.attachments = vec![
+        SendAttachment::Upload {
+            upload: "one".into(),
+            sha256: "a".repeat(64)
+        };
+        4
+    ];
+    assert!(attachments_allowed(&request, false).is_ok());
+    assert!(attachments_allowed(&request, true).is_err());
+    request.attachments.push(request.attachments[0].clone());
+    assert!(attachments_allowed(&request, false).is_err());
+
+    let metadata = |kind, bytes| AttachmentBegin {
+        upload: "one".into(),
+        kind,
+        name: "one".into(),
+        media_type: "text/plain".into(),
+        bytes,
+        sha256: "a".repeat(64),
+    };
+    let mut mixed = [
+        metadata(AttachmentKind::Image, 2 * 1024 * 1024),
+        metadata(AttachmentKind::File, ATTACHMENT_TEXT_MAX - 1),
+        metadata(AttachmentKind::File, 1),
+    ];
+    assert!(uploads_allowed(&mixed[..1], false, false).is_ok());
+    assert!(uploads_allowed(&mixed, true, true).is_ok());
+    assert!(uploads_allowed(&mixed, true, false).is_err());
+    assert!(uploads_allowed(&mixed, false, true).is_err());
+    mixed[2].bytes += 1;
+    assert!(uploads_allowed(&mixed, true, true).is_err());
+}
+
 /// One send of `key`: whether it created the copy, and whether the host refused it.
 struct Send {
     created: bool,

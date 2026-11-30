@@ -28,6 +28,7 @@ pub(super) fn page(events: Vec<Kind>) -> LivePage {
 /// The host's events after `seq`, to the end of its ring.
 pub(super) fn page_after(seq: u64, events: Vec<Kind>) -> LivePage {
     LivePage {
+        acp: false,
         generation: Some(1),
         next: seq + events.len() as u64,
         host_tail: seq + events.len() as u64,

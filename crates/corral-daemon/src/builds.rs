@@ -280,9 +280,11 @@ impl Build {
             .and_then(|session| session.acp.as_ref());
         let acp_page = acp_session.as_ref().and_then(|session| {
             let deadline = Instant::now() + PROBE;
-            let stream = session.connect_host(deadline).ok()?;
+            let acp = acp?;
+            let (socket, _) = session.host_endpoint().ok()?;
+            let (stream, input_ready, capabilities) = acp.connect_live(socket, deadline).ok()?;
             let state = Client::request_on(stream, "get_state", json!({}), deadline).ok()?;
-            Some(acp?.live_state(state, true))
+            Some(acp.live_state(state, input_ready, &capabilities))
         });
         let live = match &acp_session {
             Some(session) => acp_page.as_ref().and(session.session.as_ref()),
@@ -333,7 +335,13 @@ impl Build {
         };
         let first_card = page
             .as_ref()
-            .and_then(|state| state.cards.first())
+            .and_then(|state| {
+                // The shared row has legacy readers. Questions are exposed as workbench cards.
+                state
+                    .cards
+                    .iter()
+                    .find(|card| acp.is_none() || !card.id.starts_with(acp::QUESTION_PREFIX))
+            })
             .map(|card| (Some(card.id.as_str()), card.title.as_str()))
             .or_else(|| {
                 owner_questions.first().map(|q| {
@@ -355,7 +363,8 @@ impl Build {
                 .map(|card| PendingCard {
                     card: card.id.clone(),
                     summary: None,
-                    approval: true,
+                    approval: acp.is_none()
+                        || card.kind == corral_protocol::detail::CardKind::Permission,
                 })
                 .collect(),
             _ => owner_questions

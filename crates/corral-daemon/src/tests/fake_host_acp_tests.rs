@@ -181,6 +181,7 @@ fn acp_mutations_are_not_sent_to_an_older_host() {
     let answer = crate::sessions::forward::card_answer(
         fixture.shared(),
         Some("enrolled-device"),
+        false,
         serde_json::from_value(json!({"id":FakeAcp::ID,
             "card":format!("acp-permission:{}:{}", FakeAcp::INSTANCE, FakeAcp::NONCE),
             "answers":[{"options":["deny"]}]}))
@@ -215,6 +216,7 @@ fn acp_build_live_cold_transcript_matches_and_unsafe_resume_refuses() {
             shared,
             serde_json::from_value(json!({"kind":"session", "id":id})).unwrap(),
             Default::default(),
+            false,
         )
         .unwrap();
         let Some(DetailBody::Session(page)) = reply.body else {
@@ -240,7 +242,7 @@ fn acp_build_live_cold_transcript_matches_and_unsafe_resume_refuses() {
         }))
         .unwrap()
     };
-    let sent = sessions::send(shared, "device-1", request()).unwrap();
+    let sent = sessions::send(shared, "device-1", false, request()).unwrap();
     assert_eq!(sent.entry, format!("{id}/input/cmd:2"));
     assert_eq!(sent.disposition, InputDisposition::Queued);
     let withdrawal = sessions::forward::queue_withdraw(
@@ -290,7 +292,7 @@ fn acp_build_live_cold_transcript_matches_and_unsafe_resume_refuses() {
             .contains("delivery unknown for input cmd:1")
     );
     assert_eq!(cold.messages, live.messages);
-    assert!(sessions::send(shared, "device-2", request()).is_err());
+    assert!(sessions::send(shared, "device-2", false, request()).is_err());
     let error = sessions::relaunch(shared, id).unwrap_err();
     assert!(error.to_string().contains("writer release"));
     assert!(
@@ -511,6 +513,7 @@ fn acp_worker_controls_require_bound_run_and_admission_without_finishing_the_tas
         sessions::send(
             shared,
             "test-device",
+            false,
             serde_json::from_value(json!({
                 "id":scope,"cmd_id":cmd_id,"text":"owner follow-up","policy":"follow_up"
             }))
@@ -578,7 +581,7 @@ fn acp_worker_controls_require_bound_run_and_admission_without_finishing_the_tas
     let resolved = sessions::resolve(shared, scope).unwrap();
     let (socket, _) = resolved.host_endpoint().unwrap();
     let acp = resolved.acp.as_ref().unwrap();
-    let (_, input_ready) = acp
+    let (_, input_ready, capabilities) = acp
         .connect_live(
             socket,
             std::time::Instant::now() + std::time::Duration::from_secs(2),
@@ -588,6 +591,7 @@ fn acp_worker_controls_require_bound_run_and_admission_without_finishing_the_tas
     let state = acp.live_state(
         serde_json::from_value(host.live_page.lock().unwrap()["state"].clone()).unwrap(),
         input_ready,
+        &capabilities,
     );
     assert!(
         state
@@ -608,6 +612,7 @@ fn acp_worker_controls_require_bound_run_and_admission_without_finishing_the_tas
     let answer = sessions::forward::card_answer(
         shared,
         Some("test-device"),
+        false,
         serde_json::from_value(json!({
             "id":scope,"card":state.cards[0].id,"answers":[{"options":["allow_once"]}]
         }))

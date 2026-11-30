@@ -32,6 +32,7 @@ pub(super) struct Buffer {
     pub(super) version: u64,
     revisions: Arc<AtomicU64>,
     pub(super) generation: Option<u32>,
+    pub(super) acp: bool,
     pub(super) events: VecDeque<(SessionLiveEvent, usize)>,
     pub(super) bytes: usize,
     pub(super) next: u64,
@@ -54,6 +55,7 @@ impl Buffer {
             version: 0,
             revisions,
             generation: None,
+            acp: false,
             events: VecDeque::new(),
             bytes: 0,
             next: 0,
@@ -96,6 +98,7 @@ impl Buffer {
     }
 
     pub(super) fn unavailable(&mut self) {
+        self.acp = false;
         self.publish_offline(None, None);
     }
 
@@ -126,6 +129,7 @@ impl Buffer {
     }
 
     pub(super) fn publish(&mut self, page: LivePage) {
+        self.acp = page.acp;
         if page.generation.is_none() && page.gap.is_some() {
             self.publish_offline(page.fleet, page.state);
             return;

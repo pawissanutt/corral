@@ -57,6 +57,7 @@ impl Drop for Watch {
 #[derive(Default)]
 pub(in crate::topics) struct SessionTopics {
     subscribers: BTreeMap<Arc<str>, Subscriber>,
+    pub(in crate::topics) acp_workbench: bool,
 }
 
 impl SessionTopics {
@@ -104,6 +105,7 @@ impl SessionTopics {
         transcript: bool,
     ) -> Result<()> {
         for subscriber in self.subscribers.values_mut() {
+            subscriber.acp_workbench = self.acp_workbench;
             if let Some(frame) = subscriber.next(shared.epoch(), fleet, state, transcript)? {
                 conn.send_frame(&frame)
                     .context("pushing session live page")?;
@@ -170,6 +172,7 @@ pub(super) fn subscribe(
         snapshot: VecDeque::new(),
         prefer_transcript: false,
         fleet_owed: false,
+        acp_workbench: false,
     })
 }
 
@@ -189,6 +192,7 @@ pub(super) struct Subscriber {
     /// A page of transcript operations had no room for the fleet: a page that carries it
     /// follows without waiting for anything else to change.
     fleet_owed: bool,
+    pub(super) acp_workbench: bool,
 }
 
 impl Subscriber {
@@ -218,6 +222,7 @@ impl Subscriber {
         if !buffer.ready {
             return Ok(None);
         }
+        let hide_workbench = buffer.acp && !self.acp_workbench;
         let changed = self.force_gap
             || self.epoch != epoch
             || self
@@ -350,6 +355,11 @@ impl Subscriber {
                         !include_transcript
                     }
                     SessionLiveKind::LiveFleet {} => include_fleet,
+                    SessionLiveKind::LivePart { ref part }
+                        if hide_workbench && crate::sessions::acp::workbench_part(part) =>
+                    {
+                        false
+                    }
                     SessionLiveKind::LiveState {}
                     | SessionLiveKind::LivePart { .. }
                     | SessionLiveKind::LiveInput { .. }
@@ -394,7 +404,13 @@ impl Subscriber {
                 .filter(|_| include_state)
                 .map(|_| buffer.state_version)
         };
-        let state = state.map(|(state, _)| Box::new(state.clone()));
+        let state = state.map(|(state, _)| {
+            let mut state = Box::new(state.clone());
+            if hide_workbench {
+                crate::sessions::acp::strip_workbench(&mut state);
+            }
+            state
+        });
         drop(buffer);
         self.serial = self
             .serial

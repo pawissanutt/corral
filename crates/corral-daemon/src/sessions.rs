@@ -304,7 +304,12 @@ pub(crate) fn valid_input_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
 }
 
-pub(crate) fn send(shared: &Shared, device: &str, request: SessionSend) -> Result<SessionSent> {
+pub(crate) fn send(
+    shared: &Shared,
+    device: &str,
+    workbench: bool,
+    request: SessionSend,
+) -> Result<SessionSent> {
     ensure!(
         valid_input_id(&request.cmd_id),
         "invalid: expected an input id of 1 to 80 ASCII identifier bytes"
@@ -334,7 +339,7 @@ pub(crate) fn send(shared: &Shared, device: &str, request: SessionSend) -> Resul
     }
     let session = resolve(shared, &request.id)?;
     if session.acp.is_some() {
-        return send_acp(shared, device, &session, &request);
+        return send_acp(shared, device, &session, workbench, &request);
     }
     session.pi_endpoint()?;
     let placement = session
@@ -359,6 +364,7 @@ fn send_acp(
     shared: &Shared,
     device: &str,
     session: &Session,
+    workbench: bool,
     request: &SessionSend,
 ) -> Result<SessionSent> {
     ensure!(
@@ -417,7 +423,7 @@ fn send_acp(
                 },
             )?
     } else {
-        acp::submit(shared, device, session, request, args)?
+        acp::submit(shared, device, session, workbench, request, args)?
     };
     if reply.input.as_deref() != Some(&request.cmd_id) {
         return Err(refuse(

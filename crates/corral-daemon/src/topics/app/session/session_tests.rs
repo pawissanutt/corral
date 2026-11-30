@@ -53,6 +53,7 @@ fn event(generation: u32, seq: u64, text: bool) -> SessionLiveEvent {
 
 fn page(generation: u32, start: u64, end: u64, text: bool) -> LivePage {
     LivePage {
+        acp: false,
         generation: Some(generation),
         events: (start..=end)
             .map(|seq| {

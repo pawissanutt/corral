@@ -27,7 +27,25 @@ const OLDER_HOST_HINT: &str =
 
 pub(crate) enum HostCall {
     Read,
+    Cards,
+    CardAnswer(acp::CardAnswerKind),
     Act,
+}
+
+pub(crate) fn workbench_read(command: &str) -> bool {
+    acp::workbench_part(command) || command == "change_file"
+}
+
+fn acp_access<'a>(command: &'a str, kind: &HostCall) -> Result<Option<acp::HostAccess<'a>>> {
+    use acp::HostAccess;
+    Ok(match (command, kind) {
+        ("cards", HostCall::Cards) => Some(HostAccess::Cards),
+        ("card_answer", HostCall::CardAnswer(kind)) => Some(HostAccess::CardAnswer(*kind)),
+        ("acp_option", HostCall::Act) => Some(HostAccess::Option),
+        ("cancel" | "queue_withdraw" | "shutdown", HostCall::Act) => None,
+        (_, HostCall::Read) if workbench_read(command) => Some(HostAccess::Read(command)),
+        _ => return Err(refuse(acp::unsupported(command), vec![])),
+    })
 }
 
 pub(crate) fn host_call<R: DeserializeOwned + Serialize>(
@@ -46,22 +64,21 @@ pub(crate) fn host_call_on<R: DeserializeOwned + Serialize>(
     args: impl Serialize,
     kind: HostCall,
 ) -> Result<R> {
+    let access = if session.acp.is_some() {
+        acp_access(command, &kind)?
+    } else {
+        None
+    };
     let acp_control = matches!(command, "cards" | "card_answer" | "acp_option");
-    if session.acp.is_some()
-        && !acp_control
-        && !matches!(command, "cancel" | "queue_withdraw" | "shutdown")
-    {
-        return Err(refuse(acp::unsupported(command), vec![]));
-    }
     let (socket, _) = session.host_endpoint()?;
     let deadline = Instant::now()
         + match kind {
-            HostCall::Read => Duration::from_secs(2),
+            HostCall::Read | HostCall::Cards => Duration::from_secs(2),
             HostCall::Act if command == "acp_option" => Duration::from_secs(33),
-            HostCall::Act => Duration::from_secs(10),
+            HostCall::Act | HostCall::CardAnswer(_) => Duration::from_secs(10),
         };
-    let connection = match &session.acp {
-        Some(retained) if acp_control => retained.connect_for(socket, deadline, Some(command)),
+    let connection = match (&session.acp, access) {
+        (Some(retained), Some(access)) => retained.connect_for(socket, deadline, access),
         _ => session.connect_host(deadline),
     };
     let stream = match connection {
@@ -208,8 +225,15 @@ pub(crate) fn model(shared: &Shared, request: SessionModel) -> Result<SessionMod
 pub(crate) fn card_answer(
     shared: &Shared,
     device: Option<&str>,
+    workbench: bool,
     request: SessionCardAnswer,
 ) -> Result<SessionCardAnswered> {
+    if request.card.starts_with(acp::QUESTION_PREFIX) {
+        if !workbench {
+            return Err(refuse(acp::WORKBENCH_REQUIRED, vec![]));
+        }
+        return answer_question(shared, device, request);
+    }
     let SessionCardAnswer {
         id,
         card,
@@ -243,7 +267,7 @@ pub(crate) fn card_answer(
             &session,
             "card_answer",
             serde_json::json!({ "card": card, "answers": answers, "device": device }),
-            HostCall::Act,
+            HostCall::CardAnswer(acp::CardAnswerKind::Permission),
         )?;
         ensure!(
             matches!(reply.status.as_str(), "answered" | "missing" | "expired")
@@ -279,6 +303,68 @@ pub(crate) fn card_answer(
     // The host's confirmation is the answer; recording it afterwards cannot undo or repeat it.
     let _ = crate::inbox_cards::answered(shared, &session, &card, &answers, dismiss, &reply);
     Ok(reply)
+}
+
+fn answer_question(
+    shared: &Shared,
+    device: Option<&str>,
+    request: SessionCardAnswer,
+) -> Result<SessionCardAnswered> {
+    let device =
+        device.ok_or_else(|| refuse("An enrolled owner is required for ACP questions", vec![]))?;
+    let session = resolve(shared, &request.id)?;
+    if !session
+        .acp
+        .as_ref()
+        .is_some_and(|retained| retained.question_card(&request.card))
+    {
+        return Err(AcpControlError::Stale.into());
+    }
+    ensure!(
+        valid_question_answer(&request),
+        "invalid: give one ACP question answer or dismiss it"
+    );
+    // The host checks the held question, including its offered option and expiry, atomically.
+    let reply: SessionCardAnswered = host_call_on(
+        &session,
+        "card_answer",
+        serde_json::json!({ "card": request.card, "answers": request.answers, "dismiss": request.dismiss, "device": device }),
+        HostCall::CardAnswer(acp::CardAnswerKind::Question),
+    )?;
+    ensure!(
+        matches!(
+            reply.status.as_str(),
+            "answered" | "dismissed" | "missing" | "expired"
+        ) && reply.approval_epoch.is_none()
+            && reply.approval_host.is_none(),
+        AcpControlError::Unconfirmed
+    );
+    let confirmed = SessionCardAnswered {
+        accepted: Some(reply.status == "answered"),
+        ..reply.clone()
+    };
+    let _ = crate::inbox_cards::answered(
+        shared,
+        &session,
+        &request.card,
+        &request.answers,
+        request.dismiss,
+        &confirmed,
+    );
+    Ok(reply)
+}
+
+fn valid_question_answer(request: &SessionCardAnswer) -> bool {
+    request.expected_model.is_none()
+        && if request.dismiss {
+            request.answers.is_empty()
+        } else {
+            matches!(request.answers.as_slice(), [answer] if match (answer.options.as_slice(), &answer.text) {
+                ([], Some(text)) => !text.is_empty() && text.len() <= 1024,
+                ([choice], None) => !choice.is_empty(),
+                _ => false,
+            })
+        }
 }
 
 pub(crate) fn acp_option(
@@ -356,7 +442,9 @@ fn acp_control_error(error: anyhow::Error) -> anyhow::Error {
             "That option value is not advertised by the ACP session",
             vec![],
         ),
-        "option_invalid" | "invalid_params" => refuse("Invalid or unavailable ACP action", vec![]),
+        "option_invalid" | "invalid_params" | "invalid_card_answer" => {
+            refuse("Invalid or unavailable ACP action", vec![])
+        }
         "unknown_command" | "unavailable" => {
             refuse("This ACP host does not support that control", vec![])
         }
@@ -544,6 +632,10 @@ pub(crate) fn connect(socket: &Path, deadline: Instant) -> Result<UnixStream> {
     stream.set_nonblocking(false)?;
     Ok(stream)
 }
+
+#[cfg(test)]
+#[path = "forward_acp_tests.rs"]
+mod acp_tests;
 
 #[cfg(test)]
 mod tests {

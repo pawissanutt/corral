@@ -109,6 +109,15 @@ impl<'a> Subscriptions<'a> {
             .caps
             .iter()
             .any(|cap| cap == wire::app::ACP_WORKER_V1);
+        self.sessions.acp_workbench = self.session_acp
+            && welcome
+                .caps
+                .iter()
+                .any(|cap| cap == wire::app::ACP_WORKBENCH_V1);
+    }
+
+    pub(crate) fn has_acp_workbench(&self) -> bool {
+        self.sessions.acp_workbench
     }
 
     pub(crate) fn has_acp_worker(&self) -> bool {

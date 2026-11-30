@@ -36,12 +36,79 @@ pub(crate) const RECORD: &str = "acp-host.json";
 pub(crate) const TRANSCRIPT: &str = "acp-transcript.jsonl";
 const RECORD_BYTES: u64 = 64 * 1024;
 pub(crate) const PERMISSION_PREFIX: &str = "acp-permission:";
+pub(crate) const QUESTION_PREFIX: &str = "acp-question:";
+pub(crate) const WORKBENCH_REQUIRED: &str = "acp.workbench.v1 required";
+const WORKBENCH_CAPS: [&str; 5] = [
+    "commands",
+    "plan",
+    "changes",
+    "questions",
+    "text_attachments",
+];
+
+pub(crate) fn workbench_part(part: &str) -> bool {
+    matches!(part, "commands" | "plan" | "changes")
+}
+
+pub(crate) fn strip_workbench(state: &mut SessionState) {
+    state.acp_observation = None;
+    state
+        .cards
+        .retain(|card| !card.id.starts_with(QUESTION_PREFIX));
+    state
+        .can
+        .retain(|cap| !WORKBENCH_CAPS.contains(&cap.id.as_str()));
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CardAnswerKind {
+    Permission,
+    Question,
+}
+
+pub(crate) enum HostAccess<'a> {
+    Read(&'a str),
+    Cards,
+    CardAnswer(CardAnswerKind),
+    Option,
+}
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct HostCapabilities {
+pub(crate) struct HostCapabilities {
     cards: bool,
     acp_option: bool,
+    commands: bool,
+    plan: bool,
+    changes: bool,
+    questions: bool,
+    text_attachment: bool,
+}
+
+impl HostCapabilities {
+    fn allows(&self, access: HostAccess<'_>) -> bool {
+        match access {
+            HostAccess::Read("commands") => self.commands,
+            HostAccess::Read("plan") => self.plan,
+            HostAccess::Read("changes" | "change_file") => self.changes,
+            HostAccess::Read(_) => false,
+            HostAccess::Cards => self.cards || self.questions,
+            HostAccess::CardAnswer(CardAnswerKind::Permission) => self.cards,
+            HostAccess::CardAnswer(CardAnswerKind::Question) => self.questions,
+            HostAccess::Option => self.acp_option,
+        }
+    }
+
+    fn workbench_cap(&self, id: &str) -> bool {
+        match id {
+            "commands" => self.commands,
+            "plan" => self.plan,
+            "changes" => self.changes,
+            "questions" => self.questions,
+            "text_attachments" => self.text_attachment,
+            _ => false,
+        }
+    }
 }
 const TRANSCRIPT_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) const RESUME_UNSAFE: &str =
@@ -183,23 +250,17 @@ impl Retained {
     }
 
     pub(crate) fn connect(&self, socket: &Path, deadline: Instant) -> Result<UnixStream> {
-        self.connect_for(socket, deadline, None)
+        Ok(self.verified(socket, deadline)?.0)
     }
 
     pub(crate) fn connect_for(
         &self,
         socket: &Path,
         deadline: Instant,
-        command: Option<&str>,
+        access: HostAccess<'_>,
     ) -> Result<UnixStream> {
         let (stream, hello) = self.verified(socket, deadline)?;
-        let supported = match command {
-            Some("cards" | "card_answer") => hello.capabilities.cards,
-            Some("acp_option") => hello.capabilities.acp_option,
-            None => true,
-            Some(_) => false,
-        };
-        if !supported {
+        if !hello.capabilities.allows(access) {
             return Err(refuse(
                 "This ACP host has not negotiated that control",
                 vec![],
@@ -212,9 +273,13 @@ impl Retained {
         &self,
         socket: &Path,
         deadline: Instant,
-    ) -> Result<(UnixStream, bool)> {
+    ) -> Result<(UnixStream, bool, HostCapabilities)> {
         let (stream, hello) = self.verified(socket, deadline)?;
-        Ok((stream, self.input_refusal(&hello).is_none()))
+        Ok((
+            stream,
+            self.input_refusal(&hello).is_none(),
+            hello.capabilities,
+        ))
     }
 
     pub(crate) fn observe(&self, socket: &Path, deadline: Instant) -> Result<Option<String>> {
@@ -274,16 +339,45 @@ impl Retained {
     }
 
     pub(crate) fn permission_card(&self, id: &str) -> bool {
-        let Some((generation, nonce)) = id
-            .strip_prefix(PERMISSION_PREFIX)
-            .and_then(|rest| rest.rsplit_once(':'))
-        else {
+        self.card_nonce(id, PERMISSION_PREFIX).is_some_and(uuid)
+    }
+
+    pub(crate) fn question_card(&self, id: &str) -> bool {
+        self.card_nonce(id, QUESTION_PREFIX).is_some_and(|nonce| {
+            uuid(nonce) && nonce.as_bytes()[14] == b'4' && b"89abAB".contains(&nonce.as_bytes()[19])
+        })
+    }
+
+    fn card_nonce<'a>(&self, id: &'a str, prefix: &str) -> Option<&'a str> {
+        let (generation, nonce) = id.strip_prefix(prefix)?.rsplit_once(':')?;
+        (generation == self.record.as_ref()?.generation).then_some(nonce)
+    }
+
+    pub(crate) fn valid_question_detail(
+        &self,
+        card: &corral_protocol::detail::SessionCard,
+    ) -> bool {
+        let [question] = card.questions.as_slice() else {
             return false;
         };
-        self.record
-            .as_ref()
-            .is_some_and(|record| generation == record.generation)
-            && uuid(nonce)
+        card.kind == CardKind::Question
+            && self.question_card(&card.id)
+            && card.permission.is_none()
+            && !question.multi
+            && !question.note_on_picks
+            && question.initial.is_none()
+            && (if question.free_text {
+                question.options.is_empty()
+            } else {
+                let mut choices = HashSet::new();
+                (1..=8).contains(&question.options.len())
+                    && question.options.iter().all(|option| {
+                        !option.id.is_empty()
+                            && option.unavailable.is_none()
+                            && option.needs_text.is_none()
+                            && choices.insert(&option.id)
+                    })
+            })
     }
 
     pub(crate) fn instance(&self) -> Option<&str> {
@@ -321,7 +415,12 @@ impl Retained {
         Some(path)
     }
 
-    pub(crate) fn live_state(&self, mut state: SessionState, input_ready: bool) -> SessionState {
+    pub(crate) fn live_state(
+        &self,
+        mut state: SessionState,
+        input_ready: bool,
+        host: &HostCapabilities,
+    ) -> SessionState {
         state.usage = unknown_usage();
         // This host does not provide Pi provider routing, boards or child/session jobs.
         state.model = None;
@@ -329,17 +428,27 @@ impl Retained {
         state.effort = None;
         state.effort_levels.clear();
         state.acp = state.acp.take().filter(valid_settings);
+        state.acp_observation = state
+            .acp_observation
+            .take()
+            .filter(|observation| observation.is_valid());
         state
             .acp_permission_receipts
             .retain(|receipt| self.valid_receipt(receipt));
         let skip = state.acp_permission_receipts.len().saturating_sub(8);
         state.acp_permission_receipts.drain(..skip);
-        let cards_supported = state
-            .can
-            .iter()
-            .any(|cap| cap.id == "cards" && cap.unavailable.is_none());
-        state.cards.retain(|card| {
-            cards_supported && card.kind == CardKind::Permission && self.permission_card(&card.id)
+        let available = |id: &str| {
+            state
+                .can
+                .iter()
+                .any(|cap| cap.id == id && cap.unavailable.is_none())
+        };
+        let cards_supported = host.cards && available("cards");
+        let questions_supported = host.questions && available("questions");
+        state.cards.retain(|card| match card.kind {
+            CardKind::Permission => cards_supported && self.permission_card(&card.id),
+            CardKind::Question => questions_supported && self.question_card(&card.id),
+            _ => false,
         });
         for cap in &mut state.can {
             if !matches!(
@@ -352,10 +461,13 @@ impl Retained {
                     | "cards"
                     | "acp_option"
                     | "attachments"
-            ) {
+            ) && !host.workbench_cap(&cap.id)
+            {
                 cap.unavailable.get_or_insert_with(|| unsupported(&cap.id));
             }
-            if cap.id == "attachments" && (self.bound || self.worker_run.is_some()) {
+            if matches!(cap.id.as_str(), "attachments" | "text_attachments")
+                && (self.bound || self.worker_run.is_some())
+            {
                 cap.unavailable = Some("ACP task workers accept text only".into());
             }
             if cap.id == "acp_option"
@@ -370,6 +482,15 @@ impl Retained {
             if !input_ready && matches!(cap.id.as_str(), "send" | "follow_up" | "queue") {
                 cap.unavailable
                     .get_or_insert_with(|| INITIAL_UNCONFIRMED.into());
+            }
+        }
+        // Older hosts do not emit these entries; absence is not availability.
+        for id in WORKBENCH_CAPS {
+            if !state.can.iter().any(|cap| cap.id == id) {
+                state.can.push(Capability {
+                    id: id.into(),
+                    unavailable: Some(unsupported(id)),
+                });
             }
         }
         state
@@ -444,11 +565,13 @@ impl Retained {
                 "acp_option",
             ]
             .into_iter()
+            .chain(WORKBENCH_CAPS)
             .map(|id| Capability {
                 id: id.into(),
                 unavailable: Some(match id {
                     "resume" | "relaunch" => RESUME_UNSAFE.into(),
                     "send" | "follow_up" | "queue" | "cancel" | "stop" => HOST_UNAVAILABLE.into(),
+                    _ if WORKBENCH_CAPS.contains(&id) => HOST_UNAVAILABLE.into(),
                     _ => unsupported(id),
                 }),
             })

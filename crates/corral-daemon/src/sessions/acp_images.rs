@@ -1,4 +1,4 @@
-//! Images an attended ACP Build/Code send carries: checked, retained in the session's private
+//! Owner uploads an attended ACP Build/Code send carries: checked, retained in the session's private
 //! store through no-follow descriptors, and removed again when the host refuses the send.
 use std::{
     os::fd::{AsFd, OwnedFd},
@@ -12,12 +12,14 @@ use corral_engine::{
     runner::pi::{Client, Disposition, PiRefusal, SubmitReply},
 };
 use corral_protocol::{
-    assistant::SendAttachment, attachment::AttachmentKind, session_host::SessionSend,
+    assistant::SendAttachment,
+    attachment::{ATTACHMENT_TEXT_MAX, AttachmentBegin, AttachmentKind},
+    session_host::SessionSend,
 };
 use serde_json::{Value, json};
 
 use super::super::Session;
-use super::HOST_UNAVAILABLE;
+use super::{HOST_UNAVAILABLE, WORKBENCH_REQUIRED};
 use crate::{
     assistant,
     state::{AcpSidecar, Shared},
@@ -42,33 +44,93 @@ pub(crate) fn attachments_allowed(request: &SessionSend, worker: bool) -> Result
     {
         return Err(refuse("ACP sessions accept image attachments only", vec![]));
     }
+    if request.attachments.len() > UPLOAD_MAX_COUNT {
+        return Err(refuse("ACP accepts at most 4 uploads", vec![]));
+    }
     Ok(())
 }
 
-/// Room for at most four image records (escaped names included) in the input frame.
+fn uploads_allowed(
+    uploads: &[AttachmentBegin],
+    workbench: bool,
+    text_attachment: bool,
+) -> Result<()> {
+    let mut image_bytes = 0u64;
+    let mut text_bytes = 0u64;
+    for upload in uploads {
+        match upload.kind {
+            AttachmentKind::Image => image_bytes = image_bytes.saturating_add(upload.bytes),
+            AttachmentKind::File if !workbench => return Err(refuse(WORKBENCH_REQUIRED, vec![])),
+            AttachmentKind::File if !text_attachment => {
+                return Err(refuse(
+                    "This ACP host does not support text attachments",
+                    vec![],
+                ));
+            }
+            AttachmentKind::File => text_bytes = text_bytes.saturating_add(upload.bytes),
+            _ => {
+                return Err(refuse(
+                    "ACP attachments must be image or text uploads",
+                    vec![],
+                ));
+            }
+        }
+    }
+    if image_bytes > IMAGE_TOTAL_BYTES {
+        return Err(refuse("ACP accepts at most 6 MiB of image data", vec![]));
+    }
+    if text_bytes > ATTACHMENT_TEXT_MAX {
+        return Err(refuse(
+            "ACP accepts at most 64 KiB of text attachments in total",
+            vec![],
+        ));
+    }
+    Ok(())
+}
+
+/// Room for at most four attachment records (escaped names included) in the input frame.
 const ATTACHMENT_FRAME_BYTES: usize = 8 * 1024;
 const INPUT_FRAME_BYTES: usize = 60 * 1024;
 
 const DELIVERY_UNKNOWN: &str = "ACP input delivery unknown; do not resend automatically";
 
-/// Submit an attended Build/Code input to its connected host. Its images are retained only
+/// Submit an attended Build/Code input to its connected host. Its uploads are retained only
 /// once the host is reachable; a send the host refuses outright removes the copies it made.
 pub(crate) fn submit(
     shared: &Shared,
     device: &str,
     session: &Session,
+    workbench: bool,
     request: &SessionSend,
     mut args: Value,
 ) -> Result<SubmitReply> {
     let deadline = Instant::now() + Duration::from_secs(10);
-    let stream = session.connect_host(deadline).map_err(|error| {
+    let (socket, _) = session.host_endpoint()?;
+    let retained = session
+        .acp
+        .as_ref()
+        .ok_or_else(|| refuse(HOST_UNAVAILABLE, vec![]))?;
+    let (stream, _, capabilities) = retained.connect_live(socket, deadline).map_err(|error| {
         if crate::builds::disconnected(&error) {
             refuse(HOST_UNAVAILABLE, vec![])
         } else {
             error
         }
     })?;
-    let mut sidecars = attach(shared, device, session, request, &mut args)?;
+    let mut sidecars = attach(
+        shared,
+        device,
+        session,
+        request,
+        |uploads| {
+            uploads_allowed(
+                uploads,
+                workbench,
+                capabilities.text_attachment && matches!(session.role, "build" | "code"),
+            )
+        },
+        &mut args,
+    )?;
     // From here the host may take it: only its own definite answer is a refusal.
     sidecars.refused = false;
     let reply: SubmitReply =
@@ -97,7 +159,7 @@ fn definitely_rejected(reply: &SubmitReply, cmd_id: &str) -> bool {
             .is_some_and(|reason| reason.contains("delivery unknown"))
 }
 
-/// The image copies one ACP send names in its session store, held while the host answers.
+/// The upload copies one ACP send names in its session store, held while the host answers.
 /// What its sends learn is kept per copy until the last of them settles (`release`).
 struct Sidecars<'a> {
     shared: &'a Shared,
@@ -190,13 +252,14 @@ impl Drop for Sidecars<'_> {
     }
 }
 
-/// Retain the send's images in the session's store and name them in `args`, for a frame
+/// Retain the send's uploads in the session's store and name them in `args`, for a frame
 /// that fits. Anything refused before the host sees it removes the copies this send made.
 fn attach<'a>(
     shared: &'a Shared,
     device: &str,
     session: &Session,
     request: &SessionSend,
+    check: impl FnOnce(&[AttachmentBegin]) -> Result<()>,
     args: &mut Value,
 ) -> Result<Sidecars<'a>> {
     if request.attachments.is_empty() {
@@ -226,7 +289,7 @@ fn attach<'a>(
         .iter()
         .any(|entry| matches!(entry, SendAttachment::Upload { sha256, .. } if !digest(sha256)))
     {
-        return Err(refuse("ACP image digest is not a SHA-256", vec![]));
+        return Err(refuse("ACP attachment digest is not a SHA-256", vec![]));
     }
     // Each directory is opened without following links and used only through its descriptor.
     let session = private_dir(rustix::fs::CWD, dir.as_path())?;
@@ -245,23 +308,7 @@ fn attach<'a>(
         &request.attachments,
         store.as_fd(),
         &mut created,
-        |uploads| {
-            if uploads
-                .iter()
-                .any(|upload| upload.kind != AttachmentKind::Image)
-            {
-                return Err(refuse("ACP sessions accept image attachments only", vec![]));
-            }
-            if uploads.len() > IMAGE_MAX_COUNT
-                || uploads.iter().map(|upload| upload.bytes).sum::<u64>() > IMAGE_TOTAL_BYTES
-            {
-                return Err(refuse(
-                    "ACP accepts at most 4 images, 6 MiB in total",
-                    vec![],
-                ));
-            }
-            Ok(())
-        },
+        check,
     );
     sidecars.created(&created);
     args["attachments"] = json!(files?);
@@ -274,7 +321,7 @@ fn attach<'a>(
 /// A typed refusal: nothing reached the host, so the app may put the batch back.
 pub(crate) const FRAME_REFUSED: &str = "ACP input exceeds v2 framing bound";
 
-const IMAGE_MAX_COUNT: usize = 4;
+const UPLOAD_MAX_COUNT: usize = 4;
 const IMAGE_TOTAL_BYTES: u64 = 6 * 1024 * 1024;
 
 /// Open `name` under `parent` as this user's directory, mode 0700, creating it when missing.
