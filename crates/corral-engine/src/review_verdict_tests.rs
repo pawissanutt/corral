@@ -86,6 +86,19 @@ fn saved_verdict_retries_after_reviewer_loss_and_rejects_superseded_request() {
     cx.runner.set_status(inner, SessionStatus::Gone);
     cx.engine.reconcile(&reviewer).unwrap();
     assert_eq!(cx.task(&id).status, Status::Blocked);
+    // Moved to another project between the request and its verdict: the verdict still names
+    // the project the reviewed submission recorded.
+    let submitted_in = cx.task(&id).project;
+    assert!(submitted_in.is_some());
+    cx.engine
+        .edit_task(
+            &id,
+            crate::TaskEdit {
+                project: Some(Some("elsewhere".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     assert_eq!(pending().unwrap().request, request);
     retry(&request).unwrap();
     assert_eq!(
@@ -96,6 +109,7 @@ fn saved_verdict_retries_after_reviewer_loss_and_rejects_superseded_request() {
     let [event]: [Event; 1] = cx.events(&id, EventKind::Verdict).try_into().unwrap();
     assert_eq!(event.detail["notes"], "Retained\nnotes");
     assert_eq!(event.detail["request"], request);
+    assert_eq!(event.detail["project"], serde_json::json!(submitted_in));
 
     cx.done(&id);
     let mut replacement = cx.engine.review(&id, Some("generic")).unwrap();

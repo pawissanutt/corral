@@ -54,6 +54,29 @@ impl Store {
         })
     }
 
+    /// The project recorded by the exact submission a bound review request names (its leading
+    /// event sequence), never the task's project now; none when that Done recorded none.
+    pub(crate) fn request_project(&self, task: &str, request: &str) -> Result<Option<String>> {
+        let Some(submission) = request
+            .split('-')
+            .next()
+            .and_then(|seq| seq.parse::<i64>().ok())
+        else {
+            return Ok(None);
+        };
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT json_extract(detail,'$.project') FROM events
+                 WHERE task=?1 AND seq=?2 AND kind='done'",
+                rusqlite::params![task, submission],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .context("read the reviewed submission's project")?
+            .flatten())
+    }
+
     pub(crate) fn has_bound_review_request(&self, run: &Run) -> Result<bool> {
         self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM events WHERE task=?1 AND run=?2 AND kind='review_started'

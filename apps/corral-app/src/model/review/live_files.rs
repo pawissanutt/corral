@@ -23,8 +23,8 @@ use super::{Action, Layout, State};
 /// before a rename. A side without a recorded commit still opens, as a version not recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Sides {
-    /// The project the commits are in: recorded with the patch, or the task's own while corrald
-    /// still attaches its live candidate coordinates. None leaves both sides unrecorded.
+    /// The project the commits are in, as recorded with the patch. None leaves both sides
+    /// unrecorded.
     recorded: Option<String>,
     /// The task's project now, where an unrecorded side offers its current version.
     project: Option<String>,
@@ -49,12 +49,9 @@ impl Sides {
                 .filter(|candidate| head.as_deref() == Some(candidate.head.as_str()))
                 .map(|candidate| candidate.base.clone())
         });
-        // An older corrald names no project: its coordinates are trusted only while it attaches
-        // them as the live candidate, which is the task's checkout now.
-        let recorded = patch
-            .project
-            .clone()
-            .or_else(|| patch.candidate.as_ref().and(project.clone()));
+        // An older corrald names no project: its commits are not pinned to the task's project
+        // now, which may be another repository; both sides then read as not recorded.
+        let recorded = patch.project.clone();
         Sides {
             recorded,
             project,

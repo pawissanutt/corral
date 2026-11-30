@@ -152,3 +152,67 @@ fn recorded_revisions_come_from_the_event_that_recorded_them() {
     other.notes = Some("an older round's notes".into());
     assert_eq!(at(other), None);
 }
+
+/// An older verdict without its project resolves only through the exact submission its request
+/// names: two submissions of the same commit in two projects are never chosen between by commit.
+#[test]
+fn an_older_verdict_resolves_through_its_requests_own_submission() {
+    use corral_protocol::detail::{DetailBody, DetailRef, TaskDetail};
+    use corral_types::{Actor, Event, EventKind, Task};
+
+    use crate::model::daemon::{DetailCache, Feed, detail_key};
+
+    let sha = "d".repeat(40);
+    let done = |seq: u64, project: &str| Event {
+        seq,
+        ts: jiff::Timestamp::UNIX_EPOCH,
+        task: Some("T-1".into()),
+        project: Some("site".into()),
+        run: Some("R1".into()),
+        kind: EventKind::Done,
+        actor: Actor::Agent,
+        detail: serde_json::json!({"sha": sha, "project": project}),
+    };
+    let target = DetailRef::Task { id: "T-1".into() };
+    let mut feed = Feed::default();
+    feed.details.insert(
+        detail_key(&target),
+        DetailCache {
+            transcript_seams: Default::default(),
+            target,
+            pages: Vec::new(),
+            loading: false,
+            stale: false,
+            error: None,
+            merged: Some(DetailBody::Task(TaskDetail {
+                pending_review_verdict: None,
+                gate_attempt: None,
+                task: Task {
+                    id: "T-1".into(),
+                    project: Some("site".into()),
+                    ..Task::default()
+                },
+                runs: Vec::new(),
+                checks: Vec::new(),
+                artifacts: Vec::new(),
+                events: vec![done(5, "corral"), done(9, "site")],
+            })),
+        },
+    );
+    let verdict = |request: Option<String>| {
+        let mut detail = serde_json::json!({"candidate": sha});
+        if let Some(request) = request {
+            detail["request"] = serde_json::json!(request);
+        }
+        recorded_origin(&feed, "T-1", &detail, Some("site"))
+    };
+    let at = |project: &str| Some(Origin::new(project, Some(Version::Commit(sha.clone()))));
+    assert_eq!(verdict(Some(format!("5-0-{sha}"))), at("corral"));
+    assert_eq!(verdict(Some(format!("9-1-{sha}"))), at("site"));
+    // No request, or one naming a submission not loaded: not recorded, never a guess.
+    assert_eq!(verdict(None), Some(Origin::new("site", None)));
+    assert_eq!(
+        verdict(Some(format!("7-0-{sha}"))),
+        Some(Origin::new("site", None))
+    );
+}
