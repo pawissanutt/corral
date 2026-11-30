@@ -99,7 +99,11 @@ fn a_row_moving_to_another_section_builds_only_that_row() {
     assert!(before.iter().all(Option::is_some));
     headless.press("id:move").unwrap();
     headless.settle();
-    assert_eq!(BUILT.load(Ordering::SeqCst), 4, "only the moved row is built");
+    assert_eq!(
+        BUILT.load(Ordering::SeqCst),
+        4,
+        "only the moved row is built"
+    );
     let after: Vec<_> = ["row-a", "row-c"]
         .iter()
         .map(|id| node(&headless, id))
