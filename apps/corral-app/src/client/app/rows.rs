@@ -391,9 +391,11 @@ pub(super) fn quick_host_started(row: &AssistantRow, page: &wire::detail::Sessio
 fn affected(target: &DetailRef, topic: Topic, changed: &BTreeSet<String>) -> bool {
     match target {
         DetailRef::Closed { .. } | DetailRef::Artifacts { .. } => topic == Topic::Tasks,
-        // A task moving to another project takes its artifacts out of a library: a held tree or
-        // document must be read again before its sources open.
-        DetailRef::Documents { .. } | DetailRef::Document { .. } => topic == Topic::Tasks,
+        // A task move can withdraw sources, and an Inbox placement makes both Documents and
+        // the project's Inbox counter change in one transaction (including on another device).
+        DetailRef::Documents { project } | DetailRef::Document { project, .. } => {
+            topic == Topic::Tasks || (topic == Topic::Projects && changed.contains(project))
+        }
         // Any change to a project's items moves its row (`InboxCount.changed`); a block or
         // its answer moves the task; a chat's or build's question card moves its row.
         DetailRef::Inbox { .. } => {
@@ -432,9 +434,9 @@ fn affected(target: &DetailRef, topic: Topic, changed: &BTreeSet<String>) -> boo
 pub(super) fn topic_affects(target: &DetailRef, topic: Topic) -> bool {
     match target {
         DetailRef::Closed { .. } | DetailRef::Artifacts { .. } => topic == Topic::Tasks,
-        // A task moving to another project takes its artifacts out of a library: a held tree or
-        // document must be read again before its sources open.
-        DetailRef::Documents { .. } | DetailRef::Document { .. } => topic == Topic::Tasks,
+        DetailRef::Documents { .. } | DetailRef::Document { .. } => {
+            matches!(topic, Topic::Tasks | Topic::Projects)
+        }
         DetailRef::Inbox { .. } => {
             matches!(topic, Topic::Tasks | Topic::Projects | Topic::Assistant)
         }
@@ -492,6 +494,28 @@ mod usage_invalidation_tests {
         ] {
             assert!(affected(&target, Topic::Tasks, &changed));
             assert!(topic_affects(&target, Topic::Tasks));
+        }
+    }
+
+    #[test]
+    fn a_project_inbox_change_rereads_only_its_held_documents() {
+        let changed = BTreeSet::from(["corral".to_owned()]);
+        for target in [
+            DetailRef::Documents {
+                project: "corral".into(),
+            },
+            DetailRef::Document {
+                project: "corral".into(),
+                id: "D-1".into(),
+            },
+        ] {
+            assert!(topic_affects(&target, Topic::Projects));
+            assert!(affected(&target, Topic::Projects, &changed));
+            assert!(!affected(
+                &target,
+                Topic::Projects,
+                &BTreeSet::from(["other".into()])
+            ));
         }
     }
 

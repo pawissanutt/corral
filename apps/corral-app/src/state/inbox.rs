@@ -149,7 +149,6 @@ impl AppState {
 
     /// Insight › Documents at `document` of `project`, showing exactly `revision`.
     pub fn inbox_open_document(&self, project: &str, document: &str, revision: u32) {
-        self.open_document(Id::from(project), Id::from(document));
-        self.documents_act(documents::Action::Revision(Some(revision)));
+        self.open_document(Id::from(project), Id::from(document), Some(revision));
     }
 }

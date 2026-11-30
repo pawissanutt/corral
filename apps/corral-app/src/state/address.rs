@@ -280,7 +280,7 @@ impl AppState {
             Place::List(area) if self.form == Form::Phone => self.phone_list_open.set(Some(area)),
             Place::List(area) => self.go_area(area),
             Place::Project(id) => self.open_project(id),
-            Place::Document(project, id) => self.open_document(project, id),
+            Place::Document(project, id, revision) => self.open_document(project, id, revision),
             Place::Files(at) => {
                 self.files.settle_switches();
                 self.files_act(crate::model::files::browse::Action::At(at));

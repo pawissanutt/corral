@@ -20,15 +20,20 @@ impl AppState {
         self.documents.update(|state| state.act(action));
     }
 
-    /// Insight › Documents scoped to `project` with document `id` open, as its link names it.
-    pub fn open_document(&self, project: Id, id: Id) {
-        self.set_scope(Scope::Project(project.clone()));
-        self.documents
-            .set(crate::model::documents::State::at_document(
-                project.as_str(),
-                id.as_str(),
-            ));
-        self.go(Destination::Documents);
+    /// Insight › Documents scoped to `project`, optionally pinned to a recorded revision.
+    pub fn open_document(&self, project: Id, id: Id, revision: Option<u32>) {
+        use crate::model::documents::{State, document_target};
+        nsh_core::prelude::batch(|| {
+            self.set_scope(Scope::Project(project.clone()));
+            let mut state = State::at_document(project.as_str(), id.as_str());
+            state.revision = revision;
+            self.documents.set(state);
+            self.go(Destination::Documents);
+        });
+        if revision.is_some() {
+            // A History link can know about a revision newer than the held document detail.
+            self.refresh(document_target(project.as_str(), id.as_str()));
+        }
     }
 
     pub fn system_act(&self, action: Action) {

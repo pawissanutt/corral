@@ -113,6 +113,7 @@ are explicit: `--new-folder NAME` proposes one under that folder, or under the r
 folder is given. A page created from a proposal starts with type `document`. In Activity › Inbox,
 the owner can open the exact source, accept the proposal, redirect it, or dismiss it. History
 records the outcome and, if accepted or redirected, links to the resulting document revision.
+That link stays pinned even when later revisions are published.
 
 While the source still belongs to the project, retries with the same canonical proposal input
 return the same item automatically; no `--key` is needed. An identical decision retry returns

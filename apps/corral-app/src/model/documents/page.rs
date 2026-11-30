@@ -388,25 +388,36 @@ fn document(
     let revisions = detail
         .map(|detail| detail.revisions.as_slice())
         .unwrap_or_default();
-    let shown_number = state
-        .revision
-        .filter(|number| revisions.iter().any(|revision| revision.number == *number))
-        .unwrap_or(current);
+    let shown_number = state.revision.unwrap_or(current);
     let shown = revisions
         .iter()
         .find(|revision| revision.number == shown_number);
+    // A History receipt can name a revision newer than the cached detail. Never fall through
+    // to the cached head; the address and content must continue to name the requested revision.
+    let missing_pin = state.revision.is_some() && shown.is_none();
+    let status = if missing_pin {
+        match status {
+            Status::Unavailable(why) | Status::Stale(why) => Status::Unavailable(why),
+            _ if fresh && detail.is_some() => {
+                Status::Unavailable(format!("revision {shown_number} was not returned"))
+            }
+            _ => Status::Loading,
+        }
+    } else {
+        status
+    };
     // The source comes only from the document's own detail, which corrald checks against the
     // project when it is read: a tree row (perhaps older) never opens one. A source whose
     // task moved to another project is withheld there and never read or opened from here.
-    let withheld = match shown {
-        Some(revision) => revision.withheld,
-        None => detail.is_some_and(|detail| detail.document.withheld),
+    let source = match shown {
+        Some(revision) => Some((revision.artifact.as_str(), revision.withheld)),
+        None if !missing_pin => {
+            detail.map(|detail| (detail.document.artifact.as_str(), detail.document.withheld))
+        }
+        None => None,
     };
-    let artifact = shown
-        .map(|revision| revision.artifact.clone())
-        .or_else(|| detail.map(|detail| detail.document.artifact.clone()))
-        .filter(|_| fresh && !withheld)
-        .unwrap_or_default();
+    let (artifact, withheld) = source.filter(|_| fresh).unwrap_or_default();
+    let artifact = if withheld { "" } else { artifact }.to_owned();
     let folder = held
         .and_then(|held| held.folder.clone())
         .or_else(|| detail.and_then(|detail| detail.path.last().map(|folder| folder.id.clone())));
@@ -474,9 +485,14 @@ fn document(
         id: id.to_owned(),
         revision: shown_number,
     };
-    let content = if withheld && fresh {
+    let content = if withheld {
         Content {
             body: content::Body::Facts(WITHHELD_SOURCE),
+            cut: None,
+        }
+    } else if missing_pin && matches!(status, Status::Unavailable(_)) {
+        Content {
+            body: content::Body::Facts("Source unavailable for this revision"),
             cut: None,
         }
     } else if artifact.is_empty() {
@@ -496,7 +512,7 @@ fn document(
         status,
         current,
         revision: shown_number,
-        older: shown_number != current,
+        older: shown.is_some() && shown_number != current,
         artifact: artifact.clone(),
         facts,
         revisions: rows,
@@ -505,7 +521,7 @@ fn document(
         lenses: links.lenses,
         content_target,
         content,
-        link: format!("/{}", super::link(project, id)),
+        link: format!("/{}", super::link(project, id, state.revision)),
         title,
     }
 }

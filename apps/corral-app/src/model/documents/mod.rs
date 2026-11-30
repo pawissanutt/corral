@@ -157,9 +157,12 @@ pub fn launched(
     place: &crate::model::address::Place,
 ) -> Option<(crate::model::projects::Scope, State)> {
     match place {
-        crate::model::address::Place::Document(project, id) => Some((
+        crate::model::address::Place::Document(project, id, revision) => Some((
             crate::model::projects::Scope::Project(project.clone()),
-            State::at_document(project.as_str(), id.as_str()),
+            State {
+                revision: *revision,
+                ..State::at_document(project.as_str(), id.as_str())
+            },
         )),
         _ => None,
     }
@@ -337,13 +340,17 @@ pub fn document_target(project: &str, id: &str) -> DetailRef {
     }
 }
 
-/// The address path of a document: stable across moves and renames.
-pub fn link(project: &str, document: &str) -> String {
-    format!(
+/// The address of a document (optionally at an exact revision), stable across moves and renames.
+pub fn link(project: &str, document: &str, revision: Option<u32>) -> String {
+    let mut path = format!(
         "insight/documents/{}/{}",
         crate::model::address::escape_part(project),
         crate::model::address::escape_part(document)
-    )
+    );
+    if let Some(revision) = revision {
+        path.push_str(&format!("?revision={revision}"));
+    }
+    path
 }
 
 #[cfg(test)]

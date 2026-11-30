@@ -201,6 +201,64 @@ fn a_held_document_opens_no_source_or_link_until_corrald_reads_it_again() {
     }
 }
 
+#[test]
+fn a_history_pin_never_falls_back_to_the_cached_head() {
+    use corral_protocol::detail::DetailBody;
+    let mut feed = crate::model::preview::feed(0, String::new(), String::new(), None);
+    let load = |feed: &mut crate::model::daemon::Feed, head| {
+        let mut document = document("D-2", None, "Onboarding", "guide", "First steps");
+        document.revision = head;
+        document.artifact = format!("corral:{head}");
+        let revisions = (1..=head)
+            .rev()
+            .map(|number| corral_types::DocumentRevision {
+                document: document.id.clone(),
+                number,
+                artifact: format!("corral:{number}"),
+                withheld: false,
+                note: None,
+                at: Timestamp::UNIX_EPOCH,
+                by: corral_types::Actor::Owner,
+                links: Default::default(),
+                withheld_links: 0,
+            })
+            .collect();
+        serve(
+            feed,
+            DetailBody::Document(corral_types::DocumentDetail {
+                document,
+                revisions,
+                path: Vec::new(),
+            }),
+        );
+    };
+    let route =
+        crate::model::address::Place::parse("insight/documents/corral/D-2?revision=2").unwrap();
+    let (scope, state) = launched(&route).unwrap();
+    let open = |feed: &crate::model::daemon::Feed| {
+        page::page(&state, feed, &scope, crate::model::Form::Desktop)
+            .document
+            .unwrap()
+    };
+    load(&mut feed, 1);
+    let absent = open(&feed);
+    assert_eq!(absent.revision, 2);
+    assert!(absent.artifact.is_empty());
+    assert!(matches!(absent.status, Status::Unavailable(_)));
+    let key = crate::model::daemon::detail_key(&absent.target);
+    feed.details.get_mut(&key).unwrap().loading = true;
+    assert!(matches!(open(&feed).status, Status::Loading));
+    for head in [2, 3] {
+        load(&mut feed, head);
+        let shown = open(&feed);
+        assert_eq!(
+            (shown.current, shown.revision, shown.artifact.as_str()),
+            (head, 2, "corral:2")
+        );
+        assert_eq!(shown.link, format!("/{}", route.path()));
+    }
+}
+
 /// A held detail that still looked current (no task change heard: a dropped task moving
 /// projects) opened an older revision's source through the unscoped Artifact read, and its
 /// links navigated straight from the held references.

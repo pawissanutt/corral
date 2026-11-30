@@ -37,8 +37,8 @@ pub enum Place {
     /// A session's page.
     Session(Id),
     /// Insight › Documents scoped to a project with one document open
-    /// (`insight/documents/<project>/<D-n>`): a document's ID survives moves and renames.
-    Document(Id, Id),
+    /// (`insight/documents/<project>/<D-n>[?revision=N]`): the ID survives moves and renames.
+    Document(Id, Id, Option<u32>),
     /// A project file at an exact version, open over the page it was opened from
     /// (`file/<project>/commit/<sha>/<path>?lines=16-20`).
     File(FileTarget),
@@ -107,7 +107,11 @@ impl Place {
                 Place::Destination(Destination::Documents),
                 Some(project),
                 Some(crate::model::documents::Item::Document(id)),
-            ) => Place::Document(Id::from(project.as_str()), Id::from(id.as_str())),
+            ) => Place::Document(
+                Id::from(project.as_str()),
+                Id::from(id.as_str()),
+                state.revision,
+            ),
             (place, _, _) => place,
         }
     }
@@ -155,7 +159,9 @@ impl Place {
                 path
             }
             Place::Session(id) => format!("{SESSION}/{}", escape(id.as_str())),
-            Place::Document(project, id) => crate::model::documents::link(project, id),
+            Place::Document(project, id, revision) => {
+                crate::model::documents::link(project, id, *revision)
+            }
             Place::Project(id) => format!("{PROJECTS}/{}", escape(id.as_str())),
             Place::File(target) => target.path(),
             Place::Files(at) => at.path(),
@@ -214,7 +220,14 @@ impl Place {
                     return files::browse::At::parse(browsed, query).map(Place::Files);
                 }
                 if let Some((project, document)) = document {
-                    return Some(Place::Document(id(project)?, id(document)?));
+                    let revision = match query
+                        .split('&')
+                        .find_map(|part| part.strip_prefix("revision="))
+                    {
+                        Some(n) => Some(n.parse::<u32>().ok().filter(|n| *n > 0)?),
+                        None => None,
+                    };
+                    return Some(Place::Document(id(project)?, id(document)?, revision));
                 }
                 if rest.is_empty() {
                     return Some(Place::List(Area::Insight));
@@ -262,8 +275,7 @@ impl Place {
         }
     }
 
-    /// Whether moving between the two only changes the tab or view of one task's page, or the
-    /// version of an open file: not a step the browser's Back returns to.
+    /// A change of tab or version within a page is not a separate browser Back step.
     pub fn same_page(&self, other: &Place) -> bool {
         matches!((self, other), (Place::File(_), Place::File(_)))
             // Moving about Files (a folder, a selection, a version) is one step: Back leaves it.
@@ -274,6 +286,7 @@ impl Place {
                     Place::Files(_) | Place::Destination(Destination::Files)
                 )
             )
+            || matches!((self, other), (Place::Document(p, d, _), Place::Document(q, e, _)) if p == q && d == e)
             || matches!((self.task(), other.task()), (Some(a), Some(b)) if a == b)
     }
 
@@ -387,7 +400,7 @@ mod tests {
     /// the project's name holds (a dot would make a web host serve a file instead).
     #[test]
     fn a_document_link_round_trips_to_its_project_and_document() {
-        let place = Place::Document(Id::from("site.v2"), Id::from("D-12"));
+        let place = Place::Document(Id::from("site.v2"), Id::from("D-12"), None);
         let path = place.path();
         assert!(!path.contains('.'));
         assert_eq!(Place::parse(&format!("/{path}")), Some(place.clone()));
@@ -403,6 +416,16 @@ mod tests {
             Place::of(&nav, Form::Desktop, SHOWN).with_document(&state),
             place
         );
+
+        let pinned = Place::parse(&format!("/{path}?revision=2")).unwrap();
+        let (_, state) = crate::model::documents::launched(&pinned).unwrap();
+        assert_eq!(state.revision, Some(2));
+        assert_eq!(pinned.path(), format!("{path}?revision=2"));
+        assert_eq!(
+            Place::of(&nav, Form::Desktop, SHOWN).with_document(&state),
+            pinned
+        );
+        assert!(place.same_page(&pinned));
     }
 
     /// System moved from Activity to Insight's pages: every link to the former page or one
