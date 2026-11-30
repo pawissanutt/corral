@@ -89,7 +89,7 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, HeldCards)]) -> 
             .unwrap_or_else(|error| error.into_inner())
     };
     let attempts = shared.inbox_attempts.load(Ordering::Acquire);
-    if !attempts && *last() == Some(fingerprint) {
+    if attempts == 0 && *last() == Some(fingerprint) {
         return Ok(());
     }
     // Not held across the engine: a pass waiting on the store must not stall another reader's
@@ -97,19 +97,24 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, HeldCards)]) -> 
     let engine = shared.engine()?;
     engine.inbox_session_cards(&sessions, &cards)?;
     *last() = Some(fingerprint);
-    if attempts {
+    if attempts != 0 {
         let ended: Vec<&str> = sessions
             .iter()
             .filter(|seen| seen.ended)
             .map(|seen| seen.session.as_str())
             .collect();
-        settle_attempts(shared, &engine, &ended)?;
+        settle_attempts(shared, &engine, &ended, attempts)?;
     }
     Ok(())
 }
 
 /// Ask each attempt's host what became of it, by its exact card and epoch.
-fn settle_attempts(shared: &Shared, engine: &corral_engine::Engine, ended: &[&str]) -> Result<()> {
+fn settle_attempts(
+    shared: &Shared,
+    engine: &corral_engine::Engine,
+    ended: &[&str],
+    seen: u64,
+) -> Result<()> {
     let open = engine.store.inbox_open_attempts()?;
     for (session, card, attempt) in &open {
         let end = match crate::sessions::forward::plan_status(shared, session, card) {
@@ -144,8 +149,12 @@ fn settle_attempts(shared: &Shared, engine: &corral_engine::Engine, ended: &[&st
                 .unwrap_or_else(|error| error.into_inner()) = None;
         }
     }
+    // An attempt recorded since `seen` was read moved the counter: it stays for the next pass.
     if open.is_empty() || engine.store.inbox_open_attempts()?.is_empty() {
-        shared.inbox_attempts.store(false, Ordering::Release);
+        let _ =
+            shared
+                .inbox_attempts
+                .compare_exchange(seen, 0, Ordering::AcqRel, Ordering::Acquire);
     }
     Ok(())
 }
@@ -197,7 +206,7 @@ pub(crate) fn answered(
                 .inbox_card_attempt(session, card, host, epoch, &choices, text, &scope)?
                 .is_some()
             {
-                shared.inbox_attempts.store(true, Ordering::Release);
+                shared.inbox_attempts.fetch_add(1, Ordering::AcqRel);
             }
         }
         _ => {}

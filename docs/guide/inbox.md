@@ -34,6 +34,8 @@ How a question is answered depends on what holds it, and both surfaces use the s
   outcome; a failure at that epoch, or a closed and idle review that never reported a start,
   drops it and leaves the card to be answered again; an ended session's attempt its host can
   no longer report is stopped. The card leaving says nothing by itself.
+  Attempts live in the store: after corrald restarts, its first passes ask about every one still
+  open.
   An answer recorded before any pass saw its card is filed under its session's project
   and focus, as a pass would have filed it. A card answered before corrald saw it still gets one item, and one a newer block
   superseded first keeps the answer as its outcome; a card answered once is never answered

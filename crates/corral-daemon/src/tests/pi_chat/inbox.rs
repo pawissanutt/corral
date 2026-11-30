@@ -1,5 +1,5 @@
 use super::*;
-use corral_types::inbox::{InboxItem, InboxResolution};
+use corral_types::inbox::{InboxItem, InboxResolution, InboxView};
 
 const MARKER: &str = "SECRET-MARKER-c41d";
 
@@ -300,5 +300,63 @@ fn a_preparing_plan_approval_is_decided_by_its_host_status() {
         Some(InboxResolution::Answered),
         "a failed attempt is no approval"
     );
+    end(&mut owner, &sent.session);
+}
+
+/// A plan attempt kept before corrald restarts is still asked about afterwards: the restarted
+/// daemon finds it in the store and the host's matching start makes it the one decision, with
+/// no further answer to wake it.
+#[test]
+fn a_plan_attempt_kept_before_a_restart_is_decided_after_it() {
+    let (fixture, placement) = chat_fixture();
+    crate::topics::start_session_live(fixture.shared()).unwrap();
+    let path = fixture.unix_server();
+    let mut owner = Client::connect(&path);
+    let sent: SessionSent = owner.ok(SESSION_SEND, quick_send("first", "first chat"));
+    text(&mut watch(&path, &sent.session), "assistant live text");
+    let state = placement.state(&sent.session);
+    let preparing: SessionCardAnswered = owner.ok(
+        SESSION_CARD_ANSWER,
+        json!({"id": sent.session, "card": "plan-1", "answers": [{"options": ["execute"]}],
+            "expected_model": "fake"}),
+    );
+    assert_eq!(preparing.status, "preparing");
+
+    // A new daemon state over the same store: nothing in memory says an attempt waits.
+    let runner = placement.clone();
+    let factory: crate::state::RunnerFactory =
+        Arc::new(move || Box::new(runner.clone()) as Box<dyn corral_engine::Runner>);
+    let restarted =
+        Arc::new(crate::state::Shared::new(fixture.root().to_path_buf(), Some(factory)).unwrap());
+    state.lock().unwrap().plans.insert(
+        "plan-1".into(),
+        json!({"card": "plan-1", "host": "fake-host", "epoch": "1", "pending": false,
+            "open": false, "failures": [], "started": "1"}),
+    );
+    crate::assistant::rows(&restarted, true).unwrap();
+
+    let engine = restarted.engine().unwrap();
+    let open = engine
+        .store
+        .inbox_items(InboxView::ToReview, None, None, 50)
+        .unwrap();
+    assert!(open.is_empty(), "no attempt stays open: {open:?}");
+    let decided = engine
+        .store
+        .inbox_items(InboxView::History, None, Some("execute"), 50)
+        .unwrap();
+    assert_eq!(decided.len(), 1, "{decided:?}");
+    assert_eq!(
+        decided[0].outcome.as_ref().unwrap().resolution,
+        InboxResolution::Answered
+    );
+    let answers = state
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .filter(|(command, _)| command == "card_answer")
+        .count();
+    assert_eq!(answers, 1, "nothing answered again to wake the pass");
     end(&mut owner, &sent.session);
 }
