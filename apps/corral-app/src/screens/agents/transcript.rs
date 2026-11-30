@@ -34,6 +34,8 @@ mod reader;
 mod retained;
 pub(crate) use reader::Reader;
 #[cfg(test)]
+mod mermaid_tests;
+#[cfg(test)]
 mod retained_tests;
 mod rows;
 mod tool;

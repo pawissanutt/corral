@@ -20,6 +20,7 @@ pub mod host;
 pub mod inbox;
 pub mod landing;
 pub(crate) mod markdown;
+mod markdown_fence;
 mod markdown_links;
 pub(crate) mod mentions;
 pub(crate) mod mermaid;

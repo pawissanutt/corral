@@ -75,20 +75,32 @@ table's delimiter row, or a leading heading followed by a list item, link, quote
 enough, so a script's comments stay text. A `mermaid` fence is always a closed fence, so a
 diagram report always qualifies; attaching it from a `.md` file is still the surest path.
 
-On desktop and web each `mermaid` fence is drawn on the app's diagram canvas:
+On desktop, web and phone each `mermaid` fence is drawn on the app's diagram canvas, in a saved
+artifact's preview and in a chat reply alike:
 
 | Mermaid kind | Drawn as |
 |---|---|
-| `flowchart` / `graph` | boxes and one-way arrows, arrow words as labels |
+| `flowchart` / `graph` | boxes in their shapes inside nested `subgraph` frames with captions; one-way (`-->`), two-way (`<-->`), open (`---`), dotted (`-.->`) and thick (`==>`) links with their words; `LR` runs left to right where it fits |
 | `stateDiagram-v2` | states and transitions, `[*]` as Start/End |
-| `sequenceDiagram` | participants and numbered messages |
+| `sequenceDiagram` | participants (aliases, actors) and numbered messages, replies dashed, inside their `alt`/`else`, `opt`, `loop`, `par`/`and`, `critical`/`option`, `break` and `rect` blocks, with notes over or beside participants |
 | `erDiagram` | entities (with their attributes' names) and relationships labelled with both ends' cardinality |
 
-Other fences keep their language tag and are syntax-highlighted. A Mermaid kind or statement the
-canvas cannot represent faithfully (for example `subgraph`, `alt`/`loop` blocks, undirected
-links, Gantt charts) shows a short reason and the fence's source instead of a misleading picture,
-and the terminal and phone always show the source. Download saves the artifact's exact bytes in
-every case.
+A `<br/>` in a label starts a new line. `classDef`, `class`, `:::` and `style` give boxes and groups
+their `fill`, `stroke` and `color` (hex colours only) and `stroke-dasharray` (drawn dashed); every
+other style token is ignored, never applied as CSS. A drawn diagram offers View source and Copy for
+the fence exactly as written.
 
-Diagrams are bounded: at most 16 KiB of source, 80 boxes and 160 arrows per fence. Split a
+In a chat reply a fence still streaming reads as its source and is drawn once its closing fence
+arrives, while the rest of the reply keeps streaming; reopening the conversation draws the same
+diagram from the same Markdown.
+
+Other fences keep their language tag and are syntax-highlighted. A Mermaid kind or statement the
+canvas cannot represent faithfully (for example circle or cross link heads, invisible links,
+composite states, `box`/`create`/`destroy` in a sequence, a link to a subgraph, Gantt or pie
+charts) shows a short reason and the fence's source instead of a misleading picture, and the
+terminal, which has no canvas, always shows the source. Download saves the artifact's exact
+bytes in every case.
+
+Diagrams are bounded: at most 16 KiB of source, 80 boxes, 160 arrows, 40 subgraphs nested at
+most 8 deep, and 120 sequence blocks and notes per fence. Split a
 larger picture into several fences.

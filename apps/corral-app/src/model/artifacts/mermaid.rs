@@ -1,15 +1,18 @@
-//! A Mermaid fence in an artifact's Markdown, read into the diagram the app already draws for a
-//! lens (`model::system::lens::Diagram`): a flowchart or state diagram as boxes and arrows laid
-//! out by the layered layout, a sequence diagram as participants and numbered messages, an
-//! entity-relationship diagram as entities and labelled relationships (`mermaid_er.rs`). The app
-//! reads the source itself; no script runs, nothing is fetched and no markup reaches a page, so
-//! a diagram cannot reach the app's credentials. Anything it does not read (another diagram
-//! type, a line it does not understand, a diagram past its bounds) is an error the view shows
-//! beside the source.
+//! A Mermaid fence, in an artifact's Markdown or a chat reply, read into the diagram the app
+//! already draws for a lens (`model::system::lens::Diagram`): a flowchart with its nested
+//! groups, shapes, styled boxes and one-way, two-way, open, dotted or thick links
+//! (`mermaid_flow.rs`) or a state diagram as boxes and arrows laid out by the layered layout, a
+//! sequence diagram as participants and numbered messages with its blocks and notes
+//! (`mermaid_sequence.rs`), an entity-relationship diagram as entities and labelled
+//! relationships (`mermaid_er.rs`). The app reads the source itself; no script runs, nothing is
+//! fetched and no markup reaches a page, so a diagram cannot reach the app's credentials.
+//! Anything it does not read (another diagram type, a line it does not understand, a diagram
+//! past its bounds) is an error the view shows beside the source.
 
 use corral_types::lenses::{LensStatus, RecipeLayout};
 
 use crate::model::system::lens::{Diagram, Element};
+use crate::model::system::lens_drawing::Drawing;
 
 /// The fence's language that names a Mermaid diagram.
 pub const LANGUAGE: &str = "mermaid";
@@ -53,9 +56,15 @@ pub fn parse(source: &str) -> Result<Diagram, String> {
     let mut built = Built::default();
     let diagram = match kind {
         "graph" | "flowchart" => {
+            built.drawing.across = options.iter().any(|d| matches!(*d, "LR" | "RL"));
+            let mut read = flow::Flow::default();
+            let mut last = first;
             for (number, line) in std::iter::once((first, tail)).chain(lines) {
-                flow_line(&mut built, line).map_err(|why| at(number, &why))?;
+                last = number;
+                read.line(&mut built, line)
+                    .map_err(|why| at(number, &why))?;
             }
+            read.finish(&mut built).map_err(|why| at(last, &why))?;
             RecipeLayout::Graph
         }
         "stateDiagram" | "stateDiagram-v2" => {
@@ -70,9 +79,14 @@ pub fn parse(source: &str) -> Result<Diagram, String> {
             RecipeLayout::Graph
         }
         "sequenceDiagram" => {
+            let mut read = sequence::Sequence::default();
+            let mut last = first;
             for (number, line) in lines {
-                sequence_line(&mut built, line).map_err(|why| at(number, &why))?;
+                last = number;
+                read.line(&mut built, line)
+                    .map_err(|why| at(number, &why))?;
             }
+            read.finish().map_err(|why| at(last, &why))?;
             RecipeLayout::OrderedLanes
         }
         _ => return Err(format!("“{kind}” diagrams are not drawn here")),
@@ -86,12 +100,6 @@ pub fn parse(source: &str) -> Result<Diagram, String> {
 /// A flowchart's direction, as Mermaid names one.
 fn direction(word: &str) -> bool {
     matches!(word, "TB" | "TD" | "BT" | "RL" | "LR")
-}
-
-/// Why a statement the canvas cannot represent is not drawn.
-fn refused(statement: &str) -> String {
-    let word = statement.split_whitespace().next().unwrap_or(statement);
-    format!("“{word}” blocks are not drawn here")
 }
 
 fn at(number: usize, why: &str) -> String {
@@ -121,6 +129,7 @@ struct Built {
     ids: Vec<String>,
     nodes: Vec<Element>,
     edges: Vec<Element>,
+    drawing: Drawing,
 }
 
 impl Built {
@@ -172,6 +181,7 @@ impl Built {
             missing: Vec::new(),
             extra: Vec::new(),
             excerpts: Vec::new(),
+            drawing: self.drawing,
         }
     }
 }
@@ -199,7 +209,8 @@ fn starts_with_word(line: &str, words: &[&str]) -> bool {
     words.contains(&first.as_str())
 }
 
-/// A label as it reads: without quotes, Markdown-string backticks and line-break tags.
+/// A label as it reads: without quotes and Markdown-string backticks, a line-break tag starting
+/// a new line.
 fn label(raw: &str) -> String {
     let trimmed = raw.trim();
     let unquoted = trimmed
@@ -210,278 +221,22 @@ fn label(raw: &str) -> String {
         .strip_prefix('`')
         .and_then(|rest| rest.strip_suffix('`'))
         .unwrap_or(unquoted);
-    let mut words = unticked.to_owned();
-    for tag in ["<br/>", "<br />", "<br>"] {
-        words = words.replace(tag, " ");
-    }
-    words.split_whitespace().collect::<Vec<_>>().join(" ")
+    words(unticked)
 }
 
-// Flowcharts.
-
-const FLOW_SKIP: &[&str] = &[
-    "classdef",
-    "class",
-    "style",
-    "linkstyle",
-    "click",
-    "direction",
-];
-/// Groups the canvas does not draw: a box drawn without its group would misstate the diagram.
-const FLOW_REFUSED: &[&str] = &["subgraph", "end"];
-
-fn flow_line(built: &mut Built, line: &str) -> Result<(), String> {
-    for statement in split_outside(line, ';') {
-        let statement = statement.trim();
-        if let Some(to) = statement.strip_prefix("direction ") {
-            if !direction(to.trim()) {
-                return Err(format!("“{statement}” names no direction"));
-            }
-            continue;
-        }
-        if statement.is_empty() || starts_with_word(statement, FLOW_SKIP) {
-            continue;
-        }
-        if starts_with_word(statement, FLOW_REFUSED) {
-            return Err(refused(statement));
-        }
-        flow_statement(built, statement)?;
+/// Words as written, quotes included (a message's or a note's), a line-break tag starting a
+/// new line and each line's spaces collapsed.
+fn words(raw: &str) -> String {
+    let mut words = raw.to_owned();
+    for tag in ["<br/>", "<br />", "<br>", "<BR/>", "<BR>"] {
+        words = words.replace(tag, "\n");
     }
-    Ok(())
-}
-
-/// `text` split at `separator` where it stands outside brackets and quotes.
-fn split_outside(text: &str, separator: char) -> Vec<&str> {
-    let (mut parts, mut depth, mut quoted, mut start) = (Vec::new(), 0_i32, false, 0);
-    for (at, c) in text.char_indices() {
-        match c {
-            '"' => quoted = !quoted,
-            '[' | '(' | '{' if !quoted => depth += 1,
-            ']' | ')' | '}' if !quoted => depth -= 1,
-            c if c == separator && !quoted && depth <= 0 => {
-                parts.push(&text[start..at]);
-                start = at + c.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    parts.push(&text[start..]);
-    parts
-}
-
-/// One chain: `A[x] & B --> |words| C -- more --> D`.
-fn flow_statement(built: &mut Built, statement: &str) -> Result<(), String> {
-    let mut rest = statement;
-    let mut left = flow_group(built, &mut rest)?;
-    loop {
-        rest = rest.trim_start();
-        if rest.is_empty() {
-            return Ok(());
-        }
-        let words = arrow(&mut rest)?.ok_or_else(|| format!("“{}” is not understood", rest))?;
-        let right = flow_group(built, &mut rest)?;
-        for &from in &left {
-            for &to in &right {
-                built.edge(from, to, words.clone(), "Arrow".into())?;
-            }
-        }
-        left = right;
-    }
-}
-
-/// `A & B[x]`: the nodes one end of an arrow names.
-fn flow_group(built: &mut Built, rest: &mut &str) -> Result<Vec<usize>, String> {
-    let mut group = vec![flow_node(built, rest)?];
-    loop {
-        let trimmed = rest.trim_start();
-        let Some(after) = trimmed.strip_prefix('&') else {
-            return Ok(group);
-        };
-        *rest = after;
-        group.push(flow_node(built, rest)?);
-    }
-}
-
-fn flow_node(built: &mut Built, rest: &mut &str) -> Result<usize, String> {
-    let text = rest.trim_start();
-    let end = text
-        .char_indices()
-        .find(|(_, c)| !(c.is_alphanumeric() || matches!(c, '_' | '$')))
-        .map_or(text.len(), |(at, _)| at);
-    // An id may hold a hyphen, but an arrow starts with one: keep the hyphens before a letter.
-    let mut end = end;
-    while text[end..].starts_with('-')
-        && text[end + 1..]
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_alphanumeric())
-    {
-        end += 1;
-        end += text[end..]
-            .char_indices()
-            .find(|(_, c)| !(c.is_alphanumeric() || *c == '_'))
-            .map_or(text.len() - end, |(at, _)| at);
-    }
-    if end == 0 {
-        return Err(format!("“{text}” does not start with a node"));
-    }
-    let id = &text[..end];
-    let mut after = &text[end..];
-    let shaped = shape(&mut after)?;
-    // `A:::name` gives the node a style class: style only, so it is skipped.
-    if let Some(class) = after.strip_prefix(":::") {
-        // A hyphen joins words of the name (`hot-path`) but `-->` after it is the link.
-        let name = class
-            .char_indices()
-            .find(|&(at, c)| {
-                !(c.is_alphanumeric()
-                    || c == '_'
-                    || (c == '-'
-                        && class[at + 1..]
-                            .chars()
-                            .next()
-                            .is_some_and(char::is_alphanumeric)))
-            })
-            .map_or(class.len(), |(at, _)| at);
-        after = &class[name..];
-    }
-    *rest = after;
-    built.node(id, shaped, "Node")
-}
-
-/// A node's shape and its words: `[x]`, `(x)`, `{x}`, `((x))`, `[(x)]`, `>x]` and the rest.
-fn shape(rest: &mut &str) -> Result<Option<String>, String> {
-    let Some(open) = rest
-        .chars()
-        .next()
-        .filter(|c| matches!(c, '[' | '(' | '{' | '>'))
-    else {
-        return Ok(None);
-    };
-    let close = match open {
-        '[' | '>' => ']',
-        '(' => ')',
-        _ => '}',
-    };
-    let (mut depth, mut quoted) = (0_i32, false);
-    for (at, c) in rest.char_indices() {
-        match c {
-            '"' => quoted = !quoted,
-            c if c == open && open != '>' && !quoted => depth += 1,
-            c if c == close && !quoted => {
-                depth -= 1;
-                if depth <= 0 {
-                    let inner = framed(&rest[open.len_utf8()..at], open == '>')?;
-                    *rest = &rest[at + 1..];
-                    return Ok(Some(label(inner)));
-                }
-            }
-            _ => {}
-        }
-    }
-    Err("a node's shape is not closed".into())
-}
-
-/// A shape's words inside its inner frame (`(x)` of `[(x)]`, `/x\` of `[/x\]`), which must
-/// close as it opened; an asymmetric shape (`>x]`) has none. Words may end in a bracket of
-/// their own (`[Run (fast)]`): only an opening frame asks for a closing one.
-fn framed(inner: &str, asymmetric: bool) -> Result<&str, String> {
-    let opens = inner.len() - inner.trim_start_matches(['[', '(', '{', '/', '\\']).len();
-    let mut words = &inner[opens..];
-    for open in inner[..opens].chars() {
-        let closed = match open {
-            '[' => words.strip_suffix(']'),
-            '(' => words.strip_suffix(')'),
-            '{' => words.strip_suffix('}'),
-            _ => words.strip_suffix(['/', '\\']),
-        };
-        match closed {
-            Some(rest) if !asymmetric => words = rest,
-            _ => return Err(format!("the shape “{inner}” does not close as it opens")),
-        }
-    }
-    Ok(words)
-}
-
-/// The line a one-way link draws: solid (`-->`), thick (`==>`) or dotted (`-.->`), of any
-/// length; none for an open, two-way or invisible link, which the app's arrows would misstate.
-fn one_way(link: &str) -> Option<char> {
-    let line = link.strip_suffix('>')?;
-    let all = |c: char| line.len() >= 2 && line.chars().all(|d| d == c);
-    if all('-') {
-        Some('-')
-    } else if all('=') {
-        Some('=')
-    } else {
-        let dots = line.strip_prefix('-')?.strip_suffix('-')?;
-        (!dots.is_empty() && dots.chars().all(|c| c == '.')).then_some('.')
-    }
-}
-
-fn not_drawn(link: &str) -> String {
-    format!("the link “{link}” is not a one-way arrow, the only link the app draws")
-}
-
-/// The length of the link characters `text` starts with.
-fn link_run(text: &str) -> usize {
-    text.find(|c: char| !matches!(c, '-' | '=' | '.' | '<' | '>' | '~'))
-        .unwrap_or(text.len())
-}
-
-/// A circle or cross head (`--o`, `--x`) right after a link's line.
-fn headed(line: &str, after: &str) -> bool {
-    line.ends_with(['-', '='])
-        && after.starts_with(['o', 'x'])
-        && after[1..]
-            .chars()
-            .next()
-            .is_none_or(|c| !c.is_alphanumeric())
-}
-
-/// The one-way link at the start of `rest` and its words (`-->`, `-.->`, `==>`, `-- x -->`,
-/// `-->|x|`); none when no link starts there, an error for a link the app would misdraw.
-fn arrow(rest: &mut &str) -> Result<Option<String>, String> {
-    let text = *rest;
-    let run = link_run(text);
-    let body = &text[..run];
-    if run < 2 || !body.contains(['-', '=', '~']) {
-        return Ok(None);
-    }
-    let mut after = &text[run..];
-    if headed(body, after) {
-        return Err(not_drawn(&text[..run + 1]));
-    }
-    let mut words = String::new();
-    // Words inside the link: `-- words -->`, `== words ==>`, `-. words .->`.
-    if matches!(body, "--" | "==" | "-.") && after.starts_with(char::is_whitespace) {
-        let at = ["--", "==", ".-"]
-            .iter()
-            .filter_map(|close| after.find(close))
-            .min()
-            .ok_or_else(|| not_drawn(body))?;
-        let length = link_run(&after[at..]);
-        let close = &after[at..at + length];
-        let line = match body {
-            "-." => one_way(&format!("-{close}")).filter(|&kind| kind == '.'),
-            _ => one_way(close).filter(|&kind| body.starts_with(kind)),
-        };
-        if line.is_none() || headed(close, &after[at + length..]) {
-            return Err(not_drawn(&format!("{body} … {close}")));
-        }
-        words = label(&after[..at]);
-        after = &after[at + length..];
-    } else if one_way(body).is_none() {
-        return Err(not_drawn(body));
-    }
-    if let Some(piped) = after.trim_start().strip_prefix('|') {
-        let close = piped
-            .find('|')
-            .ok_or_else(|| "a link's words are not closed".to_owned())?;
-        words = label(&piped[..close]);
-        after = &piped[close + 1..];
-    }
-    *rest = after;
-    Ok(Some(words))
+    words
+        .split('\n')
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 // State diagrams.
@@ -560,78 +315,19 @@ fn state_id(id: &str) -> Result<&str, String> {
     }
 }
 
-// Sequence diagrams.
-
-/// What changes no message: numbering (messages are numbered anyway), activation bars, notes,
-/// the title and participants' menus.
-const SEQUENCE_SKIP: &[&str] = &[
-    "autonumber",
-    "activate",
-    "deactivate",
-    "note",
-    "title",
-    "link",
-    "links",
-];
-/// Blocks that make messages conditional, repeated or parallel, and participants' lifetimes:
-/// drawn as plain steps they would say something else.
-const SEQUENCE_REFUSED: &[&str] = &[
-    "loop", "alt", "else", "opt", "par", "and", "critical", "option", "break", "rect", "end",
-    "box", "create", "destroy",
-];
-/// Message arrows, longest first so `-->>` is not read as `-->`.
-const MESSAGES: &[&str] = &[
-    "<<-->>", "<<->>", "-->>", "->>", "-->", "--x", "--)", "->", "-x", "-)",
-];
-/// The messages the app draws faithfully as one arrow: an arrowhead or an async open head.
-const ARROWS: &[&str] = &["-->>", "->>", "--)", "-)"];
-
-fn sequence_line(built: &mut Built, line: &str) -> Result<(), String> {
-    for word in ["participant ", "actor "] {
-        let head = line.get(..word.len());
-        if line.len() > word.len() && head.is_some_and(|head| head.eq_ignore_ascii_case(word)) {
-            let declared = line[word.len()..].trim();
-            let (id, words) = match declared.split_once(" as ") {
-                Some((id, words)) => (id.trim(), Some(label(words))),
-                None => (declared, None),
-            };
-            built.node(&label(id), words, "Participant")?;
-            return Ok(());
-        }
-    }
-    if starts_with_word(line, SEQUENCE_SKIP) {
-        return Ok(());
-    }
-    if starts_with_word(line, SEQUENCE_REFUSED) {
-        return Err(refused(line));
-    }
-    let (at, sign) = MESSAGES
-        .iter()
-        .filter_map(|sign| line.find(sign).map(|at| (at, *sign)))
-        .min_by_key(|(at, sign)| (*at, std::cmp::Reverse(sign.len())))
-        .ok_or_else(|| format!("“{line}” is not understood"))?;
-    if !ARROWS.contains(&sign) {
-        return Err(format!(
-            "the message “{sign}” has no single arrowhead, the only message the app draws"
-        ));
-    }
-    let from = line[..at].trim();
-    let (to, words) = line[at + sign.len()..]
-        .split_once(':')
-        .ok_or_else(|| format!("the message “{line}” has no colon"))?;
-    let to = to.trim().trim_start_matches(['+', '-']).trim();
-    if from.is_empty() || to.is_empty() {
-        return Err(format!("“{line}” names no participant"));
-    }
-    let from = built.node(&label(from), None, "Participant")?;
-    let to = built.node(&label(to), None, "Participant")?;
-    let what = format!("Message {}", built.edges.len() + 1);
-    built.edge(from, to, label(words), what)
-}
-
 #[path = "mermaid_er.rs"]
 mod er;
+
+#[path = "mermaid_flow.rs"]
+mod flow;
+
+#[path = "mermaid_sequence.rs"]
+mod sequence;
 
 #[cfg(test)]
 #[path = "mermaid_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mermaid_fixture_tests.rs"]
+pub(crate) mod fixture_tests;

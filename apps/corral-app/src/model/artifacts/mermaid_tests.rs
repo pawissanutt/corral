@@ -42,31 +42,30 @@ fn header_statements_and_style_classes_are_read() {
     assert_eq!(diagram.edges.len(), 2);
 }
 
-/// Mermaid would refuse these, or draw them other than as one-way arrows: the app must show
-/// the source rather than a picture that says something else.
+/// Mermaid would refuse these, or the app would draw them as something else (circle, cross
+/// or invisible links, unbalanced groups and blocks, a link to a group): the app must show the
+/// source rather than a picture that says something else.
 #[test]
-fn invalid_headers_and_links_other_than_one_way_arrows_fall_back() {
+fn invalid_headers_links_and_unbalanced_blocks_fall_back() {
     for source in [
         "flowchart NOT_A_DIRECTION\nA --> B\n",
         "flowchart LR extra\nA --> B\n",
         "graph TD\n  direction SIDEWAYS\n  A --> B\n",
         "stateDiagram-v2 LR\n  [*] --> A\n",
-        "flowchart LR\n  A --- B\n",
-        "flowchart LR\n  A -.- B\n",
-        "flowchart LR\n  A <--> B\n",
         "flowchart LR\n  A --o B\n",
         "flowchart LR\n  A --x B\n",
         "flowchart LR\n  A ~~~ B\n",
-        "flowchart LR\n  A -- words --- B\n",
-        "sequenceDiagram\n  A->B: no head\n",
+        "flowchart LR\n  A <-- B\n",
+        "flowchart TD\nsubgraph S\nA --> B\n",
+        "flowchart TD\nA --> B\nend\n",
+        "flowchart TD\nsubgraph S\nA\nend\nA --> S\n",
+        "sequenceDiagram\nelse denied\nA->>B: Reject\n",
+        "sequenceDiagram\nend\n",
+        "sequenceDiagram\nbox Aqua\nA->>B: x\nend\n",
         "sequenceDiagram\n  A-xB: lost\n",
-        "sequenceDiagram\n  A<<->>B: both\n",
-        "sequenceDiagram\nalt authorized\nA->>B: Grant\nelse denied\nA->>B: Reject\nend\n",
         "sequenceDiagram\nalt authorized\nA->>B: Grant\n",
-        "sequenceDiagram\nloop every page\nA->>B: read\nend\n",
         "flowchart TD\nA[Box]] --> B\n",
         "flowchart TD\nA[(db]] --> B\n",
-        "flowchart TD\nsubgraph S\nA --> B\nend\n",
         "stateDiagram-v2\nstate Busy {\n[*] --> Work\n}\n",
         "stateDiagram-v2\nstate pick <<choice>>\n[*] --> pick\n",
     ] {

@@ -221,6 +221,8 @@ pub struct Diagram {
     pub extra: Vec<String>,
     /// Committed source around located elements, as corrald served it.
     pub excerpts: Vec<LensExcerpt>,
+    /// What a Mermaid source adds: groups, shapes, links, a sequence's blocks and notes.
+    pub drawing: super::lens_drawing::Drawing,
 }
 
 /// The marks a review puts on a lens's elements, by the checker's names.
@@ -343,6 +345,7 @@ pub fn diagram(
         failures: Vec::new(),
         not_checked: Vec::new(),
         missing: result.missing_states.clone(),
+        drawing: Default::default(),
         extra: result.extra_states.clone(),
         excerpts: excerpts.to_vec(),
     };

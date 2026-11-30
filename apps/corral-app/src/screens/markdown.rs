@@ -20,6 +20,7 @@ use crate::model::artifacts::mermaid;
 use crate::model::cite;
 use crate::model::files::mention::{self, Mention, Origin};
 use crate::screens::cites::{keep_cited, link_blocks};
+use crate::screens::markdown_fence as fence;
 use crate::screens::markdown_links::{
     activate_link, install_link_selection_tracking, link_press_is_selection,
 };
@@ -269,7 +270,7 @@ fn code_block(app: AppState, code: &CodeBlock) -> AnyElement {
 }
 
 /// [`code_block`] from its language and code.
-fn plain_code(app: AppState, language: Option<&str>, code: &str) -> AnyElement {
+pub(crate) fn plain_code(app: AppState, language: Option<&str>, code: &str) -> AnyElement {
     let language = language
         .map(str::trim)
         .filter(|language| !language.is_empty())
@@ -375,7 +376,10 @@ fn cited(
 /// Chat words still being written, in a view that stays while they grow: the text view keeps
 /// the blocks a beat leaves as they were and lays out only the one being written, where
 /// drawing the words again would make every block anew on each beat. A citation is linked
-/// once it resolves, and its details are kept loaded for as long as the words name it.
+/// once it resolves, and its details are kept loaded for as long as the words name it. A
+/// Mermaid fence is drawn as its diagram once its closing fence arrives (its source shows
+/// until then), so a finished diagram stays put while later words stream in, and the same
+/// words read back later draw the same diagram.
 pub(crate) fn chat_markdown_streaming(
     app: AppState,
     markdown: Memo<String>,
@@ -424,6 +428,13 @@ pub(crate) fn chat_markdown_streaming(
             });
             if linking {
                 mentions::link_document(&mut document);
+            }
+            diagram_nodes(&mut document.blocks);
+            for note in &mut document.footnotes {
+                diagram_nodes(&mut note.children);
+            }
+            if streaming.get() && markdown.with(|source| fence::open_at_end(source)) {
+                fence::reopen_last(&mut document.blocks, DIAGRAM);
             }
             tables::apply(&mut document, &plan.get());
             document
@@ -507,7 +518,7 @@ fn document(
     document
 }
 
-/// The name of the node a Mermaid fence becomes in an artifact's document.
+/// The name of the node a Mermaid fence becomes in an artifact's or a chat message's document.
 const DIAGRAM: &str = "corral-mermaid";
 
 /// Every Mermaid fence among `blocks`, at any depth, as a [`DIAGRAM`] node holding its source,
@@ -532,6 +543,21 @@ pub(crate) fn diagram_nodes(blocks: &mut [Block]) {
             }
             _ => {}
         }
+    }
+}
+
+/// A [`DIAGRAM`] node drawn as its diagram (or its source where it cannot be), any other custom
+/// node as its text in a code block.
+fn diagram_or_code(app: AppState, node: &CustomNode) -> AnyElement {
+    let language = node
+        .attributes
+        .get("language")
+        .map(String::as_str)
+        .filter(|language| !language.is_empty());
+    if node.name == DIAGRAM {
+        super::mermaid::block(app, &node.text, language)
+    } else {
+        plain_code(app, language, &node.text)
     }
 }
 
@@ -589,18 +615,13 @@ fn shown(
                 {
                     return table;
                 }
-                let language = node.attributes.get("language").map(String::as_str);
-                let source = plain_code(app, language, &node.text);
-                if node.name == DIAGRAM {
-                    super::mermaid::block(app, &node.text, source)
-                } else {
-                    source
-                }
+                diagram_or_code(app, node)
             })
             .into_element()
     } else {
         words
             .render_code_block(move |code: &CodeBlock| code_block(app, code))
+            .render_custom(move |node: &CustomNode| diagram_or_code(app, node))
             .into_element()
     };
     if app.form == Form::Terminal {

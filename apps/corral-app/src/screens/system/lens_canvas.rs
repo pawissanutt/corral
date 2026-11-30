@@ -15,9 +15,11 @@ use corral_types::lenses::RecipeLayout;
 use nsh_core::canvas::CanvasTextAlign;
 use nsh_core::prelude::*;
 
-use super::canvas::{arrow, bounds, css, curve, ink, measure, tip, trim};
+use super::canvas::{bounds, css, ink, measure, tip};
+use super::lens_parts as parts;
 use crate::model::system::layout::{Font, Rect};
 use crate::model::system::lens::{Diagram, Element, Mark};
+use crate::model::system::lens_drawing::Shape;
 use crate::model::system::lens_layout::{self, LINE_H, LensLayout, label_lines};
 use crate::model::{Form, Hue};
 use crate::state::AppState;
@@ -110,7 +112,8 @@ fn mark_ink(mark: Mark) -> Hsla {
 }
 
 fn paint(layout: &LensLayout, d: &Diagram, picked: Option<&str>) -> Painter {
-    let mut p = Painter::new();
+    let mut p = parts::groups(Painter::new(), layout, d);
+    p = parts::frames(p, layout);
     for (x, y0, y1) in &layout.lifelines {
         p = p
             .stroke_color(ink(Token::Rule2))
@@ -122,36 +125,57 @@ fn paint(layout: &LensLayout, d: &Diagram, picked: Option<&str>) -> Painter {
             .stroke()
             .line_dash(&[]);
     }
+    p = parts::notes(p, layout);
+    let across = layout.across;
     for a in &layout.arrows {
         let Some(e) = d.edges.get(a.edge) else {
             continue;
         };
+        let link = d.drawing.link(a.edge);
         let is_picked = picked == Some(e.name.as_str());
         let stroke = if is_picked {
             ink(Token::Focus)
         } else {
             element_ink(e, Token::Ink3)
         };
-        let points = trim(&a.points, 4.0);
-        p = curve(
-            p.stroke_color(stroke)
-                .line_width(if is_picked || e.marked().is_some() {
-                    2.0
-                } else {
-                    1.3
-                }),
+        let width = if is_picked || e.marked().is_some() {
+            2.0
+        } else {
+            1.3
+        };
+        let mut points = a.points.clone();
+        if link.head {
+            points = parts::trim(&points, 4.0, across);
+        }
+        if link.back {
+            points.reverse();
+            points = parts::trim(&points, 4.0, across);
+            points.reverse();
+        }
+        p = parts::curve(
+            parts::line(p.stroke_color(stroke), link, width),
             &points,
+            across,
         )
         .stroke()
+        .line_dash(&[])
         .fill_color(stroke);
-        p = arrow(p, &points);
-        p = label(p, a.label, d, a.edge, e, is_picked);
+        if link.head {
+            p = parts::head(p, &points, across);
+        }
+        if link.back {
+            let back: Vec<_> = points.iter().rev().copied().collect();
+            p = parts::head(p, &back, across);
+        }
+        if a.label.w > 0.0 {
+            p = label(p, a.label, d, a.edge, e, is_picked);
+        }
     }
     for n in &layout.nodes {
         let Some(e) = d.nodes.get(n.node) else {
             continue;
         };
-        p = node(p, n.rect, d.kind, e, picked == Some(e.name.as_str()));
+        p = node(p, n.rect, d, n.node, e, picked == Some(e.name.as_str()));
     }
     p
 }
@@ -169,43 +193,51 @@ fn label(p: Painter, r: Rect, d: &Diagram, edge: usize, e: &Element, picked: boo
     p = p
         .font(&css(Font::Label))
         .fill_color(element_ink(e, Token::Ink2))
-        .text_align(CanvasTextAlign::Center)
-        .fill_text(&lead, r.x + r.w / 2.0, r.y + 13.0);
+        .text_align(CanvasTextAlign::Center);
+    let mut y = r.y + 13.0;
+    for line in lead.lines() {
+        p = p.fill_text(line, r.x + r.w / 2.0, y);
+        y += LINE_H;
+    }
     if let Some(detail) = detail {
         p = p
             .font(&css(Font::Sub))
             .fill_color(ink(Token::Ink3))
-            .fill_text(&detail, r.x + r.w / 2.0, r.y + 13.0 + LINE_H);
+            .fill_text(&detail, r.x + r.w / 2.0, y);
     }
     p
 }
 
-fn node(p: Painter, r: Rect, kind: RecipeLayout, e: &Element, picked: bool) -> Painter {
-    let radius = match kind {
-        RecipeLayout::Graph => r.h / 2.0,
-        RecipeLayout::OrderedLanes => 6.0,
-    };
+fn node(p: Painter, r: Rect, d: &Diagram, index: usize, e: &Element, picked: bool) -> Painter {
     let edge = if picked {
         ink(Token::Focus)
     } else {
         element_ink(e, Token::Rule2)
     };
-    let words = lens_layout::node_words(e);
-    p.fill_color(ink(Token::Surface))
-        .begin_path()
-        .round_rect(bounds(r), px(radius))
-        .fill()
-        .stroke_color(edge)
-        .line_width(if picked || e.marked().is_some() {
-            2.0
+    let width = if picked || e.marked().is_some() {
+        2.0
+    } else {
+        1.0
+    };
+    let (mut shape, look) = d.drawing.shape(index);
+    if d.kind == RecipeLayout::OrderedLanes {
+        // An actor is a person, a pill; a participant a box.
+        shape = if e.what == "Actor" {
+            Shape::Pill
         } else {
-            1.0
-        })
-        .stroke()
-        .font(&css(Font::Name))
-        .fill_color(element_ink(e, Token::Ink))
-        .text_align(CanvasTextAlign::Center)
-        .fill_text(&words, r.x + r.w / 2.0, r.y + r.h / 2.0 + 4.5)
+            Shape::Box
+        };
+    }
+    let words = lens_layout::node_words(e);
+    parts::shaped(
+        p,
+        r,
+        (shape, look),
+        edge,
+        element_ink(e, Token::Ink),
+        width,
+        &words,
+    )
 }
 
 fn hit_boxes(app: AppState, layout: &LensLayout, d: &Diagram, on_pick: &OnPick) -> Vec<AnyElement> {
@@ -229,7 +261,14 @@ fn hit_boxes(app: AppState, layout: &LensLayout, d: &Diagram, on_pick: &OnPick) 
         };
         let ends = e
             .ends
-            .map(|(x, y)| format!("{} → {}: ", d.node_label(x), d.node_label(y)))
+            .map(|(x, y)| {
+                let arrow = if d.drawing.link(a.edge).back {
+                    "↔"
+                } else {
+                    "→"
+                };
+                format!("{} {arrow} {}: ", d.node_label(x), d.node_label(y)).replace('\n', " ")
+            })
             .unwrap_or_default();
         let words = format!(
             "{}, {ends}{}",
@@ -250,10 +289,11 @@ fn hit_boxes(app: AppState, layout: &LensLayout, d: &Diagram, on_pick: &OnPick) 
 
 fn spoken(e: &Element) -> String {
     let marks: Vec<&str> = e.marks.iter().map(|m| m.word()).collect();
+    let label = e.label.replace('\n', " ");
     if marks.is_empty() {
-        format!("{} {}", e.what, e.label)
+        format!("{} {label}", e.what)
     } else {
-        format!("{} {}, {}", e.what, e.label, marks.join(", "))
+        format!("{} {label}, {}", e.what, marks.join(", "))
     }
 }
 

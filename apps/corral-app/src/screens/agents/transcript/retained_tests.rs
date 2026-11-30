@@ -5,7 +5,7 @@ use crate::model::{Id, daemon::Feed, session::Ui};
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
-fn message_at(anchor: &str, live: bool, words: &str) -> Message {
+pub(super) fn message_at(anchor: &str, live: bool, words: &str) -> Message {
     Message {
         id: anchor.into(),
         anchor: anchor.into(),

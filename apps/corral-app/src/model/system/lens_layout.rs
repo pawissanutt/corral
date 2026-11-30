@@ -38,14 +38,33 @@ pub struct LensLayout {
     pub arrows: Vec<Arrow>,
     /// A sequence's lifelines: x, from y, to y.
     pub lifelines: Vec<(f32, f32, f32)>,
+    /// A flowchart's groups, by index in `Drawing.groups`, outer ones first.
+    pub groups: Vec<(usize, Rect)>,
+    /// A sequence's blocks, outer ones first.
+    pub frames: Vec<Frame>,
+    /// A sequence's notes: the box and its lines.
+    pub notes: Vec<(Rect, Vec<String>)>,
+    /// Whether links run left to right, so they leave and reach boxes sideways.
+    pub across: bool,
 }
 
-const PAD: f32 = 12.0;
+/// A sequence's block: its box, its keyword and words, and each later part's top and words.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub rect: Rect,
+    pub kind: String,
+    pub label: String,
+    pub parts: Vec<(f32, String)>,
+}
+
+pub(super) const PAD: f32 = 12.0;
 pub const NODE_H: f32 = 34.0;
+/// Each further line of a box's words.
+pub const NODE_LINE: f32 = 16.0;
 /// One line of an edge's words.
 pub const LINE_H: f32 = 15.0;
 const LABEL_PAD: f32 = 8.0;
-const LOOP: f32 = 26.0;
+pub(super) const LOOP: f32 = 26.0;
 
 /// An edge's words: its label, then its guard or note.
 pub fn label_lines(diagram: &Diagram, edge: usize) -> (String, Option<String>) {
@@ -75,30 +94,51 @@ pub fn node_words(e: &Element) -> String {
     }
 }
 
-fn label_size(diagram: &Diagram, edge: usize, measure: Measure) -> (f32, f32) {
+pub(super) fn label_size(diagram: &Diagram, edge: usize, measure: Measure) -> (f32, f32) {
     let (lead, detail) = label_lines(diagram, edge);
-    let w =
-        measure(Font::Label, &lead).max(detail.as_deref().map_or(0.0, |d| measure(Font::Sub, d)));
-    let h = LINE_H * if detail.is_some() { 2.0 } else { 1.0 };
+    let lines = lead.lines().count().max(1) as f32;
+    let w = widest(Font::Label, &lead, measure)
+        .max(detail.as_deref().map_or(0.0, |d| measure(Font::Sub, d)));
+    let h = LINE_H * (lines + if detail.is_some() { 1.0 } else { 0.0 });
     ((w + 2.0 * LABEL_PAD).ceil(), h + 4.0)
+}
+
+/// The widest of `words`' lines.
+pub(super) fn widest(font: Font, words: &str, measure: Measure) -> f32 {
+    words
+        .lines()
+        .map(|line| measure(font, line))
+        .fold(0.0, f32::max)
 }
 
 pub fn layout(diagram: &Diagram, room: f32, measure: Measure) -> LensLayout {
     match diagram.kind {
+        // A flowchart read from Mermaid has shapes, groups and a direction of its own.
+        RecipeLayout::Graph if !diagram.drawing.shapes.is_empty() => {
+            super::lens_compound::graph(diagram, room, measure)
+        }
         RecipeLayout::Graph => state(diagram, room, measure),
-        RecipeLayout::OrderedLanes => sequence(diagram, room, measure),
+        RecipeLayout::OrderedLanes => super::lens_sequence::sequence(diagram, room, measure),
     }
 }
 
-fn node_width(label: &str, measure: Measure) -> f32 {
-    (measure(Font::Name, label) + 32.0).max(84.0).ceil()
+pub(super) fn node_width(label: &str, measure: Measure) -> f32 {
+    (widest(Font::Name, label, measure) + 32.0).max(84.0).ceil()
+}
+
+/// A box's height for its lines of words.
+pub(super) fn node_height(label: &str) -> f32 {
+    NODE_H + NODE_LINE * (label.lines().count().max(1) - 1) as f32
 }
 
 fn state(diagram: &Diagram, room: f32, measure: Measure) -> LensLayout {
     let sizes: Vec<(f32, f32)> = diagram
         .nodes
         .iter()
-        .map(|n| (node_width(&node_words(n), measure), NODE_H))
+        .map(|n| {
+            let words = node_words(n);
+            (node_width(&words, measure), node_height(&words))
+        })
         .collect();
     let edges: Vec<LEdge> = diagram
         .edges
@@ -262,7 +302,12 @@ const END_INSET: f32 = 10.0;
 /// states, spread across their width (never past it), and only its bends go out to the lane,
 /// so every transition is drawn apart and still leaves and reaches its states. A route with no
 /// bend gets two, a third and two thirds of the way down.
-fn in_lane(points: &[(f32, f32)], k: usize, count: usize, boxes: &[Rect]) -> Vec<(f32, f32)> {
+pub(super) fn in_lane(
+    points: &[(f32, f32)],
+    k: usize,
+    count: usize,
+    boxes: &[Rect],
+) -> Vec<(f32, f32)> {
     let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
         return points.to_vec();
     };
@@ -310,7 +355,7 @@ fn in_lane(points: &[(f32, f32)], k: usize, count: usize, boxes: &[Rect]) -> Vec
 }
 
 /// The middle of a path: halfway along its middle segment.
-fn middle(points: &[(f32, f32)]) -> (f32, f32) {
+pub(super) fn middle(points: &[(f32, f32)]) -> (f32, f32) {
     match points.len() {
         0 => (0.0, 0.0),
         1 => points[0],
@@ -324,7 +369,7 @@ fn middle(points: &[(f32, f32)]) -> (f32, f32) {
 
 /// The nearest place for `label` that overlaps nothing taken: tried right, left, down and up
 /// in growing steps.
-fn clear(label: Rect, taken: &[Rect]) -> Rect {
+pub(super) fn clear(label: Rect, taken: &[Rect]) -> Rect {
     let free = |r: &Rect| r.x >= 0.0 && r.y >= 0.0 && !taken.iter().any(|t| t.overlaps(r));
     if free(&label) {
         return label;
@@ -343,108 +388,4 @@ fn clear(label: Rect, taken: &[Rect]) -> Rect {
         }
     }
     label
-}
-
-const HEAD_GAP: f32 = 18.0;
-const ROW: f32 = 30.0;
-const COLUMN_GAP: f32 = 40.0;
-
-fn sequence(diagram: &Diagram, _room: f32, measure: Measure) -> LensLayout {
-    let n = diagram.nodes.len();
-    let widths: Vec<f32> = diagram
-        .nodes
-        .iter()
-        .map(|p| node_width(&node_words(p), measure))
-        .collect();
-    // Centres: each next column clears the boxes, then every message's words fit between its
-    // ends; the nearest spans first so a wide one widens only the gap it crosses last.
-    let mut centre = vec![0.0_f32; n];
-    let mut x = PAD;
-    for (i, w) in widths.iter().enumerate() {
-        centre[i] = x + w / 2.0;
-        x += w + COLUMN_GAP;
-    }
-    let mut spans: Vec<(usize, usize, f32)> = diagram
-        .edges
-        .iter()
-        .enumerate()
-        .filter_map(|(edge, e)| {
-            let (a, b) = e.ends?;
-            (a != b).then(|| {
-                (
-                    a.min(b),
-                    a.max(b),
-                    label_size(diagram, edge, measure).0 + 16.0,
-                )
-            })
-        })
-        .collect();
-    spans.sort_by_key(|(a, b, _)| b - a);
-    for (a, b, need) in spans {
-        let short = need - (centre[b] - centre[a]);
-        if short > 0.0 {
-            for c in centre.iter_mut().skip(b) {
-                *c += short;
-            }
-        }
-    }
-    let mut out = LensLayout::default();
-    let mut width: f32 = 0.0;
-    for (node, (c, w)) in centre.iter().zip(&widths).enumerate() {
-        let rect = Rect {
-            x: c - w / 2.0,
-            y: PAD,
-            w: *w,
-            h: NODE_H,
-        };
-        width = width.max(rect.x + rect.w + PAD);
-        out.nodes.push(NodeBox { node, rect });
-    }
-    let mut y = PAD + NODE_H + HEAD_GAP;
-    for (edge, e) in diagram.edges.iter().enumerate() {
-        let Some((a, b)) = e.ends else { continue };
-        let (w, h) = label_size(diagram, edge, measure);
-        let top = y;
-        let (points, label) = if a == b {
-            let x = centre[a];
-            let line = top + h + 2.0;
-            let points = vec![
-                (x, line),
-                (x + LOOP, line),
-                (x + LOOP, line + 14.0),
-                (x, line + 14.0),
-            ];
-            let label = Rect {
-                x: x + 6.0,
-                y: top,
-                w,
-                h,
-            };
-            y = line + 14.0 + ROW - 10.0;
-            (points, label)
-        } else {
-            let (x0, x1) = (centre[a], centre[b]);
-            let line = top + h + 2.0;
-            let label = Rect {
-                x: (x0 + x1) / 2.0 - w / 2.0,
-                y: top,
-                w,
-                h,
-            };
-            y = line + ROW - 6.0;
-            (vec![(x0, line), (x1, line)], label)
-        };
-        width = width.max(label.x + label.w + PAD);
-        width = width.max(points.iter().map(|p| p.0).fold(0.0, f32::max) + PAD);
-        out.arrows.push(Arrow {
-            edge,
-            points,
-            label,
-        });
-    }
-    let bottom = y;
-    out.lifelines = centre.iter().map(|c| (*c, PAD + NODE_H, bottom)).collect();
-    out.width = width.ceil();
-    out.height = (bottom + PAD).ceil();
-    out
 }

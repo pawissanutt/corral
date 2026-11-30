@@ -33,8 +33,11 @@ fn parallel_transitions_take_separate_lanes_and_stay_on_their_states() {
             .iter()
             .all(|p| p.0 >= 0.0 && p.0 <= placed.width);
         assert!(inside, "{:?} in {}", arrow.points, placed.width);
+        // Lanes spread across the flow: sideways for a top-down drawing, up and down for a
+        // left-to-right one.
         let bends = &arrow.points[1..arrow.points.len() - 1];
-        mids.push(bends.iter().map(|p| p.0).sum::<f32>() / bends.len() as f32);
+        let across = |p: &(f32, f32)| if placed.across { p.1 } else { p.0 };
+        mids.push(bends.iter().map(across).sum::<f32>() / bends.len() as f32);
     }
     for (i, a) in mids.iter().enumerate() {
         for b in &mids[i + 1..] {

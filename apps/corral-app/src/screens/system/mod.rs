@@ -15,6 +15,7 @@ mod card;
 pub(crate) mod lens_canvas;
 mod lens_draft;
 pub(crate) mod lens_impact;
+mod lens_parts;
 pub(crate) mod lenses;
 mod repo_compare;
 mod repo_view;
