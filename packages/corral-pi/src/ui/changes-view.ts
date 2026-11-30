@@ -7,8 +7,8 @@
 import { HStack, ScrollView, VStack, visibleWidth, type Component, type SelectionRow, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { Comparison } from "./panels-git.ts";
 import { comparisonLabel, fileStatus, type FileStat, type ReviewStore } from "./review-store.ts";
-import { ansi, tint, PACKAGED, type Appearance } from "./appearance.ts";
-import { plainLabel, type PanelFile, PANEL_BG, PANEL_TEXT, PANEL_MUTED, PANEL_BLUE, PANEL_LINE, PANEL_DIALOG, PANEL_SUCCESS, PANEL_WARNING, PANEL_ERROR, PANEL_SELECTED, RESET } from "./panels-view.ts";
+import { ansi } from "./appearance.ts";
+import { plainLabel, type PanelFile, PANEL_BG, PANEL_TEXT, PANEL_MUTED, PANEL_BLUE, PANEL_LINE, PANEL_DIALOG, PANEL_SUCCESS, PANEL_WARNING, PANEL_ERROR, PANEL_SELECTED, PANEL_PALETTE, RESET } from "./panels-view.ts";
 
 /** Main-area width at which the file column sits beside the diff; below it the files stack above the diff. */
 export const SPLIT_MIN = 90;
@@ -65,17 +65,12 @@ const LETTERS: Record<string, string> = { Conflict: "U", New: "?", Renamed: "R",
 const fg = (tone: Tone) => tone === "ok" ? PANEL_SUCCESS : tone === "warn" ? PANEL_WARNING : tone === "error" ? PANEL_ERROR : tone === "accent" ? PANEL_BLUE : PANEL_MUTED;
 const short = (sha: string | undefined) => sha ? sha.slice(0, 8) : "unborn";
 
-/** The diff surfaces (`.d-add`, `.d-del`) and the line-number ink, per appearance. */
+/** The diff surfaces (`.d-add`, `.d-del`) and the line-number ink of the palette the panels paint now. */
 interface DiffInk { readonly addBack: string; readonly add: string; readonly delBack: string; readonly del: string; readonly number: string }
-function diffInk(appearance: Appearance): DiffInk {
-  if (appearance === "dark") return { addBack: ansi("#1f2e27", true), add: ansi("#bfe3c6"), delBack: ansi("#33232a", true), del: ansi("#efb9c1"), number: ansi("#8f98ab") };
-  const p = PACKAGED[appearance], amount = appearance === "light" ? 0.1 : 0.2;
-  return { addBack: ansi(tint(p.background, p.success, amount), true), add: ansi(p.success),
-    delBack: ansi(tint(p.background, p.error, amount), true), del: ansi(p.error), number: ansi(p.muted) };
-}
-const INKS = (Object.keys(PACKAGED) as Appearance[]).map(appearance => [ansi(PACKAGED[appearance].background, true), diffInk(appearance)] as const);
-/** The diff ink of the appearance the panels currently paint, found by its canvas. */
-const currentInk = (): DiffInk => (INKS.find(([canvas]) => canvas === PANEL_BG) ?? INKS[0]!)[1];
+const currentInk = (): DiffInk => {
+  const p = PANEL_PALETTE;
+  return { addBack: ansi(p.diffAddBack, true), add: ansi(p.diffAdd), delBack: ansi(p.diffDelBack, true), del: ansi(p.diffDel), number: ansi(p.diffContext) };
+};
 
 export function ago(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));

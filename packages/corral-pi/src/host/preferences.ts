@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSy
 import { join } from "node:path";
 import { corralPiRoot } from "../auth/paths.ts";
 import { isProviderId } from "../auth/providers.ts";
-import type { Appearance, Bell, Density, Motion } from "../ui/appearance.ts";
+import { isAppearance, type Appearance, type Bell, type Density, type Motion } from "../ui/appearance.ts";
 
 export interface PersonalPreferences {
   readonly appearance: Appearance;
@@ -24,7 +24,7 @@ const FILE_LIMIT = 1024;
 
 function valid(key: Preference, value: unknown): boolean {
   switch (key) {
-    case "appearance": return value === "dark" || value === "light" || value === "contrast";
+    case "appearance": return isAppearance(value);
     case "density": return value === "comfortable" || value === "compact";
     case "motion": return value === "animate" || value === "still";
     case "bell": return value === "on" || value === "off";

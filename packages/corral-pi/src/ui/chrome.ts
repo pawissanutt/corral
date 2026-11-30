@@ -8,7 +8,6 @@ import { truncateToWidth } from "@earendil-works/pi-tui";
 
 import type { BridgeEvent, EventLog } from "../bridge/events.ts";
 import type { HostIdentity, Role } from "../roles/types.ts";
-import { type ThemeClass, draculaTheme } from "./dracula.ts";
 
 type Style = Pick<Theme, "fg" | "bold">;
 
@@ -87,7 +86,7 @@ export function countAlert(alerts: Alerts, event: Pick<BridgeEvent, "kind">): bo
 }
 
 export function installChrome(
-  pi: ExtensionAPI, info: ChromeInfo, events: EventLog, bound: () => boolean, themeClass: ThemeClass,
+  pi: ExtensionAPI, info: ChromeInfo, events: EventLog, bound: () => boolean,
 ): void {
   const alerts: Alerts = { networkRefused: 0, toolsDenied: 0 };
   let ui: ExtensionUIContext | undefined;
@@ -106,7 +105,6 @@ export function installChrome(
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
     ui = ctx.ui;
-    ui.setTheme(draculaTheme(themeClass, ui.theme.getColorMode()));
     ui.setTitle(titleText(info.identity));
     ui.setHeader((_tui, theme) => ({
       render: (width: number) => headerLines(info, theme).map((line) => truncateToWidth(line, width)),

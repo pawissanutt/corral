@@ -1,6 +1,6 @@
-import type { MarkdownTransformer, Theme } from "@earendil-works/pi-coding-agent";
+import type { MarkdownTransformer, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { DRACULA_BG, DRACULA_FG, type ThemeClass } from "./dracula.ts";
-import { PACKAGED, type Appearance } from "./appearance.ts";
+import { activePalette, type Appearance, type PanelPalette } from "./appearance.ts";
 import { keyLabel, piKey } from "./keymap.ts";
 import { PANEL_MUTED, PANEL_TEXT } from "./panels-view.ts";
 
@@ -30,13 +30,33 @@ export function hiddenThinkingLabel(): string {
 const SYNTAX_TOKENS = ["syntaxComment", "syntaxKeyword", "syntaxFunction", "syntaxVariable", "syntaxString", "syntaxNumber",
   "syntaxType", "syntaxOperator", "syntaxPunctuation"] as const;
 
+const BOLD = ["\x1b[1m", "\x1b[22m"] as const, UNDERLINE = ["\x1b[4m", "\x1b[24m"] as const;
+/** Non-colour cues for tokens that otherwise read as body text under the terminal's default colours. */
+const REDUCED_CUES: Partial<Record<ThemeColor, readonly [string, string]>> = {
+  mdHeading: BOLD, toolTitle: BOLD, mdLink: UNDERLINE,
+};
+
 /**
  * Packaged host theme only: ambient theme discovery remains disabled. Every surface Pi paints is the one
  * canvas background (assistant text, tool cards, custom messages) except the user message bubble and the
- * selection and search highlights.
+ * selection and search highlights. Without truecolor every token is the terminal default (`""`): Pi keeps its
+ * own non-colour cues (bold headings, underlined links and search hits, `+`/`-` diff lines, selection markers).
  */
-export function panelTheme(ThemeCtor: ThemeClass, mode: ReturnType<Theme["getColorMode"]>, appearance: Appearance = "dark"): Theme {
-  const p = PACKAGED[appearance];
+export function panelTheme(ThemeCtor: ThemeClass, mode: ReturnType<Theme["getColorMode"]>, appearance: Appearance | PanelPalette = "dark"): Theme {
+  const p = typeof appearance === "string" ? activePalette(appearance) : appearance;
+  const name = `corral-${p.id.replace(/^corral-/, "")}`;
+  if (p.ink !== "catalog") {
+    const blank = (keys: readonly string[]) => Object.fromEntries(keys.map(key => [key, ""]));
+    // Colour cannot set these apart here: headings and tool titles read bold, links underlined, secondary text faint.
+    class ReducedTheme extends ThemeCtor {
+      override fg(color: ThemeColor, text: string): string {
+        const cue = REDUCED_CUES[color];
+        return cue ? `${cue[0]}${super.fg(color, text)}${cue[1]}` : super.fg(color, text);
+      }
+    }
+    return new ReducedTheme(blank(Object.keys(DRACULA_FG)) as typeof DRACULA_FG, blank(Object.keys(DRACULA_BG)) as typeof DRACULA_BG,
+      mode, { name, appearance: p.appearance, dim: ["muted", "dim", "thinkingText"] });
+  }
   // Set all syntax/markdown tokens too: dark-theme inherited colors are unreadable on light panels.
   const fg = Object.fromEntries(Object.keys(DRACULA_FG).map(key => [key, p.text])) as typeof DRACULA_FG;
   const bg = Object.fromEntries(Object.keys(DRACULA_BG).map(key => [key, p.background])) as typeof DRACULA_BG;
@@ -46,9 +66,9 @@ export function panelTheme(ThemeCtor: ThemeClass, mode: ReturnType<Theme["getCol
   return new ThemeCtor({ ...fg, ...syntax, accent: p.accent, border: p.line, borderAccent: p.accent, borderMuted: p.line,
     muted: p.muted, dim: p.muted, success: p.success, warning: p.warning, error: p.error,
     mdLink: p.accent, mdCode: p.code, mdCodeBlock: p.code, mdCodeBlockBorder: p.muted, mdHeading: p.head,
-    toolTitle: p.accent, toolDiffAdded: p.success, toolDiffRemoved: p.error,
+    toolTitle: p.accent, toolDiffAdded: p.success, toolDiffRemoved: p.error, toolDiffContext: p.diffContext,
     thinkingText: p.muted,
-    searchMatchText: p.text, scrollbarTrack: p.line, scrollbarThumb: p.rule,
-  }, { ...bg, userMessageBg: p.bubble, selectedBg: p.selected, searchMatchBg: p.selected }, mode,
-  { name: `corral-${appearance}`, appearance: appearance === "light" ? "light" : "dark" });
+    searchMatchText: p.searchText, scrollbarTrack: p.line, scrollbarThumb: p.rule,
+  }, { ...bg, userMessageBg: p.bubble, selectedBg: p.selected, searchMatchBg: p.searchBack }, mode,
+  { name, appearance: p.appearance });
 }

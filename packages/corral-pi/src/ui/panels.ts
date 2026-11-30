@@ -15,7 +15,7 @@ import type { QueueControl } from "../host/queue-control.ts";
 import type { MarkSink } from "../host/transcript-marks.ts";
 import type { RemoteDialogs } from "../host/remote/dialogs.ts";
 import { hiddenThinkingLabel, panelTheme, thinkingLead, userLabel } from "./panels-theme.ts";
-import { type Appearance, type Bell, type Density, type Motion, PACKAGED } from "./appearance.ts";
+import { activePalette, APPEARANCE_CHOICES, canonicalAppearance, detectTerminal, setTerminalSupport, type Appearance, type Bell, type Density, type Motion } from "./appearance.ts";
 import { Activity, ActivityClock, elapsedLabel, PassCache, SYSTEM_SCHEDULER, type Scheduler, type Ticker } from "./activity.ts";
 import { ActionPalette, type ActionGroup, type HostAction } from "./action-palette.ts";
 import { setCanvasAppearance } from "./panel-canvas.ts";
@@ -382,13 +382,22 @@ export class NativePanels implements PanelSurface {
   private display(): PersonalSettings {
     return { appearance: this.appearance, density: this.density, motion: this.motion, bell: this.bell };
   }
+  /**
+   * Repaint every Corral surface and Pi's theme with one resolved palette. Pi's theme change invalidates its
+   * components, so the existing transcript redraws in the new palette with the panels.
+   */
+  private paint(ui: ExtensionUIContext | undefined, ThemeCtor: typeof Sdk.Theme | undefined): void {
+    const palette = activePalette(this.appearance);
+    setPanelAppearance(palette); setCanvasAppearance(palette); setAgentHueAppearance(palette);
+    if (ui && ThemeCtor) ui.setTheme(panelTheme(ThemeCtor, ui.theme.getColorMode(), palette));
+  }
   /** This terminal's Display: F2 changes it for this session; a saved personal setting changes it too. */
   private applyDisplay(patch: Partial<PersonalSettings>): void {
     if (this.disposed) return;
     const { appearance, density, motion, bell } = patch;
     if (appearance !== undefined) {
-      this.appearance = appearance; setPanelAppearance(appearance); setCanvasAppearance(appearance); setAgentHueAppearance(appearance);
-      if (this.ui && this.themeCtor) this.ui.setTheme(panelTheme(this.themeCtor, this.ui.theme.getColorMode(), appearance));
+      this.appearance = appearance;
+      this.paint(this.ui, this.themeCtor);
       this.requestRender?.(true);
     }
     if (density !== undefined) { this.density = density; this.updateDensity?.(); }
@@ -933,8 +942,9 @@ export class NativePanels implements PanelSurface {
         titleText(this.options.identity), () => this.bell === "on");
       this.workbench.bind(ctx.ui);
       this.prompts = 0;
-      setPanelAppearance(this.appearance); setCanvasAppearance(this.appearance); setAgentHueAppearance(this.appearance); setMotion(this.motion);
-      ctx.ui.setTheme(panelTheme(sdk.Theme, ctx.ui.theme.getColorMode(), this.appearance));
+      // The terminal's color depth and light/dark appearance decide how every palette paints in this process.
+      setTerminalSupport(detectTerminal(ctx.ui.theme.getColorMode()));
+      this.paint(ctx.ui, sdk.Theme); setMotion(this.motion);
       ctx.ui.setHiddenThinkingLabel(hiddenThinkingLabel());
       // The composer's working indicator (activity.ts) replaces Pi's loader row above the composer.
       ctx.ui.setWorkingVisible(false);
@@ -1275,8 +1285,9 @@ export class NativePanels implements PanelSurface {
     ];
     // Saved settings open the Settings page; the Display rows below change only this terminal, for this session.
     if (this.settingsPage) items.push(action("workspace", "settings", "Saved settings…", "", () => this.openSettings()));
-    for (const appearance of Object.keys(PACKAGED) as Appearance[]) items.push(action("display", `appearance.${appearance}`,
-      `Appearance: ${appearance}`, "", () => this.applyDisplay({ appearance }), ready, appearance === this.appearance));
+    const shown = canonicalAppearance(this.appearance);
+    for (const { value: appearance, label } of APPEARANCE_CHOICES) items.push(action("display", `appearance.${appearance}`,
+      `Appearance: ${label}`, "", () => this.applyDisplay({ appearance }), ready, appearance === shown));
     for (const density of ["comfortable", "compact"] as const) items.push(action("display", `density.${density}`,
       `Density: ${density}`, "", () => this.applyDisplay({ density }), ready, density === this.density));
     for (const motion of ["animate", "still"] as const) items.push(action("display", `motion.${motion}`,

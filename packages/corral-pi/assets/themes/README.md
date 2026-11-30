@@ -36,6 +36,11 @@ an invented one. Family names and `system` are not preset IDs.
   cues, `+`/`-` for diff lines, and underline or bold for links and marks where supported. Preserve
   readable plain text and these semantic labels even if no attributes can be emitted.
 
+Pi applies this as follows (`src/ui/appearance.ts`): its Appearance preference stores `dark`, `light`,
+`contrast`, a preset ID, or `system`. System reads the terminal's `COLORFGBG`; without it, dark. Pi reports
+`truecolor` or `256color` (from `COLORTERM` and known terminals; `PI_TRUE_COLOR=1` forces truecolor), and a
+non-empty `NO_COLOR` counts as `mono`.
+
 ## Role contract
 
 | Roles | Usage |

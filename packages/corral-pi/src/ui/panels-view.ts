@@ -6,7 +6,7 @@ import type { ContinuedState, TodoProgress } from "./todo.ts";
 import type { AgentObservation } from "./agents-model.ts";
 import type { InspectorSnapshot } from "./inspector.ts";
 import type { QueuedItem } from "../host/queue-control.ts";
-import { ansi, tint, PACKAGED, type Appearance } from "./appearance.ts";
+import { activePalette, ansi, tint, PACKAGED, type Appearance, type PanelPalette } from "./appearance.ts";
 
 export interface PanelJob { readonly job: string; readonly state: string; readonly detail?: import("../extensions/jobs/runtime.ts").JobInspection }
 export interface PanelSnapshot {
@@ -49,50 +49,57 @@ export interface PanelLine {
   readonly indent?: number;
   readonly continuationIndent?: number;
 }
-export let PANEL_BG = ansi(PACKAGED.dark.background, true);
-export let PANEL_TEXT = ansi(PACKAGED.dark.text);
-export let PANEL_MUTED = ansi(PACKAGED.dark.muted);
-export let PANEL_BLUE = ansi(PACKAGED.dark.accent);
-export let PANEL_RULE = ansi(PACKAGED.dark.rule);
-export let PANEL_SUCCESS = ansi(PACKAGED.dark.success);
-export let PANEL_WARNING = ansi(PACKAGED.dark.warning);
-export let PANEL_ERROR = ansi(PACKAGED.dark.error);
-export let PANEL_SELECTED = ansi(PACKAGED.dark.selected, true);
+const INITIAL = PACKAGED.dark;
+export let PANEL_BG = ansi(INITIAL.background, true);
+export let PANEL_TEXT = ansi(INITIAL.text);
+export let PANEL_MUTED = ansi(INITIAL.muted);
+export let PANEL_BLUE = ansi(INITIAL.accent);
+export let PANEL_RULE = ansi(INITIAL.rule);
+export let PANEL_SUCCESS = ansi(INITIAL.success);
+export let PANEL_WARNING = ansi(INITIAL.warning);
+export let PANEL_ERROR = ansi(INITIAL.error);
+/** A selected row's surface: the selection fill, or reverse video on a terminal without truecolor. */
+export let PANEL_SELECTED = ansi(INITIAL.selected, true);
 /** Foreground of borders, rules and separators. */
-export let PANEL_LINE = ansi(PACKAGED.dark.line);
+export let PANEL_LINE = ansi(INITIAL.line);
 /** Foreground of headings in details and popups. */
-export let PANEL_HEAD = ansi(PACKAGED.dark.head);
+export let PANEL_HEAD = ansi(INITIAL.head);
 /** Foreground of inline code. */
-export let PANEL_CODE = ansi(PACKAGED.dark.code);
+export let PANEL_CODE = ansi(INITIAL.code);
 /** Background of a card's header row, popups and toasts. */
-export let PANEL_RAISED = ansi(PACKAGED.dark.raised, true);
+export let PANEL_RAISED = ansi(INITIAL.raised, true);
 /** Background of a key cap. */
-export let PANEL_KEY = ansi(PACKAGED.dark.key, true);
+export let PANEL_KEY = ansi(INITIAL.key, true);
 /** Background of a docked dialog's header row. */
-export let PANEL_DIALOG = ansi(PACKAGED.dark.dialog, true);
+export let PANEL_DIALOG = ansi(INITIAL.dialog, true);
 /** Background of a user message. */
-export let PANEL_BUBBLE = ansi(PACKAGED.dark.bubble, true);
-/** The accent surface with dark bold text: the role pill and the active key cap. */
-export let PANEL_ON_ACCENT = onAccent("dark");
-function onAccent(appearance: Appearance): string {
-  const p = PACKAGED[appearance];
-  return ansi(p.accent, true) + ansi(p.onAccent) + "\x1b[1m";
+export let PANEL_BUBBLE = ansi(INITIAL.bubble, true);
+/** The accent surface with dark bold text: the role pill and the active key cap. Reverse bold without truecolor. */
+export let PANEL_ON_ACCENT = onAccent(INITIAL);
+function onAccent(p: PanelPalette): string {
+  return p.ink === "catalog" ? ansi(p.accent, true) + ansi(p.onAccent) + "\x1b[1m" : "\x1b[7m\x1b[1m";
 }
 /** Tinted backgrounds (chips, diff rows, hunk bars), derived from the same packaged palette. */
 export interface PanelTints { readonly raised: string; readonly accent: string; readonly success: string; readonly warning: string; readonly error: string }
-function panelTints(appearance: Appearance): PanelTints {
-  const p = PACKAGED[appearance], bg = (color: string, amount: number) => ansi(tint(p.background, color, amount), true);
+function panelTints(p: PanelPalette): PanelTints {
+  const bg = (color: string, amount: number) => ansi(tint(p.background, color, amount), true);
   return { raised: ansi(p.raised, true), accent: bg(p.accent, 0.12), success: bg(p.success, 0.14), warning: bg(p.warning, 0.14), error: bg(p.error, 0.14) };
 }
-export let PANEL_TINT = panelTints("dark");
-/** One native host per process; live bindings keep every panel on the same packaged palette. */
-export function setPanelAppearance(appearance: Appearance): void {
-  const p = PACKAGED[appearance];
+export let PANEL_TINT = panelTints(INITIAL);
+/** The palette the panels paint now. */
+export let PANEL_PALETTE: PanelPalette = INITIAL;
+/**
+ * One native host per process; live bindings keep every panel on the same palette. Resolves `appearance` on the
+ * terminal set by `setTerminalSupport`, or paints an already resolved palette.
+ */
+export function setPanelAppearance(appearance: Appearance | PanelPalette): void {
+  const p = typeof appearance === "string" ? activePalette(appearance) : appearance;
+  PANEL_PALETTE = p;
   PANEL_BG = ansi(p.background, true); PANEL_TEXT = ansi(p.text); PANEL_MUTED = ansi(p.muted);
   PANEL_BLUE = ansi(p.accent); PANEL_RULE = ansi(p.rule); PANEL_SUCCESS = ansi(p.success); PANEL_WARNING = ansi(p.warning); PANEL_ERROR = ansi(p.error); PANEL_SELECTED = ansi(p.selected, true);
   PANEL_LINE = ansi(p.line); PANEL_HEAD = ansi(p.head); PANEL_CODE = ansi(p.code); PANEL_RAISED = ansi(p.raised, true); PANEL_KEY = ansi(p.key, true);
-  PANEL_DIALOG = ansi(p.dialog, true); PANEL_BUBBLE = ansi(p.bubble, true); PANEL_ON_ACCENT = onAccent(appearance);
-  PANEL_TINT = panelTints(appearance);
+  PANEL_DIALOG = ansi(p.dialog, true); PANEL_BUBBLE = ansi(p.bubble, true); PANEL_ON_ACCENT = onAccent(p);
+  PANEL_TINT = panelTints(p);
 }
 export function styledPanelLine(row: PanelLine): string {
   const color = row.tone === "muted" ? PANEL_MUTED : row.tone === "success" ? PANEL_SUCCESS

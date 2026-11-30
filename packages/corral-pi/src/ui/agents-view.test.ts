@@ -4,7 +4,8 @@ import { getLayoutBoxesAt, renderLayoutFrame } from "../../node_modules/@earendi
 import { agentsModel, visibleCommands, type AgentRow, type AgentsModel } from "./agents-model.ts";
 import { agentDensity, renderAgents, AgentsView, type AgentsAction, type AgentsOptions } from "./agents-view.ts";
 import { agentColor } from "./agent-hues.ts";
-import { AGENT_HUES, PACKAGED, type Appearance } from "./appearance.ts";
+import { AGENT_HUES, PACKAGED, resolvePalette } from "./appearance.ts";
+import { themeCatalog, type PresetId } from "./theme-catalog.ts";
 import { PANEL_BLUE, PANEL_MUTED, type PanelJob, type PanelSnapshot } from "./panels-view.ts";
 import type { HelperInspection } from "../extensions/subagent/inspection.ts";
 import type { ChildSnapshot, FleetSnapshot } from "../build/types.ts";
@@ -189,11 +190,13 @@ test("agent hues keep at least 4.5:1 contrast on the panel background and the se
     const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
     return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
   };
-  for (const appearance of Object.keys(AGENT_HUES) as Appearance[]) {
-    expect(AGENT_HUES[appearance]).toHaveLength(8);
-    for (const hue of AGENT_HUES[appearance]) {
-      expect(contrast(hue, PACKAGED[appearance].background)).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(hue, PACKAGED[appearance].selected)).toBeGreaterThanOrEqual(4.5);
+  for (const legacy of ["dark", "light", "contrast"] as const) expect(PACKAGED[legacy].hues).toEqual(AGENT_HUES[legacy]);
+  for (const id of Object.keys(themeCatalog.presets) as PresetId[]) {
+    const palette = resolvePalette(id);
+    expect(palette.hues.length).toBeGreaterThanOrEqual(6);
+    for (const hue of palette.hues) {
+      expect(contrast(hue, palette.background)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(hue, palette.selected)).toBeGreaterThanOrEqual(4.5);
     }
   }
 });

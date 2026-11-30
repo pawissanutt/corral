@@ -8,7 +8,7 @@ import type { SelectorComponent } from "@earendil-works/pi-coding-agent";
 import { decodeKittyPrintable, getKeybindings, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { Role } from "../roles/types.ts";
-import type { Appearance, Bell, Density, Motion } from "./appearance.ts";
+import { APPEARANCE_CHOICES, canonicalAppearance, type Appearance, type Bell, type Density, type Motion } from "./appearance.ts";
 import { FILTER_KEY, keyData, keyLabel, piKey } from "./keymap.ts";
 import { dialogHintRow, type DialogHint, type DialogHintHit } from "./owner-dialog-parts.ts";
 import { backLine, bold, listRow, wrap } from "./panel-parts.ts";
@@ -73,9 +73,8 @@ interface PersonalSpec {
   readonly choices: readonly Choice[];
 }
 const PERSONAL: readonly PersonalSpec[] = [
-  { id: "appearance", label: "Appearance", describe: "The palette Corral Pi terminals open with.", choices: [
-    { value: "dark", label: "Dark" }, { value: "light", label: "Light" }, { value: "contrast", label: "Contrast", note: "highest contrast" },
-  ] },
+  { id: "appearance", label: "Appearance", describe: "The palette Corral Pi terminals open with. Without truecolor, "
+    + "the terminal's own colors show it, with reverse video and labels for state.", choices: APPEARANCE_CHOICES },
   { id: "density", label: "Density", describe: "Spacing around the composer's draft.", choices: [
     { value: "comfortable", label: "Comfortable" }, { value: "compact", label: "Compact", note: "one cell less" },
   ] },
@@ -127,7 +126,10 @@ function patchOf(id: PersonalId, value: string): Partial<PersonalSettings> {
     case "bell": return { bell: value as Bell };
   }
 }
-const choiceLabel = (spec: PersonalSpec, value: string) => spec.choices.find(choice => choice.value === value)?.label ?? plainLabel(value);
+const choiceLabel = (spec: PersonalSpec, value: string) => {
+  const shown = spec.id === "appearance" ? canonicalAppearance(value as Appearance) : value;
+  return spec.choices.find(choice => choice.value === shown)?.label ?? plainLabel(value);
+};
 const matches = (query: string, ...texts: readonly string[]) => texts.some(text => text.toLowerCase().includes(query.toLowerCase()));
 
 export interface SettingsPageOptions {
@@ -276,7 +278,7 @@ export class SettingsPage {
     const snapshot = this.ready();
     if (!snapshot) return undefined;
     if (id === "startup") { const workspace = this.editable(); return workspace ? workspace.startupModel ?? ASK : undefined; }
-    return snapshot.personal[id];
+    return id === "appearance" ? canonicalAppearance(snapshot.personal.appearance) : snapshot.personal[id];
   }
 
   /** Choice indexes the search keeps, in order. */

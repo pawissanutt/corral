@@ -2,14 +2,17 @@
 // Streaming lexer: only complete CSI SGR/mode sequences are interpreted; OSC/DCS/APC
 // payloads (clipboard, links, images) remain opaque, even across write boundaries.
 // The canvas is the one background of the whole screen: the packaged `background` of the appearance.
-import { PANEL_TEXT } from "./panels-view.ts";
-import { ansi, PACKAGED, type Appearance } from "./appearance.ts";
+import { activePalette, ansi, PACKAGED, type Appearance, type PanelPalette } from "./appearance.ts";
 
+/** Under the terminal's default colors (no truecolor) both are empty: the canvas then passes Pi's output through. */
+let CANVAS_FG = ansi(PACKAGED.dark.text);
 export let CANVAS_BG = ansi(PACKAGED.dark.background, true);
-export let CANVAS_STYLE = PANEL_TEXT + CANVAS_BG;
-export function setCanvasAppearance(appearance: Appearance): void {
-  CANVAS_BG = ansi(PACKAGED[appearance].background, true);
-  CANVAS_STYLE = PANEL_TEXT + CANVAS_BG;
+export let CANVAS_STYLE = CANVAS_FG + CANVAS_BG;
+export function setCanvasAppearance(appearance: Appearance | PanelPalette): void {
+  const p = typeof appearance === "string" ? activePalette(appearance) : appearance;
+  CANVAS_FG = p.ink === "catalog" ? ansi(p.text) : "";
+  CANVAS_BG = p.ink === "catalog" ? ansi(p.background, true) : "";
+  CANVAS_STYLE = CANVAS_FG + CANVAS_BG;
 }
 type State = "text" | "escape" | "escape-intermediate" | "csi" | "osc" | "string";
 
@@ -39,7 +42,7 @@ function defaultColors(body: string): string {
       else if (code >= 40 && code <= 47 || code >= 100 && code <= 107) background = false;
     }
   }
-  return (foreground ? PANEL_TEXT : "") + (background ? CANVAS_BG : "");
+  return (foreground ? CANVAS_FG : "") + (background ? CANVAS_BG : "");
 }
 
 export class PanelCanvas {

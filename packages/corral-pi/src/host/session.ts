@@ -1492,7 +1492,7 @@ export class HostSession {
       installChrome(pi, {
         identity: this.options.identity, provider: this.provider, model: this.options.model,
         cwd: this.options.cwd, ...(this.options.effort ? { effort: this.options.effort } : {}),
-      }, this.options.events, () => this.bound, this.options.sdk.Theme);
+      }, this.options.events, () => this.bound);
       if (this.ledger) installPlanCommand(pi, this.ledger, true, () => this.panels?.planSurface());
       this.panels?.install(pi, this.options.sdk);
       this.markRows = installMarkRows(pi);

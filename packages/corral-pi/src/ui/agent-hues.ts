@@ -1,11 +1,11 @@
 // Agent name colours. One native host per process, so the active appearance is module state, set next to
 // `setPanelAppearance`. A hue is an index; it cycles through the appearance's eight colours.
-import { AGENT_HUES, ansi, type Appearance } from "./appearance.ts";
+import { activePalette, ansi, PACKAGED, type Appearance, type PanelPalette } from "./appearance.ts";
 
-let hues: readonly string[] = AGENT_HUES.dark.map(hex => ansi(hex));
+let hues: readonly string[] = PACKAGED.dark.hues.map(hex => ansi(hex));
 
-export function setAgentHueAppearance(appearance: Appearance): void {
-  hues = AGENT_HUES[appearance].map(hex => ansi(hex));
+export function setAgentHueAppearance(appearance: Appearance | PanelPalette): void {
+  hues = (typeof appearance === "string" ? activePalette(appearance) : appearance).hues.map(hex => ansi(hex));
 }
 /** ANSI foreground for hue `hue`; any integer is valid and wraps around the palette. */
 export function agentColor(hue: number): string {
