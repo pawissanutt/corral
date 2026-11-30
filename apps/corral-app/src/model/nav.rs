@@ -625,23 +625,53 @@ impl NavState {
     fn open_route(&mut self, route: Route) {
         self.destination = route.owner();
         self.close(Overlay::Palette);
+        // A page opened from beside a file replaces the file: Back returns to the page under it.
+        if matches!(self.pages.last(), Some(Route::File(_))) {
+            self.pages.pop();
+        }
         if self.pages.last() != Some(&route) {
             self.pages.push(route);
         }
     }
-    /// Pops the top page; its owner remains selected when the stack becomes empty.
+    /// Opens a project file over the page in view, which stays under it as it is: leaving the
+    /// file returns there. A file already open gives way to this one, so Back still returns to
+    /// the page it was opened from rather than to another version of the file.
+    pub fn open_file(&mut self, target: crate::model::files::FileTarget) {
+        self.close(Overlay::Palette);
+        if matches!(self.pages.last(), Some(Route::File(_))) {
+            self.pages.pop();
+        }
+        self.pages.push(Route::File(target));
+    }
+    /// The file open over the page in view.
+    pub fn file(&self) -> Option<&crate::model::files::FileTarget> {
+        match self.pages.last() {
+            Some(Route::File(target)) => Some(target),
+            _ => None,
+        }
+    }
+    /// Pops the top page; its owner remains selected when the stack becomes empty. Leaving a
+    /// file keeps the destination it was opened over.
     pub fn back(&mut self) -> bool {
         let Some(route) = self.pages.pop() else {
             return false;
         };
-        self.destination = self.pages.last().unwrap_or(&route).owner();
+        if let Some(under) = self.pages.last() {
+            self.destination = under.owner();
+        } else if !matches!(route, Route::File(_)) {
+            self.destination = route.owner();
+        }
         true
     }
-    /// The live record whose page is currently above the destination.
+    /// The live record whose page is in view: the top page, or the one a file is open over.
     pub fn live(&self) -> Option<&Live> {
-        match self.pages.last() {
-            Some(Route::Live(live)) => Some(live),
-            None => None,
+        let mut pages = self.pages.iter().rev();
+        match pages.next()? {
+            Route::Live(live) => Some(live),
+            Route::File(_) => match pages.next()? {
+                Route::Live(live) => Some(live),
+                Route::File(_) => None,
+            },
         }
     }
     /// Opens an overlay or moves it to the newest position.

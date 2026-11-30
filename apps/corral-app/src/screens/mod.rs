@@ -11,6 +11,7 @@ pub mod artifacts;
 pub mod assistant;
 pub(crate) mod cites;
 pub mod documents;
+pub mod files;
 pub(crate) mod gate;
 pub mod history;
 pub mod home;
@@ -107,9 +108,10 @@ pub fn destination(app: AppState, destination: Destination, root: bool) -> AnyEl
 /// task's or a session's), else the destination's screen. Made again only when the route
 /// itself changes; the screens track their own state.
 pub fn content(app: AppState) -> AnyElement {
+    // A file open over the page stands beside it, so the page under it stays as it was.
     let route = computed(move || {
         let destination = app.destination();
-        let top = app.nav.with(|nav| nav.pages.last().cloned());
+        let top = app.nav.with(|nav| nav.live().cloned().map(Route::Live));
         (
             destination,
             top,
@@ -118,7 +120,7 @@ pub fn content(app: AppState) -> AnyElement {
             lands(app, destination),
         )
     });
-    dynamic(move || {
+    let page = dynamic(move || {
         let (destination, top, _, unavailable, landing) = route.get();
         untracked(move || {
             if landing && top.is_none() {
@@ -132,10 +134,32 @@ pub fn content(app: AppState) -> AnyElement {
                 Some(Route::Live(Live::Task(id) | Live::Plan(id) | Live::Review(id))) => {
                     task::page(app, id)
                 }
-                None => screen(app, destination),
+                Some(Route::File(_)) | None => screen(app, destination),
             }
         })
-    })
+    });
+    let width = signal(None::<f32>);
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .min_w(px(0.0))
+        .flex_row()
+        .on_layout(move |frame: &Bounds<Points>| {
+            let measured = Some(frame.size.width.0);
+            if width.get_untracked() != measured {
+                width.set(measured);
+            }
+        })
+        .child(
+            view()
+                .flex_1()
+                .min_h(px(0.0))
+                .min_w(px(0.0))
+                .flex_col()
+                .child(page),
+        )
+        .child(files::side(app, width))
+        .into_element()
 }
 
 /// Tracked: whether the destination shows the assistant landing: Home, in a served workspace

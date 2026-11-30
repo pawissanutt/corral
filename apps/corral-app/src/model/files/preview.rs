@@ -1,0 +1,290 @@
+//! What a file preview shows: the project and version it reads, whether those bytes are live,
+//! the lines around the requested ones with those marked, and in words whatever corrald could
+//! not show (a missing version or path, a binary or oversized file, lines past the end), each
+//! with the one explicit way on it offers. Nothing here falls back to another version unasked.
+
+use corral_protocol::app::VERSIONED_FILES_V1;
+use corral_protocol::detail::{
+    DetailBody, DetailRef, FileUnavailable, TextFilePreview, VersionedFileDetail,
+    VersionedFileOperation, VersionedFileTarget,
+};
+
+use super::{FileTarget, Version};
+use crate::model::daemon::Feed;
+
+/// The first read a preview needs: the version's resolution while it is unresolved, else the
+/// lines around the requested ones at the exact source.
+pub fn read(target: &FileTarget) -> DetailRef {
+    match (target.version.selection(), read_target(target)) {
+        (_, Some(exact)) => DetailRef::VersionedFile {
+            target: exact,
+            operation: VersionedFileOperation::Preview,
+        },
+        (selection, None) => DetailRef::FileVersion {
+            project: target.project.clone(),
+            selection: selection
+                .unwrap_or(corral_protocol::detail::FileVersionSelection::Branch { branch: None }),
+        },
+    }
+}
+
+/// The exact read of a pinned target: the lines around the requested ones at its source.
+pub fn read_target(target: &FileTarget) -> Option<VersionedFileTarget> {
+    Some(VersionedFileTarget {
+        project: target.project.clone(),
+        source: target.version.source()?,
+        path: target.path.clone(),
+        lines: target.context(),
+    })
+}
+
+/// The exact version an unresolved target resolved to, once corrald has answered.
+pub fn resolved(feed: &Feed, target: &FileTarget) -> Option<Version> {
+    target.version.selection()?;
+    match feed.detail(&read(target))?.body()? {
+        DetailBody::VersionedFile(VersionedFileDetail::Resolved { project, source })
+            if *project == target.project =>
+        {
+            Some(Version::of(source))
+        }
+        _ => None,
+    }
+}
+
+/// One line of the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub number: u32,
+    pub text: String,
+    /// One of the requested lines.
+    pub marked: bool,
+}
+
+/// What stands in the preview's body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Body {
+    Reading,
+    /// The file's lines, and a note on what is not among them (the end of the file, a bound).
+    Lines {
+        lines: Vec<Line>,
+        note: Option<String>,
+    },
+    /// What corrald could not show, in words, and the way on it offers.
+    Unavailable {
+        words: String,
+        offer: Option<Offer>,
+    },
+}
+
+/// The one explicit step an unavailable preview offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Offer {
+    /// The same file and lines at the project's current HEAD.
+    Current(FileTarget),
+    /// The same version from the file's first line.
+    FromStart(FileTarget),
+    /// The same read again.
+    Retry(DetailRef),
+}
+
+impl Offer {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Offer::Current(_) => "Open current version",
+            Offer::FromStart(_) => "Show from the first line",
+            Offer::Retry(_) => "Try again",
+        }
+    }
+}
+
+/// The copied link and whether it may show other bytes later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    /// The address's path, with its leading slash.
+    pub path: String,
+    pub live: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preview {
+    pub target: FileTarget,
+    pub project: String,
+    /// `8b32c4a`, `live worktree T-12_R1`, `HEAD`.
+    pub version: String,
+    /// The bytes can change under the preview: a live worktree, or a selection not yet pinned.
+    pub live: bool,
+    /// What the version means, for a hint or a phone's second line.
+    pub version_hint: String,
+    pub name: String,
+    pub folder: String,
+    /// The requested lines as written after the path (`:16-20`).
+    pub lines: String,
+    pub body: Body,
+    /// Copy link: always the exact version once resolved; a live worktree's link stays live.
+    pub link: Option<Link>,
+    /// Open current version: the same file at the project's HEAD, an explicit step. Offered on
+    /// a commit or live worktree; at HEAD already it would show the same.
+    pub current: Option<FileTarget>,
+    /// Reread the lines: the live worktree's bytes may have changed.
+    pub reread: Option<DetailRef>,
+}
+
+pub fn preview(feed: &Feed, target: &FileTarget) -> Preview {
+    let version = &target.version;
+    let pinned = version.source().is_some();
+    let current = (pinned && feed.capable(VERSIONED_FILES_V1)).then(|| target.at(Version::Head));
+    let version_hint = match version {
+        Version::Commit(sha) => format!("Commit {sha}: these bytes do not change."),
+        Version::Live { session, .. } => {
+            format!("{session}'s worktree as it is now: its files may change while the run works.")
+        }
+        Version::Head => "The project's checkout HEAD, pinned to its commit once read.".into(),
+        Version::Branch(name) => format!("Branch {name}, pinned to its tip commit once read."),
+        Version::Worktree(session) => {
+            format!("{session}'s worktree, pinned to this checkout once read.")
+        }
+    };
+    let read = read(target);
+    let body = body(feed, target, &read);
+    let reread = matches!(version, Version::Live { .. }).then(|| read.clone());
+    Preview {
+        project: target.project.clone(),
+        version: version.label(),
+        live: version.mutable(),
+        version_hint,
+        name: target.name().to_owned(),
+        folder: target.folder().to_owned(),
+        lines: target.line_suffix(),
+        body,
+        link: pinned.then(|| Link {
+            path: format!("/{}", target.path()),
+            live: version.mutable(),
+        }),
+        current,
+        reread,
+        target: target.clone(),
+    }
+}
+
+fn body(feed: &Feed, target: &FileTarget, read: &DetailRef) -> Body {
+    if !feed.capable(VERSIONED_FILES_V1) {
+        return Body::Unavailable {
+            words: "This corrald cannot open project files by version (files.versioned.v1 is \
+                    not offered)."
+                .into(),
+            offer: None,
+        };
+    }
+    let Some(cache) = feed.detail(read) else {
+        return Body::Reading;
+    };
+    match cache.body() {
+        Some(DetailBody::VersionedFile(VersionedFileDetail::Preview { preview, .. })) => {
+            lines(target, preview)
+        }
+        Some(DetailBody::VersionedFile(VersionedFileDetail::Unavailable { reason })) => {
+            unavailable(target, *reason, read)
+        }
+        // Pinned by the page once read; until then the lines are not asked for.
+        Some(DetailBody::VersionedFile(VersionedFileDetail::Resolved { .. })) => Body::Reading,
+        Some(_) => Body::Unavailable {
+            words: "corrald did not serve a file preview.".into(),
+            offer: Some(Offer::Retry(read.clone())),
+        },
+        None => match &cache.error {
+            Some(error) if !cache.loading => Body::Unavailable {
+                words: format!("The file could not be read: {}.", error.message),
+                offer: Some(Offer::Retry(read.clone())),
+            },
+            _ => Body::Reading,
+        },
+    }
+}
+
+fn lines(target: &FileTarget, preview: &TextFilePreview) -> Body {
+    let Some(range) = preview.lines else {
+        return Body::Lines {
+            lines: Vec::new(),
+            note: Some("The file is empty.".into()),
+        };
+    };
+    let marked = |number: u32| {
+        target
+            .lines
+            .is_some_and(|(start, end)| (start..=end).contains(&number))
+    };
+    let lines: Vec<Line> = preview
+        .text
+        .split_inclusive('\n')
+        .zip(range.start..)
+        .map(|(text, number)| Line {
+            number,
+            text: text.trim_end_matches(['\n', '\r']).to_owned(),
+            marked: marked(number),
+        })
+        .collect();
+    let last = range.end;
+    let total = preview.total_lines;
+    let note = match target.lines {
+        Some((start, end)) if end > total && start <= total => Some(format!(
+            "The file ends at line {total}: lines {}–{end} do not exist in this version.",
+            total + 1
+        )),
+        Some((_, end)) if last < end.min(total) => Some(format!(
+            "Lines {}–{} are past the preview's size bound.",
+            last + 1,
+            end.min(total)
+        )),
+        None if last < total => Some(format!("Showing lines 1–{last} of {total}.")),
+        _ => None,
+    };
+    Body::Lines { lines, note }
+}
+
+fn unavailable(target: &FileTarget, reason: FileUnavailable, read: &DetailRef) -> Body {
+    let version = target.version.label();
+    let path = &target.path;
+    let current = || Some(Offer::Current(target.at(Version::Head)));
+    let (words, offer) = match reason {
+        FileUnavailable::MissingVersion => (
+            match &target.version {
+                Version::Live { session, .. } | Version::Worktree(session) => format!(
+                    "{session}'s worktree is gone or was replaced. Corral shows no other version \
+                     in its place."
+                ),
+                _ => format!("Version {version} is not in this project."),
+            },
+            current(),
+        ),
+        FileUnavailable::VersionBusy => (
+            "The worktree is changing hands between runs. Try this exact version again.".into(),
+            Some(Offer::Retry(read.clone())),
+        ),
+        FileUnavailable::MissingPath => (format!("{path} does not exist at {version}."), current()),
+        FileUnavailable::UnsupportedPreview => (
+            "This is a binary or non-UTF-8 file: there is no text preview.".into(),
+            None,
+        ),
+        FileUnavailable::AccessRefused => (
+            "corrald refused to read this path: it is outside the project or not readable here."
+                .into(),
+            None,
+        ),
+        FileUnavailable::TooLarge => (
+            "The file is too large to preview (over 1 MiB, or a line too long to show).".into(),
+            None,
+        ),
+        FileUnavailable::RangeOutsideFile => (
+            format!(
+                "Lines{} are outside this file at {version}.",
+                target.line_suffix().replacen(':', " ", 1)
+            ),
+            Some(Offer::FromStart(target.from_start())),
+        ),
+        FileUnavailable::ReadFailed | FileUnavailable::Other => (
+            "corrald could not read this file now.".into(),
+            Some(Offer::Retry(read.clone())),
+        ),
+    };
+    Body::Unavailable { words, offer }
+}

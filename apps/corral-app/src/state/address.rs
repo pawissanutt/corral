@@ -39,19 +39,7 @@ impl AppState {
             return;
         }
         let form = self.form;
-        let place = computed(move || {
-            let shown = Shown {
-                phone_section: self.phone_section.get(),
-                phone_list: self.phone_list.get(),
-            };
-            let place = self.nav.with(|nav| Place::of(nav, form, shown));
-            let place = self.documents.with(|state| place.with_document(state));
-            if matches!(place, Place::Task(_, TaskTab::Changes)) {
-                self.impact.with(|state| place.with_impact(state))
-            } else {
-                place
-            }
-        });
+        let place = computed(move || self.nav.with(|nav| self.place_of(nav)));
         // The place the address already names: what the page was opened at, the last one
         // written, or the one the browser moved to.
         let named = stored(None::<Place>);
@@ -88,7 +76,17 @@ impl AppState {
             if place.get_untracked() == target {
                 return;
             }
-            self.open_place(target.clone());
+            // Back from a file the app opened returns to the page under it as it was: only the
+            // file goes.
+            let under = untracked(|| {
+                let mut nav = self.nav.get();
+                (nav.file().is_some() && nav.back()).then(|| self.place_of(&nav))
+            });
+            if under.as_ref() == Some(&target) {
+                self.back();
+            } else {
+                self.open_place(target.clone());
+            }
             // A move the app did not make (unsaved Configuration edits ask first, a workspace
             // without that destination): the entry takes the address of what still shows.
             let shown = place.get_untracked();
@@ -107,6 +105,21 @@ impl AppState {
                 follow(next_url_scheme_open().await);
             }
         });
+    }
+
+    /// Tracked: the place `nav` shows, with what the shell shows over it.
+    fn place_of(self, nav: &crate::model::NavState) -> Place {
+        let shown = Shown {
+            phone_section: self.phone_section.get(),
+            phone_list: self.phone_list.get(),
+        };
+        let place = Place::of(nav, self.form, shown);
+        let place = self.documents.with(|state| place.with_document(state));
+        if matches!(place, Place::Task(_, TaskTab::Changes)) {
+            self.impact.with(|state| place.with_impact(state))
+        } else {
+            place
+        }
     }
 
     /// Shows the place an address names, as opening it by name does.

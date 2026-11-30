@@ -14,6 +14,9 @@ pub fn detail(feed: &mut Feed, target: &DetailRef, page: Option<&str>) -> Result
     if let Some(served) = super::parts::serve(feed, target, page) {
         return served;
     }
+    if let Some(served) = super::versioned_files::serve(feed, target) {
+        return served;
+    }
     match target {
         DetailRef::Artifacts { .. } => super::artifacts::list(feed, target, page),
         DetailRef::ProjectBranches { project } => project_branches(feed, target, project, page),

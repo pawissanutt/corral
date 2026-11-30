@@ -29,6 +29,8 @@ pub mod dock;
 pub mod documents;
 /// Reducer effects and environment switches.
 pub mod effect;
+/// A project file at an exact version, opened over the page it was opened from.
+pub mod files;
 /// A task's observed gate attempt and its bounded, followed log.
 pub mod gate;
 /// Snapshot and health types.

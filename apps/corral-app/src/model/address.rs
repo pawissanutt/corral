@@ -3,6 +3,7 @@
 //! segments sit in a URL is the platform's business (`state::address`). The paths of the nine
 //! former destinations and of the Project page still parse, each to its new home.
 
+use crate::model::files::{self, FileTarget};
 use crate::model::nav::{Area, TaskTab};
 use crate::model::review::impact;
 use crate::model::system::View;
@@ -38,6 +39,9 @@ pub enum Place {
     /// Insight › Documents scoped to a project with one document open
     /// (`insight/documents/<project>/<D-n>`): a document's ID survives moves and renames.
     Document(Id, Id),
+    /// A project file at an exact version, open over the page it was opened from
+    /// (`file/<project>/commit/<sha>/<path>?lines=16-20`).
+    File(FileTarget),
     /// Home scoped to a project: where the former Project page went. Only an old address
     /// names it; the scope is not part of the address the app writes.
     Project(Id),
@@ -58,6 +62,7 @@ impl Place {
     /// Where the navigation is: the page on top, else the destination.
     pub fn of(nav: &NavState, form: Form, shown: Shown) -> Place {
         match nav.pages.last() {
+            Some(Route::File(target)) => return Place::File(target.clone()),
             Some(Route::Live(Live::Session(id))) => return Place::Session(id.clone()),
             Some(Route::Live(Live::Task(id) | Live::Plan(id) | Live::Review(id))) => {
                 return Place::Task(id.clone(), nav.task_tab);
@@ -140,6 +145,7 @@ impl Place {
             Place::Session(id) => format!("{SESSION}/{}", escape(id.as_str())),
             Place::Document(project, id) => crate::model::documents::link(project, id),
             Place::Project(id) => format!("{PROJECTS}/{}", escape(id.as_str())),
+            Place::File(target) => target.path(),
         }
     }
 
@@ -165,6 +171,7 @@ impl Place {
                 return id(name).map(|id| Place::Task(id, tab));
             }
             SESSION => return id(rest).map(Place::Session),
+            files::FILE => return FileTarget::parse(rest, query).map(Place::File),
             PROJECTS => return id(rest).map(Place::Project),
             ACTIVITY => {
                 // The former System page and its views: `activity/system[/<view>]`.
@@ -229,13 +236,16 @@ impl Place {
             }
             Place::Project(_) => nav.go(Destination::Home),
             Place::Document(..) => nav.go(Destination::Documents),
+            // Over what shows: a link followed from a page returns to it.
+            Place::File(target) => nav.open_file(target),
         }
     }
 
-    /// Whether moving between the two only changes the tab or view of one task's page: not a
-    /// step the browser's Back returns to.
+    /// Whether moving between the two only changes the tab or view of one task's page, or the
+    /// version of an open file: not a step the browser's Back returns to.
     pub fn same_page(&self, other: &Place) -> bool {
-        matches!((self.task(), other.task()), (Some(a), Some(b)) if a == b)
+        matches!((self, other), (Place::File(_), Place::File(_)))
+            || matches!((self.task(), other.task()), (Some(a), Some(b)) if a == b)
     }
 
     fn task(&self) -> Option<&Id> {

@@ -237,6 +237,7 @@ fn page_of(app: AppState, entry: Entry) -> (PhonePage, bool) {
         {
             pushed(screens::live_phone(app, live))
         }
+        Entry::Page(Route::File(target)) if connected => pushed(screens::files::phone(app, target)),
         Entry::Page(route) => destination_page(app, route.owner()),
         Entry::Destination(destination) => destination_page(app, destination),
         Entry::Section(section) => pushed(settings::section_phone(app, section)),

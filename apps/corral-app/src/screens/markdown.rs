@@ -535,6 +535,11 @@ fn shown(app: AppState, words: TextViewElement, artifact: Option<Rc<[Table]>>) -
             if link_press_is_selection() {
                 return;
             }
+            // The app's own file links open the file over this page, not a browser tab.
+            if let Some(target) = crate::model::files::link(&press.url) {
+                app.open_file(target);
+                return;
+            }
             activate_link(
                 &press.url,
                 |spelled| app.open_cite(spelled),

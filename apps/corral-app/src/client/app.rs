@@ -89,6 +89,7 @@ pub(super) const CAPS: &[&str] = &[
     SESSION_FILES_V1,
     SESSION_FILE_SEARCH_V1,
     SESSION_HTML_V1,
+    corral_protocol::app::VERSIONED_FILES_V1,
     BUILD_V1,
 ];
 

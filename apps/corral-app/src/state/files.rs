@@ -1,0 +1,67 @@
+//! A project file opened over the page in view, and the steps its preview offers.
+
+use nsh_core::platform::Os;
+use nsh_core::prelude::*;
+
+use super::AppState;
+use crate::model::files::{FileTarget, Version};
+
+impl AppState {
+    /// Opens `target` over the page in view; the page stays as it is under it. Ask over the
+    /// page elsewhere than the desktop closes, so the file shows.
+    pub fn open_file(&self, target: FileTarget) {
+        if !crate::model::dock::supported(self.form) && self.is_open(crate::model::Overlay::Ask) {
+            self.close(crate::model::Overlay::Ask);
+        }
+        self.change(|nav| nav.open_file(target));
+    }
+
+    /// Closes the file open over the page in view; whether one was.
+    pub fn close_file(&self) -> bool {
+        if self.nav.with_untracked(|nav| nav.file().is_none()) {
+            return false;
+        }
+        self.back();
+        true
+    }
+
+    /// Pins the open file to the exact version its selection resolved to, while that file is
+    /// still the one open: its address and copied link name that version from then on.
+    pub fn pin_file(&self, opened: &FileTarget, version: Version) {
+        if self.nav.with_untracked(|nav| nav.file() != Some(opened)) {
+            return;
+        }
+        let pinned = opened.at(version);
+        self.nav.update(|nav| nav.open_file(pinned));
+    }
+
+    /// Copies the open file's link: on the web the page's own origin with the file's address,
+    /// elsewhere the address alone, which any Corral page opens.
+    pub fn copy_file_link(&self, path: &str) {
+        let app = *self;
+        let path = path.to_owned();
+        let copy = move |link: String| {
+            crate::ui::composer::copier(app)(&link);
+            app.toast("Link copied");
+        };
+        if try_os() != Some(Os::Web) {
+            copy(path);
+            return;
+        }
+        spawn(async move {
+            let page = app_url().await;
+            let link = page
+                .as_deref()
+                .and_then(origin)
+                .map_or_else(|| path.clone(), |origin| format!("{origin}{path}"));
+            copy(link);
+        });
+    }
+}
+
+/// A URL's scheme and host (`https://host:port`).
+fn origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    (!host.is_empty()).then(|| format!("{scheme}://{host}"))
+}

@@ -36,6 +36,7 @@ mod system_lenses;
 mod system_review;
 mod system_runtime;
 mod timeline_sample;
+pub(crate) mod versioned_files;
 mod workspace;
 
 use crate::model::daemon::*;
@@ -145,6 +146,7 @@ fn base(now: u64, date: String, clock: String, time_zone: Option<jiff::tz::TimeZ
         SESSION_V1,
         SESSION_FLEET_V1,
         SESSION_FILES_V1,
+        corral_protocol::app::VERSIONED_FILES_V1,
         SESSION_STATE_V1,
         SESSION_TRANSCRIPT_V1,
         BUILD_V1,

@@ -3,6 +3,7 @@
 use corral_protocol::assistant::ContextRef;
 use corral_protocol::detail::DetailRef;
 
+use crate::model::files::FileTarget;
 use crate::model::id::Id;
 use crate::model::nav::Destination;
 
@@ -123,16 +124,21 @@ impl Selection {
     }
 }
 
-/// One page above a destination, for real and synthetic feeds: a task's or a session's.
+/// One page above a destination, for real and synthetic feeds: a task's or a session's, or a
+/// project file opened over whatever page it was opened from.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Route {
     Live(Live),
+    File(FileTarget),
 }
 
 impl Route {
+    /// The place the page belongs to. A file belongs to the page it was opened over; opened on
+    /// its own, it stands over Home.
     pub fn owner(&self) -> Destination {
         match self {
             Route::Live(live) => live.owner(),
+            Route::File(_) => Destination::Home,
         }
     }
 }

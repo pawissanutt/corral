@@ -10,6 +10,7 @@ mod commands;
 mod config;
 mod devices;
 mod dock;
+mod files;
 mod finder;
 mod keys;
 mod live;
@@ -603,7 +604,8 @@ impl AppState {
             field.blur();
             return;
         }
-        if self.clear_page_selection() || self.escape_session() {
+        // A file open beside the page closes before the page's own Escape.
+        if self.close_file() || self.clear_page_selection() || self.escape_session() {
             return;
         }
         if !self.close_sidebar_peek() {

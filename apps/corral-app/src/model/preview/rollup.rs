@@ -509,6 +509,9 @@ fn refresh_details(feed: &mut Feed) {
                     // derived from the task records.
                     | DetailRef::Documents { .. }
                     | DetailRef::Document { .. }
+                    // Project files are the sample's fixed repository (`versioned_files.rs`).
+                    | DetailRef::FileVersion { .. }
+                    | DetailRef::VersionedFile { .. }
             )
         })
         .collect();

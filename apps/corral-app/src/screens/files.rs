@@ -1,0 +1,434 @@
+//! A project file opened over the page it was opened from: beside the page on desktop and in a
+//! terminal (`file-preview`, closed by `btn-file-close` or Escape, the page staying as it was),
+//! a pushed page on the phone whose Back returns to the source. The head names the file, the
+//! project and exact version (`file-version`) and whether its bytes are live (`file-live`);
+//! the requested lines are marked (`file-line-<n>`); what corrald could not show says why
+//! (`file-unavailable`) with its one way on (`btn-file-offer`). Copy link (`btn-file-copy-link`)
+//! copies the exact version's address; Open current version (`btn-file-current`) is the one
+//! explicit step to the project's HEAD.
+
+use nsh_core::prelude::*;
+
+use crate::model::Form;
+use crate::model::files::FileTarget;
+use crate::model::files::preview::{self, Body, Line, Offer, Preview};
+use crate::model::hue::Hue;
+use crate::state::AppState;
+use crate::ui::kit::button::{ButtonKind, button};
+use crate::ui::kit::chip::chip;
+use crate::ui::term;
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color};
+
+use super::PhonePage;
+
+/// The side preview's width: a share of the window between bounds, points and Cells.
+const SHARE: f32 = 0.42;
+const MIN: f32 = 360.0;
+const MAX: f32 = 620.0;
+const CELLS: f32 = 64.0;
+
+/// Desktop and terminal: the file open over the page, beside it; nothing while none is.
+/// `width` is the page's and the preview's together.
+pub fn side(app: AppState, width: Signal<Option<f32>>) -> AnyElement {
+    let target = computed(move || app.nav.with(|nav| nav.file().cloned()));
+    dynamic(move || {
+        let target = target.get();
+        untracked(|| match target {
+            Some(target) => {
+                let rule = match app.form {
+                    Form::Terminal => term::vrule(),
+                    _ => view()
+                        .w(px(1.0))
+                        .flex_none()
+                        .bg(color(Token::Rule))
+                        .into_element(),
+                };
+                let panel = view()
+                    .test_id("file-preview")
+                    .flex_none()
+                    .min_h(px(0.0))
+                    .flex_col()
+                    .bg(color(Token::Bg));
+                let panel = match app.form {
+                    Form::Terminal => panel.w(term::cells(CELLS)),
+                    _ => panel.w(move || px((width.get().unwrap_or(0.0) * SHARE).clamp(MIN, MAX))),
+                };
+                view()
+                    .flex_none()
+                    .min_h(px(0.0))
+                    .flex_row()
+                    .child(rule)
+                    .child(panel.child(body(app, target, true)))
+                    .into_element()
+            }
+            None => view().into_element(),
+        })
+    })
+    .into_element()
+}
+
+/// The phone's pushed page: the file's name as its title, its Back naming the page under it.
+pub fn phone(app: AppState, target: FileTarget) -> PhonePage {
+    PhonePage {
+        title: target.name().to_owned(),
+        body: body(app, target, false),
+        trailing: None,
+        bar: None,
+        ask: false,
+        scroll: true,
+    }
+}
+
+/// A row per file a text links: its path and lines, the project and version it opens at
+/// (`file-link-<address>`, the address as its link writes it).
+pub fn links(app: AppState, files: Vec<FileTarget>) -> AnyElement {
+    let rows: Vec<AnyElement> = files
+        .into_iter()
+        .map(|target| {
+            let shown = format!("{}{}", target.path, target.line_suffix());
+            let at = format!("{} · {}", target.project, target.version.label());
+            crate::screens::task::parts::link_row(
+                app,
+                format!("file-link-{}", target.path()),
+                format!("Open {shown} at {at}"),
+                vec![crate::screens::task::parts::mono_words(app, shown)],
+                at,
+                "file".into(),
+                move || app.open_file(target.clone()),
+            )
+        })
+        .collect();
+    let list = view().children(rows);
+    match app.form {
+        Form::Terminal => list.pl(term::cells(2.0)).into_element(),
+        Form::Desktop | Form::Phone => list.pt(px(4.0)).into_element(),
+    }
+}
+
+/// Keeps the target's read loaded while it shows, and pins a resolved selection to its exact
+/// version once corrald has answered.
+fn keep(app: AppState, target: &FileTarget) {
+    let read = preview::read(target);
+    let shown = target.clone();
+    effect(move || {
+        if app.data.get() != crate::model::DataState::Disconnected {
+            untracked(|| app.load(read.clone()));
+        }
+    });
+    let resolved = computed(move || app.feed.with(|feed| preview::resolved(feed, &shown)));
+    let opened = target.clone();
+    effect(move || {
+        if let Some(version) = resolved.get() {
+            untracked(|| app.pin_file(&opened, version));
+        }
+    });
+}
+
+fn body(app: AppState, target: FileTarget, beside: bool) -> AnyElement {
+    keep(app, &target);
+    let shown = target.clone();
+    let preview = computed(move || app.feed.with(|feed| preview::preview(feed, &shown)));
+    let form = app.form;
+    let content = dynamic(move || {
+        let preview = preview.get();
+        untracked(|| drawn(app, &preview, beside))
+    });
+    let column = view().flex_1().min_h(px(0.0)).min_w(px(0.0)).flex_col();
+    match form {
+        // The phone's shell scrolls the page.
+        Form::Phone => column
+            .px(px(16.0))
+            .py(px(8.0))
+            .child(content)
+            .into_element(),
+        Form::Desktop => column
+            .child(scroll().flex_1().child(view().p(px(14.0)).child(content)))
+            .into_element(),
+        Form::Terminal => column
+            .child(
+                scroll()
+                    .flex_1()
+                    .child(view().px(term::cells(1.0)).child(content)),
+            )
+            .into_element(),
+    }
+}
+
+fn drawn(app: AppState, preview: &Preview, beside: bool) -> AnyElement {
+    let form = app.form;
+    let gap = if form == Form::Terminal { 0.0 } else { 10.0 };
+    view()
+        .flex_col()
+        .gap(px(gap))
+        .children(beside.then(|| head(app)))
+        .child(path(app, preview))
+        .child(version(app, preview))
+        .child(match &preview.body {
+            Body::Reading => note(app, "Reading…"),
+            Body::Lines { lines, note: words } => view()
+                .flex_col()
+                .gap(px(gap))
+                .child(source(app, lines))
+                .children(words.as_deref().map(|words| note(app, words)))
+                .into_element(),
+            Body::Unavailable { words, offer } => unavailable(app, words, offer.clone()),
+        })
+        .child(actions(app, preview))
+        .into_element()
+}
+
+/// The side preview's title and Close.
+fn head(app: AppState) -> AnyElement {
+    let title = text("File preview")
+        .font_weight(FontWeight::BOLD)
+        .text_color(color(Token::Ink));
+    let title = match app.form {
+        Form::Terminal => title,
+        _ => title.font_family(FONT_TEXT).text_size(px(15.0)),
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .child(view().flex_1().child(title))
+        .child(button(
+            app,
+            if app.form == Form::Terminal {
+                "×"
+            } else {
+                "Close"
+            },
+            ButtonKind::Quiet,
+            "btn-file-close",
+            move || {
+                app.close_file();
+            },
+        ))
+        .into_element()
+}
+
+/// The folder in quiet words, the file's name and the requested lines.
+fn path(app: AppState, preview: &Preview) -> AnyElement {
+    let folder = (!preview.folder.is_empty()).then(|| {
+        text(format!("{} / ", preview.folder))
+            .text_color(color(Token::Ink3))
+            .into_element()
+    });
+    let name = text(format!("{}{}", preview.name, preview.lines))
+        .font_weight(FontWeight::BOLD)
+        .text_color(color(Token::Ink));
+    let row = view()
+        .test_id("file-path")
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .children(folder)
+        .child(name);
+    match app.form {
+        Form::Terminal => row.into_element(),
+        _ => row
+            .font_family(FONT_MONO)
+            .text_size(px(13.0))
+            .into_element(),
+    }
+}
+
+/// Project and version, and whether the bytes shown are live or fixed.
+fn version(app: AppState, preview: &Preview) -> AnyElement {
+    let pinned = chip(
+        app,
+        format!("{} · {}", preview.project, preview.version),
+        if preview.live { Hue::Held } else { Hue::Corral },
+    );
+    let kind = if preview.live {
+        view()
+            .test_id("file-live")
+            .child(chip(app, "Live", Hue::Held))
+            .into_element()
+    } else {
+        chip(app, "Read only", Hue::Neutral)
+    };
+    view()
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            view()
+                .test_id("file-version")
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(if app.form == Form::Terminal { 8.0 } else { 6.0 }))
+                .child(pinned)
+                .child(kind),
+        )
+        .child(note(app, &preview.version_hint))
+        .into_element()
+}
+
+/// The lines with their numbers, the requested ones marked.
+fn source(app: AppState, lines: &[Line]) -> AnyElement {
+    let form = app.form;
+    let digits = lines.last().map_or(1, |line| line.number.to_string().len());
+    let rows: Vec<AnyElement> = lines
+        .iter()
+        .map(|line| {
+            let number = text(format!("{:>digits$}", line.number))
+                .font_family(FONT_MONO)
+                .text_color(color(if line.marked { Token::Ink } else { Token::Ink4 }));
+            let words = text(display(&line.text))
+                .font_family(FONT_MONO)
+                .text_color(color(Token::Ink))
+                .flex_shrink_0();
+            let row = view()
+                .test_id(&format!("file-line-{}", line.number))
+                .flex_row()
+                .gap(match form {
+                    Form::Terminal => term::cells(1.0),
+                    _ => px(12.0),
+                })
+                .child(number.flex_none())
+                .child(words);
+            let row = if line.marked {
+                row.bg(color(Token::Sel))
+            } else {
+                row
+            };
+            match form {
+                Form::Terminal => row.into_element(),
+                Form::Desktop => row
+                    .px(px(8.0))
+                    .py(px(1.0))
+                    .text_size(px(12.5))
+                    .into_element(),
+                Form::Phone => row
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .text_size(px(13.0))
+                    .into_element(),
+            }
+        })
+        .collect();
+    let block = view()
+        .test_id("file-source")
+        .selectable(true)
+        .flex_col()
+        .flex_shrink_0()
+        .children(rows);
+    match form {
+        Form::Terminal => crate::ui::composer::terminal_selectable(app, view().selectable(true))
+            .child(block)
+            .into_element(),
+        _ => view()
+            .border_1()
+            .border_color(color(Token::Rule2))
+            .rounded(px(8.0))
+            .py(px(6.0))
+            .child(scroll().horizontal().child(block))
+            .into_element(),
+    }
+}
+
+fn unavailable(app: AppState, words: &str, offer: Option<Offer>) -> AnyElement {
+    let offered = offer.map(|offer| {
+        let label = offer.label();
+        button(
+            app,
+            label,
+            ButtonKind::Ghost,
+            "btn-file-offer",
+            move || match offer.clone() {
+                Offer::Current(target) | Offer::FromStart(target) => app.open_file(target),
+                Offer::Retry(read) => app.refresh(read),
+            },
+        )
+    });
+    view()
+        .test_id("file-unavailable")
+        .flex_col()
+        .items_start()
+        .gap(px(8.0))
+        .child(
+            text(words.to_owned())
+                .text_color(color(Token::Ink))
+                .into_element(),
+        )
+        .children(offered)
+        .into_element()
+}
+
+/// Copy link, Reread for a live worktree, and the explicit step to the current version.
+fn actions(app: AppState, preview: &Preview) -> AnyElement {
+    let copy = preview.link.clone().map(|link| {
+        let label = if link.live {
+            "Copy live link"
+        } else {
+            "Copy link"
+        };
+        button(
+            app,
+            label,
+            ButtonKind::Ghost,
+            "btn-file-copy-link",
+            move || app.copy_file_link(&link.path),
+        )
+    });
+    let reread = preview.reread.clone().map(|read| {
+        button(
+            app,
+            "Reread",
+            ButtonKind::Quiet,
+            "btn-file-reread",
+            move || app.refresh(read.clone()),
+        )
+    });
+    let current = preview.current.clone().map(|target| {
+        button(
+            app,
+            "Open current version",
+            ButtonKind::Quiet,
+            "btn-file-current",
+            move || app.open_file(target.clone()),
+        )
+    });
+    let live_note = preview
+        .link
+        .as_ref()
+        .filter(|link| link.live)
+        .map(|_| note(app, "A live link shows the worktree as it is when opened."));
+    view()
+        .flex_col()
+        .gap(px(6.0))
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .children(copy)
+                .children(reread)
+                .children(current),
+        )
+        .children(live_note)
+        .into_element()
+}
+
+fn note(app: AppState, words: &str) -> AnyElement {
+    let words = text(words.to_owned()).text_color(color(Token::Ink3));
+    match app.form {
+        Form::Terminal => words.into_element(),
+        _ => words
+            .font_family(FONT_TEXT)
+            .text_size(px(12.5))
+            .into_element(),
+    }
+}
+
+/// Control characters other than tabs never reach the screen.
+fn display(line: &str) -> String {
+    line.chars()
+        .map(|c| match c {
+            '\t' => "    ".to_owned(),
+            c if c.is_control() => '\u{fffd}'.to_string(),
+            c => c.to_string(),
+        })
+        .collect()
+}

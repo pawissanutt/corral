@@ -356,6 +356,8 @@ pub struct EventLine {
     /// What its free text cites: a comment, a reply, a verdict's notes, a done summary, why
     /// the task is blocked.
     pub cites: Vec<crate::model::cite::Cite>,
+    /// The project files its free text links (`/file/…`), each opened in place.
+    pub files: Vec<crate::model::files::FileTarget>,
 }
 
 /// The free-text fields of an event's detail a citation can stand in.
@@ -381,15 +383,25 @@ pub fn history(feed: &Feed, id: &str) -> Vec<EventLine> {
         .events
         .iter()
         .rev()
-        .map(|event| EventLine {
-            at: work::when_at(event.ts, feed),
-            text: work::event_text(event),
-            by: actor_word(event.actor),
-            cites: crate::model::cite::cites_in(
+        .map(|event| {
+            let texts = || {
                 CITING
                     .iter()
-                    .filter_map(|key| event.detail.get(*key).and_then(|value| value.as_str())),
-            ),
+                    .filter_map(|key| event.detail.get(*key).and_then(|value| value.as_str()))
+            };
+            let mut files = Vec::new();
+            for target in texts().flat_map(crate::model::files::links_in) {
+                if !files.contains(&target) {
+                    files.push(target);
+                }
+            }
+            EventLine {
+                at: work::when_at(event.ts, feed),
+                text: work::event_text(event),
+                by: actor_word(event.actor),
+                cites: crate::model::cite::cites_in(texts()),
+                files,
+            }
         })
         .collect()
 }
