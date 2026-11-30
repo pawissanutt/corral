@@ -277,7 +277,7 @@ fn bar(app: AppState, reading: &Reading, room: usize) -> Vec<AnyElement> {
     let fill = if reading.snapshot.connected() {
         color(Token::Surface)
     } else {
-        color(Token::Fail).opacity(0.22)
+        color(Token::FailWash).opacity(0.22)
     };
     let mut parts = vec![
         view()

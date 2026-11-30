@@ -68,6 +68,9 @@ pub enum Token {
     /// The fill under an added or removed line of an artifact's or a document's diff preview.
     DiffLineAdd,
     DiffLineDel,
+    /// The hue of a band washed in failure (the terminal bar while disconnected), drawn at a
+    /// fraction of its strength.
+    FailWash,
 }
 
 impl Token {
@@ -127,6 +130,7 @@ impl Token {
             Token::DiffDelMark => "diff-del-mark",
             Token::DiffLineAdd => "diff-line-add",
             Token::DiffLineDel => "diff-line-del",
+            Token::FailWash => "fail-wash",
         }
     }
 }

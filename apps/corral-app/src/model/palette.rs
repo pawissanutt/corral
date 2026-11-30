@@ -99,6 +99,7 @@ const ROLES: &[(&str, &str)] = &[
     // original theme, which draws those lines in their status ink alone.
     ("diff-line-add", "diff_added_background"),
     ("diff-line-del", "diff_removed_background"),
+    ("fail-wash", "error"),
 ];
 
 /// A literal, fully transparent colour in place of a role.
@@ -137,6 +138,7 @@ const FILLS: &[&str] = &[
     "diff-del-word",
     "diff-line-add",
     "diff-line-del",
+    "fail-wash",
 ];
 
 /// The quiet inks and rules: a fade of the terminal's own foreground under its default colours.
@@ -203,11 +205,6 @@ impl Palettes {
             Appearance::Light => self.light = id,
             Appearance::Dark => self.dark = id,
         }
-    }
-
-    /// Whether every slot is the original theme.
-    pub fn original(&self) -> bool {
-        self.light.is_none() && self.dark.is_none()
     }
 }
 

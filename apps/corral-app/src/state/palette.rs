@@ -60,6 +60,13 @@ pub(super) fn install(app: AppState) {
 impl AppState {
     /// Chooses the preset an appearance slot draws (`None`: the original theme).
     pub fn set_palette(&self, appearance: Appearance, id: Option<&str>) {
+        // Choosing the slot's current preset again changes nothing, so nothing hears of it.
+        if self
+            .palettes
+            .with_untracked(|palettes| palettes.slot(appearance) == id)
+        {
+            return;
+        }
         self.palettes
             .update(|palettes| palettes.set(appearance, id.map(str::to_owned)));
     }

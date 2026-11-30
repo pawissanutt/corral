@@ -158,6 +158,9 @@ pub(crate) fn viewer(
     let ready = signal(false);
     let status = signal(VIEWER_OPENING.to_owned());
     let to_viewer = handle;
+    // The page is reloaded only when what it is told changes: an equal look would load the
+    // same page, which a WebView does not navigate again, so it would never say `ready`.
+    let look = computed(move || crate::model::palette::viewer_look(&app.palettes.get(), dark()));
     effect(move || {
         let selection = selected.get();
         if ready.get() {
@@ -186,7 +189,7 @@ pub(crate) fn viewer(
                 .overflow_hidden()
                 // Loaded again over the app's appearance and palette when either changes.
                 .child(dynamic(move || {
-                    let look = crate::model::palette::viewer_look(&app.palettes.get(), dark());
+                    let look = look.get();
                     let ids = ids.clone();
                     let pick = std::rc::Rc::clone(&pick);
                     let page = page.clone();

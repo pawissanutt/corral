@@ -77,7 +77,8 @@
       "diff-add-mark": "#00000000",
       "diff-del-mark": "#00000000",
       "diff-line-add": "#00000000",
-      "diff-line-del": "#00000000"
+      "diff-line-del": "#00000000",
+      "fail-wash": "oklch(0.53 0.19 27)"
     },
     "dark": {
       "background": "oklch(0.195 0.012 240)",
@@ -150,7 +151,8 @@
       "diff-add-mark": "#00000000",
       "diff-del-mark": "#00000000",
       "diff-line-add": "#00000000",
-      "diff-line-del": "#00000000"
+      "diff-line-del": "#00000000",
+      "fail-wash": "oklch(0.70 0.18 25)"
     }
   }
 }
