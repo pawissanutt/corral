@@ -30,6 +30,10 @@ use crate::{
     views::json_len as json_bytes,
 };
 
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod watch_tests;
+
 const LIVE_IO_TIMEOUT: Duration = Duration::from_millis(250);
 const LIVE_HOST_EVENTS: usize = 512;
 pub(super) const LIVE_EVENT_BYTES: usize = 8 * 1024;

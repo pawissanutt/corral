@@ -11,7 +11,7 @@ use std::{
 use corral_engine::runner::ProcessRunner;
 use serde_json::{Value, json};
 
-use super::reader::{LivePage, LiveReader};
+use super::{LivePage, LiveReader};
 use crate::state::Shared;
 
 const ID: &str = "B-watch";
@@ -38,7 +38,7 @@ impl Fixture {
             json!({
                 "id": ID, "name": "watch", "workspaceRoot": root, "repoRoot": root,
                 "worktree": root, "here": true, "created": AT, "updated": AT,
-                "sessionFile": transcript, "socket": path,
+                "sessionFile": build.join("retained.jsonl"), "socket": path,
             })
             .to_string(),
         )
@@ -120,6 +120,9 @@ impl Exchange {
         let Self(command, args, mut reply) = self;
         assert_eq!(request["command"], command);
         assert_eq!(request["args"], args);
+        if reply.is_null() {
+            return;
+        } // EOF after accepting and reading the whole request.
         reply["version"] = json!(2);
         reply["id"] = request["id"].clone();
         writeln!(stream.get_mut(), "{reply}").unwrap();
@@ -156,13 +159,23 @@ fn build_watch_one_visit_per_pass_across_fast_restart() {
     assert_eq!((page.generation, page.next), (Some(2), 2));
     assert_eq!(page.events.len(), 2);
 
-    // A bad combined page must not displace the live host's journal with
-    // the retained record's path or advance either ring. Revalidate hello.
-    let mut malformed = fixture.watch([3, 2], "second", lifecycle(3), live(3, 3));
-    malformed.2["result"]["live"]["events"] = json!(false);
-    let hello = Exchange::result("hello", json!({}), fixture.hello.clone());
-    assert!(fixture.visit(&mut reader, vec![malformed, hello]).is_err());
-    assert_eq!(reader.cursors.live, 2);
+    // A bad page or EOF on an established connection must not displace the live
+    // host's journal with the retained record's path, or advance either ring.
+    for eof in [false, true] {
+        let mut malformed = fixture.watch([3, 2], "second", lifecycle(3), live(3, 3));
+        if eof {
+            malformed.2 = Value::Null;
+        } else {
+            malformed.2["result"]["live"]["events"] = json!(false);
+        }
+        let hello = Exchange::result("hello", json!({}), fixture.hello.clone());
+        assert!(fixture.visit(&mut reader, vec![malformed, hello]).is_err());
+        assert_eq!(
+            reader.journal.as_deref(),
+            Some(Path::new(fixture.hello["session_file"].as_str().unwrap()))
+        );
+        assert_eq!((reader.cursors.lifecycle, reader.cursors.live), (3, 2));
+    }
 
     let mut wrong = fixture.watch([3, 2], "second", lifecycle(3), live(3, 3));
     wrong.2["result"]["hello"]["session_id"] = json!("B-other");

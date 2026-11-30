@@ -1,6 +1,6 @@
 //! Read-only Build watch resolution: a Pi host can prove its identity and return both rings
 //! on one connection. Other callers keep the standalone Build lifecycle resolution.
-use super::{Hello, Path, PathBuf, Result, Session, Shared, disconnected, probe};
+use super::{Client, Hello, Path, PathBuf, Result, Session, Shared, probe, probe_socket};
 use corral_engine::runner::pi::PiRefusal;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -55,27 +55,31 @@ pub(crate) fn resolve_watch<L: DeserializeOwned, R: DeserializeOwned, A: Seriali
                 legacy => return build.observe(&socket, legacy.map(|hello| hello.hello)),
             }
         }
-        let reply: WatchReply<L, R> = match probe(&socket, "watch_since", args(&socket)) {
-            Ok(reply) => reply,
-            Err(error) if disconnected(&error) => return Ok(None),
-            Err(error)
-                if error
-                    .downcast_ref::<PiRefusal>()
-                    .is_some_and(|refusal| refusal.code == "unknown_command") =>
-            {
-                *legacy_socket = Some(socket.clone().into_owned());
-                return build.observe(&socket, probe(&socket, "hello", json!({})));
-            }
-            Err(error) => {
-                // A malformed page need not mean the host is unreachable. Recover
-                // the verified journal identity without consuming either cursor.
-                let observed = build.observe(&socket, probe(&socket, "hello", json!({})))?;
-                if observed.is_some() {
-                    rings = Some(Err(error));
-                }
-                return Ok(observed);
-            }
+        let (stream, deadline) = match probe_socket(&socket) {
+            Ok(connected) => connected,
+            Err(error) => return build.observe(&socket, Err(error)),
         };
+        let reply: WatchReply<L, R> =
+            match Client::request_on(stream, "watch_since", args(&socket), deadline) {
+                Ok(reply) => reply,
+                Err(error)
+                    if error
+                        .downcast_ref::<PiRefusal>()
+                        .is_some_and(|refusal| refusal.code == "unknown_command") =>
+                {
+                    *legacy_socket = Some(socket.clone().into_owned());
+                    return build.observe(&socket, probe(&socket, "hello", json!({})));
+                }
+                Err(error) => {
+                    // A malformed page need not mean the host is unreachable. Recover
+                    // the verified journal identity without consuming either cursor.
+                    let observed = build.observe(&socket, probe(&socket, "hello", json!({})))?;
+                    if observed.is_some() {
+                        rings = Some(Err(error));
+                    }
+                    return Ok(observed);
+                }
+            };
         *legacy_socket = None;
         let observed = build.observe(&socket, Ok(reply.hello))?;
         if observed.is_some() {

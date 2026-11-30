@@ -2,6 +2,7 @@
 use std::{
     fs,
     io::{self, ErrorKind},
+    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -590,10 +591,15 @@ fn bounded(text: &str, bytes: usize) -> String {
     text[..text.floor_char_boundary(bytes.min(text.len()))].into()
 }
 
-fn probe<R: DeserializeOwned>(socket: &Path, command: &str, args: impl Serialize) -> Result<R> {
+fn probe_socket(socket: &Path) -> Result<(UnixStream, Instant)> {
     let deadline = Instant::now() + PROBE;
     let stream = forward::connect(socket, deadline)
         .with_context(|| format!("connect to build socket {}", socket.display()))?;
+    Ok((stream, deadline))
+}
+
+fn probe<R: DeserializeOwned>(socket: &Path, command: &str, args: impl Serialize) -> Result<R> {
+    let (stream, deadline) = probe_socket(socket)?;
     Client::request_on(stream, command, args, deadline)
 }
 
