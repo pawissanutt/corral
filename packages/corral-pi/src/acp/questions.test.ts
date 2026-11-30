@@ -43,12 +43,14 @@ const write = (text: string) => ({ answers: [{ text }] });
 test("ACP question accepts only one offered option and never creates a permission receipt", async () => {
   const f = fixture();
   const value = "a".repeat(90);
-  const pending = f.hold({ maxBytes: 1024, choices: [value, "no"], choiceTitles: ["Yes", "No"] });
+  const pending = f.hold({ maxBytes: 1024, minChars: 2, maxChars: 90, choices: [value, "no"], choiceTitles: ["Yes", "No"] });
   const card = f.card();
   const id = card.id;
   assert.match(id, /^acp-question:gen:[a-f0-9]{8}-(?:[a-f0-9]{4}-)4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
   assert.deepEqual(card.questions[0]?.options[0], { id: "@1", label: "Yes", destructive: false });
   assert.equal(card.questions[0]?.free_text, false);
+  assert.equal(card.questions[0]?.min_chars, undefined);
+  assert.equal(card.questions[0]?.max_chars, undefined);
   assert.equal(Date.parse(card.expires_at!) - Date.parse(card.opened_at), ACP_QUESTION_TIMEOUT_MS);
   assert.deepEqual(f.answer(id.replace(":gen:", ":old:"), choose("@1")), { status: "missing" });
   assert.throws(() => f.answer(id, choose("allow_once")));
@@ -63,15 +65,19 @@ test("ACP question accepts only one offered option and never creates a permissio
 
 test("ACP free text applies both the field limits and the Unicode byte cap; dismiss declines", async () => {
   const f = fixture();
-  const pending = f.hold({ maxBytes: 5, minBytes: 2 });
+  const pending = f.hold({ maxBytes: 9, minChars: 2, maxChars: 3 });
   const id = f.card().id;
+  for (const invalid of ["夏", "🌿", "abcd", "", "\uD800", "🌿🌿夏"]) assert.throws(() => f.answer(id, write(invalid)));
   assert.equal(f.card().questions[0]?.free_text, true);
-  for (const invalid of ["x", "", "\uD800", "🌿🌿"]) assert.throws(() => f.answer(id, write(invalid)));
+  assert.equal(f.card().questions[0]?.min_chars, 2);
+  assert.equal(f.card().questions[0]?.max_chars, 3);
   assert.throws(() => f.answer(id, choose("some-option")));
-  assert.deepEqual(f.answer(id, write("é")), { status: "answered" });
-  assert.deepEqual(await pending, { action: "accept", value: "é" });
+  assert.deepEqual(f.answer(id, write("夏夏夏")), { status: "answered" });
+  assert.deepEqual(await pending, { action: "accept", value: "夏夏夏" });
   const toDismiss = f.hold();
   const next = f.card().id;
+  assert.equal(f.card().questions[0]?.min_chars, undefined);
+  assert.equal(f.card().questions[0]?.max_chars, undefined);
   assert.throws(() => f.answer(next, write("x".repeat(1025))));
   assert.deepEqual(f.answer(next, { dismiss: true, answers: [] }), { status: "dismissed" });
   assert.deepEqual(await toDismiss, { action: "decline" });

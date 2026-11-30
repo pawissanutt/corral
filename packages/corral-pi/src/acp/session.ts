@@ -80,15 +80,22 @@ export interface AcpPermissionRequest {
   readonly options: ReadonlyArray<Readonly<{ optionId: string; kind: (typeof permissionKinds)[number] }>>;
 }
 
+export interface AcpQuestionLimits {
+  /** JSON Schema length bounds, in Unicode scalar values. */
+  minChars?: number;
+  maxChars?: number;
+  /** Independent UTF-8 transport budget. */
+  maxBytes: number;
+}
+
 export interface AcpQuestionRequest {
   readonly requestId: string | number;
   readonly sessionId: string;
   readonly message: string;
-  readonly field: Readonly<{
+  readonly field: Readonly<AcpQuestionLimits & {
     name: string; title?: string; description?: string; choices?: readonly string[];
     /** Display labels parallel to `choices`; the answer is always the choice itself. */
     choiceTitles?: readonly string[];
-    minBytes?: number; maxBytes: number;
   }>;
 }
 
@@ -127,7 +134,7 @@ export class AcpSessionError extends Error {
 
 const STARTUP_MS = 30_000;
 const STARTUP_OBSERVATIONS_MAX = 8;
-const QUESTION_ANSWER_MAX = 1024;
+export const ACP_QUESTION_MAX_ANSWER_BYTES = 1024;
 const TURN_QUESTIONS_MAX = 64;
 const OPTION_MS = 30_000;
 const CANCEL_CONFIRM_MS = 5_000;
@@ -168,26 +175,28 @@ function questionText(value: unknown, max: number): string | undefined {
   return cutBytes(clean(value).trim(), max) || undefined;
 }
 
-function questionValue(value: unknown, max: number): value is string {
-  return typeof value === "string" && value.length > 0 && value.isWellFormed() && Buffer.byteLength(value) <= max;
+export function acpQuestionValue(value: unknown, limits: AcpQuestionLimits): value is string {
+  if (typeof value !== "string" || value.length === 0 || !value.isWellFormed() || Buffer.byteLength(value) > limits.maxBytes) return false;
+  const chars = [...value].length;
+  return chars >= (limits.minChars ?? 1) && chars <= (limits.maxChars ?? Infinity);
 }
 
-function questionChoices(value: unknown, max: number): readonly string[] | undefined {
+function questionChoices(value: unknown, limits: AcpQuestionLimits): readonly string[] | undefined {
   if (!Array.isArray(value) || value.length < 1 || value.length > 8) return;
   const choices: string[] = [];
   for (const choice of value) {
-    if (!questionValue(choice, max) || !choice.trim() || sensitive.test(choice) || choice !== clean(choice) || choices.includes(choice)) return;
+    if (!acpQuestionValue(choice, limits) || !choice.trim() || sensitive.test(choice) || choice !== clean(choice) || choices.includes(choice)) return;
     choices.push(choice);
   }
   return Object.freeze(choices);
 }
 
 /** A single-select `oneOf: [{const, title?}]`, as both providers express finite choices. */
-function questionOneOf(value: unknown, max: number): { choices: readonly string[]; titles: readonly string[] } | undefined {
+function questionOneOf(value: unknown, limits: AcpQuestionLimits): { choices: readonly string[]; titles: readonly string[] } | undefined {
   if (!Array.isArray(value) || value.length < 1 || value.length > 8) return;
   const entries = value.map(obj);
   if (entries.some(entry => !entry || !onlyKeys(entry, ["const", "title"]))) return;
-  const choices = questionChoices(entries.map(entry => entry?.const), max);
+  const choices = questionChoices(entries.map(entry => entry?.const), limits);
   if (!choices) return;
   const titles: string[] = [];
   for (const [index, entry] of entries.entries()) {
@@ -216,22 +225,22 @@ function questionField(value: unknown): AcpQuestionRequest["field"] | undefined 
   const length = (value: unknown, min: number) =>
     value === undefined || (typeof value === "number" && Number.isSafeInteger(value) && value >= min);
   if (!length(maxLength, 1) || !length(minLength, 0) || (choices !== undefined && oneOf !== undefined)) return;
-  // The holder has a byte budget, which conservatively also bounds the
-  // schema's maximum number of Unicode characters without altering answers.
-  const maxBytes = Math.min(QUESTION_ANSWER_MAX, typeof maxLength === "number" ? maxLength : QUESTION_ANSWER_MAX);
-  // A minimum in characters is at most that many bytes; the host rejects shorter answers.
-  const minBytes = typeof minLength === "number" && minLength > 1 ? minLength : undefined;
-  if (minBytes !== undefined && minBytes > maxBytes) return;
-  const enumerated = choices === undefined ? undefined : questionChoices(choices, maxBytes);
+  const limits: AcpQuestionLimits = {
+    maxBytes: ACP_QUESTION_MAX_ANSWER_BYTES,
+    ...(typeof minLength === "number" ? { minChars: minLength } : {}),
+    ...(typeof maxLength === "number" ? { maxChars: maxLength } : {}),
+  };
+  // Every scalar uses at least one byte; decline if no nonempty answer can fit.
+  if ((limits.minChars ?? 1) > Math.min(limits.maxBytes, limits.maxChars ?? Infinity)) return;
+  const enumerated = choices === undefined ? undefined : questionChoices(choices, limits);
   if (choices !== undefined && !enumerated) return;
-  const single = oneOf === undefined ? undefined : questionOneOf(oneOf, maxBytes);
+  const single = oneOf === undefined ? undefined : questionOneOf(oneOf, limits);
   if (oneOf !== undefined && !single) return;
   const offered = enumerated ?? single?.choices;
   const title = questionText(field.title, 512);
   const description = questionText(field.description, 512);
-  return Object.freeze({ name, maxBytes, ...(title ? { title } : {}), ...(description ? { description } : {}),
-    ...(offered ? { choices: offered } : {}), ...(single ? { choiceTitles: single.titles } : {}),
-    ...(minBytes !== undefined && !offered ? { minBytes } : {}) });
+  return Object.freeze({ name, ...limits, ...(title ? { title } : {}), ...(description ? { description } : {}),
+    ...(offered ? { choices: offered } : {}), ...(single ? { choiceTitles: single.titles } : {}) });
 }
 
 /** Cut to at most `max` UTF-16 units without leaving a lone high surrogate. */
@@ -734,8 +743,7 @@ export class AcpSession {
       try { void holdQuestion(exact, signal).then(finish, () => finish()); } catch { finish(); }
     });
     if (this.#turn !== turn || this.#state !== "prompting" || signal.aborted || decision?.action === "cancel") return cancel;
-    if (decision?.action !== "accept" || !questionValue(decision.value, field.maxBytes) ||
-        Buffer.byteLength(decision.value) < (field.minBytes ?? 1) ||
+    if (decision?.action !== "accept" || !acpQuestionValue(decision.value, field) ||
         (field.choices && !field.choices.includes(decision.value))) return decline;
     return { action: "accept", content: { [field.name]: decision.value } };
   }

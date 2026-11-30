@@ -660,15 +660,15 @@ test("a single exact choice is accepted once for the current prompting session",
   const turn = session.prompt("go");
   assert.deepEqual(await agent.question({ sessionId: "foreign-session" }), decline);
   const exact = agent.question({ message: "\x1b[31mHow much detail?\x1b[0m", requestedSchema: questionSchema({
-    type: "string", title: "Detail", description: "The level of detail", enum: ["brief", "full"], maxLength: 5,
+    type: "string", title: "Detail", description: "The level of detail", enum: ["brief", "夏夏夏"], maxLength: 5,
   }) });
   assert.deepEqual(heard, [{ requestId: 456, sessionId, message: "How much detail?", field: {
-    name: "detail", title: "Detail", description: "The level of detail", choices: ["brief", "full"], maxBytes: 5,
+    name: "detail", title: "Detail", description: "The level of detail", choices: ["brief", "夏夏夏"], maxBytes: 1024, maxChars: 5,
   } }]);
   assert.ok(Object.isFrozen(heard[0]?.field.choices));
   assert.deepEqual(await agent.question(), decline); // An in-flight duplicate cannot create a second card.
-  answer.resolve({ action: "accept", value: "brief" });
-  assert.deepEqual(await exact, { action: "accept", content: { detail: "brief" } });
+  answer.resolve({ action: "accept", value: "夏夏夏" });
+  assert.deepEqual(await exact, { action: "accept", content: { detail: "夏夏夏" } });
   assert.deepEqual(await agent.question(), decline); // Reusing an answered id cannot answer twice.
   assert.equal(heard.length, 1);
   agent.promptReply.resolve({ stopReason: "end_turn" });
@@ -692,12 +692,6 @@ test("single-select oneOf and tool-linked questions keep the const as the only a
   assert.deepEqual(heard[0]?.field, { name: "detail", maxBytes: 1024, choices: ["brief", "full"], choiceTitles: ["Brief", "Full detail"] });
   answer = { action: "accept", value: "full" };
   assert.deepEqual(await agent.question(choice, 2), { action: "accept", content: { detail: "full" } });
-  const text = { requestedSchema: questionSchema({ type: "string", minLength: 3, maxLength: 8 }) };
-  answer = { action: "accept", value: "ab" };
-  assert.deepEqual(await agent.question(text, 3), decline);
-  assert.deepEqual(heard[2]?.field, { name: "detail", maxBytes: 8, minBytes: 3 });
-  answer = { action: "accept", value: "abc" };
-  assert.deepEqual(await agent.question(text, 4), { action: "accept", content: { detail: "abc" } });
   await session.stop();
   await turn;
 });
@@ -717,6 +711,11 @@ test("unsupported schemas, tool-linked and secret forms decline without an owner
       { type: "string", default: "unsafe" }, { type: "string", title: "API key" }, { type: "string", pattern: ".*" },
       { type: "string", oneOf: [{ const: "a", description: "extra" }] }, { type: "string", oneOf: [{ const: "a" }, { const: "a" }] },
       { type: "string", oneOf: [{ const: "a" }], enum: ["a"] }, { type: "string", minLength: 9, maxLength: 8 },
+      { type: "string", minLength: 2, enum: ["夏夏", "夏"] },
+      { type: "string", minLength: 2, oneOf: [{ const: "夏夏" }, { const: "夏" }] },
+      { type: "string", maxLength: 3, enum: ["夏夏", "abcd"] },
+      { type: "string", maxLength: 3, oneOf: [{ const: "夏夏" }, { const: "abcd" }] },
+      { type: "string", maxLength: 342, enum: ["夏夏", "夏".repeat(342)] },
       { type: "string", maxLength: 0 },
       { type: "string", maxLength: 1.25 }, { type: "string", enum: ["x", "x"] },
       { type: "string", enum: Array.from({ length: 9 }, (_, i) => String(i)) },
@@ -733,8 +732,9 @@ test("unsupported schemas, tool-linked and secret forms decline without an owner
 
 test("answers are revalidated; decline and expiry never synthesize content", async () => {
   const agent = new Agent();
+  const heard: AcpQuestionRequest[] = [];
   let answer: AcpQuestionOutcome = { action: "decline" };
-  const session = agent.session({ async holdQuestion() { return answer; } });
+  const session = agent.session({ async holdQuestion(request) { heard.push(request); return answer; } });
   await session.start(launch);
   const turn = session.prompt("go");
   const text = { requestedSchema: questionSchema({ type: "string" }) };
@@ -751,6 +751,16 @@ test("answers are revalidated; decline and expiry never synthesize content", asy
   for (const [index, value] of ["   ", "  yes 夏  "].entries()) {
     answer = { action: "accept", value };
     assert.deepEqual(await agent.question(text, 8 + index), { action: "accept", content: { detail: value } });
+  }
+  const bounded = { requestedSchema: questionSchema({ type: "string", minLength: 2, maxLength: 3 }) };
+  for (const [index, value] of ["夏", "🌿", "abcd"].entries()) {
+    answer = { action: "accept", value };
+    assert.deepEqual(await agent.question(bounded, 10 + index), decline);
+  }
+  assert.deepEqual(heard.at(-1)?.field, { name: "detail", maxBytes: 1024, minChars: 2, maxChars: 3 });
+  for (const [index, value] of ["夏夏", "夏夏夏", "🌿夏夏"].entries()) {
+    answer = { action: "accept", value };
+    assert.deepEqual(await agent.question(bounded, 13 + index), { action: "accept", content: { detail: value } });
   }
   await session.stop();
   await turn;
