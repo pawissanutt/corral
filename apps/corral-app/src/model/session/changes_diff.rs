@@ -364,10 +364,9 @@ pub(super) fn file_diff(cx: &Cx<'_>, opened: &Opened<'_>) -> FileDiff {
                 .file
                 .is_some_and(|file| !file.outside && !file.status.contains('D')))
         .then(|| {
-            Action::Files(super::FilesAction::Open {
+            Action::Files(super::FilesAction::Explore {
                 session: session.clone(),
-                path: path.to_owned(),
-                directory: false,
+                path: Some(path.to_owned()),
             })
         }),
         close: Action::Changes(ChangesAction::Close {

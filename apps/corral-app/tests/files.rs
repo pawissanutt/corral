@@ -428,3 +428,111 @@ fn phone_open_file_from_a_root_goes_back_to_it() {
     app.browser().forward().unwrap();
     app.wait_for("id:files-pick-corral").unwrap();
 }
+
+/// T-14_R1's page, a task run whose worktree holds an uncommitted `title.rs` and an untracked
+/// `NOTES.md`, with an unsent draft in its composer.
+fn run_page(idiom: Idiom) -> Headless {
+    let mut app = start(idiom);
+    if idiom == Idiom::Phone {
+        app.press("id:tab-sessions").unwrap();
+    } else {
+        app.press("id:nav-sessions").unwrap();
+    }
+    app.press("id:agent-T-14_R1").unwrap();
+    if idiom != Idiom::Phone {
+        app.press("id:btn-open-page").unwrap();
+    }
+    app.wait_for("id:field-message").unwrap();
+    app.type_text("id:field-message", "Half-written steer")
+        .unwrap();
+    app
+}
+
+fn draft(app: &Headless) -> Option<String> {
+    app.screen()
+        .input_text("id:field-message")
+        .unwrap()
+        .map(str::to_owned)
+}
+
+/// A task run's Files is the shared explorer at its own worktree: an untracked file opens there,
+/// its neighbours browse, and the way back returns to the session with its draft. A line the
+/// conversation cites opens at that worktree too, Show in folder lists its neighbours, Close
+/// returns to the message, and the session's own view stays one explicit step away.
+#[test]
+fn session_files_open_the_runs_worktree_in_files_and_return_to_the_draft() {
+    let mut app = run_page(Idiom::Desktop);
+    app.press("id:btn-view-files").unwrap();
+    app.wait_for("id:files-row-NOTES.md").unwrap();
+    let url = app.browser().url().map(str::to_owned).unwrap_or_default();
+    assert!(url.contains("/insight/files/corral/"), "{url}");
+    app.press("id:files-row-NOTES.md").unwrap();
+    app.wait_for("text:/Untracked notes from the run/").unwrap();
+    assert!(app.screen().matches("id:file-live").unwrap());
+    app.press("id:btn-file-close").unwrap();
+    app.press("id:files-row-src").unwrap();
+    app.wait_for("id:files-row-src/lib.rs").unwrap();
+    app.press("id:files-row-src/lib.rs").unwrap();
+    app.wait_for("text:/pub mod artifacts;/").unwrap();
+    app.press("id:btn-files-return").unwrap();
+    app.wait_for("id:field-message").unwrap();
+    assert_eq!(draft(&app).as_deref(), Some("Half-written steer"));
+
+    app.press("text:src/artifacts/title.rs:7").unwrap();
+    app.wait_for("id:file-preview").unwrap();
+    app.wait_for("text:/Work in progress/").unwrap();
+    assert!(app.screen().matches("id:file-line-7").unwrap());
+    app.press("id:btn-file-show-folder").unwrap();
+    app.wait_for("id:files-row-src/artifacts/mod.rs").unwrap();
+    app.press("id:btn-file-show-preview").unwrap();
+    app.wait_for("id:btn-file-session-files").unwrap();
+    app.press("id:btn-file-close").unwrap();
+    app.wait_for_gone("id:file-preview", Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(draft(&app).as_deref(), Some("Half-written steer"));
+
+    // What the shared preview does not draw stays in the session's own view.
+    app.press("text:src/artifacts/title.rs:7").unwrap();
+    app.press("id:btn-file-session-files").unwrap();
+    app.wait_for("id:files-tree").unwrap();
+    app.wait_for("text:Current worktree copy").unwrap();
+    assert!(!app.screen().matches("id:file-preview").unwrap());
+}
+
+/// The same on the phone: Files and the cited file are pages of their own, and Back returns to
+/// the session with its draft.
+#[test]
+fn phone_session_files_and_a_cited_line_return_to_the_draft() {
+    let mut app = run_page(Idiom::Phone);
+    app.press("id:btn-session-actions").unwrap();
+    app.press("id:act-view-files").unwrap();
+    app.wait_for("id:files-row-NOTES.md").unwrap();
+    app.press("id:files-row-NOTES.md").unwrap();
+    app.wait_for("text:/Untracked notes from the run/").unwrap();
+    app.browser().back().unwrap();
+    app.wait_for("id:files-row-src").unwrap();
+    app.browser().back().unwrap();
+    app.wait_for("id:field-message").unwrap();
+    assert_eq!(draft(&app).as_deref(), Some("Half-written steer"));
+
+    app.press("text:src/artifacts/title.rs:7").unwrap();
+    app.wait_for("text:/Work in progress/").unwrap();
+    app.browser().back().unwrap();
+    app.wait_for("id:field-message").unwrap();
+    assert_eq!(draft(&app).as_deref(), Some("Half-written steer"));
+}
+
+/// A role without file access gets no way into files: Ask's assistant session offers no Files
+/// view, and its page names no worktree for the explorer.
+#[test]
+fn an_assistant_session_offers_no_files() {
+    let mut app = start(Idiom::Desktop);
+    app.press("id:nav-sessions").unwrap();
+    app.press("id:agent-A-15").unwrap();
+    app.wait_for("text:/Is T-14 drawing real dates yet/")
+        .unwrap();
+    assert!(!app.screen().matches("id:btn-view-files").unwrap());
+    app.press_key("alt+f").unwrap();
+    assert!(!app.screen().matches("id:field-files-search").unwrap());
+    assert!(!app.screen().matches("id:files-tree").unwrap());
+}

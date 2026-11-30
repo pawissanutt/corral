@@ -80,6 +80,12 @@ pub enum Effect {
     FindArtifacts(Id),
     /// Open a project file over the page in view, at its version and lines.
     OpenFile(crate::model::files::FileTarget),
+    /// Insight › Files where `at` stands, `open` in its preview, with a way back to the page in
+    /// view: a session's Files at its own worktree.
+    BrowseFiles {
+        at: crate::model::files::browse::At,
+        open: Option<crate::model::files::FileTarget>,
+    },
     /// Open an artifact full size in the finder, at a cited section when there is one.
     OpenArtifact {
         reference: String,

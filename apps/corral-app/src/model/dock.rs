@@ -236,7 +236,11 @@ pub fn page_for(action: &super::session::Action) -> Option<super::Live> {
         | Action::Changes(
             ChangesAction::Open { session, .. } | ChangesAction::OpenOwn { session, .. },
         )
-        | Action::Files(FilesAction::Open { session, .. })
+        | Action::Files(
+            FilesAction::Open { session, .. }
+            | FilesAction::Explore { session, .. }
+            | FilesAction::Classic { session, .. },
+        )
         | Action::Sidebar(
             SidebarAction::Agent { session, .. }
             | SidebarAction::Job { session, .. }

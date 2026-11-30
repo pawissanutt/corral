@@ -165,6 +165,9 @@ pub struct Preview {
     pub current: Option<FileTarget>,
     /// Reread the lines: the live worktree's bytes may have changed.
     pub reread: Option<DetailRef>,
+    /// The session whose own Files view opens this file of its worktree, for what this preview
+    /// does not draw (rendered Markdown, images, a sandboxed HTML page, a large file whole).
+    pub classic: Option<crate::model::Id>,
 }
 
 pub fn preview(feed: &Feed, target: &FileTarget) -> Preview {
@@ -214,8 +217,20 @@ pub fn preview(feed: &Feed, target: &FileTarget) -> Preview {
         }),
         current,
         reread,
+        classic: classic(feed, target),
         target: target.clone(),
     }
+}
+
+/// The task run whose worktree `target` reads, while corrald still serves its session Files.
+fn classic(feed: &Feed, target: &FileTarget) -> Option<crate::model::Id> {
+    let (Version::Live { session, .. } | Version::Worktree(session)) = &target.version else {
+        return None;
+    };
+    (target.ask.is_none()
+        && feed.capable(corral_protocol::app::SESSION_FILES_V1)
+        && feed.agents.contains_key(session.as_str()))
+    .then(|| crate::model::Id::from(session.as_str()))
 }
 
 /// A text without a recorded version: what that means, and the one step to read it as it is

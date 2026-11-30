@@ -215,6 +215,40 @@ impl AppState {
         )]);
     }
 
+    /// Files where `at` stands, `open` in its preview, with Files' way back to the page in
+    /// view (a session's Files at its own worktree). The phone pushes Files over that page, so
+    /// Back returns to it as it was.
+    pub fn browse_files(&self, at: browse::At, open: Option<FileTarget>) {
+        let nav = self.nav.get_untracked();
+        if !(nav.destination == Destination::Files && nav.live().is_none()) {
+            self.files.from.set(Some((caller_name(&nav), nav.clone())));
+        }
+        self.files_act(browse::Action::At(at));
+        self.files.settle_switches();
+        if self.form == crate::model::Form::Phone {
+            self.change(|nav| nav.open_files_over());
+        } else {
+            self.go(Destination::Files);
+        }
+        if let Some(target) = open {
+            self.open_file(target);
+        }
+    }
+
+    /// The session's own Files view at `path`, for what the shared preview does not draw.
+    pub fn open_session_files(&self, session: crate::model::Id, path: String) {
+        use crate::model::session::{Action, FilesAction};
+        self.files.from.set(None);
+        self.open_live(crate::model::Live::Session(session.clone()));
+        self.session_input(
+            Action::Files(FilesAction::Classic {
+                session,
+                path: Some(path),
+            }),
+            false,
+        );
+    }
+
     /// The palette's sheet has gone: Files that the phone's Open file waited with goes over the
     /// page in view now.
     pub fn palette_gone(&self) {

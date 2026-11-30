@@ -119,3 +119,31 @@ fn a_files_address_round_trips() {
         Some(root)
     );
 }
+
+/// A run's worktree that has gone says so and lists nothing: the page never pins to, or reads,
+/// another version in its place.
+#[test]
+fn an_expired_worktree_shows_no_other_version() {
+    let state = State::at(At {
+        project: "corral".into(),
+        version: Version::Worktree("T-9_R1".into()),
+        folder: String::new(),
+        selected: Some("src/lib.rs".into()),
+    });
+    let read = resolve_read(&state).expect("a selection");
+    let feed = feed_with(&[(
+        read,
+        DetailBody::VersionedFile(VersionedFileDetail::Unavailable {
+            reason: FileUnavailable::MissingVersion,
+        }),
+    )]);
+    let shown = page(&state, &feed);
+    let Status::Unavailable(words, retry) = &shown.status else {
+        panic!("{:?}", shown.status);
+    };
+    assert!(words.contains("T-9_R1's worktree is gone"), "{words}");
+    assert!(retry.is_some());
+    assert!(shown.rows.is_empty());
+    assert_eq!(resolved(&feed, &state), None);
+    assert!(state.target("src/lib.rs").is_none());
+}

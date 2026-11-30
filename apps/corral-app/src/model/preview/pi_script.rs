@@ -308,7 +308,7 @@ pub(super) fn populate(feed: &mut Feed) {
         &at(HOUR + 40 * MINUTE),
         &["Use the device's time zone, not UTC."],
         vec![
-            text("Understood: labels use the device's zone; corrald already sends RFC 3339 times."),
+            text("Understood: labels use the device's zone; corrald already sends RFC 3339 times. The title helper I am also changing is `src/artifacts/title.rs:7`."),
             tool_call("edit", "src/model/timeline/axis.rs", &["+14 −6"]),
         ],
     );

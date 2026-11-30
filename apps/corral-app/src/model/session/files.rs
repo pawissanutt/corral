@@ -173,11 +173,46 @@ pub enum FilesAction {
     Close { session: Id },
     /// A file at an exact version and lines, in the shared preview over the page.
     Preview(crate::model::files::FileTarget),
+    /// Insight › Files at the task run's own worktree, `path` selected and opened, with a way
+    /// back to the session; the session's own view where Files cannot read the session.
+    Explore { session: Id, path: Option<String> },
+    /// The session's own Files view, at `path` when given: what the shared preview does not
+    /// draw (rendered Markdown, images, a sandboxed HTML page, a large file's whole fetch).
+    Classic { session: Id, path: Option<String> },
 }
 
 pub(super) fn act(state: &mut State, action: FilesAction, feed: &Feed) -> Vec<Effect> {
     let (session, reads) = match action {
         FilesAction::Preview(target) => return vec![Effect::OpenFile(target)],
+        FilesAction::Explore { session, path } if explorer(feed, &session).is_some() => {
+            return explore(feed, &session, path.as_deref());
+        }
+        FilesAction::Explore {
+            session,
+            path: None,
+        }
+        | FilesAction::Classic {
+            session,
+            path: None,
+        } => return state.tab(session, Tab::Files, feed),
+        FilesAction::Explore {
+            session,
+            path: Some(path),
+        }
+        | FilesAction::Classic {
+            session,
+            path: Some(path),
+        } => {
+            return act(
+                state,
+                FilesAction::Open {
+                    session,
+                    path,
+                    directory: false,
+                },
+                feed,
+            );
+        }
         FilesAction::Open {
             session,
             path,
@@ -249,18 +284,42 @@ pub(super) fn act(state: &mut State, action: FilesAction, feed: &Feed) -> Vec<Ef
     };
     if state.ui(session.as_str()).tab != Tab::Files {
         // Entering the tab reads everything it shows.
-        return state.act(
-            Action::Tab {
-                session,
-                tab: Tab::Files,
-            },
-            feed,
-        );
+        return state.tab(session, Tab::Files, feed);
     }
     reads
         .into_iter()
         .flat_map(|target| state.act(Action::Refresh(target), feed))
         .collect()
+}
+
+/// The project and worktree a session's Files browses in the shared explorer: a task run's own
+/// worktree, while corrald serves files by version. A child's conversation, a build, Code and
+/// Ask name no worktree of a run, so they keep the session's own view or none.
+pub fn explorer(feed: &Feed, session: &Id) -> Option<(String, crate::model::files::Version)> {
+    if !feed.capable(corral_protocol::app::VERSIONED_FILES_V1) || session.contains("/child/") {
+        return None;
+    }
+    let origin = crate::model::files::mention::session_origin(feed, session.as_str())?;
+    Some((origin.project, origin.version?))
+}
+
+/// Insight › Files at the session's worktree, `path` selected in its folder and opened.
+pub(super) fn explore(feed: &Feed, session: &Id, path: Option<&str>) -> Vec<Effect> {
+    use crate::model::files::{FileTarget, browse::At};
+    let Some((project, version)) = explorer(feed, session) else {
+        return Vec::new();
+    };
+    let path = path
+        .map(|path| path.trim_matches('/'))
+        .filter(|path| !path.is_empty());
+    let at = At {
+        project: project.clone(),
+        version: version.clone(),
+        folder: path.map_or("", parent).to_owned(),
+        selected: path.map(str::to_owned),
+    };
+    let open = path.map(|path| FileTarget::new(&project, version, path, None));
+    vec![Effect::BrowseFiles { at, open }]
 }
 
 /// The kind of mark a file row leads with, from its name.

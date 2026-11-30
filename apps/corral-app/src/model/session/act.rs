@@ -218,47 +218,56 @@ impl State {
         self.sessions.entry(id.clone()).or_default()
     }
 
+    /// Shows `tab` of `session`'s page in the conversation's place.
+    pub(super) fn tab(&mut self, session: Id, tab: Tab, feed: &Feed) -> Vec<Effect> {
+        self.panel.give_way(tab != Tab::Chat);
+        // The explorer is a tree beside its preview: Details would be a third column
+        // listing files again. It closes on entry only, so the owner can reopen it.
+        if tab == Tab::Files && self.ui(session.as_str()).tab != Tab::Files && self.panel.shown() {
+            self.panel.open = Some(false);
+        }
+        let rows = tabs::rows(feed, session.as_str());
+        let ui = self.ui_mut(&session);
+        let refresh_files = tab == Tab::Files && ui.tab != tab;
+        if tab == Tab::Chat {
+            dock::leave(ui, feed.now);
+        }
+        if ui.tab == Tab::Chat || tab == Tab::Chat {
+            ui.seen = Some(rows);
+        }
+        ui.release_opened_receiver(feed.now);
+        ui.tab = tab;
+        ui.sub = None;
+        ui.focus = if tab == Tab::Chat {
+            Focus::Composer
+        } else {
+            Focus::Main
+        };
+        if refresh_files {
+            ui.files
+                .targets(&session)
+                .into_iter()
+                .map(|target| reread(feed, target))
+                .collect()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Handles a page action. Every engine or host operation goes out as an effect; nothing is
     /// simulated here.
     pub fn act(&mut self, action: Action, feed: &Feed) -> Vec<Effect> {
         match action {
-            Action::Tab { session, tab } => {
-                self.panel.give_way(tab != Tab::Chat);
-                // The explorer is a tree beside its preview: Details would be a third column
-                // listing files again. It closes on entry only, so the owner can reopen it.
+            // A task run's Files is the shared explorer at its own worktree; the session's own
+            // view stays for what that cannot read (`FilesAction::Classic`).
+            Action::Tab { session, tab }
                 if tab == Tab::Files
                     && self.ui(session.as_str()).tab != Tab::Files
-                    && self.panel.shown()
-                {
-                    self.panel.open = Some(false);
-                }
-                let rows = tabs::rows(feed, session.as_str());
-                let ui = self.ui_mut(&session);
-                let refresh_files = tab == Tab::Files && ui.tab != tab;
-                if tab == Tab::Chat {
-                    dock::leave(ui, feed.now);
-                }
-                if ui.tab == Tab::Chat || tab == Tab::Chat {
-                    ui.seen = Some(rows);
-                }
-                ui.release_opened_receiver(feed.now);
-                ui.tab = tab;
-                ui.sub = None;
-                ui.focus = if tab == Tab::Chat {
-                    Focus::Composer
-                } else {
-                    Focus::Main
-                };
-                if refresh_files {
-                    ui.files
-                        .targets(&session)
-                        .into_iter()
-                        .map(|target| reread(feed, target))
-                        .collect()
-                } else {
-                    Vec::new()
-                }
+                    && super::files::explorer(feed, &session).is_some() =>
+            {
+                super::files::explore(feed, &session, None)
             }
+            Action::Tab { session, tab } => self.tab(session, tab, feed),
             Action::Sub { session, sub } => {
                 self.panel.give_way(sub.is_some());
                 let ui = self.ui_mut(&session);
