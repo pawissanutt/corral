@@ -62,10 +62,15 @@ impl Subscriber {
         Ok(())
     }
 
+    pub(super) fn reset_on_next_page(&mut self) {
+        self.reset = true;
+    }
+
     pub(super) fn next(
         &mut self,
         shared: &Shared,
         build_rows: bool,
+        acp_workbench: bool,
     ) -> Result<Option<(Frame, bool)>> {
         if self.pending.is_some() {
             return Ok(None);
@@ -78,6 +83,8 @@ impl Subscriber {
                 shared.host.latest(shared.root())
             } else if self.topic == Topic::Assistant && build_rows {
                 shared.row_cache.assistant_with_builds(shared)?
+            } else if self.topic == Topic::Projects && acp_workbench {
+                shared.row_cache.projects_with_acp_workbench(shared)?
             } else {
                 shared.row_cache.get(shared, self.topic)?
             };

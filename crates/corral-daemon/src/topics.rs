@@ -109,11 +109,22 @@ impl<'a> Subscriptions<'a> {
             .caps
             .iter()
             .any(|cap| cap == wire::app::ACP_WORKER_V1);
-        self.sessions.acp_workbench = self.session_acp
+        let acp_workbench = self.session_acp
             && welcome
                 .caps
                 .iter()
                 .any(|cap| cap == wire::app::ACP_WORKBENCH_V1);
+        if self.sessions.acp_workbench != acp_workbench {
+            // A new HELLO must not continue a pinned project walk from the previous view.
+            for sub in self
+                .rows
+                .iter_mut()
+                .filter(|sub| sub.topic == Topic::Projects)
+            {
+                sub.reset_on_next_page();
+            }
+            self.sessions.acp_workbench = acp_workbench;
+        }
     }
 
     pub(crate) fn has_acp_workbench(&self) -> bool {
@@ -234,10 +245,11 @@ impl<'a> Subscriptions<'a> {
         self.acp_probe.flush(self.shared, conn)?;
         self.compaction.flush(conn)?;
         self.model_discovery.flush(conn)?;
+        let acp_workbench = self.has_acp_workbench();
         let mut i = 0;
         while i < self.rows.len() {
             let sub = &mut self.rows[i];
-            let result = sub.next(self.shared, self.build_rows);
+            let result = sub.next(self.shared, self.build_rows, acp_workbench);
             let close = match result {
                 Ok(Some((frame, close))) => {
                     conn.send_frame(&frame).context("pushing topic frame")?;

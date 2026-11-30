@@ -78,6 +78,15 @@ pub const INBOX_LIST_MAX: usize = 200;
 /// Per project: (items in To review, unread items, the latest change to any of its items).
 pub type InboxCounts = BTreeMap<String, (u64, u64, u64)>;
 
+// Unrestricted reads must also work on old read-only stores without the card column.
+fn card_column(excluded_prefix: Option<&str>) -> &'static str {
+    if excluded_prefix.is_some() {
+        "card"
+    } else {
+        "NULL"
+    }
+}
+
 impl Store {
     fn has_inbox(&self) -> Result<bool> {
         self.connection
@@ -191,6 +200,19 @@ impl Store {
         words: Option<&str>,
         limit: usize,
     ) -> Result<Vec<InboxItem>> {
+        self.inbox_items_excluding_card_prefix(view, project, words, limit, None)
+    }
+
+    /// An Inbox list that omits card ids starting with `excluded_prefix` before search or
+    /// limiting the result. Items without a card are always eligible.
+    pub fn inbox_items_excluding_card_prefix(
+        &self,
+        view: InboxView,
+        project: Option<&str>,
+        words: Option<&str>,
+        limit: usize,
+        excluded_prefix: Option<&str>,
+    ) -> Result<Vec<InboxItem>> {
         if !self.has_inbox()? {
             return Ok(Vec::new());
         }
@@ -203,8 +225,10 @@ impl Store {
             InboxView::ToReview => "open=1 ORDER BY seq DESC",
             InboxView::History => "open=0 ORDER BY resolved DESC, seq DESC",
         };
+        let card = card_column(excluded_prefix);
         let sql = format!(
             "SELECT document FROM inbox WHERE (?1 IS NULL OR project=?1)
+               AND instr({card}, ?4) IS NOT 1
                AND NOT EXISTS (SELECT 1 FROM json_each(?2) AS word
                                WHERE instr(search, word.value) = 0)
                AND {order} LIMIT ?3"
@@ -215,22 +239,37 @@ impl Store {
             .context("prepare inbox list")?;
         documents(
             &mut statement,
-            params![project, encode(&words)?, limit.min(INBOX_LIST_MAX) as i64],
+            params![
+                project,
+                encode(&words)?,
+                limit.min(INBOX_LIST_MAX) as i64,
+                excluded_prefix
+            ],
         )
     }
 
     pub fn inbox_counts(&self) -> Result<InboxCounts> {
+        self.inbox_counts_excluding_card_prefix(None)
+    }
+
+    /// Aggregate only visible items, including when choosing each project's latest change.
+    pub fn inbox_counts_excluding_card_prefix(
+        &self,
+        excluded_prefix: Option<&str>,
+    ) -> Result<InboxCounts> {
         if !self.has_inbox()? {
             return Ok(InboxCounts::new());
         }
+        let card = card_column(excluded_prefix);
         let mut statement = self
             .connection
-            .prepare_cached(
-                "SELECT project, SUM(open), SUM(unread), MAX(changed) FROM inbox WHERE project IS NOT NULL GROUP BY project",
-            )
+            .prepare_cached(&format!(
+                "SELECT project, SUM(open), SUM(unread), MAX(changed) FROM inbox
+                 WHERE project IS NOT NULL AND instr({card}, ?1) IS NOT 1 GROUP BY project"
+            ))
             .context("prepare inbox counts")?;
         let rows = statement
-            .query_map([], |row| {
+            .query_map([excluded_prefix], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     (

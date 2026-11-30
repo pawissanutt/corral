@@ -118,7 +118,7 @@ pub(super) fn read(engine: &Engine, query: DetailGet) -> Result<DetailReply> {
     })
 }
 
-fn paged_reply(query: &DetailGet, seq: u64, body: DetailBody) -> Result<DetailReply> {
+pub(super) fn paged_reply(query: &DetailGet, seq: u64, body: DetailBody) -> Result<DetailReply> {
     let etag = fingerprint(&(&query.target, &body))?;
     paginate_reply(query, seq, etag, body)
 }
@@ -143,11 +143,6 @@ fn body(engine: &Engine, target: &DetailRef) -> Result<DetailBody> {
         DetailRef::Citation { reference } => {
             DetailBody::Citation(citation::citation(engine, reference)?)
         }
-        DetailRef::Inbox {
-            history,
-            project,
-            filter,
-        } => super::inbox::page(store, *history, project.as_deref(), filter.as_deref())?,
         DetailRef::Task { id } => {
             // `not_found`, not a refusal: a client tells a cited task that does not exist from
             // a read that failed.

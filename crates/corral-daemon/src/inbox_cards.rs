@@ -1,6 +1,6 @@
 //! The owner's Inbox for questions a session host holds as live cards (`docs/guide/inbox.md`):
 //! the chats' and builds' current questions become items as their rows are read, and a card
-//! answered through `session.card.answer` keeps the answer its host confirmed. A task run's
+//! answered through `session.card.answer` keeps the outcome its host confirmed. A task run's
 //! question is the task's block, bound to its card by the engine's sync.
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -212,12 +212,16 @@ pub(crate) fn answered(
         .iter()
         .flat_map(|answer| answer.options.iter().cloned())
         .collect();
-    let text = answers
-        .iter()
-        .filter_map(|answer| answer.text.as_deref())
-        .collect::<Vec<_>>()
-        .join("; ");
-    let text = Some(text.as_str()).filter(|text| !text.is_empty());
+    // Workbench history needs only the outcome (and any selected option), not a second
+    // durable copy of free text the owner sent to the harness.
+    let text = (!card.starts_with(crate::sessions::acp::QUESTION_PREFIX)).then(|| {
+        answers
+            .iter()
+            .filter_map(|answer| answer.text.as_deref())
+            .collect::<Vec<_>>()
+            .join("; ")
+    });
+    let text = text.as_deref().filter(|text| !text.is_empty());
     // The resolved session: an alias (`quick`, `T-1/R1`) names the same cards as its id.
     let scope = CardScope {
         project: crate::builds::project_of(shared, &session.id),

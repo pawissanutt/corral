@@ -185,6 +185,190 @@ fn projects_delta_counts_only_open_tasks() {
 }
 
 #[test]
+fn acp_inbox_questions_and_count_changes_require_workbench_opt_in() {
+    use corral_engine::inbox::SessionCard;
+    use corral_protocol::{
+        self as wire,
+        detail::{DetailBody, DetailGet, DetailRef},
+        session_host::{CardAnswer, SessionCardAnswered},
+    };
+    use corral_types::inbox::{InboxResolution, InboxView, NewHandoff};
+
+    const SESSION: &str = "B-test";
+    const CARD: &str = "acp-question:generation:aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
+    const ANSWER: &str = "private answer marker";
+    let fixture = Fixture::new();
+    let shared = &fixture.shared;
+    // Only a project row and the host-availability check are needed; no Git fixture or host.
+    let config = shared.root().join(".corral-next/corral.toml");
+    fs::write(&config, "[projects.demo]\npath = \".\"\nbase = \"main\"\n").unwrap();
+    shared.acp_host_override.set(config).unwrap();
+    let engine = shared.engine().unwrap();
+    let handoff = engine
+        .inbox_handoff(NewHandoff {
+            project: Some("demo".into()),
+            task: None,
+            title: "Ordinary handoff".into(),
+            summary: None,
+            artifacts: vec![],
+            key: None,
+        })
+        .unwrap();
+    engine
+        .inbox_session_cards(
+            &[],
+            &[SessionCard {
+                session: SESSION.into(),
+                card: CARD.into(),
+                approval: false,
+                project: Some("demo".into()),
+                task: None,
+                title: "Harness asks you".into(),
+                summary: None,
+            }],
+        )
+        .unwrap();
+    let open = |workbench| {
+        let mut caps = vec![
+            wire::PROJECTS_V1.into(),
+            wire::app::INBOX_V1.into(),
+            wire::SESSION_ACP_V1.into(),
+        ];
+        if workbench {
+            caps.push(wire::app::ACP_WORKBENCH_V1.into());
+        }
+        let welcome = crate::app::dispatch::welcome(
+            shared,
+            wire::Hello {
+                proto: wire::Proto {
+                    major: wire::PROTO_MAJOR,
+                    minor: wire::PROTO_MINOR,
+                },
+                caps,
+                client: wire::ClientInfo {
+                    kind: "test".into(),
+                    version: "1".into(),
+                },
+            },
+        );
+        let mut subs = Subscriptions::new(shared);
+        subs.set_negotiated_acp(&welcome);
+        assert_eq!(subs.has_acp_workbench(), workbench);
+        subs.open(SubOpen {
+            topic: Topic::Projects,
+            scope: None,
+            since: None,
+        })
+        .unwrap();
+        subs
+    };
+    let page = |subs: &Subscriptions<'_>, history, filter: Option<&str>| {
+        let reply = crate::views::detail_for_client(
+            shared,
+            DetailGet {
+                target: DetailRef::Inbox {
+                    history,
+                    project: Some("demo".into()),
+                    filter: filter.map(str::to_owned),
+                },
+                page: None,
+                etag: None,
+            },
+            subs.system_features(),
+            subs.has_acp_workbench(),
+        )
+        .unwrap();
+        let Some(DetailBody::Inbox(page)) = reply.body else {
+            panic!("expected Inbox page");
+        };
+        page.rows
+    };
+    let counts = |subs: &mut Subscriptions<'_>| {
+        let Some(SubDelta::Projects { delta }) = receive(subs) else {
+            panic!("expected project rows");
+        };
+        ack(subs, Topic::Projects, delta.cursor);
+        delta.rows[0].inbox.unwrap()
+    };
+
+    // Populate the shared project cache with workbench counts first.
+    let mut workbench = open(true);
+    let pending = counts(&mut workbench);
+    assert_eq!((pending.open, pending.unread), (2, 2));
+    let mut legacy = open(false);
+    let visible = page(&legacy, false, None);
+    assert_eq!(
+        visible.iter().map(|item| &item.id).collect::<Vec<_>>(),
+        [&handoff.id]
+    );
+    let pending = counts(&mut legacy);
+    assert_eq!((pending.open, pending.unread), (1, 1));
+    assert!(page(&legacy, false, Some(CARD)).is_empty());
+    // The ACP row sorts first. The single-row limit must still yield the ordinary handoff.
+    let first = engine
+        .store
+        .inbox_items_excluding_card_prefix(
+            InboxView::ToReview,
+            Some("demo"),
+            None,
+            1,
+            Some(crate::sessions::acp::QUESTION_PREFIX),
+        )
+        .unwrap();
+    assert_eq!(first, [handoff]);
+    let question = page(&workbench, false, Some(CARD)).pop().unwrap();
+    assert_eq!(question.card.unwrap().id, CARD);
+
+    crate::inbox_cards::answered(
+        shared,
+        &crate::sessions::Session {
+            acp: None,
+            id: SESSION.into(),
+            role: "build",
+            task: None,
+            run: None,
+            dir: None,
+            session: None,
+            transcript: None,
+            ended: false,
+            unreachable: false,
+        },
+        CARD,
+        &[CardAnswer {
+            options: vec![],
+            text: Some(ANSWER.into()),
+        }],
+        false,
+        &SessionCardAnswered {
+            status: "answered".into(),
+            accepted: Some(true),
+            approval_host: None,
+            approval_epoch: None,
+        },
+    )
+    .unwrap();
+    shared.publish();
+
+    assert!(page(&legacy, true, None).is_empty());
+    assert!(page(&legacy, true, Some(CARD)).is_empty());
+    assert!(page(&workbench, false, Some(CARD)).is_empty());
+    let mut history = page(&workbench, true, Some(CARD));
+    assert_eq!(history.len(), 1);
+    let resolved = history.pop().unwrap();
+    assert_eq!(resolved.id, question.id);
+    let outcome = resolved.outcome.unwrap();
+    assert_eq!(outcome.resolution, InboxResolution::Answered);
+    assert!(outcome.note.is_none());
+    assert!(page(&workbench, true, Some(ANSWER)).is_empty());
+    let resolved = counts(&mut workbench);
+    assert_eq!((resolved.open, resolved.unread), (1, 2));
+    assert!(
+        receive(&mut legacy).is_none(),
+        "hidden history must not advance legacy counts or changed revision"
+    );
+}
+
+#[test]
 fn agents_delta_includes_runner_status_and_persisted_quiet_since() {
     let fixture = Fixture::new();
     fixture.project();

@@ -117,11 +117,18 @@ impl Rows {
 
 const EXTERNAL_POLL: Duration = Duration::from_secs(2);
 
-/// One snapshot per topic shared by all clients. Each topic has its own lock,
+/// Snapshots shared by clients with the same topic and view. Each variant has its own lock,
 /// so probing agents never holds the cache lock for health or SQLite-only reads.
 #[derive(Default)]
 pub(crate) struct RowCache {
-    entries: [Mutex<Option<Observation>>; 10],
+    entries: [Mutex<Option<Observation>>; 11],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowView {
+    Legacy,
+    WithBuilds,
+    AcpWorkbench,
 }
 
 struct Observation {
@@ -145,11 +152,15 @@ impl RowCache {
             Topic::System => 9,
             _ => bail!("unsupported row topic"),
         };
-        self.get_at(shared, topic, index, false)
+        self.get_at(shared, topic, index, RowView::Legacy)
     }
 
     pub(crate) fn assistant_with_builds(&self, shared: &Shared) -> Result<Arc<Rows>> {
-        self.get_at(shared, Topic::Assistant, 8, true)
+        self.get_at(shared, Topic::Assistant, 8, RowView::WithBuilds)
+    }
+
+    pub(crate) fn projects_with_acp_workbench(&self, shared: &Shared) -> Result<Arc<Rows>> {
+        self.get_at(shared, Topic::Projects, 10, RowView::AcpWorkbench)
     }
 
     fn get_at(
@@ -157,7 +168,7 @@ impl RowCache {
         shared: &Shared,
         topic: Topic,
         index: usize,
-        builds: bool,
+        view: RowView,
     ) -> Result<Arc<Rows>> {
         let mut slot = self.entries[index]
             .lock()
@@ -174,7 +185,7 @@ impl RowCache {
             old.revision != revision || (due && poll)
         });
         let update = if refresh {
-            Some(read(shared, topic, builds).map(|new| match old {
+            Some(read(shared, topic, view).map(|new| match old {
                 Some(old) if **old == new => Arc::clone(old),
                 _ => Arc::new(new),
             }))
@@ -205,12 +216,15 @@ impl RowCache {
     }
 }
 
-fn read(shared: &Shared, topic: Topic, builds: bool) -> Result<Rows> {
+fn read(shared: &Shared, topic: Topic, view: RowView) -> Result<Rows> {
     if topic == Topic::Health {
         return Ok(Rows::Health(vec![shared.health()]));
     }
     if topic == Topic::Assistant {
-        return Ok(Rows::Assistant(crate::assistant::rows(shared, builds)?));
+        return Ok(Rows::Assistant(crate::assistant::rows(
+            shared,
+            view == RowView::WithBuilds,
+        )?));
     }
     if topic == Topic::Settings {
         return settings(shared);
@@ -221,7 +235,7 @@ fn read(shared: &Shared, topic: Topic, builds: bool) -> Result<Rows> {
     if topic == Topic::Projects {
         let revision = shared.config_fingerprint();
         let rows = match shared.engine() {
-            Ok(engine) => projects(&engine)?,
+            Ok(engine) => projects(&engine, view == RowView::AcpWorkbench)?,
             Err(error) if error.downcast_ref::<ConfigProblem>().is_some() => Vec::new(),
             Err(error) => return Err(error),
         };
@@ -629,9 +643,11 @@ fn branch_preview(branches: Vec<String>, row_bytes: usize) -> Result<Vec<String>
     Ok(preview)
 }
 
-fn projects(engine: &Engine) -> Result<Vec<ProjectRow>> {
+fn projects(engine: &Engine, acp_workbench: bool) -> Result<Vec<ProjectRow>> {
     let mut counts = engine.store.open_project_status_counts()?;
-    let mut inbox = engine.store.inbox_counts()?;
+    let mut inbox = engine
+        .store
+        .inbox_counts_excluding_card_prefix(super::inbox::excluded_card_prefix(acp_workbench))?;
     engine
         .config
         .projects

@@ -88,6 +88,9 @@ pub(crate) fn detail_for_client(
     if let Some(reply) = chat::detail(shared, &engine, &query)? {
         return Ok(reply);
     }
+    if let Some(reply) = inbox::read(&engine.store, &query, acp_workbench)? {
+        return Ok(reply);
+    }
     details::read(&engine, query)
 }
 
