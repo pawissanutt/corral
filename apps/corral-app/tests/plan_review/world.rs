@@ -88,6 +88,8 @@ impl World {
             body: Some(DOC_HEAD.into()),
             body_more: true,
             questions: vec![CardQuestion {
+                min_chars: None,
+                max_chars: None,
                 header: None,
                 text: "How should this plan proceed?".into(),
                 options: vec![

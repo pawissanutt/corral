@@ -322,6 +322,8 @@ fn child_question(at: String) -> SessionCard {
         body: None,
         body_more: false,
         questions: vec![CardQuestion {
+            min_chars: None,
+            max_chars: None,
             header: None,
             text: "Keep the old guide as a redirect?".into(),
             options: vec![
@@ -355,6 +357,8 @@ fn plan_card(at: String, project: Option<&str>) -> SessionCard {
         body: Some("Publish the updated guide, then audit links to it.".into()),
         body_more: false,
         questions: vec![CardQuestion {
+            min_chars: None,
+            max_chars: None,
             header: None,
             text: "File this plan on the board?".into(),
             options: vec![

@@ -26,6 +26,8 @@ pub(super) fn option(id: &str) -> CardOption {
 
 pub(super) fn question(options: Vec<CardOption>, free_text: bool) -> CardQuestion {
     CardQuestion {
+        min_chars: None,
+        max_chars: None,
         header: None,
         text: "Which one?".into(),
         options,

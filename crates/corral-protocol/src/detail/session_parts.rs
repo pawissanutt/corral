@@ -151,6 +151,12 @@ pub struct CardQuestion {
     /// Accept a note with selected options. Absent on older hosts; defaults to false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub note_on_picks: bool,
+    /// Free-text minimum in Unicode scalar values, when the asker set one (ACP questions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_chars: Option<u32>,
+    /// Free-text maximum in Unicode scalar values, when the asker set one (ACP questions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_chars: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

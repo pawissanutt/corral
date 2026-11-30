@@ -70,6 +70,8 @@ fn option(id: &str, label: &str, detail: &str) -> CardOption {
 /// and words.
 pub(super) fn api_question(at: &str) -> SessionCard {
     let question = |header: &str, text: &str, options: Vec<CardOption>| CardQuestion {
+        min_chars: None,
+        max_chars: None,
         header: Some(header.into()),
         text: text.into(),
         options,
@@ -454,6 +456,8 @@ fn exit_card(feed: &Feed, id: &str, at: &str) -> Result<SessionCard, String> {
         body: Some(format!("Preview · sample summary: {summary} on {branch}")),
         body_more: false,
         questions: vec![CardQuestion {
+            min_chars: None,
+            max_chars: None,
             header: None,
             text: title,
             options: vec![

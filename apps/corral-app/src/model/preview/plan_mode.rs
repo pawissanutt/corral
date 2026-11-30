@@ -97,6 +97,8 @@ fn card(doc: &str, model: Option<&str>, at: String) -> SessionCard {
         body: Some(body.to_owned()),
         body_more: body.len() < doc.len(),
         questions: vec![CardQuestion {
+            min_chars: None,
+            max_chars: None,
             header: None,
             text: "How should this plan proceed?".into(),
             options: vec![

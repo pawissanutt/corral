@@ -16,6 +16,8 @@ export interface CardOption {
 export interface CardQuestion {
   header?: string; text: string; options: CardOption[]; initial?: string; multi: boolean; free_text: boolean;
   note_on_picks?: boolean;
+  /** Free-text bounds in Unicode scalar values, when the asker set them (ACP questions). */
+  min_chars?: number; max_chars?: number;
 }
 export interface SessionCard extends Omit<CardBrief, "kind"> {
   kind: CardKind; meta?: string; body?: string; body_more: boolean; questions: CardQuestion[]; tool?: string; opened_at: string;

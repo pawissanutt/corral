@@ -2106,6 +2106,24 @@
               "null"
             ]
           },
+          "max_chars": {
+            "description": "Free-text maximum in Unicode scalar values, when the asker set one (ACP questions).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "min_chars": {
+            "description": "Free-text minimum in Unicode scalar values, when the asker set one (ACP questions).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "multi": {
             "type": "boolean"
           },

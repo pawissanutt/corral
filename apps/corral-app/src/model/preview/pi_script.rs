@@ -48,6 +48,8 @@ impl Question {
             body: None,
             body_more: false,
             questions: vec![CardQuestion {
+                min_chars: None,
+                max_chars: None,
                 header: None,
                 text: self.text.clone(),
                 options: self
