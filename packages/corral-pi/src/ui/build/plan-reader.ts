@@ -10,7 +10,7 @@ import {
 import { boardLabel, routeLine } from "../../build/board.ts";
 import type { BoardPlan, BoardPlanCheck, BoardPreview, BoardTaskPlan, BoardTaskStatus } from "../../build/types.ts";
 import { titledBox } from "../frame.ts";
-import { pagerCaps, pagerPosition, pagerTop, PagerView, PAGER_PLACE, type Cap, type PagerLine } from "../pager.ts";
+import { pagerCaps, pagerPosition, pagerTop, PagerView, PAGER_PLACE, type Cap, type CapItem, type PagerLine } from "../pager.ts";
 import { plainLabel, PANEL_BLUE, PANEL_MUTED, PANEL_SELECTED, PANEL_TEXT, PANEL_WARNING } from "../panels-view.ts";
 import { tagsLabel, wrapMetadata } from "./task-metadata.ts";
 
@@ -23,6 +23,8 @@ export interface PlanReaderData {
   readonly routing?: BoardPlanCheck;
   /** Tasks already on the board that this session knows, to name existing dependencies. */
   readonly filed?: readonly BoardTaskStatus[];
+  /** A filing was sent but its reply never acknowledged: it may already be on the board. */
+  readonly unconfirmed?: boolean;
 }
 
 /** Share of the terminal's rows the frame may take, as the pager's. */
@@ -41,6 +43,7 @@ function identity(data: PlanReaderData, task: BoardTaskPlan): string {
   return boardLabel(task.key) + (id ? ` → ${boardLabel(id)}` : "");
 }
 function idNote(data: PlanReaderData): string {
+  if (data.unconfirmed) return "filing unconfirmed: it may already be filed";
   if (data.preview) return data.preview.tasks.some(task => task.id !== task.key) ? "predicted ID, not filed yet" : "not filed yet: IDs are assigned when filed";
   return data.previewState === "loading" ? "not filed yet: the preview is still being read" : "not filed yet: the preview failed";
 }
@@ -120,19 +123,46 @@ export function readerListLines(data: PlanReaderData, selected: number, width: n
   return { lines, rows };
 }
 
+const LIST_CAPS: readonly CapItem[] = [
+  { key: "pageDown", cap: "PgUp/PgDn", label: "scroll" }, { key: "down", cap: "↑↓", label: "task" },
+  { key: "enter", cap: "⏎", label: "read" }, { key: "escape", cap: "esc", label: "back" },
+];
+const LIST_HINT = "↑↓ task · PgUp/PgDn Home/End scroll · ⏎ read · esc back";
+const DETAIL_CAPS: readonly CapItem[] = [
+  { key: "p", cap: "p", label: "prev" }, { key: "n", cap: "n", label: "next" }, { key: "escape", cap: "esc", label: "back" },
+];
+const DETAIL_HINT = "↑↓ PgUp/PgDn scroll · n/p task · esc back";
+
 export class PlanReaderView implements Component {
   private selected = 0;
   private top = 0;
   private max = 0;
   private page = 1;
-  private reveal = true;
+  /** Only navigation and Back reveal the selected row; a fresh review opens at the plan's title. */
+  private reveal = false;
   private detail: PagerView | undefined;
   private caps: readonly Cap[] = [];
   private height = 0;
+  private bodyRows = 0;
   private rows: readonly number[] = [];
+  /** Hint rows drawn above the task view's bottom border, and the rows that view was drawn in. */
+  private reserve = 0;
+  private detailHeight = 0;
   private closed = false;
   constructor(private readonly data: () => PlanReaderData, private readonly terminalRows: () => number,
     private readonly changed: () => void, private readonly done: () => void) {}
+
+  /**
+   * When the border cannot hold every key cap, the keys are spelled out in rows of their own above it, so a narrow
+   * pane still says how to scroll and move between tasks. Each row carries the box's side borders.
+   */
+  private hints(items: readonly CapItem[], text: string, width: number): string[] {
+    const drawn = pagerCaps(items, width);
+    // Every cap kept with its label: the border alone says it. A bare `p n esc` does not.
+    if (drawn && drawn.caps.length === items.length && drawn.caps.every((cap, at) => cap.to - cap.from > visibleWidth(items[at]!.cap) + 2)) return [];
+    const rows = wrapTextWithAnsi(text, Math.max(1, width - 4)).map(line => PANEL_MUTED + line);
+    return titledBox("", rows, width, { tone: "accent" }).slice(1, -1);
+  }
 
   private count(): number { return this.data().plan.tasks.length; }
   /** Opens task `index` in the pager; its own place starts at the top. */
@@ -145,7 +175,7 @@ export class PlanReaderView implements Component {
       title: `Task ${this.selected + 1}/${count} · ${identity(data, task)} · ${plainLabel(task.title)}`,
       lines: readerTaskLines(data, this.selected), wrap: true, closeLabel: "back",
       actions: [{ key: "p", label: "prev" }, { key: "n", label: "next" }],
-    }, this.terminalRows, this.changed, key => this.leave(key));
+    }, () => this.terminalRows() - Math.ceil(this.reserve / SHARE), this.changed, key => this.leave(key));
     this.changed();
   }
   /** The task view closed: n/p move on, anything else is Back to the list on the same row. */
@@ -165,14 +195,23 @@ export class PlanReaderView implements Component {
     this.closed = true; this.done();
   }
   render(width: number): string[] {
-    if (this.detail) return this.detail.render(width);
+    if (this.detail) {
+      const hints = width < 8 ? [] : this.hints(DETAIL_CAPS, DETAIL_HINT, width);
+      this.reserve = hints.length;
+      const frame = this.detail.render(width);
+      const out = hints.length && frame.length >= 2 ? [...frame.slice(0, -1), ...hints, frame.at(-1)!] : frame;
+      this.detailHeight = out.length;
+      return out;
+    }
     if (width < 8) { this.caps = []; this.height = 0; return []; }
     const inner = width - 4, count = this.count();
     if (this.selected >= count) this.selected = Math.max(0, count - 1);
     const frame = readerListLines(this.data(), this.selected, inner);
     this.rows = frame.rows;
     const total = frame.lines.length;
-    const body = Math.max(1, Math.min(Math.max(1, Math.floor(this.terminalRows() * SHARE) - 2), total));
+    const hints = this.hints(LIST_CAPS, LIST_HINT, width);
+    const body = Math.max(1, Math.min(Math.max(1, Math.floor(this.terminalRows() * SHARE) - 2 - hints.length), total));
+    this.bodyRows = body;
     this.page = Math.max(1, body - 1);
     this.max = Math.max(0, total - body);
     const row = this.rows[this.selected];
@@ -185,10 +224,8 @@ export class PlanReaderView implements Component {
     this.top = Math.max(0, Math.min(this.max, this.top));
     const box = titledBox("", frame.lines.slice(this.top, this.top + body), width, { tone: "accent" });
     box[0] = pagerTop("Proposed plan · read only", pagerPosition(this.top, Math.min(total, this.top + body) - 1, total), width);
-    const drawn = pagerCaps([
-      { key: "pageDown", cap: "PgUp/PgDn", label: "scroll" }, { key: "down", cap: "↑↓", label: "task" },
-      { key: "enter", cap: "⏎", label: "read" }, { key: "escape", cap: "esc", label: "back" },
-    ], width);
+    box.splice(box.length - 1, 0, ...hints);
+    const drawn = pagerCaps(LIST_CAPS, width);
     this.caps = drawn?.caps ?? [];
     if (drawn) box[box.length - 1] = drawn.line;
     this.height = box.length;
@@ -228,7 +265,12 @@ export class PlanReaderView implements Component {
     else if (matchesKey(data, "end")) this.scroll(this.max);
   }
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (this.detail) return this.detail.handleMouse(event);
+    if (this.detail) {
+      // The pager knows its own frame: its bottom border sits below the hint rows drawn here.
+      if (event.y === this.detailHeight - 1) return this.detail.handleMouse({ ...event, y: event.y - this.reserve });
+      if (event.type !== "wheel" && event.y >= this.detailHeight - 1 - this.reserve) return { handled: true };
+      return this.detail.handleMouse(event);
+    }
     if (event.type === "wheel") { this.scroll(this.top + (event.wheelDelta ?? 0)); return { handled: true }; }
     if (event.type !== "click" || event.button !== "left") return undefined;
     if (event.y === this.height - 1) {
@@ -240,6 +282,7 @@ export class PlanReaderView implements Component {
       else this.scroll(this.top + this.page);
       return { handled: true };
     }
+    if (event.y < 1 || event.y > this.bodyRows) return undefined;
     const index = this.rows.indexOf(this.top + event.y - 1);
     if (index < 0) return undefined;
     if (index === this.selected) this.open(index); else this.select(index);

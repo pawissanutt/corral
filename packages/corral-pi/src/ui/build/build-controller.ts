@@ -679,6 +679,8 @@ export class BuildController implements BuildCardSource {
       const routing = board.routing?.();
       return {
         plan, filed: board.tasks(), ...(routing ? { routing } : {}),
+        // A retry state: the original filing may already have committed, so the reader never says "not filed".
+        ...(board.pendingChoice?.() !== undefined ? { unconfirmed: true } : {}),
         ...(preview.state === "ready" ? { preview: preview.value } : { previewState: preview.state === "failed" ? preview.error : "loading" }),
       };
     };

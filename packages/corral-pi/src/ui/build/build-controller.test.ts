@@ -14,7 +14,7 @@ import { BUILD_BOARD_ENTRY, BUILD_EXIT_ENTRY, BUILD_FINISH_ENTRY } from "./build
 import type { TranscriptMark } from "../../host/transcript-marks.ts";
 import type { BuildEntry } from "./build-entries.ts";
 import { choiceRows } from "./choice-dock.ts";
-import { PlanReaderView, type PlanReaderData } from "./plan-reader.ts";
+import { PlanReaderView, readerListLines, readerTaskLines, type PlanReaderData } from "./plan-reader.ts";
 import { buildToolRenderers } from "./tool-renderers.ts";
 
 const ENTER = "\r", ESC = "\x1b";
@@ -62,6 +62,8 @@ function harness(options: { readonly remote?: boolean } = {}) {
     hostPosts: [] as BuildEntry<unknown>[],
     /** The proposal reader as the panels open it; unset, it closes at once. */
     read: undefined as ((data: () => PlanReaderData, signal: AbortSignal) => Promise<void>) | undefined,
+    /** The board's unacknowledged filing: `true` file and start, `false` file only. */
+    pending: undefined as boolean | undefined,
     summary: { branch: "build/x", base: "a", head: "b", commits: 2, files: 3, added: 10, removed: 1, dirty: false, slices: [], outside: [] } as BuildSummary,
     preview: Promise.withResolvers<BoardPreview>(),
     /** Called where the host notifies exit subscribers and where the panels post an entry. */
@@ -113,6 +115,7 @@ function harness(options: { readonly remote?: boolean } = {}) {
       return s.tasks;
     },
     dismiss: () => { s.calls.push("dismiss"); s.proposed = undefined; },
+    pendingChoice: () => s.pending,
     refresh: async () => {},
     subscribe: () => () => {},
     propose: plan => { s.proposed = plan; },
@@ -450,6 +453,39 @@ test("in a short pane the reader reaches the last task's final line and dependen
   key("2");
   await settle();
   expect(s.calls).toEqual(["preview", "read", "file false", "board"]);
+});
+
+test("a fresh review opens at the plan title, and a narrow reader still spells out its scroll and task keys", () => {
+  const why = Array.from({ length: 20 }, (_, i) => `Rationale line ${i + 1}.`).join("\n");
+  const data: PlanReaderData = { plan: { ...PLAN, title: "Save slots plan", why } };
+  const view = new PlanReaderView(() => data, () => 12, () => {}, () => {});
+  const first = plain(view.render(40));
+  expect(first).toContain("Save slots plan");
+  expect(first).toContain("1–");
+  const narrow = plain(view.render(20)).replace(/[│\s]+/g, " ");
+  expect(narrow).toContain("PgUp/PgDn");
+  expect(narrow).toContain("↑↓ task");
+  view.handleInput(ENTER);
+  view.render(20);
+  expect(plain(view.render(20)).replace(/[│\s]+/g, " ")).toContain("n/p");
+});
+
+test("in the retry state the reader says the filing is unconfirmed, never that it was not filed", async () => {
+  const { s, controller, key } = harness();
+  s.proposed = PLAN;
+  s.pending = false;
+  controller.sync();
+  s.preview.resolve({ tracker: PLAN.title, tasks: PLAN.tasks.map(task => ({ ...task, id: task.key })) });
+  await settle();
+  controller.dock.guard(0);
+  let shown: PlanReaderData | undefined;
+  s.read = async data => { shown = data(); };
+  key("4");
+  await settle();
+  const text = plain([...readerListLines(shown!, 0, 80).lines, ...readerTaskLines(shown!, 1).map(line => typeof line === "string" ? line : line.text)]);
+  expect(text).toContain("filing unconfirmed");
+  expect(text).not.toContain("not filed");
+  expect(s.calls.some(call => call.startsWith("file") || call === "dismiss")).toBeFalse();
 });
 
 test("Not now discards the proposed plan", () => {
