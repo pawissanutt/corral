@@ -677,6 +677,31 @@ test("a single exact choice is accepted once for the current prompting session",
   await session.stop();
 });
 
+test("single-select oneOf and tool-linked questions keep the const as the only answer", async () => {
+  const agent = new Agent();
+  const heard: AcpQuestionRequest[] = [];
+  let answer: AcpQuestionOutcome = { action: "accept", value: "Full detail" };
+  const session = agent.session({ async holdQuestion(request) { heard.push(request); return answer; } });
+  await session.start(launch);
+  const turn = session.prompt("go");
+  const choice = { toolCallId: "call-7", requestedSchema: questionSchema({
+    type: "string", oneOf: [{ const: "brief", title: "Brief" }, { const: "full", title: "Full detail" }],
+  }) };
+  // A title is a label, never an acceptable value.
+  assert.deepEqual(await agent.question(choice, 1), decline);
+  assert.deepEqual(heard[0]?.field, { name: "detail", maxBytes: 1024, choices: ["brief", "full"], choiceTitles: ["Brief", "Full detail"] });
+  answer = { action: "accept", value: "full" };
+  assert.deepEqual(await agent.question(choice, 2), { action: "accept", content: { detail: "full" } });
+  const text = { requestedSchema: questionSchema({ type: "string", minLength: 3, maxLength: 8 }) };
+  answer = { action: "accept", value: "ab" };
+  assert.deepEqual(await agent.question(text, 3), decline);
+  assert.deepEqual(heard[2]?.field, { name: "detail", maxBytes: 8, minBytes: 3 });
+  answer = { action: "accept", value: "abc" };
+  assert.deepEqual(await agent.question(text, 4), { action: "accept", content: { detail: "abc" } });
+  await session.stop();
+  await turn;
+});
+
 test("unsupported schemas, tool-linked and secret forms decline without an owner hold", async () => {
   const agent = new Agent();
   let held = 0;
@@ -690,14 +715,16 @@ test("unsupported schemas, tool-linked and secret forms decline without an owner
     ...[
       { type: "object" }, { type: "array", items: { type: "string" } }, { type: "string", format: "password" },
       { type: "string", default: "unsafe" }, { type: "string", title: "API key" }, { type: "string", pattern: ".*" },
-      { type: "string", oneOf: [{ const: "a" }] }, { type: "string", maxLength: 0 },
+      { type: "string", oneOf: [{ const: "a", description: "extra" }] }, { type: "string", oneOf: [{ const: "a" }, { const: "a" }] },
+      { type: "string", oneOf: [{ const: "a" }], enum: ["a"] }, { type: "string", minLength: 9, maxLength: 8 },
+      { type: "string", maxLength: 0 },
       { type: "string", maxLength: 1.25 }, { type: "string", enum: ["x", "x"] },
       { type: "string", enum: Array.from({ length: 9 }, (_, i) => String(i)) },
     ].map(questionSchema),
   ];
   for (const [index, overrides] of [
     ...schemas.map(requestedSchema => ({ requestedSchema })),
-    { toolCallId: "approval" }, { mode: "url", url: "https://example.invalid/" }, { message: "Enter your password" },
+    { toolCallId: "not a safe id" }, { approval: true }, { mode: "url", url: "https://example.invalid/" }, { message: "Enter your password" },
   ].entries()) assert.deepEqual(await agent.question(overrides, index), decline);
   assert.equal(held, 0);
   await session.stop();

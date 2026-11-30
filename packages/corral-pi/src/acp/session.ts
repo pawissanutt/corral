@@ -84,7 +84,12 @@ export interface AcpQuestionRequest {
   readonly requestId: string | number;
   readonly sessionId: string;
   readonly message: string;
-  readonly field: Readonly<{ name: string; title?: string; description?: string; choices?: readonly string[]; maxBytes: number }>;
+  readonly field: Readonly<{
+    name: string; title?: string; description?: string; choices?: readonly string[];
+    /** Display labels parallel to `choices`; the answer is always the choice itself. */
+    choiceTitles?: readonly string[];
+    minBytes?: number; maxBytes: number;
+  }>;
 }
 
 export type AcpQuestionOutcome = { action: "accept"; value: string } | { action: "decline" } | { action: "cancel" };
@@ -177,6 +182,21 @@ function questionChoices(value: unknown, max: number): readonly string[] | undef
   return Object.freeze(choices);
 }
 
+/** A single-select `oneOf: [{const, title?}]`, as both providers express finite choices. */
+function questionOneOf(value: unknown, max: number): { choices: readonly string[]; titles: readonly string[] } | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 8) return;
+  const entries = value.map(obj);
+  if (entries.some(entry => !entry || !onlyKeys(entry, ["const", "title"]))) return;
+  const choices = questionChoices(entries.map(entry => entry?.const), max);
+  if (!choices) return;
+  const titles: string[] = [];
+  for (const [index, entry] of entries.entries()) {
+    if (entry?.title !== undefined && (typeof entry.title !== "string" || sensitive.test(clean(entry.title)))) return;
+    titles.push(questionText(entry?.title, 128) ?? choices[index] ?? "");
+  }
+  return { choices, titles: Object.freeze(titles) };
+}
+
 function questionField(value: unknown): AcpQuestionRequest["field"] | undefined {
   const schema = obj(value);
   if (!schema || schema.type !== "object" || !onlyKeys(schema, ["type", "properties", "required", "title", "description"])) return;
@@ -186,21 +206,32 @@ function questionField(value: unknown): AcpQuestionRequest["field"] | undefined 
   const [name] = names;
   if (names.length !== 1 || !recordableId(name) || name !== schema.required[0]) return;
   const field = obj(properties[name]);
-  if (!field || field.type !== "string" || !onlyKeys(field, ["type", "enum", "maxLength", "title", "description"])) return;
+  // Arrays (multiselect), format, pattern, defaults and nested schemas are declined.
+  if (!field || field.type !== "string" ||
+      !onlyKeys(field, ["type", "enum", "oneOf", "minLength", "maxLength", "title", "description"])) return;
   for (const label of [name, field.title, field.description, schema.title, schema.description]) {
     if (label !== undefined && (typeof label !== "string" || sensitive.test(clean(label)))) return;
   }
-  const { maxLength, enum: choices } = field;
-  if (maxLength !== undefined && (typeof maxLength !== "number" || !Number.isSafeInteger(maxLength) || maxLength <= 0)) return;
+  const { minLength, maxLength, enum: choices, oneOf } = field;
+  const length = (value: unknown, min: number) =>
+    value === undefined || (typeof value === "number" && Number.isSafeInteger(value) && value >= min);
+  if (!length(maxLength, 1) || !length(minLength, 0) || (choices !== undefined && oneOf !== undefined)) return;
   // The holder has a byte budget, which conservatively also bounds the
   // schema's maximum number of Unicode characters without altering answers.
-  const maxBytes = Math.min(QUESTION_ANSWER_MAX, maxLength ?? QUESTION_ANSWER_MAX);
-  const offered = choices === undefined ? undefined : questionChoices(choices, maxBytes);
-  if (choices !== undefined && !offered) return;
+  const maxBytes = Math.min(QUESTION_ANSWER_MAX, typeof maxLength === "number" ? maxLength : QUESTION_ANSWER_MAX);
+  // A minimum in characters is at most that many bytes; the host rejects shorter answers.
+  const minBytes = typeof minLength === "number" && minLength > 1 ? minLength : undefined;
+  if (minBytes !== undefined && minBytes > maxBytes) return;
+  const enumerated = choices === undefined ? undefined : questionChoices(choices, maxBytes);
+  if (choices !== undefined && !enumerated) return;
+  const single = oneOf === undefined ? undefined : questionOneOf(oneOf, maxBytes);
+  if (oneOf !== undefined && !single) return;
+  const offered = enumerated ?? single?.choices;
   const title = questionText(field.title, 512);
   const description = questionText(field.description, 512);
   return Object.freeze({ name, maxBytes, ...(title ? { title } : {}), ...(description ? { description } : {}),
-    ...(offered ? { choices: offered } : {}) });
+    ...(offered ? { choices: offered } : {}), ...(single ? { choiceTitles: single.titles } : {}),
+    ...(minBytes !== undefined && !offered ? { minBytes } : {}) });
 }
 
 /** Cut to at most `max` UTF-16 units without leaving a lone high surrogate. */
@@ -675,7 +706,8 @@ export class AcpSession {
     // Verified statically in OpenCode's embedded ACP client (not its MCP SDK)
     // and agy's ACP Go structs: initialize clientCapabilities.elicitation.form,
     // then mode/sessionId/message/requestedSchema and result action/content.
-    // Neither provider's richer schemas or any tool-linked request are enabled.
+    // Both express finite choices as single-select `oneOf` and may link a question to the
+    // tool call that asked it. The link grants nothing; richer schemas stay declined.
     const decline = { action: "decline" };
     const cancel = { action: "cancel" };
     const request = obj(params);
@@ -683,7 +715,8 @@ export class AcpSession {
     const turn = this.#turn;
     if (!this.#negotiated?.question_form || !holdQuestion || !turn || this.#state !== "prompting" ||
         !request || !this.#sessionId || request.sessionId !== this.#sessionId || request.mode !== "form" ||
-        !onlyKeys(request, ["sessionId", "mode", "message", "requestedSchema"]) ||
+        !onlyKeys(request, ["sessionId", "toolCallId", "mode", "message", "requestedSchema"]) ||
+        (request.toolCallId !== undefined && !safeId(request.toolCallId)) ||
         (!safeId(requestId) && !Number.isSafeInteger(requestId))) return decline;
     const ids = turn.questionIds ??= new Set();
     if (ids.has(requestId) || ids.size >= TURN_QUESTIONS_MAX) return decline;
@@ -702,6 +735,7 @@ export class AcpSession {
     });
     if (this.#turn !== turn || this.#state !== "prompting" || signal.aborted || decision?.action === "cancel") return cancel;
     if (decision?.action !== "accept" || !questionValue(decision.value, field.maxBytes) ||
+        Buffer.byteLength(decision.value) < (field.minBytes ?? 1) ||
         (field.choices && !field.choices.includes(decision.value))) return decline;
     return { action: "accept", content: { [field.name]: decision.value } };
   }
