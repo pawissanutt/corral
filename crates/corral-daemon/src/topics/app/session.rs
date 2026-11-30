@@ -19,6 +19,8 @@ mod follower_tests;
 mod reader;
 mod subscriber;
 mod transcript_buffer;
+#[cfg(test)]
+mod watch_tests;
 
 use buffer::Watches;
 use reader::{Sources, pass};

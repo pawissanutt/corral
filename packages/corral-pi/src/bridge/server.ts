@@ -210,11 +210,13 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
     const host = handlers;
     if (!host) throw new BridgeRefusal("starting", "the session is starting");
     if (handingOver && frame.command !== "hello" && frame.command !== "get_state" && frame.command !== "shutdown"
-        && frame.command !== "events_since" && frame.command !== "live_since" && frame.command !== "queue_state") {
+        && frame.command !== "events_since" && frame.command !== "live_since" && frame.command !== "watch_since"
+        && frame.command !== "queue_state") {
       throw new BridgeRefusal("shutting_down", "the session is moving to a terminal");
     }
     switch (frame.command) {
-      case "hello": return { ...host.hello(), ...(host.handoverWork ? { handover_instance: handoverInstance } : {}) };
+      case "hello": return { ...host.hello(), ...(host.handoverWork ? { handover_instance: handoverInstance } : {}),
+        ...(liveEvents ? { watch_since: true } : {}) };
       case "get_state": return host.state();
       case "submit_input": return submit(host, frame);
       case "submit_input_manifest": return submit(host, frame, "manifest");
@@ -252,6 +254,16 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
         const seq = parseSeq(frame.args);
         if (!liveEvents) throw new BridgeRefusal("live_unavailable", "the session has no live event stream");
         return { ...liveEvents.since(seq, EVENT_PAGE_BYTES) };
+      }
+      case "watch_since": {
+        const lifecycleSeq = parseSeq(frame.args, "lifecycle"), liveSeq = parseSeq(frame.args, "live");
+        if (!liveEvents) throw new BridgeRefusal("live_unavailable", "the session has no live event stream");
+        // The app only uses the lifecycle cursor and gap. Keep the same paging rules without
+        // spending the shared frame on lifecycle events. Both reads belong to this attachment.
+        const { last, next, gap } = options.events.since(lifecycleSeq, EVENT_PAGE_BYTES);
+        const header = { hello: host.hello(), instance: handoverInstance, lifecycle: { last, next, gap } };
+        const liveBytes = Math.min(EVENT_PAGE_BYTES, FRAME_MAX_BYTES - 256 - Buffer.byteLength(JSON.stringify(header)));
+        return { ...header, live: liveEvents.since(liveSeq, liveBytes) };
       }
       case "handover_check":
       case "handover":

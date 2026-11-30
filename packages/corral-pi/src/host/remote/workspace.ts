@@ -28,13 +28,41 @@ export function contextPart(input: WorkspaceInputs) {
 export class WorkspaceGit {
   private readonly abort = new AbortController();
   private pending: Promise<void> | undefined;
+  private scheduled: ReturnType<typeof setTimeout> | undefined;
+  private readAgain = false;
   worktree: string | undefined;
   branch: string | undefined;
 
   constructor(private readonly cwd: string, private readonly changed: () => void) {}
 
+  /** Multiple results can arrive within a single live-state sampling interval. Start the
+   * clock on the first result, so continuous tool activity cannot postpone a branch update. */
+  afterTool(): void {
+    if (!this.scheduled && !this.abort.signal.aborted) {
+      this.scheduled = setTimeout(() => void this.refresh(), 250);
+      this.scheduled.unref();
+    }
+  }
+
   refresh(): Promise<void> {
-    return this.pending ??= this.read().finally(() => { this.pending = undefined; });
+    // Settlement and explicit context reads flush the batch. If a tool finished during
+    // an older probe, its change still needs to be observed after that probe completes.
+    if (this.scheduled) {
+      clearTimeout(this.scheduled);
+      this.scheduled = undefined;
+      this.readAgain = true;
+    }
+    if (this.abort.signal.aborted) return Promise.resolve();
+    return this.pending ??= this.drain();
+  }
+
+  private async drain(): Promise<void> {
+    try {
+      do {
+        this.readAgain = false;
+        await this.read();
+      } while (this.readAgain && !this.abort.signal.aborted);
+    } finally { this.pending = undefined; }
   }
 
   private async read(): Promise<void> {
@@ -47,7 +75,11 @@ export class WorkspaceGit {
     this.changed();
   }
 
-  close(): void { this.abort.abort(); }
+  close(): void {
+    clearTimeout(this.scheduled);
+    this.scheduled = undefined;
+    this.abort.abort();
+  }
 }
 
 interface PlanStep { id: string; text: string; state: string; detail?: string; wait?: string }

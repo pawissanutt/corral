@@ -1,6 +1,7 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { json, type Run, type TaskReadback } from "./corral-cli.ts";
+import { BOARD_STATUS_PAGE_SIZE, UnsupportedBoardStatus, boardStatusPage, legacyBoardStatus,
+  type BoardStatusRow, type Run, type TaskReadback, type TaskStatusReadback } from "./corral-cli.ts";
 import { TASK_DIFFICULTIES, TASK_SIZES, type BoardControl, type BoardPlanCheck, type BoardPhase, type BoardPlan, type BoardPreview,
   type BoardTaskPlan, type BoardTaskStatus, type BuildContext } from "./types.ts";
 
@@ -58,7 +59,7 @@ export function validatePlan(plan: BoardPlan): BoardPlan {
   return { ...plan, tasks };
 }
 
-export function boardTask(value: TaskReadback, known: ReadonlyMap<string, TaskReadback>, now: number, refusal?: string): BoardTaskStatus {
+export function boardTask(value: TaskReadback, known: ReadonlyMap<string, Pick<TaskStatusReadback, "status">>, now: number, refusal?: string): BoardTaskStatus {
   const dependencies = value.depends_on ?? [];
   const waiting = dependencies.filter(id => known.get(id)?.status !== "done");
   let phase: BoardPhase;
@@ -79,7 +80,6 @@ export function boardTask(value: TaskReadback, known: ReadonlyMap<string, TaskRe
     project: value.project ?? undefined, size: value.size ?? undefined, difficulty: value.difficulty ?? undefined, tags: value.tags };
 }
 
-interface TaskResponse { task: TaskReadback }
 interface FilingReceipt {
   parents: { project: string; id: string }[];
   tasks: (Pick<TaskReadback, "id" | "status"> & { key: string; project: string; depends_on: string[] })[];
@@ -206,7 +206,7 @@ export function createBoard(options: {
   const saved = root ? loadBoard(path) : {};
   const now = options.now ?? Date.now;
   const listeners = new Set<() => void>();
-  const known = new Map<string, TaskReadback>();
+  let known = new Map<string, TaskStatusReadback>();
   let statuses: readonly BoardTaskStatus[] = saved.filed ?? [];
   let pending = saved.pending;
   let proposed: BoardPlan | undefined = pending && JSON.parse(pending.request) as BoardPlan;
@@ -216,13 +216,10 @@ export function createBoard(options: {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let refreshing: Promise<void> | undefined;
   let filing: Promise<readonly BoardTaskStatus[]> | undefined;
+  let legacyStatus = false;
   function available(): string {
     if (!root) throw new Error("Board plans require a corral workspace.");
     return root;
-  }
-  function command(argv: readonly string[]): Promise<TaskResponse> {
-    const cwd = available();
-    return json<TaskResponse>(options.run, ["--root", cwd, "--json", ...argv], cwd);
   }
   async function submit<T>(args: readonly string[], input: string): Promise<T> {
     const cwd = available();
@@ -242,25 +239,51 @@ export function createBoard(options: {
     clearTimeout(timer);
     if (!closed && statuses.some(task => task.phase !== "landed")) timer = setTimeout(() => { void refresh(); }, options.pollMs ?? 5000);
   }
+  async function readRows(ids: readonly string[], statusOnly: boolean): Promise<BoardStatusRow[]> {
+    const cwd = available();
+    const rows: BoardStatusRow[] = [];
+    while (!closed && rows.length < ids.length) {
+      const page = ids.slice(rows.length, rows.length + (legacyStatus ? 1 : BOARD_STATUS_PAGE_SIZE));
+      try {
+        rows.push(...(legacyStatus ? [await legacyBoardStatus(options.run, cwd, page[0]!, statusOnly)]
+          : await boardStatusPage(options.run, cwd, page, statusOnly)));
+      } catch (error) {
+        if (error instanceof UnsupportedBoardStatus) { legacyStatus = true; continue; }
+        const detail = error instanceof Error ? error.message : String(error);
+        rows.push(...page.map(id => ({ id, error: detail })));
+      }
+    }
+    return rows;
+  }
   async function doRefresh() {
     clearTimeout(timer);
-    const errors = new Map<string, string>();
-    for (const task of statuses) {
-      try { known.set(task.id, (await command(["show", task.id])).task); }
-      catch (error) { errors.set(task.id, error instanceof Error ? error.message : String(error)); }
-      if (closed) return;
-    }
-    const dependencies = new Set(statuses.flatMap(task => known.get(task.id)?.depends_on ?? []));
     const filed = new Set(statuses.map(task => task.id));
-    for (const id of dependencies) if (!filed.has(id)) {
-      try { known.set(id, (await command(["show", id])).task); }
-      catch { known.delete(id); }
-      if (closed) return;
+    const errors = new Map<string, string>();
+    const values = new Map<string, TaskReadback>();
+    const dependencies = new Set<string>();
+    for (const row of await readRows([...filed], false)) {
+      if ("error" in row) errors.set(row.id, row.error);
+      else if ("title" in row) {
+        values.set(row.id, row);
+        for (const id of row.depends_on ?? []) if (!filed.has(id)) dependencies.add(id);
+      }
     }
+    if (closed) return;
+    // Only this refresh's successful reads can resolve dependency waits.
+    const observed = new Map<string, TaskStatusReadback>(values);
+    for (const row of await readRows([...dependencies], true)) if (!("error" in row)) observed.set(row.id, row);
+    if (closed) return;
+    // A concurrent filing can add tasks while the read is in flight. Preserve
+    // their receipt state rather than replacing it with this older snapshot.
+    for (const task of statuses) if (!filed.has(task.id)) {
+      const value = known.get(task.id);
+      if (value) observed.set(task.id, value);
+    }
+    known = observed;
     statuses = statuses.map(task => {
       const error = errors.get(task.id);
-      const value = known.get(task.id);
-      return error ? { ...task, phase: "failed", detail: error, updatedAt: now() }
+      const value = values.get(task.id);
+      return error !== undefined ? { ...task, phase: "failed", detail: error, updatedAt: now() }
         : value ? { ...boardTask(value, known, now()), key: task.key, project: value.project ?? task.project } : task;
     });
     changed(); schedule();

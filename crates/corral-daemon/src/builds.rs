@@ -17,7 +17,7 @@ use corral_protocol::{
     session_state::{Counts, ExitBrief, ExitChoice, ExitPhase, SessionMode, SessionState},
 };
 use corral_types::{SessionRef, SessionStatus};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::inbox_cards::{HeldCards, PendingCard};
@@ -28,12 +28,14 @@ use crate::{
 };
 
 mod operations;
+mod watch;
 use operations::oversized_status;
 #[cfg(test)]
 pub(crate) use operations::remove_with;
 pub(crate) use operations::{
     acp_host_available, relaunch, remove, resume_code, start, start_code, terminate,
 };
+pub(crate) use watch::{WatchRings, resolve_watch};
 
 pub(crate) fn reject_code(code: bool) -> Result<()> {
     if code {
@@ -234,15 +236,23 @@ impl Build {
         })
     }
 
-    fn live(&self, shared: &Shared) -> Result<Option<(SessionRef, Hello)>> {
-        // ACP is resolved through its own durable identity; do not probe via Pi.
-        ensure!(!self.is_acp(), "ACP session cannot use Pi build lifecycle");
-        let socket = build_socket(
+    fn socket(&self, shared: &Shared) -> Result<std::borrow::Cow<'_, Path>> {
+        build_socket(
             &self.dir,
             self.record.socket.as_deref(),
             shared.private_chat_sockets().as_deref(),
-        )?;
-        let hello = match probe::<Hello>(&socket, "hello", json!({})) {
+        )
+    }
+
+    fn live(&self, shared: &Shared) -> Result<Option<(SessionRef, Hello)>> {
+        // ACP is resolved through its own durable identity; do not probe via Pi.
+        ensure!(!self.is_acp(), "ACP session cannot use Pi build lifecycle");
+        let socket = self.socket(shared)?;
+        self.observe(&socket, probe(&socket, "hello", json!({})))
+    }
+
+    fn observe(&self, socket: &Path, hello: Result<Hello>) -> Result<Option<(SessionRef, Hello)>> {
+        let hello = match hello {
             Ok(hello) if hello.protocol != 2 => {
                 anyhow::bail!("unsupported Pi build protocol {}", hello.protocol)
             }
@@ -252,9 +262,37 @@ impl Build {
             Err(err) => return Err(err),
         };
         Ok(Some((
-            build_session(&self.dir, hello.pid, socket.into_owned()),
+            build_session(&self.dir, hello.pid, socket.into()),
             hello,
         )))
+    }
+
+    fn resolve_pi(self, live: Result<Option<(SessionRef, Hello)>>) -> Session {
+        let ended = matches!(live, Ok(None)) && self.landed();
+        let unreachable = live.is_err();
+        let (session, transcript) = match live {
+            Ok(Some((session, hello))) if !hello.session_file.is_empty() => {
+                (Some(session), Some(hello.session_file.into()))
+            }
+            Ok(Some((session, _))) => (Some(session), self.record.session_file),
+            _ => (None, self.record.session_file),
+        };
+        Session {
+            id: self.record.id,
+            role: if self.record.trusted_code {
+                "code"
+            } else {
+                "build"
+            },
+            task: None,
+            run: None,
+            dir: Some(self.dir),
+            session,
+            transcript,
+            acp: None,
+            ended,
+            unreachable,
+        }
     }
 
     fn landed(&self) -> bool {
@@ -552,7 +590,7 @@ fn bounded(text: &str, bytes: usize) -> String {
     text[..text.floor_char_boundary(bytes.min(text.len()))].into()
 }
 
-fn probe<R: DeserializeOwned>(socket: &Path, command: &str, args: Value) -> Result<R> {
+fn probe<R: DeserializeOwned>(socket: &Path, command: &str, args: impl Serialize) -> Result<R> {
     let deadline = Instant::now() + PROBE;
     let stream = forward::connect(socket, deadline)
         .with_context(|| format!("connect to build socket {}", socket.display()))?;
@@ -598,37 +636,8 @@ pub(crate) fn resolve(shared: &Shared, id: &str, managed_exit: bool) -> Result<S
     if managed_exit {
         reject_code(build.record.trusted_code)?;
     }
-    let role = if build.record.trusted_code {
-        "code"
-    } else {
-        "build"
-    };
     let live = build.live(shared);
-    let ended = matches!(live, Ok(None)) && build.landed();
-    let unreachable = live.is_err();
-    let (session, transcript) = match live {
-        Ok(Some((session, hello))) => {
-            let transcript = if hello.session_file.is_empty() {
-                build.record.session_file
-            } else {
-                Some(hello.session_file.into())
-            };
-            (Some(session), transcript)
-        }
-        _ => (None, build.record.session_file),
-    };
-    Ok(Session {
-        id: build.record.id,
-        role,
-        task: None,
-        run: None,
-        dir: Some(build.dir),
-        session,
-        transcript,
-        acp: None,
-        ended,
-        unreachable,
-    })
+    Ok(build.resolve_pi(live))
 }
 
 /// The project build `id` belongs to, if it is a build.

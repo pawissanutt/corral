@@ -15,7 +15,7 @@ export const EVENT_PAGE_BYTES = FRAME_MAX_BYTES - 4 * 1024;
 
 export const COMMANDS = [
   "hello", "get_state", "submit_input", "submit_input_manifest", "submit_automation_v2", "retire_automation", "cancel", "events_since", "live_since", "shutdown", "queue_state", "queue_withdraw",
-  "set_model", "answer", "pause", "resume", "rewind", "remind_worker", "handover", "handover_check",
+  "set_model", "answer", "pause", "resume", "rewind", "remind_worker", "handover", "handover_check", "watch_since",
 ] as const;
 export type Command = typeof COMMANDS[number];
 
@@ -167,9 +167,10 @@ export function parseAnswer(args: Record<string, unknown>): AnswerInput {
   return { question, option, text };
 }
 
-export function parseSeq(args: Record<string, unknown>): number {
-  if (typeof args.seq !== "number" || !Number.isSafeInteger(args.seq) || args.seq < 0) {
-    throw new BridgeRefusal("bad_input", "seq must be a non-negative integer");
+export function parseSeq(args: Record<string, unknown>, key = "seq"): number {
+  const seq = args[key];
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) {
+    throw new BridgeRefusal("bad_input", `${key} must be a non-negative integer`);
   }
-  return args.seq;
+  return seq;
 }

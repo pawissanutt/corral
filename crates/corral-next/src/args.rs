@@ -28,6 +28,9 @@ pub(crate) enum Command {
     /// Validate or file a plan with related tasks and per-project summaries.
     #[command(subcommand)]
     BoardPlan(crate::board_plan::Command),
+    /// Read a page of filed task summaries by ID, with no task history.
+    #[command(hide = true)]
+    BoardStatus(crate::board_status::Args),
     /// Initialize a workspace in the current directory or the selected root.
     Init {
         #[arg(long)]

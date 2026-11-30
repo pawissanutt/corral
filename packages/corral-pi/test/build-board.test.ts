@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { boardLabel, boardTask, createBoard, validatePlan } from "../src/build/board.ts";
@@ -63,6 +63,76 @@ test("an unacknowledged filing retries the same ID, bytes and owner choice after
     board.close();
     board = open();
     expect(board.tasks()).toEqual(tasks);
+  } finally { board.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("filed readback shares refreshes, follows short pages, and does not trust stale dependencies", async () => {
+  const root = mkdtempSync(join(tmpdir(), "build-board-"));
+  const tasks = ["T-1", "T-2", "T-3"].map((id, index) => ({ id, key: `key-${index}`, title: id, project: "app", status: "ready", phase: "queued" }));
+  writeFileSync(join(root, "filing.json"), JSON.stringify({ filed: tasks }));
+  const values = [
+    { id: "T-1", title: "Edited", status: "done", size: "s", difficulty: "hard", tags: ["ui"] },
+    { id: "T-2", title: "Internal and external waits", status: "ready", depends_on: ["T-1", "T-4"] },
+    { id: "T-3", title: "Repeated dependency", project: "web", status: "ready", depends_on: ["T-4"] },
+  ];
+  let round = 0, updates = 0;
+  const calls: string[][] = [];
+  const run: Run = async args => {
+    const argv = args.slice(3);
+    calls.push(argv);
+    const ids = argv.slice(argv.indexOf("--") + 1);
+    if (argv.includes("--status-only")) return round === 1
+      ? { code: 1, stdout: "", stderr: "dependency read failed" }
+      : { code: 0, stdout: JSON.stringify([{ id: "T-4", status: "done" }]), stderr: "" };
+    const rows = ids.map(id => round === 1 && id === "T-1"
+      ? { id, error: "task T-1 does not exist" } : values.find(value => value.id === id));
+    return { code: 0, stdout: JSON.stringify(round === 0 ? rows.slice(0, 2) : rows), stderr: "" };
+  };
+  const board = createBoard({ context: context(root), run, tmpDir: root, changed() { updates++; } });
+  try {
+    const first = board.refresh();
+    expect(board.refresh()).toBe(first);
+    await first;
+    expect(updates).toBe(1);
+    expect(calls).toEqual([
+      ["board-status", "--", "T-1", "T-2", "T-3"], ["board-status", "--", "T-3"],
+      ["board-status", "--status-only", "--", "T-4"],
+    ]);
+    expect(board.tasks().map(row => row.phase)).toEqual(["landed", "queued", "queued"]);
+    expect(board.tasks()[0]).toMatchObject({ key: "key-0", project: "app", title: "Edited", size: "s", difficulty: "hard", tags: ["ui"] });
+    expect(board.tasks()[2]?.project).toBe("web");
+
+    round++;
+    await board.refresh();
+    expect(board.tasks()[0]).toMatchObject({ phase: "failed", status: "done", title: "Edited", detail: "task T-1 does not exist" });
+    expect(board.tasks()[1]).toMatchObject({ phase: "waiting", detail: "Waiting for T-1, T-4." });
+    expect(board.tasks()[2]).toMatchObject({ phase: "waiting", detail: "Waiting for T-4." });
+    expect(calls.slice(3)).toEqual([["board-status", "--", "T-1", "T-2", "T-3"], ["board-status", "--status-only", "--", "T-4"]]);
+
+    round++;
+    await board.refresh();
+    expect(board.tasks().map(row => row.phase)).toEqual(["landed", "queued", "queued"]);
+  } finally { board.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("only an unsupported board-status command enables legacy reads, remembered across refreshes", async () => {
+  const root = mkdtempSync(join(tmpdir(), "build-board-"));
+  writeFileSync(join(root, "filing.json"), JSON.stringify({ filed: [{ id: "T-1", title: "Filed", phase: "queued" }] }));
+  const calls: string[] = [];
+  const run: Run = async args => {
+    calls.push(args[3]!);
+    if (calls.length === 1) return { code: 1, stdout: "", stderr: "database busy" };
+    if (calls.length === 2) return { code: 1, stdout: "", stderr: "error: unrecognized subcommand 'board-status'\n\nUsage: corral-next [COMMAND]" };
+    return { code: 0, stdout: JSON.stringify({ task: { id: "T-1", title: "Legacy", status: "running" } }), stderr: "" };
+  };
+  const board = createBoard({ context: context(root), run, tmpDir: root, changed() {} });
+  try {
+    await board.refresh();
+    expect(board.tasks()[0]).toMatchObject({ phase: "failed", detail: "database busy" });
+    await board.refresh();
+    expect(board.tasks()[0]).toMatchObject({ phase: "running", title: "Legacy" });
+    await board.refresh();
+    expect(calls).toEqual(["board-status", "board-status", "show", "show"]);
   } finally { board.close(); rmSync(root, { recursive: true, force: true }); }
 });
 

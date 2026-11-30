@@ -11,6 +11,8 @@ use crate::{
 };
 
 pub(crate) mod acp_initial;
+mod board_status;
+pub use board_status::BoardTaskSummary;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -269,6 +271,10 @@ impl Store {
 
     /// Read existing tasks for a set of IDs without one query per task.
     pub fn tasks_by_ids(&self, ids: &[&str]) -> Result<Vec<Task>> {
+        self.task_documents_by_ids(ids)
+    }
+
+    fn task_documents_by_ids<T: DeserializeOwned>(&self, ids: &[&str]) -> Result<Vec<T>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }

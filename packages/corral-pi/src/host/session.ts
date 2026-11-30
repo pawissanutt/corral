@@ -1892,7 +1892,8 @@ export class HostSession {
           ? providerErrorClass(message) : failureClass(failure),
           ...(provider === "amazon-bedrock" || provider === "llama.cpp" ? {} : { failure }) });
       }
-      if (event.type === "tool_execution_end" || event.type === "agent_settled") void this.workspaceGit.refresh();
+      if (event.type === "tool_execution_end") this.workspaceGit.afterTool();
+      if (event.type === "agent_settled") void this.workspaceGit.refresh();
       this.liveEvents.observe(event, this.turn, startLeaf);
     });
     this.options.events.emit("session_bound", { session_id: session.sessionId });

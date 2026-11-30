@@ -1,6 +1,7 @@
 mod args;
 mod artifact;
 mod board_plan;
+mod board_status;
 mod cli;
 mod diagram;
 mod doc;
@@ -112,6 +113,10 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
     let root = Engine::discover_root(&cwd, out.root)?;
     if let Command::BoardPlan(command) = command {
         return board_plan::run(&root, command, out);
+    }
+    if let Command::BoardStatus(args) = command {
+        board_status::run(&root, args, out)?;
+        return Ok(0);
     }
     if let Command::Routing(args) = command {
         return routing::run(&root, args, out);
@@ -455,6 +460,7 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
         Command::Init { .. }
         | Command::Project(_)
         | Command::BoardPlan(_)
+        | Command::BoardStatus(_)
         | Command::Config(_)
         | Command::Routing(_)
         | Command::Ext(_)

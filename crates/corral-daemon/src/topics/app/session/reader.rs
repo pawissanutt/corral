@@ -24,7 +24,8 @@ use super::{
     lock,
 };
 use crate::{
-    sessions::{children, forward::connect},
+    builds::{WatchRings, resolve_watch},
+    sessions::{children, forward::connect, is_build},
     state::Shared,
     views::json_len as json_bytes,
 };
@@ -36,7 +37,7 @@ const LIVE_PAYLOAD_BYTES: usize = 1024;
 const LIVE_ERROR_BYTES: usize = 512;
 
 /// The socket rings are independent; only the live ring contributes events to app pages.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Cursors {
     pub(super) lifecycle: u64,
     pub(super) live: u64,
@@ -122,6 +123,7 @@ pub(super) struct LivePage {
 pub(super) struct LiveReader {
     socket: Option<PathBuf>,
     instance: Option<String>,
+    legacy_watch_socket: Option<PathBuf>,
     journal: Option<PathBuf>,
     resolved_journal: Option<PathBuf>,
     journal_id: String,
@@ -142,6 +144,7 @@ impl Default for LiveReader {
         Self {
             socket: None,
             instance: None,
+            legacy_watch_socket: None,
             journal: None,
             resolved_journal: None,
             journal_id: String::new(),
@@ -164,7 +167,21 @@ impl LiveReader {
     }
 
     pub(super) fn read(&mut self, shared: &Shared, scope: &str) -> Result<LivePage> {
-        let resolved = match crate::sessions::resolve(shared, scope) {
+        let old_socket = self.socket.clone();
+        let old_generation = self.generation;
+        let replay = self.replay;
+        let resolved = if is_build(scope) {
+            resolve_watch(shared, scope, &mut self.legacy_watch_socket, |socket| {
+                if replay || old_socket.as_deref().is_some_and(|prev| prev != socket) {
+                    Cursors::default()
+                } else {
+                    self.cursors
+                }
+            })
+        } else {
+            crate::sessions::resolve(shared, scope).map(|session| (session, None))
+        };
+        let (resolved, watch) = match resolved {
             Ok(resolved) => resolved,
             Err(error) => {
                 if let Some(path) = &self.journal {
@@ -176,13 +193,10 @@ impl LiveReader {
                 return Err(error);
             }
         };
-        let old_socket = self.socket.clone();
-        let old_generation = self.generation;
-        let replay = self.replay;
         if replay || self.cursors.live == 0 {
             self.follower.reads_from_start();
         }
-        let page = self.read_resolved(&resolved);
+        let page = self.read_resolved(&resolved, watch);
         if self.socket != old_socket
             || old_generation != self.generation
             || (replay && page.as_ref().is_ok_and(|p| p.generation.is_some()))
@@ -239,7 +253,11 @@ impl LiveReader {
         }
     }
 
-    fn read_resolved(&mut self, resolved: &crate::sessions::Session) -> Result<LivePage> {
+    fn read_resolved(
+        &mut self,
+        resolved: &crate::sessions::Session,
+        watch: Option<WatchRings<RingPage, HostPage>>,
+    ) -> Result<LivePage> {
         self.open = None;
         if resolved.is_empty_quick() {
             if self.socket.take().is_some() {
@@ -263,7 +281,7 @@ impl LiveReader {
                 state: None,
             });
         }
-        let live = self.read_host(resolved);
+        let live = self.read_host(resolved, watch);
         if let Some(acp) = &resolved.acp {
             return match live {
                 Ok(page) => Ok(page),
@@ -322,20 +340,42 @@ impl LiveReader {
         }
     }
 
-    fn read_host(&mut self, resolved: &crate::sessions::Session) -> Result<LivePage> {
+    fn read_host(
+        &mut self,
+        resolved: &crate::sessions::Session,
+        watch: Option<WatchRings<RingPage, HostPage>>,
+    ) -> Result<LivePage> {
         let (socket, _) = resolved.host_endpoint()?;
-        let instance = resolved.acp.as_ref().and_then(|acp| acp.instance());
-        let rebound = self.socket.as_ref().is_some_and(|prev| prev != socket)
-            || self
-                .instance
-                .as_deref()
-                .is_some_and(|prev| Some(prev) != instance);
-        let requested = if rebound || self.replay {
+        let (instance, watch) = match watch {
+            Some(rings) => (Some(rings.instance), Some((rings.lifecycle, rings.live))),
+            None => (
+                resolved
+                    .acp
+                    .as_ref()
+                    .and_then(|acp| acp.instance())
+                    .map(str::to_owned),
+                None,
+            ),
+        };
+        let socket_changed = self.socket.as_deref().is_some_and(|prev| prev != socket);
+        let rebound = socket_changed
+            || (self.instance.is_some() || watch.is_some() && self.socket.is_some())
+                && self.instance != instance;
+        // The combined reply itself tells us if the instance changed, after the cursors
+        // were sent. `advance` discards that page and resets the cursors when necessary.
+        let reset = if watch.is_some() {
+            socket_changed
+        } else {
+            rebound
+        };
+        let requested = if reset || self.replay {
             Cursors::default()
         } else {
             self.cursors
         };
-        let (lifecycle, live) = if let Some(acp) = &resolved.acp {
+        let (lifecycle, live) = if let Some(pages) = watch {
+            pages
+        } else if let Some(acp) = &resolved.acp {
             let deadline = Instant::now() + LIVE_IO_TIMEOUT;
             let (stream, input_ready, capabilities) = acp.connect_live(socket, deadline)?;
             let lifecycle = Client::request_on(
@@ -374,7 +414,7 @@ impl LiveReader {
         })?;
         page.acp = resolved.acp.is_some();
         self.socket = Some(socket.to_owned());
-        self.instance = instance.map(str::to_owned);
+        self.instance = instance;
         Ok(page)
     }
 
