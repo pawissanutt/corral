@@ -572,6 +572,10 @@ pub fn ask_view_in(app: AppState, id: Id, form: Compact) -> Memo<SessionPage> {
 #[path = "compact_tests.rs"]
 mod compact_tests;
 
+#[cfg(test)]
+#[path = "tool_rows_tests.rs"]
+mod tool_rows_tests;
+
 /// The page as the model builds it now (tracked).
 fn view_of(app: AppState, id: Id) -> Memo<SessionPage> {
     computed(move || {
