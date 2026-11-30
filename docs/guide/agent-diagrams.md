@@ -96,7 +96,8 @@ diagram from the same Markdown.
 
 Other fences keep their language tag and are syntax-highlighted. A Mermaid kind or statement the
 canvas cannot represent faithfully (for example circle or cross link heads, invisible links,
-composite states, `box`/`create`/`destroy` in a sequence, a link to a subgraph, Gantt or pie
+composite states, `box`/`create`/`destroy` in a sequence, a link to a subgraph, a subgraph
+`direction` other than the diagram's, Gantt or pie
 charts) shows a short reason and the fence's source instead of a misleading picture, and the
 terminal, which has no canvas, always shows the source. Download saves the artifact's exact
 bytes in every case.

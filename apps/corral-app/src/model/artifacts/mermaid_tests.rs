@@ -61,6 +61,8 @@ fn invalid_headers_links_and_unbalanced_blocks_fall_back() {
         "flowchart LR\n  A <-- B\n",
         "flowchart TD\nsubgraph S\nA --> B\n",
         "flowchart TD\nA --> B\nend\n",
+        "flowchart TD\nsubgraph S\ndirection LR\nA --> B\nend\n",
+        "flowchart LR\nsubgraph S\ndirection RL\nA --> B\nend\n",
         "flowchart TD\nsubgraph S\nA\nend\nA --> S\n",
         "sequenceDiagram\nelse denied\nA->>B: Reject\n",
         "sequenceDiagram\nend\n",
@@ -74,6 +76,8 @@ fn invalid_headers_links_and_unbalanced_blocks_fall_back() {
     ] {
         assert!(parse(source).is_err(), "{source:?} is drawn");
     }
+    // A group turned the diagram's own way draws as written.
+    assert!(parse("flowchart TD\nsubgraph S\ndirection TB\nA --> B\nend\n").is_ok());
     let drawn = parse("flowchart LR\n  A -- yes --> B -. maybe .-> C == sure ==> D\n").unwrap();
     let words: Vec<_> = drawn.edges.iter().map(|e| e.label.as_str()).collect();
     assert_eq!(words, ["yes", "maybe", "sure"]);

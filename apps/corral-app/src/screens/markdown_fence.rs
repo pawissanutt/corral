@@ -28,12 +28,17 @@ pub(crate) fn open_at_end(source: &str, parse: impl Fn(&str) -> Document) -> Opt
     if !source.contains("```") && !source.contains("~~~") {
         return None;
     }
-    // The mark keeps the last line's quote markers and indent, so it stays in the list item or
-    // quote the fence is in.
+    // The mark stands in the container the last written line stands in (its quote markers, its
+    // indent, a list marker as the spaces its item's content is indented by), so it stays in the
+    // list item or quote the fence is in. Blank lines say nothing of where they stand: a fence
+    // keeps them, and the line before them decides.
     let held = |text: &str| {
-        let last = text.lines().last().unwrap_or_default();
-        let lead = &last[..last.len() - last.trim_start_matches([' ', '\t', '>']).len()];
-        marked(&parse(&format!("{text}\n{lead}{MARK}\n")))
+        let last = text
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or_default();
+        marked(&parse(&format!("{text}\n{}{MARK}\n", lead(last))))
     };
     // The complete lines first: a fence the last, unfinished line opens is not open yet.
     let complete = source.rfind('\n').map_or("", |at| &source[..at]);
@@ -43,6 +48,37 @@ pub(crate) fn open_at_end(source: &str, parse: impl Fn(&str) -> Document) -> Opt
     }
     // The unfinished line may close it.
     held(source)
+}
+
+/// What puts a line after `line` in the same container: its indent and quote markers, each
+/// list marker (`-`, `*`, `+`, `1.`, `1)` before a space) turned into as many spaces.
+fn lead(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    loop {
+        if let Some(c) = rest
+            .chars()
+            .next()
+            .filter(|c| matches!(c, ' ' | '\t' | '>'))
+        {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+            continue;
+        }
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        let marker = if rest.starts_with(['-', '*', '+']) {
+            1
+        } else if (1..=9).contains(&digits) && rest[digits..].starts_with(['.', ')']) {
+            digits + 1
+        } else {
+            return out;
+        };
+        if !rest[marker..].starts_with([' ', '\t']) {
+            return out;
+        }
+        out.push_str(&" ".repeat(marker));
+        rest = &rest[marker..];
+    }
 }
 
 /// The place of the code block that took the mark.
@@ -155,6 +191,27 @@ mod tests {
         assert_eq!(
             open("See[^n].\n\n[^n]: Note\n\n    ```mermaid\n    graph TD\n"),
             Some(Open::Note("n".into()))
+        );
+    }
+
+    /// T-2190 review: a fence in a list item read as closed after its opener, open after its
+    /// first line, and closed again after blank lines, so the diagram drew and fell back to
+    /// source before its closer arrived. Every beat between the opener's line break and the
+    /// closer must read as open.
+    #[test]
+    fn a_list_items_fence_stays_open_through_every_beat_until_its_closer() {
+        let reply = "- ```mermaid\n  flowchart LR; A --> B\n\n\n  ```\n";
+        let closer = reply.rfind("  ```").unwrap_or_default();
+        let opened = reply.find('\n').unwrap_or_default() + 1;
+        for end in opened..reply.len() {
+            let beat = &reply[..end];
+            let expected = (end < closer + "  ```".len()).then_some(Open::Blocks);
+            assert_eq!(open(beat), expected, "{beat:?}");
+        }
+        assert_eq!(open(reply), None);
+        assert_eq!(
+            open("1. Steps:\n\n   ```mermaid\n   graph TD\n"),
+            Some(Open::Blocks)
         );
     }
 }

@@ -31,8 +31,17 @@ impl Flow {
         for statement in split_outside(line, ';') {
             let statement = statement.trim();
             if let Some(to) = statement.strip_prefix("direction ") {
-                if !super::direction(to.trim()) {
+                let to = to.trim();
+                if !super::direction(to) {
                     return Err(format!("“{statement}” names no direction"));
+                }
+                // Every group is laid out the diagram's way; one turned its own way would be
+                // drawn in another orientation than written, so it reads as its source instead.
+                let way = (matches!(to, "LR" | "RL"), matches!(to, "BT" | "RL"));
+                if way != (built.drawing.across, built.drawing.reversed) {
+                    return Err(format!(
+                        "“{statement}” turns a group another way than the diagram, which is not drawn here"
+                    ));
                 }
                 continue;
             }
