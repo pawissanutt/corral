@@ -2,6 +2,8 @@
 
 Corral can launch an Agent Client Protocol (ACP v1) harness such as Antigravity CLI (`agy`) or OpenCode for **Build**, **Code**, and **task workers**. This is opt-in on a Linux or macOS workspace host. It does not change the Ask assistant or existing Pi defaults. Legacy pane profiles still use their original terminal path; Corral does not fall back to a pane or to Pi when an ACP launch fails.
 
+For a provider-by-provider workflow comparison and acceptance checklist, see [ACP workflow parity](acp-parity.md).
+
 Already running an agent in its own UI? Use the separate [opt-in Corral skill and CLI workflow](native-agent-skill.md) to inspect a board or publish an approved artifact. Corral does not adopt that conversation or bind it to a run by matching the checkout. ACP does not install the skill or serve MCP.
 
 ## Opt in and check a profile
