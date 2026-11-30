@@ -291,8 +291,9 @@ impl AppState {
         on_key_with("escape", anywhere, move |_| {
             if self.on_impact_view() || self.gate_open.with_untracked(Option::is_some) {
                 self.close_newest();
-            } else {
-                self.close_file();
+            } else if self.nav.with_untracked(|nav| nav.file().is_some()) {
+                // Whatever stands over the file (the palette, the switcher) closes first.
+                self.close_newest();
             }
         });
     }

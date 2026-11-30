@@ -106,19 +106,47 @@ pub fn links(app: AppState, files: Vec<FileTarget>) -> AnyElement {
 }
 
 /// Keeps the target's read loaded while it shows, and pins a resolved selection to its exact
-/// version once corrald has answered.
+/// version once corrald has answered. Bytes that can move (a live worktree, a selection) are
+/// asked for again on every visit, and a selection pins only to this visit's answer, never to
+/// a resolution cached from an earlier one.
 fn keep(app: AppState, target: &FileTarget) {
+    use crate::model::DataState;
     let read = preview::read(target);
-    let shown = target.clone();
+    let moving = target.version.mutable();
+    let cached = untracked(|| app.feed.with(|feed| feed.detail(&read).is_some()));
+    // The sample answers at once and its HEAD never moves.
+    let fresh = stored(!moving || !cached || untracked(|| app.data.get()) == DataState::Fixture);
+    let asked = read.clone();
     effect(move || {
-        if app.data.get() != crate::model::DataState::Disconnected {
-            untracked(|| app.load(read.clone()));
+        if app.data.get() == DataState::Disconnected {
+            return;
         }
+        untracked(|| {
+            if moving {
+                app.refresh(asked.clone());
+            } else {
+                app.load(asked.clone());
+            }
+        });
     });
+    let settled = computed(move || {
+        app.feed.with(|feed| {
+            feed.detail(&read)
+                .map(|cache| (cache.loading, cache.error.is_some()))
+        })
+    });
+    let shown = target.clone();
     let resolved = computed(move || app.feed.with(|feed| preview::resolved(feed, &shown)));
     let opened = target.clone();
     effect(move || {
-        if let Some(version) = resolved.get() {
+        let settled = settled.get();
+        if matches!(settled, Some((true, _))) {
+            fresh.replace(true);
+        }
+        if fresh.get()
+            && settled == Some((false, false))
+            && let Some(version) = resolved.get()
+        {
             untracked(|| app.pin_file(&opened, version));
         }
     });

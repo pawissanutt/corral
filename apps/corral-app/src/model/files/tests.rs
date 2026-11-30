@@ -150,6 +150,24 @@ fn a_preview_marks_its_lines_and_says_what_it_cannot_show() {
             .is_some_and(|link| !link.live && link.path.contains(SHA))
     );
 
+    // A line just past the end reads the context before it: the overrun must still be said.
+    let past = pinned(Some((21, 21)));
+    let feed = served(
+        &past,
+        VersionedFileDetail::Preview {
+            target: preview::read_target(&past).expect("pinned"),
+            preview: TextFilePreview {
+                text: "a\nb\nc\nd\n".into(),
+                lines: Some(FileLineRange { start: 17, end: 20 }),
+                total_lines: 20,
+            },
+        },
+    );
+    let Body::Lines { note, .. } = preview::preview(&feed, &past).body else {
+        panic!("lines");
+    };
+    assert!(note.is_some_and(|n| n.contains("20 lines")));
+
     let missing = served(
         &target,
         VersionedFileDetail::Unavailable {

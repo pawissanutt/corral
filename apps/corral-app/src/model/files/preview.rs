@@ -226,14 +226,21 @@ fn lines(target: &FileTarget, preview: &TextFilePreview) -> Body {
     let last = range.end;
     let total = preview.total_lines;
     let note = match target.lines {
-        Some((start, end)) if end > total && start <= total => Some(format!(
-            "The file ends at line {total}: lines {}–{end} do not exist in this version.",
-            total + 1
+        Some((start, end)) if start > total => Some(format!(
+            "Lines {start}–{end} are past the end of this file at {}: it has {total} lines.",
+            target.version.label()
+        )),
+        Some((start, _)) if last < start => Some(format!(
+            "Line {start} is past the preview's size bound: the lines before it fill it."
         )),
         Some((_, end)) if last < end.min(total) => Some(format!(
             "Lines {}–{} are past the preview's size bound.",
             last + 1,
             end.min(total)
+        )),
+        Some((_, end)) if end > total => Some(format!(
+            "The file ends at line {total}: lines {}–{end} do not exist in this version.",
+            total + 1
         )),
         None if last < total => Some(format!("Showing lines 1–{last} of {total}.")),
         _ => None,

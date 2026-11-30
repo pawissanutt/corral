@@ -105,7 +105,8 @@ impl Version {
         Some(match kind {
             "commit" => {
                 let (sha, rest) = take(rest)?;
-                if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+                // SHA-1 or SHA-256 object names, as corrald accepts them.
+                if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return None;
                 }
                 (Version::Commit(sha.to_ascii_lowercase()), rest)
