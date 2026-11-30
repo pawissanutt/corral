@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { BRIDGE_VERSION } from "../bridge/protocol.ts";
+import { BRIDGE_VERSION, SESSION_PART_MAX } from "../bridge/protocol.ts";
 import { pruneBuildSession } from "../build/cleanup.ts";
 import { loadSession } from "../build/session-store.ts";
 import { buildGitDir, buildWriterLease } from "../host/build-writer.ts";
@@ -56,6 +56,11 @@ const agent = `
       }, 10);
       return;
     }
+    if (mode === 'workbench' && frame.id === 'private-question') {
+      appendFileSync('decisions', JSON.stringify(frame.result) + '\\n');
+      finish('end_turn');
+      return;
+    }
     if (mode === 'permission' && frame.id === 'private-agent-request') {
       const receipt = readFileSync(${JSON.stringify(ACP_TRANSCRIPT_NAME)}, 'utf8').trim().split('\\n').map(JSON.parse)
         .find(entry => entry.acpPermissionReceipt?.turn === n);
@@ -72,11 +77,22 @@ const agent = `
       const prompt = frame.params.prompt[0].text;
       const acknowledged = readFileSync(${JSON.stringify(ACP_TRANSCRIPT_NAME)}, 'utf8').trim().split('\\n').map(JSON.parse);
       const dispatch = acknowledged.find(entry => entry.acpReceipt?.status === 'dispatching' &&
-        entry.acpReceipt?.turn === n && entry.message?.content?.[0]?.text === prompt);
+        entry.acpReceipt?.turn === n && (mode !== 'files' ? entry.message?.content?.[0]?.text === prompt
+          : prompt.startsWith(entry.message?.content?.[0]?.text + '\\n<attachment a1 ')));
       if (!dispatch || !acknowledged.some(entry => entry.acpReceipt?.cmd_id === dispatch.acpReceipt.cmd_id &&
         entry.acpReceipt?.status === 'accepted')) process.exit(88);
       appendFileSync('prompts', JSON.stringify(prompt) + '\\n');
       appendFileSync('prompt-frames', JSON.stringify(frame.params.prompt) + '\\n');
+      if (mode === 'workbench') {
+        update({sessionUpdate:'available_commands_update', availableCommands:[{name:'verify',description:'Verify tests',input:{hint:'<target>'}}]});
+        update({sessionUpdate:'plan', entries:Array.from({length:100}, (_, i) => ({content:i === 0 ? 'Read code' : 'x'.repeat(500),
+          priority:'medium', status:i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending'}))});
+        update({sessionUpdate:'session_info_update', title:'Inspect code'});
+        update({sessionUpdate:'usage_update', used:23, size:512, cost:{amount:0.25,currency:'USD'}});
+        write({id:'private-question', method:'elicitation/create', params:{sessionId,mode:'form',message:'Choose a verification',
+          requestedSchema:{type:'object',properties:{check:{type:'string',enum:['tests','lint']}},required:['check']}}});
+        return;
+      }
       if (mode === 'permission') {
         write({id:'private-agent-request', method:'session/request_permission', params:{sessionId,
           toolCall:{toolCallId:'same-tool',title:'Lookup',kind:'execute',rawInput:{command:'pwd # SECRET-PROPOSAL',cwd:'/tmp'}},
@@ -115,7 +131,7 @@ const agent = `
     if (launchRecord && frame.method === 'session/new' && frame.params.cwd !== process.cwd()) process.exit(85);
     const result = frame.method === 'initialize'
       ? {protocolVersion: mode === 'wrong-version' ? 99 : 1, agentCapabilities: {loadSession:mode === 'scripted',
-          ...(mode === 'image' ? {promptCapabilities:{image:true}} : {})}}
+          ...(mode === 'image' || mode === 'files' ? {promptCapabilities:{image:true}} : {})}}
       : {sessionId, modes:{currentModeId:'ask',availableModes:[{id:'ask'}, ...(mode === 'options' ? [{id:'plan',name:'Agent plan'}] : [])]}};
     write({id:frame.id, result});
   });
@@ -392,7 +408,8 @@ test("ACP bridge identifies an independent session, refuses unsupported authorit
     assert.equal(hello.role, "build");
     assert.equal(hello.pid, process.pid);
     assert.ok(!Object.hasOwn(hello, "session_file"));
-    assert.deepEqual(hello.capabilities, { input: true, cards: true, acp_option: true, cancel: true, shutdown: true, durable_replay: false });
+    assert.deepEqual(hello.capabilities, { input: true, cards: true, acp_option: true, cancel: true, shutdown: true,
+      durable_replay: false, commands: true, plan: true, changes: false, questions: true, text_attachment: true });
     assert.deepEqual(hello.acp, { load_session: false, options: { mode: "ask" } });
 
     const submit = await request(f.socket, "submit_input", { text: "do not forward", origin: "auto" });
@@ -948,7 +965,11 @@ test("bound ACP worker verifies the initial payload and reconciles a lost bridge
     });
     assert.deepEqual(receipt, { request_id: f.id, input: f.id, disposition: "started", turn: 1 });
     assert.deepEqual(await f.activation(), receipt);
-    assert.equal((await ready(f.socket)).initial_admitted, true);
+    const active = await ready(f.socket);
+    assert.equal(active.initial_admitted, true);
+    assert.equal((active.capabilities as { text_attachment: boolean }).text_attachment, false);
+    assert.equal((await result(f.socket, "submit_input", { origin: "owner", input_id: "worker-file", text: "upload",
+      attachments: [{ id: "a1", kind: "file", name: "data.txt", bytes: 1, sha256: "0".repeat(64) }] })).disposition, "rejected");
     assert.equal(readAcpJournal(f.dir).record.initial_admitted, true);
     assert.doesNotMatch(readFileSync(join(f.dir, ACP_RECORD_NAME), "utf8"), new RegExp(f.activationToken));
     assert.deepEqual(JSON.parse(readFileSync(join(f.dir, "worker-env"), "utf8")), {
@@ -1046,5 +1067,145 @@ test("bound ACP workers require attended cards and deny unattended requests even
       assert.deepEqual(await finished, { error: undefined });
       f.remove();
     }
+  }
+});
+
+test("ACP workbench exposes bounded harness replacements, context observations and exact question cards", async () => {
+  const f = fixture("workbench");
+  const finished = start(f);
+  try {
+    const hello = await ready(f.socket);
+    assert.equal((hello.capabilities as { questions: boolean }).questions, true);
+    assert.deepEqual(await result(f.socket, "commands"), { commands: [] });
+    assert.deepEqual(await result(f.socket, "plan"), { stale: false, history: [] });
+    for (const command of ["changes", "change_file"]) {
+      assert.equal(await request(f.socket, command).then(r => r.ok ? null : r.error.code), "acp_unavailable");
+    }
+    assert.equal((await send(f.socket, "observe", "inspect")).disposition, "started");
+    const card = await until(async () => ((await result(f.socket, "cards")).cards as {id: string; kind: string}[])[0]);
+    assert.equal(card.kind, "question");
+    assert.match(card.id, new RegExp(`^acp-question:${hello.instance_id}:`));
+    const live = await result(f.socket, "live_since", { seq: 0 });
+    assert.deepEqual(pageEvents(live).filter(e => e.kind === "live_part").map(e => e.part), ["commands", "plan"]);
+    const state = live.state as Record<string, unknown>;
+    assert.deepEqual(state.acp_observation, { title: "Inspect code", context_used: 23, context_size: 512,
+      cost_amount: 0.25, cost_currency: "USD" });
+    assert.equal((state.usage as { reported: boolean }).reported, false);
+    assert.deepEqual((state.cards as { id: string }[]).map(card => card.id), [card.id]);
+    assert.deepEqual(await result(f.socket, "commands"), { commands: [
+      { name: "verify", description: "Verify tests", source: "host", args_hint: "<target>" },
+    ] });
+    type Plan = { title: string; revision: number; steps: { id: string; text: string; state: string }[] };
+    const page = await result(f.socket, "plan");
+    const plan = page.plan as Plan;
+    assert.equal(plan.title, "Harness plan");
+    assert.equal(plan.steps[0]?.text, "Read code");
+    assert.equal(plan.steps[0]?.state, "done");
+    assert.equal(plan.steps[1]?.state, "in_progress");
+    assert.ok(Buffer.byteLength(JSON.stringify(page)) <= SESSION_PART_MAX);
+    assert.equal(typeof page.next, "string");
+    const tail = (await result(f.socket, "plan", { after: page.next })).plan as Plan;
+    assert.equal(tail.revision, plan.revision);
+    assert.equal(new Set([...plan.steps, ...tail.steps].map(step => step.id)).size, 100);
+    assert.deepEqual(await result(f.socket, "card_answer", { card: card.id, answers: [{ options: ["tests"] }] }), { status: "answered" });
+    const decision = await until(async () => {
+      const path = join(f.dir, "decisions");
+      return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+    });
+    assert.deepEqual(decision, { action: "accept", content: { check: "tests" } });
+    assert.ok(!entries(f.dir).some(entry => entry.acpPermissionReceipt));
+  } finally {
+    await request(f.socket, "shutdown").catch(() => {});
+    await finished;
+    f.remove();
+  }
+});
+
+test("ACP checkout changes reuses the captured root/base and does not read replaced Git metadata", async () => {
+  const f = checkoutFixture();
+  const launch = f.make("changes", "build");
+  const running = runAcpHost(launch.path);
+  void running.catch(() => {});
+  try {
+    const hello = await ready(launch.socket);
+    assert.equal((hello.capabilities as { changes: boolean }).changes, true);
+    writeFileSync(join(launch.expectedCwd, "new.txt"), "inside\n");
+    writeFileSync(join(f.repo, "other.txt"), "outside\n");
+    const page = await result(launch.socket, "changes", { comparison: "session" });
+    assert.equal(page.root, launch.expectedCwd);
+    assert.equal(page.base, f.base);
+    assert.ok((page.comparisons as { id: string; label: string }[]).some(c => c.id === "session" && c.label === "Checkout changes"));
+    const paths = (page.files as { path: string }[]).map(file => file.path);
+    assert.ok(paths.includes("new.txt"));
+    assert.ok(!paths.includes("other.txt"));
+    const patch = await result(launch.socket, "change_file", { comparison: "session", scope: "bound", path: "new.txt" });
+    assert.match(String(patch.patch), /\+inside/);
+    const before = await result(launch.socket, "live_since", { seq: 0 });
+    writeFileSync(join(launch.expectedCwd, "new.txt"), "inside\nreplacement\n");
+    await result(launch.socket, "changes", { comparison: "session" });
+    const after = await result(launch.socket, "live_since", { seq: before.last });
+    assert.ok(pageEvents(after).some(e => e.kind === "live_part" && e.part === "changes"));
+    const unknownScope = await request(launch.socket, "changes", { comparison: "session", scope: "arbitrary" });
+    assert.ok(!unknownScope.ok && unknownScope.error.code === "bad_input");
+    renameSync(join(launch.expectedCwd, ".git"), join(launch.expectedCwd, ".git-saved"));
+    const detached = await request(launch.socket, "changes", { comparison: "session" });
+    assert.ok(!detached.ok && detached.error.code === "acp_unavailable");
+    assert.equal(((await ready(launch.socket)).capabilities as { changes: boolean }).changes, false);
+  } finally {
+    await request(launch.socket, "shutdown").catch(() => {});
+    await running;
+    f.remove();
+  }
+});
+
+test("ACP validates text upload batches before journal admission and sends only provider-visible bodies", async () => {
+  const f = fixture("files");
+  const finished = start(f);
+  try {
+    await ready(f.socket);
+    const attachmentDir = join(f.dir, "runtime", "attachments");
+    mkdirSync(attachmentDir, { recursive: true, mode: 0o700 });
+    const stash = (id: string, bytes: Buffer, kind = "file", name = "notes.txt", media_type = "text/plain") => {
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      writeFileSync(join(attachmentDir, sha256), bytes, { mode: 0o600 });
+      return { id, bytes: bytes.length, kind, name, media_type, sha256 };
+    };
+    const body = "private file contents 🌿";
+    const a = stash("a1", Buffer.from(body));
+    const png = stash("a2", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"), "image", "dot.png", "image/png");
+    const b = stash("a3", Buffer.from("additional data"));
+    const badUtf8 = stash("a4", Buffer.from([0xff]));
+    const tampered = stash("a4", Buffer.from("aaaa"));
+    writeFileSync(join(attachmentDir, tampered.sha256), "bbbb");
+    const sendFiles = (input_id: string, attachments: unknown[], text = "Please compare", busy_policy = "prompt") =>
+      result(f.socket, "submit_input", { origin: "owner", input_id, text, busy_policy, attachments });
+    assert.equal((await sendFiles("nonunicode", [a, badUtf8])).disposition, "rejected");
+    assert.equal((await sendFiles("tampered", [a, tampered])).disposition, "rejected");
+    assert.equal((await sendFiles("over-limit", [{ ...a, bytes: 64 * 1024 }, b])).disposition, "rejected");
+    assert.equal((await sendFiles("over-count", [a, png, b, tampered, { ...a, id: "a5" }])).disposition, "rejected");
+    assert.equal(readAcpJournal(f.dir).receipts.size, 0);
+    assert.equal((await sendFiles("files", [a, png, b])).disposition, "started");
+    const wire = await until(async () => {
+      const path = join(f.dir, "prompt-frames");
+      return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+    }) as { type: string; text: string }[];
+    assert.deepEqual(wire.map(block => block.type), ["text", "image"]);
+    const entry = entries(f.dir).find(entry => entry.message?.corralRequestId === "files");
+    const note = entry?.message?.content[0];
+    assert.equal(note?.type, "text");
+    assert.ok(!note.text.includes(body) && !note.text.includes("additional data"));
+    assert.match(note.text, /a1 file "notes\.txt".+sha256:[a-f0-9]{64}/);
+    assert.equal(wire[0]?.text, `${note.text}\n<attachment a1 sha256:${a.sha256}>\n${body}\n</attachment a1 sha256:${a.sha256}>` +
+      `\n<attachment a3 sha256:${b.sha256}>\nadditional data\n</attachment a3 sha256:${b.sha256}>`);
+    assert.equal((await sendFiles("files", [a, png, b])).turn, 1);
+    assert.equal((await sendFiles("files", [a, png, { ...b, sha256: a.sha256 }])).reason, "input_id_conflict");
+    assert.equal((await sendFiles("files", [{ ...a, kind: "image", media_type: "image/png" }, png, b])).reason, "input_id_conflict");
+    assert.equal((await sendFiles("files", [], note.text)).reason, "input_id_conflict");
+    assert.equal((await sendFiles("busy", [a], "again", "follow_up")).disposition, "rejected");
+    assert.equal(readAcpJournal(f.dir).receipts.size, 1);
+  } finally {
+    await request(f.socket, "shutdown").catch(() => {});
+    await finished;
+    f.remove();
   }
 });

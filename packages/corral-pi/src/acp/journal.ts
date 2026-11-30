@@ -295,7 +295,7 @@ export class AcpJournal {
 
   receipt(cmdId: string): AcpInputReceipt | undefined { return this.#inputs.get(cmdId)?.receipt; }
 
-  /** `identity` names any non-text payload (image digests), so the same text without it is a conflict. */
+  /** `identity` binds upload kinds and digests, so the same text without the uploads is a conflict. */
   accept(cmdId: string, text: string, origin: Origin = "owner", metadata?: InputMetadata,
     identity?: unknown): { fresh: boolean; receipt: AcpInputReceipt } {
     if (typeof cmdId !== "string" || !INPUT_ID.test(cmdId) || typeof text !== "string" || !text.trim() ||

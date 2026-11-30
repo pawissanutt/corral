@@ -1,8 +1,8 @@
 import { EventLog } from "../bridge/events.ts";
-import { clipText, type SessionState } from "../host/remote/state.ts";
+import { clipText, type AcpObservation, type SessionState } from "../host/remote/state.ts";
 import type { QueuedInput } from "../host/queue.ts";
 import type { AcpPermissionReceipt } from "./permissions.ts";
-import type { AcpNegotiatedSession } from "./session.ts";
+import type { AcpNegotiatedSession, AcpSession } from "./session.ts";
 
 export type AcpHostStatus = "starting" | "ready" | "stopping" | "lost";
 interface StateFacts {
@@ -20,6 +20,10 @@ interface StateFacts {
   optionIdle: boolean;
   waitingInitial: boolean;
   negotiated?: AcpNegotiatedSession;
+  observations: AcpSession["observations"];
+  attended: boolean;
+  changesAvailable: boolean;
+  textFiles: boolean;
   /** A task worker: replies stay text-only. */
   bound: boolean;
   promptImage: boolean;
@@ -27,9 +31,10 @@ interface StateFacts {
 
 /** A queued input can be edited back into the draft, which cannot restage its images. */
 export const QUEUED_IMAGES = "ACP follow-ups are text only; send images when the turn ends";
+export const USE_QUEUE = "ACP cannot steer an open turn; use Queue instead";
 
 const unsupported = {
-  steer: "ACP cannot steer an open turn; use Follow-up instead",
+  steer: USE_QUEUE,
   rewind: "ACP rewind is not supported",
   children: "ACP delegated sessions are not available through this host",
   child_control: "ACP delegated sessions are not available through this host",
@@ -54,7 +59,7 @@ export function acpState(facts: StateFacts) {
   const can = [
     cap("send", !ready ? unavailable : waiting ?? (facts.storageFull ? "The ACP session journal is full"
       : facts.configuring ? "An ACP option change is in progress"
-      : open ? "An ACP turn is open; use Follow-up instead" : undefined)),
+      : open ? "An ACP turn is open; use Queue instead" : undefined)),
     cap("follow_up", !ready ? unavailable : waiting ?? (facts.storageFull ? "The ACP session journal is full"
       : facts.configuring ? "An ACP option change is in progress"
       : !facts.canQueue ? "The ACP follow-up queue is full" : undefined)),
@@ -64,6 +69,15 @@ export function acpState(facts: StateFacts) {
     cap("attachments", !ready ? unavailable : facts.bound ? "ACP task workers accept text only"
       : !facts.promptImage ? "This ACP agent does not accept image input"
       : facts.storageFull ? "The ACP session journal is full" : open ? QUEUED_IMAGES : undefined),
+    cap("commands", !ready ? unavailable : waiting),
+    cap("plan", !ready ? unavailable : waiting),
+    cap("changes", !ready ? unavailable : !facts.attended ? "Checkout changes require an attended ACP session"
+      : !facts.changesAvailable ? "No verified ACP checkout with a captured base is available" : undefined),
+    cap("questions", !ready ? unavailable : !facts.attended ? "ACP questions require an attended session"
+      : !negotiated?.question_form ? "ACP form questions were not negotiated" : undefined),
+    cap("text_attachments", !ready ? unavailable : !facts.textFiles ? "Text file attachments require attended ACP Build or Code"
+      : facts.storageFull ? "The ACP session journal is full" : facts.configuring ? "An ACP option change is in progress"
+      : open ? "Send text files when the ACP turn ends" : undefined),
     cap("queue", ready ? undefined : unavailable),
     cap("cancel", !ready ? unavailable : !open ? "No ACP turn is open" : activity.phase === "cancelling" ? "Waiting for cancellation confirmation" : undefined),
     cap("stop", ready || status === "starting" ? undefined : unavailable),
@@ -74,13 +88,31 @@ export function acpState(facts: StateFacts) {
   // Legacy numeric fields are required on the wire. `reported: false` means none of
   // these counts is a measurement; no unknown cost is represented as a number.
   const usage = { reported: false as const, tokens: 0, context_tokens: 0, context_window: 0, cost_partial: true };
+  const observation = acpObservation(facts.observations);
   return {
     mode: "headless", turn, open, paused: false, activity, last_error: lastError,
     usage, effort_levels: [], queue, queue_total: queue.length, cards: facts.cards, children: counts, jobs: counts, notices: [], can,
     ...(negotiated ? { acp: negotiated.settings } : {}),
+    ...(observation ? { acp_observation: observation } : {}),
     ...(facts.permissionReceipts.length ? { acp_permission_receipts: facts.permissionReceipts } : {}),
   } satisfies SessionState & { usage: SessionState["usage"] & { reported: false };
     acp?: AcpNegotiatedSession["settings"]; acp_permission_receipts?: AcpPermissionReceipt[] };
+}
+
+function acpObservation({ title, usage }: AcpSession["observations"]): AcpObservation | undefined {
+  const observation: AcpObservation = {};
+  if (title && title.isWellFormed() && Buffer.byteLength(title) <= 512 && !/\p{Cc}/u.test(title)) observation.title = title;
+  if (usage) {
+    if (Number.isSafeInteger(usage.size) && usage.size > 0) {
+      observation.context_size = usage.size;
+      if (Number.isSafeInteger(usage.used) && usage.used >= 0) observation.context_used = usage.used;
+    }
+    if (usage.cost && Number.isFinite(usage.cost.amount) && usage.cost.amount >= 0 && /^[A-Za-z]{1,8}$/.test(usage.cost.currency)) {
+      observation.cost_amount = usage.cost.amount;
+      observation.cost_currency = usage.cost.currency;
+    }
+  }
+  return Object.keys(observation).length ? observation : undefined;
 }
 
 export function queuePreview(key: string, text: string): QueuedInput {
@@ -112,6 +144,10 @@ export class AcpLive {
     if (json === this.#lastState) return;
     this.#lastState = json;
     this.#stateSeq = this.events.emit("live_state").seq;
+  }
+
+  partChanged(part: "commands" | "plan" | "changes"): void {
+    this.events.emit("live_part", { part });
   }
 
   since(seq: number, maxBytes: number) {

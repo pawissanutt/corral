@@ -1,17 +1,18 @@
 import { createHash } from "node:crypto";
 import { BridgeRefusal, type SessionInput, type SubmitResult } from "../bridge/protocol.ts";
-import { attachmentNote, readOwnerImages } from "../host/owner-attachments.ts";
+import { attachmentNote, loadOwnerAttachments, readOwnerImages } from "../host/owner-attachments.ts";
 import type { Activity } from "../host/remote/state.ts";
 import type { LiveInput } from "../host/remote/input.ts";
 import { AcpJournalRefusal, type AcpInputReceipt, type AcpJournal, type AcpJournalStep, type JournalEntry } from "./journal.ts";
 import type { AcpPromptImage, AcpPromptResult, AcpSession, AcpSessionUpdate } from "./session.ts";
-import { type AcpLive, type AcpOpenTurn, QUEUED_IMAGES, queuePreview } from "./state.ts";
+import { type AcpLive, type AcpOpenTurn, QUEUED_IMAGES, USE_QUEUE, queuePreview } from "./state.ts";
 import { INITIAL_INPUT_PREFIX } from "./spec.ts";
 
 const QUEUE_MAX = 8;
 const QUEUE_BYTES = 128 * 1024;
-const IMAGE_MAX_COUNT = 4;
+const UPLOAD_MAX_COUNT = 4;
 const IMAGE_TOTAL_BYTES = 6 * 1024 * 1024;
+const TEXT_TOTAL_BYTES = 64 * 1024;
 const LIVE_TEXT_BYTES = 1024;
 const OPEN_TAIL_BYTES = 8 * 1024;
 const LOST = "delivery unknown; this input will not be replayed";
@@ -38,11 +39,12 @@ function argumentsText(value: unknown): Record<string, unknown> {
 
 interface Queued {
   id: string;
-  /** The prompt as sent and journaled, with any attachment note. */
+  /** The journaled owner text and optional attachment metadata. */
   text: string;
   bytes: number;
-  /** Only a prompt sent at once carries images; follow-ups are text. */
+  /** Only immediate prompts can carry uploads, and file bodies never enter the journal. */
   images: AcpPromptImage[];
+  promptText?: string;
 }
 interface Active {
   readonly id: string;
@@ -66,7 +68,8 @@ export class AcpInputs {
   #initialAck?: (result: SubmitResult) => void;
 
   constructor(readonly journal: AcpJournal, readonly session: AcpSession, readonly live: AcpLive,
-    readonly fault: () => void, readonly initialId?: string, readonly runtimeDir?: string) {}
+    readonly fault: () => void, readonly initialId?: string, readonly runtimeDir?: string,
+    readonly allowTextFiles = false) {}
 
   get initialAdmitted() { return this.#initialAdmitted; }
   get acceptsOwner() { return this.#enabled && (!this.initialId || this.initialAdmitted); }
@@ -136,17 +139,20 @@ export class AcpInputs {
     if (input.to !== undefined) return reject("ACP delegated sessions are not supported");
     const attachments = input.attachments ?? [];
     if (attachments.length && this.initialId) return reject("ACP task workers accept text only");
-    if (attachments.some(item => item.kind !== "image")) return reject("This ACP host accepts image attachments only");
-    if (attachments.length && !this.session.negotiated?.prompt_image) return reject("This ACP agent does not accept image input");
-    const imageBytes = attachments.reduce((sum, item) => sum + (item.bytes ?? 0), 0);
-    if (attachments.length > IMAGE_MAX_COUNT || imageBytes > IMAGE_TOTAL_BYTES) {
-      return reject("ACP accepts at most 4 images, 6 MiB in total");
+    if (attachments.some(item => item.kind === "link")) return reject("ACP attachments must be owner uploads");
+    const hasFiles = attachments.some(item => item.kind === "file");
+    const hasImages = attachments.some(item => item.kind === "image");
+    if (hasFiles && !this.allowTextFiles) return reject("Text file attachments require attended ACP Build or Code");
+    if (hasImages && !this.session.negotiated?.prompt_image) return reject("This ACP agent does not accept image input");
+    const bytesOf = (kind: "file" | "image") => attachments.reduce((sum, item) => sum + (item.kind === kind ? item.bytes ?? 0 : 0), 0);
+    if (attachments.length > UPLOAD_MAX_COUNT || bytesOf("image") > IMAGE_TOTAL_BYTES) {
+      return reject(hasFiles ? "ACP accepts at most 4 uploads and 6 MiB of images in total" : "ACP accepts at most 4 images, 6 MiB in total");
     }
+    if (bytesOf("file") > TEXT_TOTAL_BYTES) return reject("ACP accepts at most 64 KiB of text files in total");
     if (!input.text.isWellFormed() || (!input.text.trim() && !attachments.length)) return reject("expected nonblank Unicode text");
-    // The note names each image by digest, so a retry with the same images matches.
     const text = input.text + (attachments.length ? attachmentNote(attachments) : "");
-    // The images' own identity, so typed text that copies a note is not a retry of an image input.
-    const identity = attachments.length ? attachments.map(item => [item.media_type, item.bytes, item.sha256]) : undefined;
+    // Typed text that copies the note is not a retry of an upload input.
+    const identity = attachments.length ? attachments.map(item => [item.kind, item.media_type, item.bytes, item.sha256]) : undefined;
     const bytes = Buffer.byteLength(text);
     try {
       const prior = this.journal.receipt(id);
@@ -159,17 +165,30 @@ export class AcpInputs {
       if (!this.#active && this.session.state !== "idle") return reject("ACP session is not idle");
       if (this.storageFull) return reject("journal_full");
       if (this.#active && input.busyPolicy !== "follow_up") {
-        return reject(input.busyPolicy === "steer" ? "ACP cannot steer an open turn; use Follow-up instead" : "an ACP turn is open");
+        return reject(input.busyPolicy === "steer" ? USE_QUEUE : "an ACP turn is open");
       }
-      if (this.#active && attachments.length) return reject(QUEUED_IMAGES);
+      if (this.#active && attachments.length) return reject(hasFiles ? "Send text files when the ACP turn ends" : QUEUED_IMAGES);
       if (this.#active && (this.#queue.length >= QUEUE_MAX || this.#bytes + bytes > QUEUE_BYTES)) {
         return reject("the ACP follow-up queue is full");
       }
       let images: AcpPromptImage[] = [];
+      let promptText: string | undefined;
       if (attachments.length) {
         if (!this.runtimeDir) return reject("ACP attachments are unavailable");
-        try { images = readOwnerImages(this.runtimeDir, attachments); }
-        catch (error) {
+        try {
+          images = readOwnerImages(this.runtimeDir, attachments.filter(item => item.kind === "image"));
+          if (hasFiles) {
+            promptText = text;
+            for (const file of attachments.filter(item => item.kind === "file")) {
+              const note = attachmentNote([file]);
+              const loaded = loadOwnerAttachments(this.runtimeDir, [file], undefined).text;
+              // The single-file projection starts with the same metadata note;
+              // append only its fenced body to keep all metadata at the front.
+              if (!loaded.startsWith(note + "\n")) return reject("ACP attachment note is inconsistent");
+              promptText += loaded.slice(note.length);
+            }
+          }
+        } catch (error) {
           if (error instanceof BridgeRefusal) return reject(error.reason);
           throw error;
         }
@@ -179,7 +198,7 @@ export class AcpInputs {
       }, identity);
       if (!fresh) return this.#duplicate(receipt);
       this.#input({ input: id, state: "accepted" });
-      const item = { id, text, bytes, images };
+      const item = { id, text, bytes, images, promptText };
       if (!this.#active) {
         try { return this.#start(item); }
         catch { this.#fail(); return { disposition: "pending", reason: LOST }; }
@@ -267,7 +286,8 @@ export class AcpInputs {
     this.live.events.emit("live_turn", { turn, state: "started", journal: active.open.journal });
     this.#input({ input: item.id, state: "started", turn });
     this.live.changed();
-    this.#running = this.session.prompt(item.text, item.id === this.initialId ? () => this.#ackInitial(active) : undefined, item.images)
+    this.#running = this.session.prompt(item.promptText ?? item.text,
+      item.id === this.initialId ? () => this.#ackInitial(active) : undefined, item.images)
       .then(result => this.#finish(active, result), () => this.#finish(active, { kind: "lost", reason: "prompt_failed" }))
       .catch(() => this.#fail());
     return { disposition: "started", turn };

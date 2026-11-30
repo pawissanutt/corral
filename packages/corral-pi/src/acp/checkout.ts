@@ -1,10 +1,14 @@
+import { execFileSync } from "node:child_process";
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import { BridgeRefusal } from "../bridge/protocol.ts";
 import { checkLandingEnvironment } from "../build/fast-forward.ts";
 import { createSessionRecord, saveFreshSession } from "../build/session-store.ts";
 import type { BuildSessionRecord } from "../build/types.ts";
 import { prepareCodeCheckout, prepareWorktree } from "../build/worktree.ts";
 import { BuildCheckoutBusy, buildGitDir, buildWriterLease } from "../host/build-writer.ts";
+import { RemoteChanges } from "../host/remote/changes.ts";
+import { RemoteRegistry } from "../host/remote/registry.ts";
 import { taskWriterLock } from "../host/worktree-writer.ts";
 import type { AcpHostSpec } from "./spec.ts";
 
@@ -48,11 +52,13 @@ export async function prepareAcpCheckout(spec: AcpHostSpec) {
         harnessProfile: spec.profile, role, pid: process.pid, socket: spec.socket, instanceId, cwd: prepared.worktree });
     };
     let worktree: string;
+    let base: string | null;
     if (checkout.here) {
       lease = buildWriterLease(cwd, true);
       const direct = role === "code" ? checkSource() : prepareWorktree(cwd, draft.name, true, task?.fd);
       save(direct);
       worktree = direct.worktree;
+      base = direct.base;
     } else {
       // A symlinked .worktrees can otherwise move Git's write outside the approved repo.
       const parent = join(cwd, ".worktrees");
@@ -64,15 +70,40 @@ export async function prepareAcpCheckout(spec: AcpHostSpec) {
       if (realpathSync(worktree) !== worktree) throw invalid();
       const final = prepareCodeCheckout(worktree, worktree);
       if (final.repository !== true || final.branch !== prepared.branch || final.base !== prepared.base) throw invalid();
+      base = final.base;
       lease = buildWriterLease(worktree, true);
     }
     const writer = lease;
     const pinned = lstatSync(worktree, { bigint: true });
+    const gitDir = buildGitDir(worktree);
+    const pinnedGit = lstatSync(gitDir, { bigint: true });
+    const checkDirectory = () => {
+      const observed = lstatSync(worktree, { bigint: true });
+      if (realpathSync(worktree) !== worktree || observed.dev !== pinned.dev || observed.ino !== pinned.ino) throw invalid();
+    };
+    const readRoot = () => {
+      checkLandingEnvironment();
+      checkDirectory();
+      const [root, admin] = execFileSync("git", ["rev-parse", "--show-toplevel", "--absolute-git-dir"], {
+        cwd: worktree, encoding: "utf8", timeout: 3000, maxBuffer: 32 * 1024, stdio: ["ignore", "pipe", "pipe"],
+      }).trimEnd().split("\n");
+      if (root !== worktree || !admin || realpathSync(admin) !== gitDir) throw invalid();
+      const observed = lstatSync(gitDir, { bigint: true });
+      if (observed.dev !== pinnedGit.dev || observed.ino !== pinnedGit.ino) throw invalid();
+      return worktree;
+    };
+    // An unborn branch cannot pin a comparison base. Do not let the reader
+    // infer one from a commit the provider creates later.
+    const changes = (() => {
+      if (!base || !/^[a-f0-9]{40,64}$/.test(base)) return undefined;
+      try { return { root: readRoot(), base, readRoot }; }
+      catch { return undefined; }
+    })();
     return {
       cwd: worktree,
+      changes,
       reserveWriter() {
-        const observed = lstatSync(worktree, { bigint: true });
-        if (realpathSync(worktree) !== worktree || observed.dev !== pinned.dev || observed.ino !== pinned.ino) throw invalid();
+        checkDirectory();
         writer.reserveAcpWriter(sessionId, instanceId);
       },
       releaseUnusedWriter: () => writer.releaseUnusedAcpWriter(),
@@ -85,5 +116,69 @@ export async function prepareAcpCheckout(spec: AcpHostSpec) {
       throw new CheckoutRefused("ACP checkout already exists");
     }
     throw new CheckoutRefused("could not prepare ACP checkout");
+  }
+}
+
+type CheckoutChanges = NonNullable<Awaited<ReturnType<typeof prepareAcpCheckout>>["changes"]>;
+const checkoutUnavailable = () => new BridgeRefusal("acp_unavailable", "No verified ACP checkout changes are available");
+
+/** No Pi project or candidate sources. RemoteChanges checks the held root even on
+ * its own background samples, not just on requests routed through the bridge. */
+export function acpCheckoutChanges(captured: CheckoutChanges, changed: () => void) {
+  let available = true;
+  let version = 0;
+  const reader = new RemoteChanges({
+    get cwd() {
+      if (!available) throw checkoutUnavailable();
+      try { return captured.readRoot(); }
+      catch {
+        available = false;
+        reader.close();
+        changed();
+        throw checkoutUnavailable();
+      }
+    },
+    defaultComparison: "session",
+    bases: { get: root => root === captured.root ? captured.base : undefined, set: () => {} },
+    children: () => [],
+    changed() {
+      if (version === reader.version) return;
+      version = reader.version;
+      changed();
+    },
+  });
+  const methods = new RemoteRegistry();
+  reader.register(methods);
+  return {
+    get available() { return available; },
+    register(registry: RemoteRegistry, ready: () => boolean) {
+      for (const name of ["changes", "change_file"]) {
+        const run = methods.get(name);
+        if (!run) throw new Error(`RemoteChanges is missing ${name}`);
+        registry.register({ name, parse: args => {
+          if (!ready() || !available) throw checkoutUnavailable();
+          if (args.scope !== undefined && args.scope !== "bound") {
+            throw new BridgeRefusal("bad_input", "ACP changes only read the held checkout");
+          }
+          return args;
+        }, run: async args => {
+          const value = await run(args);
+          if (!ready() || !available || ("root" in value && value.root !== captured.root)) throw checkoutUnavailable();
+          if (name === "changes" && "comparisons" in value && Array.isArray(value.comparisons)) {
+            for (const comparison of value.comparisons) {
+              if (comparison.id === "session") comparison.label = "Checkout changes";
+            }
+          }
+          return value;
+        } });
+      }
+    },
+    close() { available = false; reader.close(); },
+  };
+}
+
+export function refuseAcpCheckoutChanges(registry: RemoteRegistry) {
+  for (const name of ["changes", "change_file"]) {
+    registry.register({ name, parse: () => { throw checkoutUnavailable(); }, run: () => ({}) });
   }
 }

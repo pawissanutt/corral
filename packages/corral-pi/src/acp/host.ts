@@ -2,13 +2,15 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 
 import { EventLog } from "../bridge/events.ts";
-import { BRIDGE_VERSION, BridgeRefusal, type SubmitResult } from "../bridge/protocol.ts";
+import { BRIDGE_VERSION, BridgeRefusal, SESSION_PART_MAX, type SubmitResult } from "../bridge/protocol.ts";
 import { startBridge, type BridgeServer } from "../bridge/server.ts";
 import { RemoteRegistry } from "../host/remote/registry.ts";
+import { clipText, cursorOffset, fingerprintPart, fitRows, jsonBytes, parseCursor, partCursor } from "../host/remote/state.ts";
 import { AcpInputs } from "./input.ts";
 import { ACP_INPUT_MAX_BYTES, AcpJournal } from "./journal.ts";
 import { actorId, recordableId } from "./options.ts";
 import { AcpPermissions, registerAcpPermissions } from "./permissions.ts";
+import { AcpQuestions } from "./questions.ts";
 import { AcpSession, AcpSessionError } from "./session.ts";
 import { INITIAL_INPUT_PREFIX, readHostSpec } from "./spec.ts";
 import { workerEnvironment } from "./transport.ts";
@@ -24,6 +26,8 @@ export async function runAcpHost(specPath: string): Promise<void> {
   // A bound worker is a trusted local harness, not a sandbox. The spec reader
   // rejects other task roles and binding on attended Build/Code.
   const binding = spec.binding;
+  const attended = spec.interaction === "attended";
+  const textFiles = attended && !binding && (spec.role === "build" || spec.role === "code");
   const workerEnv = binding && workerEnvironment(binding, process.env);
   const initialId = binding && INITIAL_INPUT_PREFIX + binding.run;
   if (!binding && spec.sessionId.startsWith("B-") && !spec.checkout) {
@@ -45,11 +49,15 @@ export async function runAcpHost(specPath: string): Promise<void> {
   const readStatus = (): AcpHostStatus => status;
   let journal: AcpJournal | undefined;
   let inputs: AcpInputs | undefined;
+  let changes: ReturnType<typeof import("./checkout.ts").acpCheckoutChanges> | undefined;
+  let planRevision = 0;
   const stopped = Promise.withResolvers<"stopping" | "lost">();
   const end = (reason: "stopping" | "lost") => {
     if (status === "stopping" || status === "lost") return;
     status = reason;
     permissions.close(reason === "lost" ? "agent_lost" : "shutdown");
+    questions.close();
+    changes?.close();
     inputs?.halt();
     live.changed();
     events.emit(reason === "lost" ? "host_lost" : "shutdown", identity);
@@ -63,6 +71,12 @@ export async function runAcpHost(specPath: string): Promise<void> {
     onUpdate: update => inputs?.update(update),
     onTextLimit: () => inputs?.update({ kind: "text", text: "\n\n[ACP text omitted at the turn limit]" }),
     holdPermission: (request, signal) => permissions.hold(request, signal),
+    holdQuestion: (request, signal) => questions.hold(request, signal),
+    onObservation: kind => {
+      if (kind === "plan") planRevision++;
+      if (kind === "commands" || kind === "plan") live.partChanged(kind);
+      else live.changed();
+    },
     onOptionChanged: (receipt, snapshot) => {
       if (!journal) throw new Error("ACP journal missing");
       journal.optionChanged(receipt, snapshot);
@@ -74,13 +88,13 @@ export async function runAcpHost(specPath: string): Promise<void> {
       queueMicrotask(() => live.changed());
     },
   });
+  const open = () => {
+    const turn = inputs?.permissionTurn;
+    const sessionId = session.negotiated?.agent_session_id;
+    if (status === "ready" && turn !== undefined && sessionId !== undefined) return { turn, sessionId };
+  };
   const permissions: AcpPermissions = new AcpPermissions({
-    generation: identity.instance_id, harness: spec.harness, attended: spec.interaction === "attended",
-    open: () => {
-      const turn = inputs?.permissionTurn;
-      const sessionId = session.negotiated?.agent_session_id;
-      if (status === "ready" && turn !== undefined && sessionId !== undefined) return { turn, sessionId };
-    },
+    generation: identity.instance_id, harness: spec.harness, attended: spec.interaction === "attended", open,
     audit: receipt => {
       if (!journal) throw new Error("ACP journal missing");
       journal.permissionDecision(receipt);
@@ -88,11 +102,13 @@ export async function runAcpHost(specPath: string): Promise<void> {
     changed: () => live.changed(),
     fault: () => end("lost"),
   });
+  const questions = new AcpQuestions({ generation: instance, attended, open, changed: () => live.changed() });
   const hasOptions = () => Boolean(session.negotiated?.settings.options.length);
   const state = () => acpState({ status, turn: inputs?.turn ?? 0, activity: inputs?.activity,
     queue: inputs?.queue() ?? [], canQueue: inputs?.canQueue ?? false, storageFull: inputs?.storageFull ?? false,
     lastError: inputs?.lastError, negotiated: session.negotiated,
-    offeredCards: permissions.supported, cards: permissions.briefs(), permissionReceipts: permissions.receipts(),
+    offeredCards: permissions.supported, cards: [...permissions.briefs(), ...questions.briefs()], permissionReceipts: permissions.receipts(),
+    observations: session.observations, attended, changesAvailable: changes?.available === true, textFiles,
     configuring: session.state === "configuring", optionIdle: inputs?.optionIdle ?? false,
     waitingInitial: Boolean(binding && !inputs?.initialAdmitted),
     bound: Boolean(binding), promptImage: session.negotiated?.prompt_image === true });
@@ -100,6 +116,11 @@ export async function runAcpHost(specPath: string): Promise<void> {
   const capabilities = () => ({
     input: status === "ready" && inputs?.acceptsOwner === true && !inputs.storageFull && session.state !== "configuring",
     cards: status === "ready" && permissions.supported,
+    commands: status === "ready",
+    plan: status === "ready",
+    changes: status === "ready" && attended && changes?.available === true,
+    questions: status === "ready" && attended && session.negotiated?.question_form === true,
+    text_attachment: status === "ready" && textFiles,
     acp_option: status === "ready" && hasOptions(),
     cancel: status === "ready" && (!binding || inputs?.initialAdmitted === true),
     shutdown: status === "starting" || status === "ready",
@@ -135,12 +156,18 @@ export async function runAcpHost(specPath: string): Promise<void> {
       throw new Error("could not reserve private ACP socket");
     }
     if (status !== "starting") return;
+    const { acpCheckoutChanges, prepareAcpCheckout, refuseAcpCheckoutChanges } = await import("./checkout.ts");
     if (spec.checkout) {
       // Standalone spec support does not confer permission to run a managed Build/Code.
       // This path owns checkout preparation; the provider must never select it.
-      const { prepareAcpCheckout } = await import("./checkout.ts");
       checkout = await prepareAcpCheckout(spec);
       cwd = checkout.cwd;
+      if (attended && checkout.changes) {
+        changes = acpCheckoutChanges(checkout.changes, () => {
+          live.partChanged("changes");
+          live.changed();
+        });
+      }
     }
 
     // A previous journal is retained read-only. The host has no resume or writer
@@ -149,7 +176,7 @@ export async function runAcpHost(specPath: string): Promise<void> {
     catch { throw new Error("could not create a fresh private ACP session journal"); }
     if (readStatus() !== "starting") return;
     const audit = journal;
-    const input = inputs = new AcpInputs(audit, session, live, () => end("lost"), initialId, join(spec.dir, "runtime"));
+    const input = inputs = new AcpInputs(audit, session, live, () => end("lost"), initialId, join(spec.dir, "runtime"), textFiles);
     const markReady = () => {
       const negotiated = session.negotiated;
       if (session.state !== "idle" || !negotiated) throw new Error("ACP session negotiation missing");
@@ -224,7 +251,10 @@ export async function runAcpHost(specPath: string): Promise<void> {
         return result(view());
       } });
     }
-    registerAcpPermissions(remote, permissions);
+    registerAcpPermissions(remote, permissions, questions);
+    if (changes) changes.register(remote, () => status === "ready");
+    else refuseAcpCheckoutChanges(remote);
+    registerAcpObservations(remote, session, () => status === "ready", () => planRevision);
     remote.register({ name: "acp_option", parse: args => {
       const { config_id, value, expected_value, device } = args;
       if (!recordableId(config_id) || !recordableId(value) || !recordableId(expected_value) || !actorId(device)) {
@@ -290,6 +320,8 @@ export async function runAcpHost(specPath: string): Promise<void> {
   } finally {
     let cleanupError: Error | undefined;
     permissions.close(readStatus() === "lost" ? "agent_lost" : "shutdown");
+    questions.close();
+    changes?.close();
     inputs?.halt();
     try { await session.stop(); }
     catch { cleanupError = new Error("ACP subprocess cleanup could not be verified"); }
@@ -314,4 +346,33 @@ export async function runAcpHost(specPath: string): Promise<void> {
     }
     if (cleanupError) throw cleanupError;
   }
+}
+
+function registerAcpObservations(remote: RemoteRegistry, session: AcpSession, ready: () => boolean, revision: () => number) {
+  const requireReady = () => { if (!ready()) unavailable("The ACP host is not ready"); };
+  remote.register({ name: "commands", parse: requireReady, run: () => {
+    const commands = session.observations.commands.map(({ name, description, hint }) => ({
+      name, description, source: "host", ...(hint === undefined ? {} : { args_hint: hint }),
+    }));
+    const result = { commands };
+    return jsonBytes(result) <= SESSION_PART_MAX ? result : { commands: [] };
+  } });
+  remote.register({ name: "plan", parse: ({ after }) => { requireReady(); return parseCursor(after); }, run: after => {
+    const source = session.observations.plan;
+    const first = { stale: false, history: [] };
+    if (!source) {
+      if (after !== undefined) throw new BridgeRefusal("stale_page", "The harness plan changed; read it again");
+      return first;
+    }
+    const plan = { title: "Harness plan", revision: revision() };
+    const steps = source.slice(0, 100).map(({ content, status }, i) => ({
+      id: `harness-${i + 1}`, text: clipText(content, 500), state: status === "completed" ? "done" : status,
+    }));
+    const key = fingerprintPart(["plan", plan, steps]);
+    const start = after === undefined ? 0 : cursorOffset(after, key);
+    const available = SESSION_PART_MAX - jsonBytes({ ...first, plan: { ...plan, steps: [] } }) - 64;
+    const page = fitRows(steps, start, 100, available);
+    const end = start + page.length;
+    return { ...first, plan: { ...plan, steps: page }, next: end < steps.length ? partCursor(key, end) : undefined };
+  } });
 }

@@ -4,6 +4,7 @@ import { BridgeRefusal } from "../bridge/protocol.ts";
 import type { CardQuestion } from "../host/remote/cards.ts";
 import type { RemoteRegistry } from "../host/remote/registry.ts";
 import { parseCursor, type CardBrief } from "../host/remote/state.ts";
+import { ACP_QUESTION_PREFIX, parseAcpQuestionAnswer, type AcpQuestions } from "./questions.ts";
 import type { AcpPermissionRequest } from "./session.ts";
 
 export const ACP_PERMISSION_TIMEOUT_MS = 120_000;
@@ -292,14 +293,21 @@ export class AcpPermissions {
   }
 }
 
-export function registerAcpPermissions(registry: RemoteRegistry, permissions: AcpPermissions) {
-  registry.register({ name: "cards", parse: ({ after }) => parseCursor(after), run: after => permissions.cards(after) });
+export function registerAcpPermissions(registry: RemoteRegistry, permissions: AcpPermissions, questions?: AcpQuestions) {
+  registry.register({ name: "cards", parse: ({ after }) => parseCursor(after), run: after => {
+    const { cards } = permissions.cards(after);
+    return { cards: [...cards, ...(questions?.cards(after) ?? [])].sort((a, b) =>
+      a.opened_at < b.opened_at ? -1 : a.opened_at > b.opened_at ? 1 : a.id < b.id ? -1 : 1) };
+  } });
   registry.register({ name: "card_answer", parse: args => {
     const { card, answers, dismiss = false, device } = args;
     if (!onlyKeys(args, ["card", "answers", "dismiss", "device"]) ||
-        typeof card !== "string" || !/^[A-Za-z0-9._:-]{1,160}$/.test(card) || dismiss !== false ||
-        (device !== undefined && (typeof device !== "string" || Buffer.byteLength(device) > 64)) ||
-        !Array.isArray(answers) || answers.length !== 1) {
+        typeof card !== "string" || !/^[A-Za-z0-9._:-]{1,160}$/.test(card) ||
+        (device !== undefined && (typeof device !== "string" || Buffer.byteLength(device) > 64))) {
+      throw new BridgeRefusal("invalid_card_answer", "Expected one explicit ACP permission choice without text");
+    }
+    if (card.startsWith(ACP_QUESTION_PREFIX)) return { card, question: parseAcpQuestionAnswer(answers, dismiss) };
+    if (dismiss !== false || !Array.isArray(answers) || answers.length !== 1) {
       throw new BridgeRefusal("invalid_card_answer", "Expected one explicit ACP permission choice without text");
     }
     const answer = record(answers[0]);
@@ -309,5 +317,6 @@ export function registerAcpPermissions(registry: RemoteRegistry, permissions: Ac
       throw new BridgeRefusal("invalid_card_answer", "Choose Allow once or Deny without text");
     }
     return { card, choice: options[0] as Choice };
-  }, run: ({ card, choice }) => permissions.answer(card, choice) });
+  }, run: ({ card, choice, question }) => question === undefined
+    ? permissions.answer(card, choice) : questions?.answer(card, question) ?? { status: "missing" } });
 }
