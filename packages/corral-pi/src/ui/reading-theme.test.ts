@@ -47,6 +47,16 @@ test("a quote's ink resumes after a mark inside it", () => {
   expect(quote).toContain(`review\x1b[39;49m${ink}`);
 });
 
+test("a personal phrase wrapped across rows or table cells never leaves its fill on", () => {
+  paint(DARK, "colorful");
+  setReading({ markdown: "colorful", reviewCues: true, phrases: ["review review review review review review"] });
+  const rows = new sdk.AssistantMessageComponent({ stopReason: "stop", content: [{ type: "text",
+    text: "review review review review review review\n\n| A | B |\n|---|---|\n| review review review review review review | b |" }] },
+  false, sdk.getMarkdownTheme(), "", 1, []).render(24);
+  expect(rows.join("")).toContain(ansi(roles.personal_mark_background, true));
+  for (const row of rows) if (row.includes("\x1b[48;2;")) expect(row.lastIndexOf("\x1b[48;2;") < row.lastIndexOf("\x1b[39;49m")).toBeTrue();
+});
+
 test("Quiet reads headings and code in body ink but keeps cues and personal marks", () => {
   paint(DARK, "quiet");
   const rows = reply(REPLY);

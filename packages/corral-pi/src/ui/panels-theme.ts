@@ -3,7 +3,7 @@ import { DRACULA_BG, DRACULA_FG, type ThemeClass } from "./dracula.ts";
 import { activePalette, type Appearance, type PanelPalette } from "./appearance.ts";
 import { keyLabel, piKey } from "./keymap.ts";
 import { PANEL_MUTED, PANEL_TEXT } from "./panels-view.ts";
-import { highlightingFence, markdownInks } from "./reading-theme.ts";
+import { currentReading, highlightingFence, markdownInks } from "./reading-theme.ts";
 
 /** Markdown that opens with block syntax keeps it: the label then stands on its own line. */
 const BLOCK_START = /^\s*(#|>|[-*+]\s|\d+[.)]\s|```|~~~|\|)/;
@@ -30,6 +30,7 @@ export function hiddenThinkingLabel(): string {
 /** Syntax tokens: coloured in Markdown fences only; an empty ink leaves the fence's `mdCodeBlock` colour around them. */
 const SYNTAX: ReadonlySet<string> = new Set(["syntaxComment", "syntaxKeyword", "syntaxFunction", "syntaxVariable", "syntaxString",
   "syntaxNumber", "syntaxType", "syntaxOperator", "syntaxPunctuation"]);
+const DIFF: ReadonlySet<string> = new Set(["toolDiffAdded", "toolDiffRemoved"]);
 
 const BOLD = ["\x1b[1m", "\x1b[22m"] as const, UNDERLINE = ["\x1b[4m", "\x1b[24m"] as const;
 /** Non-colour cues for tokens that otherwise read as body text under the terminal's default colours. */
@@ -78,7 +79,10 @@ export function panelTheme(ThemeCtor: ThemeClass, mode: ReturnType<Theme["getCol
   // draws no colour of its own and reads as plain text, so tool output stays apart from prose.
   class PanelTheme extends ThemeCtor {
     override fg(color: ThemeColor, text: string): string {
-      return SYNTAX.has(color) && !highlightingFence() ? text : super.fg(color, text);
+      if (SYNTAX.has(color) && !highlightingFence()) return text;
+      // Quiet fences stay plain: a `diff` fence's added and removed lines too.
+      if (DIFF.has(color) && highlightingFence() && currentReading().markdown === "quiet") return text;
+      return super.fg(color, text);
     }
   }
   return new PanelTheme({ ...fg, accent: p.accent, border: p.line, borderAccent: p.accent, borderMuted: p.line,

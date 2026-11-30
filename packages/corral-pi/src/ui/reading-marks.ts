@@ -44,7 +44,7 @@ export function blockText(block: ProseBlock): string {
 function plainText(tokens: readonly Token[] | undefined): string {
   let text = "";
   for (const token of tokens ?? []) {
-    if (token.type === "image" || token.type === "html") text += token.raw?.startsWith("<!--") ? "" : OPAQUE;
+    if (token.type === "image" || token.type === "html") text += OPAQUE;
     else if (token.type === "br") text += "\n";
     else if (token.type === "checkbox") continue;
     else if (token.tokens?.length) text += plainText(token.tokens);
@@ -66,7 +66,8 @@ function inline(tokens: readonly Token[] | undefined, out: Segment[]): void {
       case "codespan": out.push({ text: token.text ?? "" }); break;
       case "link": out.push({ text: plainText(token.tokens) }); break;
       case "image": out.push({ text: OPAQUE }); break;
-      case "html": if (!token.raw?.startsWith("<!--")) out.push({ text: OPAQUE }); break;
+      // Inline raw HTML (a comment too, though the renderer hides it) is one opaque barrier.
+      case "html": out.push({ text: OPAQUE }); break;
       case "br": out.push({ text: "\n" }); break;
       case "checkbox": break;
       default: out.push({ text: token.raw ?? token.text ?? "" });
@@ -117,6 +118,8 @@ const FOLD: Readonly<Record<string, string>> = {
   "\u00b5": "\u03bc", "\u017f": "s", "\u0345": "\u03b9", "\u03c2": "\u03c3", "\u03d0": "\u03b2", "\u03d1": "\u03b8",
   "\u03d5": "\u03c6", "\u03d6": "\u03c0", "\u03f0": "\u03ba", "\u03f1": "\u03c1", "\u03f5": "\u03b5", "\u1e9b": "\u1e61",
   "\u1fbe": "\u03b9", "\u1e9e": "\u00df", "\u0130": "\u0130",
+  "\u1c80": "\u0432", "\u1c81": "\u0434", "\u1c82": "\u043e", "\u1c83": "\u0441", "\u1c84": "\u0442",
+  "\u1c85": "\u0442", "\u1c86": "\u044a", "\u1c87": "\u0463", "\u1c88": "\ua64b", "\ufb05": "\ufb06",
 };
 /** One scalar's default simple case fold (no multi-scalar expansion, no normalization). */
 export function foldScalar(scalar: string): string {
@@ -146,7 +149,8 @@ function cueAt(block: ProseBlock): BlockMark | undefined {
   for (const segment of block.segments) {
     if (start < 0) {
       // Leading white space must be markable text too; anything else before the label ends the search.
-      if (!segment.token) { if (segment.text === "") continue; return undefined; }
+      // Anything opaque before the label (even an empty link) means no cue.
+      if (!segment.token) return undefined;
       let lead = 0;
       while (lead < segment.text.length && LEADING_SPACE.test(segment.text[lead] ?? "")) lead++;
       if (lead === segment.text.length) { at += lead; continue; }
@@ -192,10 +196,13 @@ export function markBlock(block: ProseBlock, settings: MarkSettings): BlockMark[
   offsets.push(unit);
   const foldedText = scalars.map(foldScalar);
   const free: boolean[] = [];
+  // Empty opaque runs (such as `[](#)`) take no offset but still divide the words around them.
+  const barriers: number[] = [];
   {
     let at = 0, index = 0;
     for (const segment of block.segments) {
       const next = at + segment.text.length;
+      if (!segment.token && segment.text === "") barriers.push(at);
       while (index < scalars.length && (offsets[index] ?? 0) < next) { free.push(segment.token !== undefined); index++; }
       at = next;
     }
@@ -212,7 +219,7 @@ export function markBlock(block: ProseBlock, settings: MarkSettings): BlockMark[
         let ok = true;
         for (let k = 0; k < n && ok; k++) ok = foldedText[s + k] === phrase[k] && free[s + k] === true;
         const start = offsets[s] ?? 0, end = offsets[s + n] ?? 0;
-        if (!ok || cue && start < cue.end && end > cue.start) continue;
+        if (!ok || cue && start < cue.end && end > cue.start || barriers.some(at => at > start && at < end)) continue;
         best = n;
       }
     }
@@ -224,10 +231,24 @@ export function markBlock(block: ProseBlock, settings: MarkSettings): BlockMark[
   return [...marks, ...personal];
 }
 
-/** Projected blocks of a top-level token and their marks; an open (still streaming) source leaves its last block unmarked. */
+/** Whether a block token ends in prose: a streaming source's provisional text block is then its last prose block. */
+function endsInProse(token: Token | undefined): boolean {
+  switch (token?.type) {
+    case "paragraph": case "text": case "heading": case "table": return true;
+    case "list": return endsInProse(token.items?.at(-1)?.tokens?.at(-1));
+    case "blockquote": return endsInProse(token.tokens?.filter(child => child.type !== "space").at(-1));
+    default: return false;
+  }
+}
+
+/**
+ * Projected blocks of a top-level token and their marks. While the source still streams (`open`), the last block is
+ * provisional and unmarked when the token ends in prose; a token ending in a fence or rule has no open prose.
+ */
 export function markToken(token: unknown, settings: MarkSettings, open = false): { blocks: ProseBlock[]; marks: BlockMark[][] } {
   const projected = projectBlocks(token);
-  const marks = projected.map((block, index) => open && index === projected.length - 1 ? [] : markBlock(block, settings));
+  const tail = open && endsInProse(token as Token) ? projected.length - 1 : -1;
+  const marks = projected.map((block, index) => index === tail ? [] : markBlock(block, settings));
   return { blocks: projected, marks };
 }
 
@@ -264,7 +285,8 @@ export function tokenMarks<S>(token: unknown, settings: MarkSettings, open: bool
 
 // --- Settings -------------------------------------------------------------------------------------------------------
 
-const INVALID_PHRASE = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+// Lone surrogates are not Unicode scalar values.
+const INVALID_PHRASE = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u;
 /** A phrase as the editor would accept it: trimmed of U+0020 only; undefined when invalid. */
 export function phraseEntry(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
