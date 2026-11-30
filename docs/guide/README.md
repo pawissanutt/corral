@@ -9,6 +9,7 @@ Corral runs on `corral-next` with the Corral app and the Pi host; start with the
 - [Reviewed repository lenses](repository-lenses.md)
 - [Workflow diagram recipes](workflow-diagram-recipes.md)
 - [Assistant sessions](assistants.md)
+- [Appearance and reading themes](appearance.md)
 - [Build sessions](build-sessions.md)
 - [Configuration](configuration.md)
 - [External harnesses: ACP profiles, sessions and task workers](external-harnesses.md)

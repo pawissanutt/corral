@@ -406,7 +406,7 @@ The sample preview carries one build session, `B-k3x9` (*parity-guide*), that se
   - **Profiles** lists the profiles defined in the file. Search by name or configuration, then open a profile to change its harness, model, effort or arguments. Model and effort suggestions come from configured profiles, not a live catalog; exact custom values are still accepted for validation. Profile actions change the draft only.
   - **Harnesses** lists the five built-ins even when the file has no harness tables, alongside custom launch commands. Select **corral-pi** (profile key `pi`) for terminal sign-in instructions and to distinguish task profiles in `corral.toml` from Pi child profiles in `pi.toml`. Browsing the catalog does not create overrides.
   - **Routing** lists worker rules in priority order. A dispatch override or task profile takes precedence. Otherwise, the first matching rule wins; if none matches, Corral tries the project profile, then the workspace default.
-- **General**: theme, sidebar and local preferences, which work without a connection.
+- **General**: theme, sidebar and local preferences, which work without a connection. See [Appearance and reading themes](../../docs/guide/appearance.md) for palette slots, Markdown, review cues, phrases and reset.
 
 ### Artifact finder
 
