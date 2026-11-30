@@ -131,19 +131,8 @@ fn landing_refuses_a_replacement_tree_without_touching_the_target() {
     let replacement = git(&run.worktree, &["rev-parse", "HEAD"]);
     git(&run.worktree, &["reset", "--hard", &submitted]);
     git(&cx.repo, &["replace", &submitted, &replacement]);
-    // Check out the replacement's tree by name rather than through HEAD: in the full parallel
-    // run under host load, resolving HEAD through the just-written replace ref intermittently
-    // left the submitted tree (T-2198). The state is the same: HEAD is still `submitted`, and
-    // with the replace ref its tree is the one checked out here.
-    git(
-        &run.worktree,
-        &[
-            "read-tree",
-            "--reset",
-            "-u",
-            &format!("{replacement}^{{tree}}"),
-        ],
-    );
+    // Resolve through HEAD to verify that the fixture honors the replace ref even under a gate.
+    git(&run.worktree, &["read-tree", "--reset", "-u", "HEAD"]);
     assert_eq!(git(&run.worktree, &["rev-parse", "HEAD"]), submitted);
     assert_eq!(
         fs::read_to_string(run.worktree.join("file.txt")).unwrap(),
