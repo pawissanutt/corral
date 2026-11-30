@@ -32,7 +32,7 @@ pub(super) fn has_body(expanded: &[Section], raw: &Raw<'_>, cx: Cx<'_>) -> bool 
         || raw.diff.is_some()
         || raw.content.is_some()
         || (cx.ui.raw_tools && recorded(raw))
-        || input(raw.arguments, &[]).is_some()
+        || input(raw.arguments, &[], "").is_some()
 }
 
 /// Whether the call has a raw record to show.
@@ -40,11 +40,13 @@ fn recorded(raw: &Raw<'_>) -> bool {
     !raw.arguments.trim().is_empty() || raw.call.is_some() || raw.result.is_some()
 }
 
-/// The complete item's size while the page holds only its preview and it is not on its way.
+/// The complete item's size while the page holds only its preview.
 fn pending(rest: Rest<'_>) -> Option<u64> {
     match rest {
-        Rest::Missing { bytes, .. } | Rest::Failed { bytes, .. } => Some(bytes),
-        Rest::Whole | Rest::Loading { .. } => None,
+        Rest::Missing { bytes, .. } | Rest::Failed { bytes, .. } | Rest::Loading { bytes } => {
+            Some(bytes)
+        }
+        Rest::Whole => None,
     }
 }
 
@@ -52,6 +54,7 @@ fn pending(rest: Rest<'_>) -> Option<u64> {
 /// preview, and Show raw details when this device allows them and the row has a record.
 pub(super) fn opened(
     expanded: Vec<Section>,
+    target: &str,
     raw: &Raw<'_>,
     rest: Rest<'_>,
     key: &str,
@@ -60,7 +63,7 @@ pub(super) fn opened(
     let presented = !expanded.is_empty();
     let mut body = Vec::new();
     // What the presenter's view does not already say of the arguments.
-    body.extend(input(raw.arguments, &expanded));
+    body.extend(input(raw.arguments, &expanded, target));
     body.extend(expanded);
     if !presented {
         body.extend(raw.diff.and_then(|patch| diff("diff", patch)));
@@ -144,23 +147,31 @@ fn short(value: &Value) -> bool {
     }
 }
 
-/// Whether a presenter's section already shows `value`.
-fn shown_in(value: &Value, sections: &[Section]) -> bool {
-    let Value::String(words) = value else {
-        return false;
+/// Whether the row already says `value`: in its summary `target`, or in a presenter's section.
+fn said(value: &Value, sections: &[Section], target: &str) -> bool {
+    let words = match value {
+        Value::String(words) => words.trim().to_owned(),
+        Value::Object(_) | Value::Array(_) => return false,
+        value => value.to_string(),
     };
-    sections.iter().any(|section| match section {
-        Section::Text { text, .. } => text.contains(words.trim()),
-        Section::Prose(markdown) => markdown.contains(words.trim()),
-        Section::Diff { .. } => false,
-    })
+    if words.is_empty() {
+        return true;
+    }
+    // A path the summary shortened still ends as the summary does.
+    let target = target.trim();
+    (!target.is_empty() && (target.contains(&words) || words.ends_with(target)))
+        || sections.iter().any(|section| match section {
+            Section::Text { text, .. } => text.contains(&words),
+            Section::Prose(markdown) => markdown.contains(&words),
+            Section::Diff { .. } => false,
+        })
 }
 
 /// A call's arguments in words, one `name: value` per field (a string as written, anything
 /// else as compact JSON). With no presenter view (`presented` empty), every field unless one
 /// short value is all there is, which the row's summary already says; beside a presenter's
-/// view, only the long, multi-line or structured fields that view does not show.
-pub(super) fn input(arguments: &str, presented: &[Section]) -> Option<Section> {
+/// view, the fields neither it nor the summary `target` says.
+pub(super) fn input(arguments: &str, presented: &[Section], target: &str) -> Option<Section> {
     let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(arguments) else {
         return None;
     };
@@ -172,7 +183,7 @@ pub(super) fn input(arguments: &str, presented: &[Section]) -> Option<Section> {
     } else {
         fields
             .into_iter()
-            .filter(|(_, value)| !short(value) && !shown_in(value, presented))
+            .filter(|(_, value)| !said(value, presented, target))
             .collect()
     };
     let words: Vec<String> = kept
@@ -235,16 +246,23 @@ fn clip(body: &mut [Section]) -> Held {
                 if count > PREVIEW_LINES
                     && let Some((at, _)) = text.match_indices('\n').nth(PREVIEW_LINES - 1)
                 {
-                    text.truncate(at);
+                    // Through the 40th line's own ending, a blank 40th line and a CRLF whole.
+                    text.truncate(at + 1);
                     held.lines += count - PREVIEW_LINES;
                 }
                 held.bytes += cut(text, PREVIEW_BYTES);
             }
-            Section::Diff { hunks, .. } => {
+            Section::Diff { hunks, notes, .. } => {
                 let mut rows = PREVIEW_LINES;
                 let mut bytes = PREVIEW_BYTES;
+                // Notes and hunk headers are drawn as rows too.
+                for note in notes.iter_mut() {
+                    held.bytes += cut(note, bytes);
+                    bytes -= note.len();
+                }
                 for hunk in hunks.iter_mut() {
-                    // A hunk's header is drawn as a row too.
+                    held.bytes += cut(&mut hunk.header, bytes);
+                    bytes -= hunk.header.len();
                     rows = rows.saturating_sub(usize::from(!hunk.header.is_empty()));
                     let mut kept = 0;
                     for line in &mut hunk.lines {

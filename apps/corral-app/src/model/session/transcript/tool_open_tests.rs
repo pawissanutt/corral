@@ -224,7 +224,50 @@ fn an_acp_row_leaves_its_recorded_json_to_raw_details() {
     };
     let feed = feed_with(vec![said("assistant", "2026-11-15T10:00:00Z", vec![call])]);
     let opened = row(&feed, &ui(false, &[KEY]));
-    assert_eq!(labels(&opened.body), ["output"]);
+    assert_eq!(labels(&opened.body), ["input", "output"]);
+    let texts = format!("{:?}", opened.body);
+    assert!(texts.contains("kind: execute") && !texts.contains("exit"));
+}
+
+#[test]
+fn a_diff_with_a_huge_hunk_header_is_bounded() {
+    let header = format!("@@ -1,1 +1,1 @@ {}", "ä".repeat(PREVIEW_BYTES));
+    let patch = format!("--- a/x\n+++ b/x\n{header}\n-a\n+b\n");
+    let item = SessionItem::ToolCall {
+        call_id: "c1".into(),
+        name: "apply_patch".into(),
+        arguments: String::new(),
+        summary: "x".into(),
+        state: SessionToolState::Done,
+        paired: true,
+        call: None,
+        output: None,
+        result: None,
+        elapsed_ms: None,
+        diff: Some(patch),
+        content: None,
+    };
+    let feed = feed_with(vec![said("assistant", "2026-11-15T10:00:00Z", vec![item])]);
+    let opened = row(&feed, &ui(false, &[KEY]));
+    let Some(Section::Diff { hunks, notes, .. }) = opened.body.first() else {
+        panic!("the diff shows: {:?}", opened.body);
+    };
+    let drawn: usize = notes.iter().map(String::len).sum::<usize>()
+        + hunks
+            .iter()
+            .map(|hunk| hunk.header.len() + hunk.lines.iter().map(|l| l.text.len()).sum::<usize>())
+            .sum::<usize>();
+    assert!(drawn <= PREVIEW_BYTES, "{drawn} bytes drawn");
+    assert!(opened.more_output.is_some(), "the rest stays reachable");
+}
+
+#[test]
+fn a_preview_still_loading_keeps_show_more_output() {
+    let mut feed = bash_with("one line", Some("t-rest"));
+    feed.items
+        .insert("t-rest".into(), super::ItemFetch::Loading);
+    let all = row(&feed, &ui(false, &[EXPAND_ALL]));
+    assert!(all.more_output.is_some());
 }
 
 /// A settled Bash call whose output is `output`, its page holding only a preview when `token`.
@@ -278,10 +321,47 @@ fn one_long_line_is_bounded_too() {
 }
 
 #[test]
-fn output_that_only_starts_like_json_stays() {
-    let feed = bash_with("[warn] unused import\n{not json either}", None);
+fn output_that_only_starts_like_json_stays_beside_a_presenters_view() {
+    let output_text = "[1/3] reading files\n## Findings\nnone";
+    let call = SessionItem::ToolCall {
+        call_id: "c1".into(),
+        name: "explore".into(),
+        arguments: r#"{"prompt":"Find the callers."}"#.into(),
+        summary: String::new(),
+        state: SessionToolState::Done,
+        paired: true,
+        call: None,
+        output: Some(output_text.into()),
+        result: Some(
+            serde_json::json!({"details": {"text": "## Findings\nnone", "outcome": "completed"}})
+                .to_string(),
+        ),
+        elapsed_ms: None,
+        diff: None,
+        content: None,
+    };
+    let feed = feed_with(vec![said("assistant", "2026-11-15T10:00:00Z", vec![call])]);
     let opened = row(&feed, &ui(false, &[KEY]));
-    assert!(output(&opened).starts_with("[warn]"));
+    assert_eq!(labels(&opened.body), ["findings", "output"]);
+    assert!(output(&opened).starts_with("[1/3]"));
+}
+
+#[test]
+fn an_argument_neither_the_view_nor_the_summary_says_reads_as_input() {
+    let mut item = bash(3);
+    if let SessionItem::ToolCall { arguments, .. } = &mut item {
+        *arguments = r#"{"command":"cargo build","timeout":30}"#.into();
+    }
+    let feed = feed_with(vec![said("assistant", "2026-11-15T10:00:00Z", vec![item])]);
+    let opened = row(&feed, &ui(false, &[KEY]));
+    assert_eq!(
+        opened.body.first(),
+        Some(&Section::Text {
+            label: "input".into(),
+            text: "timeout: 30".into(),
+        })
+    );
+    assert_eq!(labels(&opened.body), ["input", "command", "output"]);
 }
 
 #[test]
