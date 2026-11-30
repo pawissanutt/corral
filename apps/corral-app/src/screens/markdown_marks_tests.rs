@@ -255,6 +255,11 @@ fn a_streaming_tables_last_row_stays_unmarked() {
             "{open:?}"
         );
     }
+    // The same in a footnote's table, and a bare CR ends a row as LF does.
+    let note = "See[^x].\n\n[^x]: More\n\n    | a | b |\n    | - | - |\n    | review | review |";
+    assert_eq!(streamed(note, &["review"]), []);
+    assert_eq!(streamed(&format!("{note}\n"), &["review"]).len(), 2);
+    assert_eq!(streamed(&format!("{row}\r"), &["review"]).len(), 2);
 }
 
 /// A raw HTML block shows its literal text but is no block of prose: the paragraph after it is
