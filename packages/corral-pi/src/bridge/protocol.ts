@@ -57,6 +57,7 @@ export interface WorkerReminder {
   readonly inputId: string;
   readonly turn: number;
   readonly epoch: string;
+  readonly revision?: number;
   readonly expiresAtMs: number;
 }
 
@@ -105,15 +106,16 @@ export function parseSubmitInput(args: Record<string, unknown>): SessionInput {
 }
 
 export function parseWorkerReminder(args: Record<string, unknown>): WorkerReminder {
-  const { text, input_id: inputId, epoch, expires_at_ms: expiresAtMs } = args;
+  const { text, input_id: inputId, epoch, revision, expires_at_ms: expiresAtMs } = args;
   const turn = parseTurn(args);
   if (typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > INPUT_MAX_BYTES ||
       !isInputId(inputId) || !inputId.startsWith("board-reminder-") || inputId === "board-reminder-" ||
       turn === undefined || typeof epoch !== "string" || !ID.test(epoch) ||
+      (revision !== undefined && (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0)) ||
       typeof expiresAtMs !== "number" || !Number.isSafeInteger(expiresAtMs) || expiresAtMs < 0) {
     throw new BridgeRefusal("bad_input", "invalid worker reminder");
   }
-  return { text, inputId, turn, epoch, expiresAtMs };
+  return { text, inputId, turn, epoch, ...(revision === undefined ? {} : { revision }), expiresAtMs };
 }
 
 export function parseQueueLimit(args: Record<string, unknown>): number {

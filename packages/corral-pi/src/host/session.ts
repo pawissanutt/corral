@@ -151,7 +151,7 @@ export interface HostSessionOptions {
   readonly identity: HostIdentity;
   readonly build?: BuildContext;
   readonly codeHandoff?: CodeHandoff;
-  readonly paneInput?: (text: string, images?: ImageContent[]) => Promise<boolean>;
+  readonly paneInput?: (text: string, images?: ImageContent[], streamingBehavior?: "steer" | "followUp") => Promise<boolean>;
   readonly transcriptRewound?: () => void;
   readonly automatedInput?: (input: SessionInput) => Promise<SubmitResult> | undefined;
   /** Automated input that must start now or be refused, ordered against pause; never parked while paused. */
@@ -1596,9 +1596,11 @@ export class HostSession {
       if (this.open && event.source === "interactive") this.ownerInput = true;
       else this.lastInputSource = event.source;
       // A build session's record keeps what the owner asked for, verbatim.
-      if (event.source === "interactive" && !event.text.startsWith("/")) {
-        if (await this.options.paneInput?.(event.text, event.images)) return { action: "handled" as const };
-        this.buildControls?.noteOwnerInput(event.text);
+      if (event.source === "interactive") {
+        const slash = event.text.startsWith("/");
+        if ((!slash || this.workerReminderStarting)
+          && await this.options.paneInput?.(event.text, event.images, event.streamingBehavior)) return { action: "handled" as const };
+        if (!slash) this.buildControls?.noteOwnerInput(event.text);
       }
       return { action: "continue" as const };
     });
@@ -1763,9 +1765,9 @@ export class HostSession {
           if (!refused) this.reminderStarting = true;
           return refused;
         }
-        // Pi reports streaming during startup. Don't accept input into a native
-        // queue that no turn can drain if this reminder is superseded.
-        if (boundary === "enqueue" && this.reminderStarting && !this.open) {
+        // Owner ingress parks outside Pi. Still guard raw SDK queue calls that
+        // bypass that ingress: no turn may exist to drain them after a veto.
+        if (boundary === "enqueue" && this.workerReminderStarting) {
           return "Pi is preparing a worker reminder; try again when the session is ready";
         }
         const compaction = facts?.compaction;
@@ -2324,6 +2326,8 @@ export class HostSession {
     permit?: string;
     /** Whether this ordinary owner message can defer, or has already been acknowledged as queued. */
     compaction?: "defer" | "queued";
+    /** Park an owner request outside Pi until a vetoable reminder startup releases the SDK. */
+    deferReminder?: () => SubmitResult;
     /** Told once whether this very input reached the transcript. */
     delivered?: (delivered: boolean) => void;
   }): Promise<SubmitResult> {
@@ -2341,7 +2345,8 @@ export class HostSession {
         return { disposition: "handled" };
       }, error => ({ disposition: "rejected", reason: utf8Prefix(error instanceof Error ? error.message : String(error), 256) }));
     }
-    const { delivered, permit, compaction, ...tagged } = source ?? {};
+    const { delivered, permit, compaction, deferReminder, ...tagged } = source ?? {};
+    if (this.workerReminderStarting && deferReminder) return Promise.resolve(deferReminder());
     const tag = this.queue.bridgeInput(input, { ...tagged, socketId, transcriptId,
       ...(compaction ? { compaction: { mode: compaction, epoch: this.compactionEpoch } } : {}) });
     const facts = this.queue.inputFacts(tag);
@@ -2362,10 +2367,13 @@ export class HostSession {
     });
   }
 
-  noteCompactionInput(text: string): void {
+  noteDeferredInput(text: string): void {
     this.buildControls?.supersedeFinishOffer();
     this.buildControls?.noteOwnerInput(text);
   }
+
+  /** Pi reports streaming here even though the host may still veto the reminder. */
+  get workerReminderStarting(): boolean { return this.reminderStarting && !this.open; }
 
   /** RemoteOwner reserves the receipt and owns its admission order before calling this. */
   async submitWorkerReminder(reminder: WorkerReminder,
@@ -2802,7 +2810,7 @@ export class HostSession {
   }
 
   /** Protocol v2 status: bounded independently of transcript and diagnostic history. */
-  controlState(paused: boolean, ownerReadyForReminder = false) {
+  controlState(paused: boolean, reminderRevision?: number) {
     const session = this.session;
     const identity = { bound_id: this.boundSessionId ?? null, current_id: session.sessionId, created: this.sessionsCreated };
     const questions = this.ownerQuestions?.pending() ?? [];
@@ -2810,7 +2818,7 @@ export class HostSession {
     // An unrelated dormant queue is not progress; the board checks its own input receipt.
     const settled = !busy && this.settledTurn === this.turn;
     const waiting = this.activityWaiting(paused);
-    const offerReminder = ownerReadyForReminder && settled && !waiting && !questions.length && this.reminderEligible();
+    const offerReminder = reminderRevision !== undefined && settled && !waiting && !questions.length && this.reminderEligible();
     return {
       role: this.options.identity.role,
       bound: this.bound,
@@ -2822,7 +2830,7 @@ export class HostSession {
       streaming: session.isStreaming,
       turn: { current: this.turn, open: this.open },
       activity: { settled, busy, waiting, turn: this.activityTurn, inputs: this.activityInputs.snapshot(),
-        ...(offerReminder ? { reminder_epoch: this.reminderEpoch } : {}) },
+        ...(offerReminder ? { reminder_epoch: this.reminderEpoch, reminder_revision: reminderRevision } : {}) },
       paused,
       last_error: this.turnError === null ? null : clipText(this.turnError.toWellFormed(), 512),
       last_seq: this.options.events.last,

@@ -8,7 +8,7 @@ use super::attention::BoardObligation;
 use crate::{
     Actor, Role, Run, SessionRef, Status, Store, Task,
     events::{EventKind, NewEvent},
-    runner::pi::{Activity, Client, Disposition, InputState, PiRefusal},
+    runner::pi::{Activity, Client, Disposition, InputState, PiRefusal, ReminderNotSent},
 };
 
 const MESSAGE: &str = "Corral automatic reminder (not an owner reply or new instructions): This run still owes a submission. If more work is needed, continue the assigned task. If the candidate is ready, use the normal submission tool (corral_done). If a real blocker prevents progress, report it through the normal workflow.";
@@ -19,6 +19,7 @@ pub(super) struct Reminder {
     input_id: String,
     epoch: String,
     turn: u64,
+    revision: Option<u64>,
 }
 
 pub(super) fn claim(
@@ -30,6 +31,7 @@ pub(super) fn claim(
 ) -> Result<Option<Reminder>> {
     let Some(Activity {
         reminder_epoch: Some(epoch),
+        reminder_revision: revision,
         turn,
         inputs,
         ..
@@ -59,17 +61,29 @@ pub(super) fn claim(
     let Some(obligation) = obligation_key(store, run, obligation)? else {
         return Ok(None);
     };
-    let already_attempted: bool = store
+    // An unfinished claim is ambiguous. A host veto can try only at a newer
+    // observation; a superseded claim never contacted the host at all.
+    let sql_turn = i64::try_from(*turn).context("Pi activity turn exceeds SQLite integer range")?;
+    let sql_revision = revision
+        .map(i64::try_from)
+        .transpose()
+        .context("Pi reminder revision exceeds SQLite integer range")?;
+    let may_attempt: bool = store
         .connection
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE task=?1 AND kind='commented' AND run=?2 AND seq>?3
+            "SELECT COALESCE((SELECT CASE detail ->> 'state'
+                WHEN 'superseded' THEN 1
+                WHEN 'not_admitted' THEN COALESCE(detail ->> 'epoch' IS NOT ?4 OR detail ->> 'turn' < ?5 OR (
+                    detail ->> 'turn' = ?5 AND COALESCE(detail ->> 'revision', -1) < COALESCE(?6, -1)), 0)
+                ELSE 0 END
+             FROM events WHERE task=?1 AND kind='commented' AND run=?2 AND seq>?3
              AND detail ->> 'operation'='worker_reminder' AND detail ->> 'obligation'=?3
-             AND detail ->> 'state'='attempting')",
-            params![task.id, run.id, obligation],
+             ORDER BY seq DESC LIMIT 1), 1)",
+            params![task.id, run.id, obligation, epoch, sql_turn, sql_revision],
             |row| row.get(0),
         )
-        .context("check whether this worker submission was already nudged")?;
-    if already_attempted {
+        .context("check the latest reminder attempt for this worker submission")?;
+    if !may_attempt {
         return Ok(None);
     }
     let input_id = format!("board-reminder-{}-{}-{obligation}", task.id, run.id);
@@ -77,7 +91,8 @@ pub(super) fn claim(
         run,
         "Trying to remind the settled worker to finish its submission.",
         json!({
-            "state": "attempting", "obligation": obligation, "input_id": input_id, "turn": turn,
+            "state": "attempting", "obligation": obligation, "input_id": input_id,
+            "epoch": epoch, "turn": turn, "revision": revision,
         }),
     ))?;
     Ok(Some(Reminder {
@@ -86,6 +101,7 @@ pub(super) fn claim(
         input_id,
         epoch: epoch.clone(),
         turn: *turn,
+        revision: *revision,
     }))
 }
 
@@ -138,6 +154,7 @@ impl Reminder {
                 json!({
                     "state": state, "reason": reason, "obligation": self.obligation,
                     "input_id": self.input_id, "attempt_seq": self.claim_seq,
+                    "epoch": self.epoch, "turn": self.turn, "revision": self.revision,
                 }),
             ))?;
             Ok(())
@@ -146,20 +163,58 @@ impl Reminder {
 
     fn send(&self, session: &SessionRef) -> (&'static str, Option<String>) {
         match Client::for_session(session).and_then(|client| {
-            client.remind_worker(MESSAGE, &self.input_id, self.turn, &self.epoch)
+            client.remind_worker(
+                MESSAGE,
+                &self.input_id,
+                self.turn,
+                &self.epoch,
+                self.revision,
+            )
         }) {
             Ok(reply) => {
                 let state = match reply.disposition {
                     Disposition::Pending => "admitted",
                     Disposition::Started => "started",
                     Disposition::Handled => "handled",
+                    // Only explicit guards known to run before receipt reservation
+                    // prove this attempt didn't enter Pi. Other rejections can
+                    // refer to existing receipts, which must not be replayed.
+                    Disposition::Rejected
+                        if matches!(
+                            reply.reason.as_deref(),
+                            Some(
+                                "busy"
+                                    | "paused"
+                                    | "turn_not_current"
+                                    | "stale_epoch"
+                                    | "stale_revision"
+                                    | "reminder_expired"
+                                    | "host_not_ready"
+                                    | "not_worker"
+                                    | "input_tracking_limit"
+                            )
+                        ) =>
+                    {
+                        "not_admitted"
+                    }
                     Disposition::Rejected => "rejected",
                     Disposition::Queued => "queued",
                 };
                 (state, reply.reason)
             }
-            Err(error) if error.is::<PiRefusal>() => ("rejected", Some(error.to_string())),
-            Err(error) => ("unconfirmed", Some(format!("{error:#}"))),
+            Err(error) => {
+                let state = if error.is::<ReminderNotSent>() {
+                    "not_admitted"
+                } else if let Some(refusal) = error.downcast_ref::<PiRefusal>() {
+                    match refusal.code.as_str() {
+                        "starting" | "unknown_command" => "not_admitted",
+                        _ => "rejected",
+                    }
+                } else {
+                    "unconfirmed"
+                };
+                (state, Some(format!("{error:#}")))
+            }
         }
     }
 }

@@ -51,13 +51,30 @@ impl Host {
         acknowledge: bool,
         reconcile: impl FnOnce() -> Result<()>,
     ) -> Vec<Value> {
+        self.serve_reply(
+            state,
+            before_state,
+            acknowledge.then(|| json!({"disposition": "pending"})),
+            reconcile,
+        )
+    }
+
+    fn serve_reply(
+        &self,
+        state: Value,
+        before_state: impl FnOnce() + Send,
+        reply: Option<Value>,
+        reconcile: impl FnOnce() -> Result<()>,
+    ) -> Vec<Value> {
         thread::scope(|scope| {
             let host = scope.spawn(|| {
                 let mut before_state = Some(before_state);
                 let mut inputs = vec![];
                 loop {
                     let (mut connection, _) = self.listener.accept().unwrap();
-                    let Some(req) = request(&connection) else { break };
+                    let Some(req) = request(&connection) else {
+                        break;
+                    };
                     if req["command"] == "get_state" {
                         if let Some(before_state) = before_state.take() {
                             before_state();
@@ -66,10 +83,10 @@ impl Host {
                     } else {
                         assert_eq!(req["command"], "remind_worker");
                         let args = req["args"].clone();
-                        if acknowledge {
-                            respond(&mut connection, &req, json!({
-                                "request_id": req["id"], "input": args["input_id"], "disposition": "pending",
-                            }));
+                        if let Some(mut reply) = reply.clone() {
+                            reply["request_id"] = req["id"].clone();
+                            reply["input"] = args["input_id"].clone();
+                            respond(&mut connection, &req, reply);
                         }
                         inputs.push(args);
                     }
@@ -196,7 +213,8 @@ fn settled_worker_gets_one_reminder_per_submission_obligation() {
     // The socket closed without acknowledging a request it had received. It
     // may have delivered; do not replay after restarting the engine.
     f.engine = Engine::open(root).unwrap();
-    assert!(host.poll(&f.engine, &run, applied, || {}, true).is_empty());
+    let advanced = settled(5, json!({"board-feedback": {"state": "applied"}}));
+    assert!(host.poll(&f.engine, &run, advanced, || {}, true).is_empty());
     let log = reminder_log(&f.engine, &run);
     assert_eq!(log.len(), 4);
     assert_eq!(log[3].detail["state"], "unconfirmed");
@@ -204,6 +222,63 @@ fn settled_worker_gets_one_reminder_per_submission_obligation() {
         f.engine.store.require_task(&run.task).unwrap().status,
         Status::Running
     );
+}
+
+#[test]
+fn a_pre_reservation_veto_allows_one_attempt_on_fresh_eligibility() {
+    let (mut f, mut run) = Fixture::new(Role::Worker, Status::Running, true);
+    let host = Host::attach(&f, &mut run);
+    let state = |revision| {
+        let mut state = settled(1, json!({}));
+        state["activity"]["reminder_revision"] = json!(revision);
+        state
+    };
+    // Pause wins between the sampled eligible turn and host reservation.
+    let refused = host.serve_reply(
+        state(1),
+        || {},
+        Some(json!({"disposition": "rejected", "reason": "paused"})),
+        || f.engine.reconcile(&run),
+    );
+    assert_eq!(refused.len(), 1);
+    assert!(host.poll(&f.engine, &run, state(1), || {}, true).is_empty());
+    let mut paused = state(2);
+    paused["paused"] = json!(true);
+    assert!(host.poll(&f.engine, &run, paused, || {}, true).is_empty());
+
+    // Resume exposes fresh eligibility even if no turn ran. Reopen the engine
+    // to prove both the non-admission and its retry fence survive a restart.
+    f.engine = Engine::open(f.root.path()).unwrap();
+    let sent = host.poll(&f.engine, &run, state(3), || {}, true);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["input_id"], refused[0]["input_id"]);
+    assert_eq!(sent[0]["revision"], 3);
+    assert!(host.poll(&f.engine, &run, state(4), || {}, true).is_empty());
+    let log = reminder_log(&f.engine, &run);
+    assert_eq!(log.len(), 4);
+    assert_eq!(log[1].detail["state"], "not_admitted");
+    assert_eq!(log[3].detail["state"], "admitted");
+}
+
+#[test]
+fn shutdown_before_reservation_allows_a_fresh_host_epoch() {
+    let (f, mut run) = Fixture::new(Role::Worker, Status::Running, true);
+    let host = Host::attach(&f, &mut run);
+    let state = settled(3, json!({}));
+    assert_eq!(
+        host.serve_reply(
+            state.clone(),
+            || {},
+            Some(json!({"disposition": "rejected", "reason": "host_not_ready"})),
+            || f.engine.reconcile(&run),
+        )
+        .len(),
+        1
+    );
+    assert!(host.poll(&f.engine, &run, state, || {}, true).is_empty());
+    let mut restarted = settled(1, json!({}));
+    restarted["activity"]["reminder_epoch"] = json!("replacement");
+    assert_eq!(host.poll(&f.engine, &run, restarted, || {}, true).len(), 1);
 }
 
 #[test]
@@ -286,6 +361,62 @@ fn a_committed_reminder_claim_cannot_send_after_submission() {
     claimed.deliver(&f.engine.store, &run).unwrap();
     let log = reminder_log(&f.engine, &run);
     assert_eq!(log[1].detail["state"], "superseded");
+}
+
+#[test]
+fn a_superseded_claim_does_not_spend_the_submission() {
+    let (f, mut run) = Fixture::new(Role::Worker, Status::Running, true);
+    let host = Host::attach(&f, &mut run);
+    let state = settled(1, json!({}));
+    let activity = serde_json::from_value::<Activity>(state["activity"].clone()).unwrap();
+    let claimed = f
+        .engine
+        .store
+        .transaction(|store| {
+            claim(
+                store,
+                &store.require_task(&run.task)?,
+                &run,
+                None,
+                Some(&activity),
+            )
+        })
+        .unwrap()
+        .unwrap();
+    let set_status = |status| {
+        let store = &f.engine.store;
+        store
+            .transaction(|store| {
+                let mut task = store.require_task(&run.task)?;
+                set_lifecycle(&mut task, status);
+                if status == Status::Blocked {
+                    task.blocked = Some(Blocked {
+                        reason: "fixture wait".into(),
+                        detail: None,
+                        next: vec![],
+                    });
+                }
+                store.update_task(&task)
+            })
+            .unwrap();
+    };
+    set_status(Status::Blocked);
+    assert!(
+        host.serve(
+            state.clone(),
+            || {},
+            true,
+            || claimed.deliver(&f.engine.store, &run)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        reminder_log(&f.engine, &run)[1].detail["state"],
+        "superseded"
+    );
+
+    set_status(Status::Running);
+    assert_eq!(host.poll(&f.engine, &run, state, || {}, true).len(), 1);
 }
 
 #[test]

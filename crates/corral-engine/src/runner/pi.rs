@@ -31,7 +31,7 @@ use super::{
 use crate::{config::shell_quote, refuse};
 
 mod activity;
-pub(crate) use activity::{Activity, InputState, Pickup};
+pub(crate) use activity::{Activity, InputState, Pickup, ReminderNotSent};
 pub(super) mod build;
 pub use build::{BuildLaunch, build_session, build_socket, is_build_id, pi_data_root};
 

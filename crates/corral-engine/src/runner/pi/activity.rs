@@ -36,6 +36,7 @@ pub(crate) struct Activity {
     pub turn: u64,
     pub inputs: std::collections::HashMap<String, InputState>,
     pub reminder_epoch: Option<String>,
+    pub reminder_revision: Option<u64>,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -56,6 +57,15 @@ struct Question {
     question: String,
 }
 
+#[derive(Debug)]
+pub(crate) struct ReminderNotSent;
+
+impl std::fmt::Display for ReminderNotSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("connect to Pi worker before sending reminder")
+    }
+}
+
 impl Client<'_> {
     /// Reserve a reminder against this exact live host and settled turn. The
     /// short deadline bounds the engine writer lock held at admission time.
@@ -65,6 +75,7 @@ impl Client<'_> {
         input_id: &str,
         turn: u64,
         epoch: &str,
+        revision: Option<u64>,
     ) -> Result<super::SubmitReply> {
         #[cfg(unix)]
         {
@@ -75,15 +86,15 @@ impl Client<'_> {
             let deadline = Instant::now() + Duration::from_millis(WINDOW_MS as u64);
             let expires_at_ms = jiff::Timestamp::now().as_millisecond() + WINDOW_MS;
             self.require_pi()?;
-            let stream = super::super::socket::connect(self.socket, deadline)
-                .context("connect to Pi worker for reminder")?;
-            let reply: super::SubmitReply = Self::request_on(
-                stream,
-                "remind_worker",
-                json!({"text": text, "input_id": input_id, "turn": turn, "epoch": epoch,
-                    "expires_at_ms": expires_at_ms}),
-                deadline,
-            )?;
+            let stream =
+                super::super::socket::connect(self.socket, deadline).context(ReminderNotSent)?;
+            let mut args = json!({"text": text, "input_id": input_id, "turn": turn, "epoch": epoch,
+                "expires_at_ms": expires_at_ms});
+            if let Some(revision) = revision {
+                args["revision"] = json!(revision);
+            }
+            let reply: super::SubmitReply =
+                Self::request_on(stream, "remind_worker", args, deadline)?;
             ensure!(
                 reply.input.as_deref() == Some(input_id),
                 "Pi did not acknowledge the reminder input ID"
@@ -92,7 +103,7 @@ impl Client<'_> {
         }
         #[cfg(not(unix))]
         {
-            let _ = (text, input_id, turn, epoch);
+            let _ = (text, input_id, turn, epoch, revision);
             anyhow::bail!("Pi worker reminders require Unix sockets")
         }
     }

@@ -9,7 +9,7 @@ import { Type } from "typebox";
 
 import { type BridgeEvent, EventLog } from "../../src/bridge/events.ts";
 import { guardedFetch, restrictEnvironment } from "../../src/host/restrict.ts";
-import { HostSession } from "../../src/host/session.ts";
+import { HostSession, type HostSessionOptions } from "../../src/host/session.ts";
 import { assistantRole } from "../../src/roles/assistant/index.ts";
 import { reviewerRole } from "../../src/roles/reviewer/index.ts";
 import type { CapabilitySet, HostIdentity, RoleContext } from "../../src/roles/types.ts";
@@ -92,6 +92,7 @@ export interface CodeFixtureOptions {
   readonly enabled?: readonly string[];
   readonly catalog?: number;
   readonly extend?: (pi: ExtensionAPI) => void;
+  readonly paneInput?: HostSessionOptions["paneInput"];
 }
 
 export async function codeHost(role: CodeRole, options: CodeFixtureOptions = {}): Promise<CodeFixture> {
@@ -162,6 +163,7 @@ export async function codeHost(role: CodeRole, options: CodeFixtureOptions = {})
       return sdk.createAgentSessionFromServices({ ...opts, tools: [...opts.tools ?? [], forbidden.name] });
     } }, identity, cwd, agentDir: join(work, "agent"), model: "gpt-6.1-sol", capabilities, ui: "plain",
     guidance: { projectText: false, settings: {} }, modules: wrapped, events, network, client,
+    paneInput: options.paneInput,
     sessionManager: sdk.SessionManager.create(cwd, join(work, "sessions")),
   });
   // A headless binding, like the CLI's, makes Pi emit session_start on reload.

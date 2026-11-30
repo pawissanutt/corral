@@ -10,9 +10,9 @@ import type { Withdrawal } from "./queue.ts";
 import { rejectInput } from "./remote/input.ts";
 import type { HostSession } from "./session.ts";
 
-const COMPACTION_QUEUE_LIMIT = 64;
-type CompactionInput = HeldInput & { readonly arrival: number };
-type CompactionAdmission = { readonly key: string; readonly arrival: number };
+const DEFERRED_QUEUE_LIMIT = 64;
+type DeferredInput = HeldInput & { readonly arrival: number; readonly reminder?: { images?: ImageContent[]; pane: boolean } };
+type DeferredAdmission = { readonly key: string; readonly arrival: number };
 
 /** One ordering point for pause and input admission; provider turns run outside it. */
 export class RemoteOwner {
@@ -21,23 +21,23 @@ export class RemoteOwner {
   private transitionEpoch = 0;
   private automationRetired = false;
   private flushing: HeldInput | undefined;
-  // An idle manual compaction has no Pi run to consume its follow-ups. Admit these to
-  // the host's existing queue view, then submit one exact item at a time through Pi.
-  private readonly afterCompaction: CompactionInput[] = [];
+  // Manual compaction and vetoable reminder startup have no Pi run that can be
+  // trusted to drain native input. Keep these in the host queue until Pi is idle.
+  private readonly deferred: DeferredInput[] = [];
   private readonly consumed = new Map<string, SubmitResult>();
   private readonly admitting = new Set<string>();
   private arrival = 0;
-  private drainingCompaction = false;
-  private drainingItem: CompactionInput | undefined;
-  private blockedItem: CompactionInput | undefined;
-  private olderQueueNotice: CompactionInput | undefined;
+  private drainingDeferred = false;
+  private drainingItem: DeferredInput | undefined;
+  private blockedItem: DeferredInput | undefined;
+  private olderQueueNotice: DeferredInput | undefined;
 
   constructor(private readonly host: HostSession, private readonly events: EventLog, private readonly record: SessionRecord,
     private readonly sessionFile: string, private readonly runtimeDir: string) {
     for (const input of record.held) if (isBoardInputId(input.inputId)) host.activityInputs.admit(input.inputId);
     // A shell action or pause can take readiness away between turns. Wake when the
     // host publishes its next state instead of polling while it owns that boundary.
-    host.liveEvents.events.on(event => { if (event.kind === "live_state") this.wakeCompactionQueue(); });
+    host.liveEvents.events.on(event => { if (event.kind === "live_state") this.wakeDeferredQueue(); });
   }
 
   private order<T>(operation: () => Promise<T>): Promise<T> {
@@ -51,17 +51,21 @@ export class RemoteOwner {
   get paused(): boolean { return this.record.paused; }
 
   private get reminderQueueClear(): boolean {
-    return !this.automationRetired && !this.record.held.length && !this.afterCompaction.length;
+    return !this.automationRetired && !this.record.held.length && !this.deferred.length;
   }
 
   controlState() {
-    return this.host.controlState(this.paused, this.transitionCount === 0 && this.reminderQueueClear);
+    return this.host.controlState(this.paused,
+      this.transitionCount === 0 && this.reminderQueueClear ? this.transitionEpoch : undefined);
   }
 
   /** Try the order now instead of queuing an admission beyond the engine's writer-lock window. */
   remindWorker(reminder: WorkerReminder): ReminderAdmission {
     const refused = this.host.workerReminderRefusal(reminder, this.paused);
     if (refused) return { disposition: "rejected", reason: refused };
+    if (reminder.revision !== undefined && reminder.revision !== this.transitionEpoch) {
+      return { disposition: "rejected", reason: "stale_revision" };
+    }
     if (this.transitionCount || !this.reminderQueueClear) return { disposition: "rejected", reason: "busy" };
     if (Date.now() >= reminder.expiresAtMs) return { disposition: "rejected", reason: "reminder_expired" };
     const id = reminder.inputId;
@@ -101,7 +105,7 @@ export class RemoteOwner {
     return this.order(async () => {
       if (this.automationRetired) return { retired: true };
       if (this.paused) return { retired: false, reason: "paused" };
-      if (this.record.held.length || this.afterCompaction.length) return { retired: false, reason: "busy" };
+      if (this.record.held.length || this.deferred.length) return { retired: false, reason: "busy" };
       const result = this.host.retireAutomation();
       this.automationRetired = result.retired;
       return result;
@@ -110,11 +114,14 @@ export class RemoteOwner {
 
   submit(input: SessionInput, images?: ImageContent[], requestId?: string, pane = false): Promise<SubmitResult> {
     const inputId = input.inputId ?? requestId;
-    // Only tagged ordinary parent messages use the compaction queue; commands, child
+    const arrival = ++this.arrival;
+    // Only tagged ordinary parent messages use compaction deferral; commands, child
     // inputs and owner answers keep their own admission paths.
     const compaction = input.inputId !== undefined && input.origin === "owner" && !pane && !images?.length
       && (input.to === undefined || input.to === "parent") && !input.text.trimStart().startsWith("/")
-      ? { key: input.inputId, arrival: ++this.arrival } : undefined;
+      ? { key: input.inputId, arrival } : undefined;
+    const reminder = input.origin === "owner" && input.busyPolicy !== "prompt"
+      ? { key: inputId ?? `q-${crypto.randomUUID()}`, arrival } : undefined;
     const parkNow = compaction && this.host.liveEvents.compacting && !this.paused && !this.record.held.length
       && !this.host.pendingOwnerQuestions().length;
     const admit = () => this.track(input, async () => {
@@ -122,9 +129,9 @@ export class RemoteOwner {
       if (input.inputId !== undefined) {
         const consumed = this.consumed.get(input.inputId);
         if (consumed) return consumed;
-        if (this.afterCompaction.some(item => item.queueKey === input.inputId)) return { disposition: "queued" };
         if (this.admitting.has(input.inputId)) return { disposition: "pending" };
       }
+      if (inputId !== undefined && this.deferred.some(item => item.queueKey === inputId)) return { disposition: "queued" };
       if (inputId !== undefined && (this.host.queue.has(inputId) || this.record.held.some(item => item.queueKey === inputId))) {
         return { disposition: "rejected", reason: "input_already_queued" };
       }
@@ -136,7 +143,7 @@ export class RemoteOwner {
           loadOwnerAttachments(this.runtimeDir, input.attachments, this.host.session.model);
           result = this.deferCompaction(input, compaction, requestId);
         } else {
-          result = await this.admit(input, images, requestId, pane, compaction);
+          result = await this.admit(input, images, requestId, pane, compaction, reminder);
         }
         if (inputId !== undefined && result.disposition === "rejected") {
           this.host.liveEvents.input(rejectInput(inputId, result.reason));
@@ -189,7 +196,7 @@ export class RemoteOwner {
   }
 
   private async admit(input: SessionInput, images: ImageContent[] | undefined, requestId: string | undefined, pane: boolean,
-    compaction: CompactionAdmission | undefined): Promise<SubmitResult> {
+    compaction: DeferredAdmission | undefined, reminder: DeferredAdmission | undefined): Promise<SubmitResult> {
     if (input.to !== undefined && input.to !== "parent") {
       if (input.attachments?.length || images?.length) return { disposition: "rejected", reason: "child_attachments_unsupported" };
       return await this.host.deliverRemoteChildInput(input.to, input.text)
@@ -214,14 +221,16 @@ export class RemoteOwner {
       // Keep an explicit Send available to start a normal Pi turn when an older
       // native item is stranded; the app cannot withdraw read-only entries.
       const immediate = input.busyPolicy === "steer" && (session.isStreaming || session.agent.hasQueuedMessages());
-      if (this.host.liveEvents.compacting || (this.afterCompaction.length && !immediate)) {
+      if (this.host.liveEvents.compacting || (this.deferred.length && !immediate)) {
         return this.deferCompaction(input, compaction, requestId);
       }
     }
     const result = await this.host.submitLocal(
       { ...input, text: input.text + loaded.text, busyPolicy: resumed && input.inputId === undefined ? "steer" : input.busyPolicy },
       images ?? (loaded.images.length ? loaded.images : undefined),
-      { requestId, text: input.text, pane, ...(compaction ? { compaction: "defer" } : {}) },
+      { requestId, text: input.text, pane, ...(compaction ? { compaction: "defer" } : {}),
+        deferReminder: reminder ? () => this.deferInput({ ...input, queueKey: reminder.key, requestId,
+          arrival: reminder.arrival, reminder: { images, pane } }) : undefined },
     );
     // Pi may have run asynchronous preflight while a compaction began. This is a
     // pre-start refusal, never a retry of an input that Pi accepted or started.
@@ -229,42 +238,48 @@ export class RemoteOwner {
       ? this.deferCompaction(input, compaction, requestId) : result;
   }
 
-  private deferCompaction(input: SessionInput, { key, arrival }: CompactionAdmission, requestId: string | undefined): SubmitResult {
+  private deferCompaction(input: SessionInput, { key, arrival }: DeferredAdmission, requestId: string | undefined): SubmitResult {
+    return this.deferInput({ ...input, busyPolicy: "follow_up", queueKey: key, requestId, arrival });
+  }
+
+  private deferInput(input: DeferredInput): SubmitResult {
     if (!this.host.remoteActionsReady) return { disposition: "rejected", reason: "host_not_ready" };
-    if (this.afterCompaction.length >= COMPACTION_QUEUE_LIMIT) {
-      return { disposition: "rejected", reason: "Compaction queue is full; edit or remove a queued message" };
+    if (this.deferred.length >= DEFERRED_QUEUE_LIMIT) {
+      return { disposition: "rejected", reason: `${input.reminder ? "Input" : "Compaction"} queue is full; edit or remove a queued message` };
     }
     // A prompt may have entered Pi preflight before a later message could park now.
-    const later = this.afterCompaction.findIndex(item => item.arrival > arrival);
-    const index = later < 0 ? this.afterCompaction.length : later;
-    this.afterCompaction.splice(index, 0, { ...input, busyPolicy: "follow_up", queueKey: key, requestId, arrival });
-    this.host.noteCompactionInput(input.text);
-    this.host.liveEvents.input({ input: key, state: "queued", policy: "follow_up",
-      position: this.host.queue.count("follow_up") + index + 1 });
-    this.wakeCompactionQueue();
+    const later = this.deferred.findIndex(item => item.arrival > input.arrival);
+    const index = later < 0 ? this.deferred.length : later;
+    this.deferred.splice(index, 0, input);
+    this.host.noteDeferredInput(input.text);
+    const policy = input.busyPolicy;
+    this.host.liveEvents.input({ input: input.queueKey, state: "queued", policy,
+      position: this.host.queue.count(policy) + this.deferred.slice(0, index).filter(item => item.busyPolicy === policy).length + 1 });
+    this.wakeDeferredQueue();
     return { disposition: "queued" };
   }
 
-  private wakeCompactionQueue(): void {
-    const head = this.afterCompaction[0];
-    if (this.drainingCompaction || !head || head === this.blockedItem || this.paused || !this.host.remoteActionsReady) return;
-    this.drainingCompaction = true;
-    void this.drainCompactionQueue().finally(() => { this.drainingCompaction = false; });
+  private wakeDeferredQueue(): void {
+    const head = this.deferred[0];
+    if (this.drainingDeferred || !head || head === this.blockedItem || this.paused || !this.host.remoteActionsReady) return;
+    this.drainingDeferred = true;
+    void this.drainDeferredQueue().finally(() => { this.drainingDeferred = false; });
   }
 
-  private async drainCompactionQueue(): Promise<void> {
-    while (this.afterCompaction.length && !this.paused && this.host.remoteActionsReady) {
+  private async drainDeferredQueue(): Promise<void> {
+    while (this.deferred.length && !this.paused && this.host.remoteActionsReady) {
       const session = this.host.session;
       await session.waitForIdle();
       // The manual end event and auto settlement both run inside Pi's current action.
       await new Promise<void>(resolve => setImmediate(resolve));
       const keepGoing = await this.order(async () => {
-        const item = this.afterCompaction[0];
+        const item = this.deferred[0];
         if (!item || this.paused || !this.host.remoteActionsReady) return false;
         if (!this.host.session.isIdle) return true;
-        // Pi normally consumes its own queue before going idle. A stopped run can
-        // leave one behind; a fresh prompt here would jump ahead of those items.
-        if (this.host.session.agent.hasQueuedMessages()) {
+        // Pi normally consumes its own queue before going idle. Don't let a
+        // compaction follow-up jump any survivors. A parked reminder competitor
+        // is the original explicit Send, which can start a turn to drain them.
+        if (!item.reminder && this.host.session.agent.hasQueuedMessages()) {
           if (this.olderQueueNotice !== item) {
             this.olderQueueNotice = item;
             this.host.liveEvents.note("warn", "Waiting behind earlier queued input. Send starts a new turn to resume that queue, or remove the earlier items if editable.", Date.now());
@@ -276,20 +291,29 @@ export class RemoteOwner {
         try {
           const loaded = loadOwnerAttachments(this.runtimeDir, item.attachments, this.host.session.model);
           const delivered = Promise.withResolvers<boolean>();
+          // This entry already owns a host queue slot. Start an idle turn or
+          // wait again; don't also hand it to a native queue if a turn wins preflight.
           const result = await this.host.submitLocal({ ...item, text: item.text + loaded.text, busyPolicy: "prompt" },
-            loaded.images.length ? loaded.images : undefined, { requestId: item.requestId, queueKey: item.queueKey,
-              text: item.text, compaction: "queued", delivered: delivered.resolve });
+            item.reminder?.images ?? (loaded.images.length ? loaded.images : undefined),
+            { requestId: item.requestId, queueKey: item.queueKey, text: item.text, pane: item.reminder?.pane,
+              compaction: "queued", delivered: delivered.resolve });
           if (result.disposition === "rejected" && (result.reason === "compaction_in_progress"
             || (result.reason === "busy" && !this.host.session.isIdle))) return true;
           if (result.disposition === "started" && !(await delivered.promise)) {
             throw new Error("Pi did not record the input in its transcript");
           }
-          if (result.disposition !== "started" && result.disposition !== "handled") {
+          if (result.disposition !== "started" && result.disposition !== "handled" && result.disposition !== "queued") {
             throw new Error(result.reason ?? "Pi did not accept the queued input");
           }
-          this.afterCompaction.shift();
+          this.deferred.splice(this.deferred.indexOf(item), 1);
+          if (result.disposition === "queued") {
+            // A different, non-reminder run started during this request's preflight.
+            // Pi now owns this exact steer/follow-up; don't leave a second copy here.
+            this.host.liveEvents.stateChanged();
+            return true;
+          }
           this.consumed.set(item.queueKey, result);
-          if (this.consumed.size > COMPACTION_QUEUE_LIMIT) {
+          if (this.consumed.size > DEFERRED_QUEUE_LIMIT) {
             const oldest = this.consumed.keys().next().value;
             if (oldest !== undefined) this.consumed.delete(oldest);
           }
@@ -318,21 +342,21 @@ export class RemoteOwner {
   }
 
   queueState(limit: number): Record<string, unknown> {
-    return this.host.queue.snapshot(limit, [...this.afterCompaction, ...this.record.held]);
+    return this.host.queue.snapshot(limit, [...this.deferred, ...this.record.held]);
   }
 
   queueBrief() {
-    return this.host.queue.brief([...this.afterCompaction, ...this.record.held]);
+    return this.host.queue.brief([...this.deferred, ...this.record.held]);
   }
 
   withdraw(key: string): Withdrawal {
-    const queued = this.afterCompaction.findIndex(item => item.queueKey === key && item !== this.drainingItem);
+    const queued = this.deferred.findIndex(item => item.queueKey === key && item !== this.drainingItem);
     if (queued >= 0) {
-      const [item] = this.afterCompaction.splice(queued, 1);
+      const [item] = this.deferred.splice(queued, 1);
       if (item === this.blockedItem) this.blockedItem = undefined;
       if (isBoardInputId(key)) this.host.activityInputs.finish(key, "failed");
       this.host.liveEvents.input({ input: key, state: "withdrawn" });
-      this.wakeCompactionQueue();
+      this.wakeDeferredQueue();
       return { outcome: "withdrawn", item: key, text: item!.text };
     }
     const started = this.consumed.get(key)?.turn;
@@ -348,10 +372,12 @@ export class RemoteOwner {
     return { outcome: "withdrawn", item: key, text: item!.text };
   }
 
-  /** Pi's idle pane submit has no busy policy: reinject after held input with steer semantics. */
-  async paneInput(text: string, images?: ImageContent[]): Promise<boolean> {
-    if (!this.paused && !this.record.held.length) return false;
-    const result = await this.submit({ text, origin: "owner", busyPolicy: "steer" }, images, undefined, true);
+  /** Reinject a genuine pane input if pause or reminder startup needs host admission. */
+  async paneInput(text: string, images?: ImageContent[], streamingBehavior?: "steer" | "followUp"): Promise<boolean> {
+    const reminder = this.host.workerReminderStarting;
+    if (!this.paused && !this.record.held.length && !reminder) return false;
+    const busyPolicy = reminder && streamingBehavior === "followUp" ? "follow_up" : "steer";
+    const result = await this.submit({ text, origin: "owner", busyPolicy }, images, undefined, true);
     if (result.disposition === "rejected") throw new Error(result.reason ?? "owner input rejected");
     return true;
   }
@@ -378,7 +404,7 @@ export class RemoteOwner {
   resume(): Promise<Record<string, unknown>> {
     return this.order(async () => {
       await this.flush();
-      this.wakeCompactionQueue();
+      this.wakeDeferredQueue();
       return { paused: false };
     });
   }

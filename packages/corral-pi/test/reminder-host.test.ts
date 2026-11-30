@@ -14,8 +14,10 @@ test("a worker reminder reserves immediately only at the sampled unoccupied turn
   const release = Promise.withResolvers<void>();
   const startup = Promise.withResolvers<void>();
   const releaseStartup = Promise.withResolvers<void>();
+  let ownerPreflights = 0;
   const fx = await codeHost("worker", { enabled: [], extend: pi => {
     pi.on("input", async event => {
+      if (event.text === "owner steer") ownerPreflights++;
       if (event.text === "competing preflight") { preflight.resolve(); await release.promise; }
     });
     pi.on("before_agent_start", async event => {
@@ -35,7 +37,8 @@ test("a worker reminder reserves immediately only at the sampled unoccupied turn
     const bridge = await startBridge({ path: join(dir, "host.sock"), sessionId: "R1", events, handlers: testHandlers({
       state: () => owner.controlState(), remindWorker: reminder => owner.remindWorker(reminder),
       submit: (input, request) => owner.submit(input, undefined, request),
-      pause: () => owner.pause(), resume: () => owner.resume(),
+      pause: () => owner.pause(), resume: () => owner.resume(), answer: input => owner.answer(input),
+      queueState: limit => owner.queueState(limit),
     }) });
     try {
       const client = await connect(bridge.path);
@@ -50,6 +53,7 @@ test("a worker reminder reserves immediately only at the sampled unoccupied turn
       await fx.turn([{ text: "settled" }]);
       const sampled = await activity();
       expect(typeof sampled.reminder_epoch).toBe("string");
+      expect(typeof sampled.reminder_revision).toBe("number");
       const remind = (key: string, overrides: Record<string, unknown> = {}) => ({
         input_id: `board-reminder-${key}`, text: "Continue working", turn: sampled.turn, epoch: sampled.reminder_epoch,
         expires_at_ms: Date.now() + 1_000, ...overrides,
@@ -66,9 +70,19 @@ test("a worker reminder reserves immediately only at the sampled unoccupied turn
       // Pause has been enqueued but not executed when the next frame in this write arrives.
       const replies = await client.batch([frame("pause", "pause"), frame("ordered", "remind_worker", remind("ordered"))]);
       expect(replies.find(reply => reply.id === "ordered")?.result).toMatchObject({ disposition: "rejected", reason: "busy" });
-      expect((await activity()).reminder_epoch).toBeUndefined();
+      const paused = await activity();
+      expect(paused.reminder_epoch).toBeUndefined();
+      expect(paused.reminder_revision).toBeUndefined();
       expect(await call("paused", "remind_worker", remind("paused"))).toMatchObject({ disposition: "rejected", reason: "paused" });
       await call("resume", "resume");
+      const resumed = await activity();
+      expect(resumed).toMatchObject({ turn: sampled.turn, reminder_epoch: sampled.reminder_epoch });
+      expect(resumed.reminder_revision!).toBeGreaterThan(sampled.reminder_revision!);
+      expect(await call("revision", "remind_worker", remind("revision", { revision: sampled.reminder_revision }))).toEqual({
+        request_id: "revision", input: "board-reminder-revision", disposition: "rejected", reason: "stale_revision",
+      });
+      expect(await client.request(frame("invalid-revision", "remind_worker", remind("invalid-revision", { revision: "1" }))))
+        .toMatchObject({ ok: false, error: { code: "bad_input" } });
 
       // Bypass tagged host input tracking: even an idle native queue must not be jumped.
       const residual = { role: "user" as const, content: "older input", timestamp: 0 };
@@ -99,7 +113,10 @@ test("a worker reminder reserves immediately only at the sampled unoccupied turn
       const ended = nextEvent(events, ev => ev.kind === "turn_ended" && ev.turn === sampled.turn + 1, 2_000);
       void started.catch(() => {});
       void ended.catch(() => {});
-      expect(await call("accepted", "remind_worker", remind("accepted"))).toMatchObject({
+      const fresh = await activity();
+      expect(fresh.turn).toBe(sampled.turn);
+      expect(fresh.reminder_revision!).toBeGreaterThan(resumed.reminder_revision!);
+      expect(await call("accepted", "remind_worker", remind("accepted", { revision: fresh.reminder_revision }))).toMatchObject({
         request_id: "accepted", input: "board-reminder-accepted", disposition: "pending",
       });
       expect(await started).toMatchObject({ disposition: "started", turn: sampled.turn + 1, origin: "auto", busy_policy: "prompt" });
@@ -118,19 +135,44 @@ test("a worker reminder reserves immediately only at the sampled unoccupied turn
         text: "wait in startup", turn: sampled.turn + 1,
       }))).toMatchObject({ disposition: "pending" });
       await within(startup.promise, 2_000, "reminder's SDK startup");
-      // Native Pi already considers this streaming, but its reminder can be
-      // vetoed. Never acknowledge a steer into a queue with no turn to drain it.
+      // Native Pi reports streaming but that reminder can still be vetoed. Send
+      // once with distinct frame/input IDs, and park in the host rather than Pi.
       expect(await within(call("owner-steer", "submit_input", {
-        text: "owner steer", origin: "owner", busy_policy: "steer",
-      }), 1_000, "owner steer during reminder startup")).toMatchObject({ disposition: "rejected" });
+        input_id: "board-owner-steer", text: "owner steer", origin: "owner", busy_policy: "steer",
+      }), 1_000, "owner steer during reminder startup")).toMatchObject({
+        request_id: "owner-steer", input: "board-owner-steer", disposition: "queued",
+      });
+      expect(await call("queue", "queue_state")).toMatchObject({
+        items: [{ item: "board-owner-steer", text: "owner steer", origin: "owner", mode: "steer" }],
+      });
+      expect(host.session.hasQueuedInput).toBeFalse();
+      expect(ownerPreflights).toBe(0);
+      fx.transport.script([{ text: "owner response" }]);
+      const ownerEnded = nextEvent(events, ev => ev.kind === "turn_ended" && ev.turn === sampled.turn + 2, 2_000);
+      void ownerEnded.catch(() => {});
       releaseStartup.resolve();
       expect(await vetoed).toMatchObject({ disposition: "rejected" });
+      await ownerEnded;
+      await host.drained();
       expect(host.session.hasQueuedInput).toBeFalse();
+      expect(await call("drained-queue", "queue_state")).toMatchObject({ items: [] });
+      expect(ownerPreflights).toBe(1);
+      expect(await activity()).toMatchObject({ inputs: {
+        "board-reminder-startup-steer": { state: "failed" }, "board-owner-steer": { state: "applied", turn: sampled.turn + 2 },
+      } });
+      const userMessages = host.session.sessionManager.getEntries().flatMap(entry => entry.type === "message"
+        && entry.message.role === "user" && "corralInputId" in entry.message ? [entry.message] : []);
+      expect(userMessages.filter(message => message.corralInputId === "board-reminder-startup-steer")).toEqual([]);
+      const steers = userMessages.filter(message => message.corralInputId === "board-owner-steer");
+      expect(steers).toHaveLength(1);
+      expect(steers[0]).toMatchObject({
+        content: [{ type: "text", text: "owner steer" }], corralRequestId: "board-owner-steer", corralInput: { origin: "owner" },
+      });
 
       const queued = nextEvent(events, ev => ev.kind === "input_settled" && ev.request_id === "startup-queue", 2_000);
       void queued.catch(() => {});
       expect(await call("startup-queue", "remind_worker", remind("startup-queue", {
-        text: "queue during startup", turn: sampled.turn + 1,
+        text: "queue during startup", turn: sampled.turn + 2,
       }))).toMatchObject({ disposition: "pending" });
       expect(await queued).toMatchObject({ disposition: "rejected" });
       expect(host.session.hasQueuedInput).toBeTrue();
@@ -142,3 +184,86 @@ test("a worker reminder reserves immediately only at the sampled unoccupied turn
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+for (const source of ["socket", "pane"] as const) {
+  test(`owner Pause and Answer do not wait for reminder startup with a parked ${source} follow-up`,
+    () => assertFollowUpDuringReminder(source));
+}
+
+async function assertFollowUpDuringReminder(source: "socket" | "pane") {
+  const startup = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let remote: RemoteOwner | undefined;
+  const fx = await codeHost("worker", { enabled: [],
+    paneInput: async (text, images, behavior) => await remote?.paneInput(text, images, behavior) ?? false,
+    extend: pi => {
+      pi.on("before_agent_start", async event => {
+        if (event.messageType === "user" && event.prompt === "stalled reminder") {
+          startup.resolve();
+          await release.promise;
+        }
+      });
+    },
+  });
+  const dir = mkdtempSync(join(tmpdir(), "corral-pi-reminder-"));
+  try {
+    const { host, events } = fx;
+    const owner = remote = new RemoteOwner(host, events, new SessionRecord(dir, "R1", "worker", fx.cwd), host.session.sessionFile!, dir);
+    const bridge = await startBridge({ path: join(dir, "host.sock"), sessionId: "R1", events, handlers: testHandlers({
+      remindWorker: reminder => owner.remindWorker(reminder),
+      submit: (input, request) => owner.submit(input, undefined, request),
+      pause: () => owner.pause(), resume: () => owner.resume(), answer: input => owner.answer(input),
+    }) });
+    try {
+      const client = await connect(bridge.path);
+      const call = (id: string, command: string, args: Record<string, unknown> = {}) =>
+        client.request({ version: 2, id, command, args });
+      await fx.turn([{ text: "settled" }]);
+      const { turn, reminder_epoch, reminder_revision } = owner.controlState().activity;
+      expect(await call("reminder", "remind_worker", {
+        turn, epoch: reminder_epoch, revision: reminder_revision,
+        input_id: "board-reminder-stalled", text: "stalled reminder", expires_at_ms: Date.now() + 2_000,
+      })).toMatchObject({ ok: true, result: { disposition: "pending" } });
+      await within(startup.promise, 2_000, "reminder startup");
+      if (source === "socket") {
+        expect(await within(call("owner-follow-up", "submit_input", {
+          text: "owner follow-up", origin: "owner", busy_policy: "follow_up",
+        }), 1_000, "owner follow-up during reminder startup")).toMatchObject({ ok: true, result: {
+          request_id: "owner-follow-up", input: "owner-follow-up", disposition: "queued",
+        } });
+      } else {
+        expect(await within(host.session.followUp("owner follow-up"), 1_000, "pane follow-up during reminder startup"))
+          .toBe("handled");
+      }
+      expect(host.session.hasQueuedInput).toBeFalse();
+      expect(await within(call("pause", "pause"), 1_000, "pause while follow-up is parked"))
+        .toMatchObject({ ok: true, result: { paused: true } });
+      expect(await within(call("answer", "answer", { question: "missing", text: "owner answer" }),
+        1_000, "answer while follow-up is parked")).toMatchObject({ ok: true, result: { status: "missing" } });
+      const vetoed = nextEvent(events, ev => ev.kind === "input_settled" && ev.request_id === "reminder", 2_000);
+      void vetoed.catch(() => {});
+      release.resolve();
+      expect(await vetoed).toMatchObject({ disposition: "rejected" });
+      expect(owner.queueBrief().queue).toMatchObject([{
+        ...(source === "socket" ? { key: "owner-follow-up" } : {}), policy: "follow_up", text: "owner follow-up",
+      }]);
+      fx.transport.script([{ text: "owner response" }]);
+      const ended = nextEvent(events, ev => ev.kind === "turn_ended" && ev.turn === turn + 1, 2_000);
+      void ended.catch(() => {});
+      expect(await call("resume", "resume")).toMatchObject({ ok: true, result: { paused: false } });
+      await ended;
+      await host.drained();
+      const messages = host.session.sessionManager.getEntries().flatMap(entry => entry.type === "message" && entry.message.role === "user"
+        && Array.isArray(entry.message.content) && entry.message.content.some(part => part.type === "text" && part.text === "owner follow-up")
+        ? [entry.message] : []);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatchObject(source === "socket"
+        ? { corralRequestId: "owner-follow-up", corralInput: { origin: "owner" } }
+        : { corralInput: { origin: "pane" } });
+    } finally { await bridge.close(); }
+  } finally {
+    release.resolve();
+    await fx.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}

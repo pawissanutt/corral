@@ -242,7 +242,7 @@ async function runSession(config: HostConfig, overrides: HostOverrides, events: 
     ...(config.noFallback ? { noFallback: true } : {}),
     ...(config.fallbackPolicy ? { fallbackPolicy: config.fallbackPolicy } : {}),
     apiFetch: rawFetch, sessionDir: config.local.dir,
-    paneInput: async (text, images) => await remote?.paneInput(text, images) ?? false,
+    paneInput: async (text, images, streamingBehavior) => await remote?.paneInput(text, images, streamingBehavior) ?? false,
     transcriptRewound: () => { if (terminal) repaintTranscript(terminal); },
     automatedInput: input => remote?.submit(input),
     startInput: (input, answers) => remote?.start(input, answers),
