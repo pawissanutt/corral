@@ -64,7 +64,8 @@ and reaps the command's descendants, including ones that change session or close
 standard streams. Commands must not leave background daemons running; operations
 handed off to an already running external service are outside the process tree.
 If the runner disappears, the supervisor closes the tree before releasing its
-leases. The next writable observation reconciles any saved stop request. If
+leases. A busy database does not delay stopping the tree; the stop decision stays
+pending until a writable observation records the failed check and partial log. If
 cleanup cannot be established (for example, the supervisor itself was forcibly
 killed), Corral shows cleanup pending and refuses new gates and affected
 checkout or landing operations until it can confirm the tree has gone. Corral

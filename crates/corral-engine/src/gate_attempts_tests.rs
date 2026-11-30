@@ -55,13 +55,12 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
         let marker = std::env::var("CORRAL_TEST_GATE_ATTEMPT_MARKER").unwrap();
         let pause = std::env::var("CORRAL_TEST_GATE_ATTEMPT_PAUSE").unwrap();
         let mut engine = Engine::open(&root).unwrap();
-        engine.actor = if marker == "timeout" {
-            Actor::Agent
-        } else {
-            Actor::Owner
-        };
+        let timed = matches!(marker.as_str(), "timeout" | "contended");
+        engine.actor = if timed { Actor::Agent } else { Actor::Owner };
         let gate = match marker.as_str() {
-            "timeout" | "cancelled" | "landing" => vec![TREE.into(), "exit 97".into()],
+            "timeout" | "contended" | "cancelled" | "landing" => {
+                vec![TREE.into(), "exit 97".into()]
+            }
             "waiting" => vec!["true".into()],
             _ => vec![WAIT.into(), OUTPUT.into()],
         };
@@ -71,7 +70,7 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
                 path: "project".into(),
                 profile: Some("generic".into()),
                 gate,
-                gate_timeout_seconds: (marker == "timeout").then(|| 1.try_into().unwrap()),
+                gate_timeout_seconds: timed.then(|| 1.try_into().unwrap()),
                 env: [
                     ("MARKER".into(), marker.clone()),
                     ("PAUSE".into(), pause),
@@ -94,7 +93,7 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
                     Some(Outcome::Landed)
                 );
             }
-            "timeout" | "cancelled" => {
+            "timeout" | "contended" | "cancelled" => {
                 let error = engine.gate(&id).unwrap_err();
                 assert!(error.is::<crate::gate_attempts::GateStopped>(), "{error:#}");
             }
@@ -308,6 +307,79 @@ fn sleeper(root: &Path, marker: &str) -> String {
         let pid = fs::read_to_string(root.join(format!("{marker}.pid"))).ok()?;
         (!pid.trim().is_empty()).then(|| pid.trim().to_owned())
     })
+}
+
+#[test]
+fn contended_gate_timeout_stops_before_sqlite_recovers_and_cannot_be_forced() {
+    let mut cx = Fixture::new(&["true"]);
+    cx.engine.pipeline = PipelineMode::Off;
+    let task = cx.backlog("deadline while SQLite is busy");
+    let run = cx.dispatch(&task);
+    let base = git(&cx.repo, &["rev-parse", "HEAD"]);
+    fs::write(run.worktree.join("file.txt"), "must not land\n").unwrap();
+    git(&run.worktree, &["commit", "-am", "candidate with a change"]);
+    cx.done(&task);
+
+    let root = &cx.engine.root;
+    let reader = Engine::open_read_only(root).unwrap();
+    cx.engine
+        .store
+        .connection
+        .busy_timeout(Duration::from_millis(40))
+        .unwrap();
+    let mut runner = Runner::start(root, &task, "contended", true);
+    let pid = sleeper(root, "contended");
+    let path = Path::new("/proc").join(pid);
+    let mut writer = rusqlite::Connection::open(cx.engine.state_dir.join("corral.db")).unwrap();
+    let writer = writer
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let held_at = Instant::now();
+    until(|| {
+        assert!(
+            held_at.elapsed() < Duration::from_secs(4),
+            "gate teardown waited for SQLite's busy timeout"
+        );
+        (!path.exists()).then_some(())
+    });
+    let active = reader.latest_gate_attempt(&task).unwrap().unwrap();
+    assert!(active.cleanup_pending && active.finished.is_none());
+    assert!(active.check.is_none());
+
+    // The tree has drained, but the writer is still held and the original gate
+    // runner cannot persist a result. Restart must retain the exact stop reason.
+    runner.0.kill().unwrap();
+    assert!(!runner.0.wait().unwrap().success());
+    let pending = cx.engine.approve(&task, None, true).unwrap_err();
+    assert!(
+        as_refusal(&pending).is_some_and(|r| r.reason.contains("result persistence")),
+        "{pending:#}"
+    );
+    let unattended = cx.engine.advance(&task).unwrap_err();
+    assert!(
+        as_refusal(&unattended).is_some_and(|r| r.reason.contains("result persistence")),
+        "{unattended:#}"
+    );
+    assert_eq!(cx.task(&task).status, Status::Review);
+    assert_eq!(git(&cx.repo, &["rev-parse", "HEAD"]), base);
+    writer.rollback().unwrap();
+
+    let stopped = cx.engine.approve(&task, None, true).unwrap_err();
+    assert!(
+        stopped.is::<crate::gate_attempts::GateStopped>(),
+        "{stopped:#}"
+    );
+    let finished = cx.engine.latest_gate_attempt(&task).unwrap().unwrap();
+    assert_eq!(
+        (finished.id, finished.state),
+        (active.id, GateAttemptState::TimedOut)
+    );
+    let check = finished.check.unwrap();
+    assert_eq!((check.result, check.by), (CheckResult::Fail, Actor::Agent));
+    let log = cx.engine.show_artifact(&check.log.unwrap()).unwrap();
+    assert!(String::from_utf8_lossy(&log).contains("started-contended"));
+    assert_eq!(cx.events(&task, EventKind::Gate).len(), 1);
+    assert_eq!(git(&cx.repo, &["rev-parse", "HEAD"]), base);
 }
 
 #[test]

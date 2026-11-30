@@ -1,13 +1,19 @@
-use std::{fs::File, io::ErrorKind, path::Path};
+use std::{
+    fs::File,
+    io::{ErrorKind, Read as _},
+    path::Path,
+};
 
 use anyhow::{Context, Result};
 use corral_types::{GateAttempt, GateAttemptState};
 use jiff::Timestamp;
-use rusqlite::params;
+use rusqlite::{Error, ErrorCode, params};
 use serde::{Deserialize, Serialize};
 
 use super::{StoredAttempt, lease_held};
-use crate::{Actor, Check, CheckResult, Engine, Run, Store, refuse, store::encode};
+use crate::{Actor, Check, CheckResult, Engine, Run, refuse};
+
+const DECISION_FILE: &str = "decision.json";
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -51,6 +57,35 @@ impl std::fmt::Display for GateStopped {
 impl std::error::Error for GateStopped {}
 
 impl Engine {
+    pub(super) fn reconcile_stopped_gate(
+        &self,
+        stored: &mut StoredAttempt,
+        path: &Path,
+        (state, requested): (GateAttemptState, Timestamp),
+        now: Timestamp,
+    ) -> Result<()> {
+        let mut finished = stored.attempt.clone();
+        finished.state = state;
+        finished.finished = Some(now);
+        finished.cleanup_pending = false;
+        let actor = if state == GateAttemptState::Cancelled {
+            Actor::Owner
+        } else {
+            stored.by.unwrap_or(Actor::Auto)
+        };
+        let notes = GateStopped::new(state, &finished.id, None).to_string();
+        let blob = self.snapshot_gate_log(path, || {})?;
+        match self.store_gate_result(&finished, blob, Some(notes), actor, Some(requested)) {
+            Ok(check) => {
+                finished.check = Some(check);
+                stored.attempt = finished;
+            }
+            Err(error) if sqlite_busy(&error) => (), // Keep the durable intent pending.
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
     /// Never replace an interrupted attempt or treat a stop as an ordinary
     /// failure eligible for automatic rework.
     pub(crate) fn check_unattended_gate(&self, run: &Run, sha: &str) -> Result<()> {
@@ -93,32 +128,24 @@ impl Engine {
             ));
         }
         // Never form a filesystem path from an unregistered selector.
-        self.store
+        let stored = self
+            .store
             .gate_attempt(task, id)?
             .ok_or_else(not_cancellable)?;
-        let Some(_launch) = lock_launch(&self.gate_path(task, id))? else {
+        let path = self.gate_path(task, id);
+        let Some(_launch) = lock_launch(&path)? else {
             return Err(not_cancellable());
         };
-        // Do not take the pipeline or landing lock. Serialize with completion and
-        // timeout by updating the exact (task, attempt) row, never a process ID.
-        self.store.transaction(|store| {
-            let mut stored = store.gate_attempt(task, id)?.ok_or_else(not_cancellable)?;
-            if stored.attempt.finished.is_some()
-                || stored.decision.is_some()
-                || lease_held(&self.gate_path(task, id)) != Some(true)
-            {
-                return Err(not_cancellable());
-            }
-            stored.decision = Some(Decision::Cancelled(Timestamp::now()));
-            store
-                .connection
-                .execute(
-                    "UPDATE gate_attempts SET document=?3 WHERE task=?1 AND id=?2",
-                    params![task, id, encode(&stored)?],
-                )
-                .context("persist gate cancellation request")?;
-            Ok(())
-        })
+        if stored.attempt.finished.is_some()
+            || stored.decision.is_some()
+            || lease_held(&path) != Some(true)
+            // Do not accept a request an older live runner cannot read.
+            || !path.join(DECISION_FILE).try_exists().context("probe gate decision file")?
+            || read_decision(&path)?.is_some()
+        {
+            return Err(not_cancellable());
+        }
+        write_decision(&path, Some(Decision::Cancelled(Timestamp::now())))
     }
 }
 
@@ -156,36 +183,38 @@ fn not_cancellable() -> anyhow::Error {
     )
 }
 
-impl Store {
-    pub(super) fn gate_decision(&self, attempt: &GateAttempt) -> Result<Option<Decision>> {
-        Ok(self
-            .gate_attempt(&attempt.task, &attempt.id)?
-            .context("gate attempt disappeared")?
-            .decision)
-    }
+fn sqlite_busy(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref::<Error>(), Some(Error::SqliteFailure(error, _))
+        if matches!(error.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked))
+}
 
-    /// First decision wins, including final command completion versus owner cancel.
-    pub(super) fn decide_gate(
-        &self,
-        attempt: &GateAttempt,
-        decision: Decision,
-    ) -> Result<Decision> {
-        self.transaction(|store| {
-            let mut stored = store
-                .gate_attempt(&attempt.task, &attempt.id)?
-                .context("gate attempt disappeared")?;
-            if let Some(decision) = stored.decision {
-                return Ok(decision);
-            }
-            stored.decision = Some(decision);
-            store
-                .connection
-                .execute(
-                    "UPDATE gate_attempts SET document=?3 WHERE task=?1 AND id=?2",
-                    params![attempt.task, attempt.id, encode(&stored)?],
-                )
-                .context("settle gate attempt decision")?;
-            Ok(decision)
-        })
+pub(super) fn read_decision(path: &Path) -> Result<Option<Decision>> {
+    let file = match File::open(path.join(DECISION_FILE)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).context("open gate decision"),
+    };
+    serde_json::from_reader(file.take(1024)).context("read gate decision")
+}
+
+// After initialization, callers hold launch.lock. Atomic publication keeps
+// lock-free readers from seeing a half-written decision after runner loss.
+pub(super) fn write_decision(path: &Path, decision: Option<Decision>) -> Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(path).context("stage gate decision")?;
+    serde_json::to_writer(&mut file, &decision).context("encode gate decision")?;
+    file.persist(path.join(DECISION_FILE))
+        .map_err(|error| error.error)
+        .context("publish gate decision")?;
+    Ok(())
+}
+
+/// The owner, timeout and normal completion all arbitrate on the same exact
+/// attempt without entering a SQLite write transaction.
+pub(super) fn decide_gate(path: &Path, proposed: Decision) -> Result<Decision> {
+    let _launch = lock_launch(path)?.context("gate launch lock disappeared")?;
+    if let Some(decision) = read_decision(path)? {
+        return Ok(decision);
     }
+    write_decision(path, Some(proposed))?;
+    Ok(proposed)
 }

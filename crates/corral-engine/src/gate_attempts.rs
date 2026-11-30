@@ -96,6 +96,7 @@ struct GateRunner {
     path: PathBuf,
     progress: Progress,
     published: Instant,
+    timeout: Option<Timestamp>,
 }
 
 impl Engine {
@@ -141,11 +142,12 @@ impl Engine {
         }
         *effects_started = true;
         let (mut runner, mut log) = GateRunner::start(self, run, sha, round, steps, actor)?;
-        let commands = runner.commands(&self.store, run, project, &mut log);
+        let commands = runner.commands(run, project, &mut log);
         let path = runner.path.clone();
-        let decision = self
-            .store
-            .decide_gate(&runner.attempt, Decision::Complete)?;
+        let proposed = runner
+            .timeout
+            .map_or(Decision::Complete, Decision::TimedOut);
+        let decision = control::decide_gate(&path, proposed)?;
         if let Some((state, requested)) = decision.stop() {
             let notes = GateStopped::new(state, &runner.attempt.id, None).to_string();
             let _ = writeln!(log, "\n{notes}");
@@ -155,9 +157,14 @@ impl Engine {
             } else {
                 actor
             };
-            let blob = self.snapshot_gate_log(&path, || runner.beat())?;
-            let check =
-                self.store_gate_result(&runner.attempt, blob, Some(notes), by, Some(requested))?;
+            let check = (|| {
+                let blob = self.snapshot_gate_log(&path, || runner.beat())?;
+                self.store_gate_result(&runner.attempt, blob, Some(notes), by, Some(requested))
+            })()
+            .map_err(|error| {
+                anyhow::Error::new(GateStopped::new(state, &runner.attempt.id, None))
+                    .context(format!("stop result pending: {error:#}"))
+            })?;
             let _ = fs::remove_dir_all(&runner.path);
             return Err(GateStopped::new(state, &runner.attempt.id, check.log.as_deref()).into());
         }
@@ -205,7 +212,16 @@ impl Engine {
     #[cfg(unix)]
     pub(crate) fn require_previous_gate_closed_read_only(&self, task: &str) -> Result<()> {
         if let Some(stored) = self.store.latest_stored_gate_attempt(task)? {
-            self.require_gate_log_idle(&stored.attempt)?;
+            let mut attempt = stored.attempt;
+            if attempt.finished.is_none() {
+                let path = self.gate_path(task, &attempt.id);
+                let _launch = control::lock_launch(&path)?;
+                attempt.cleanup_pending |= control::read_decision(&path)?
+                    .or(stored.decision)
+                    .and_then(Decision::stop)
+                    .is_some();
+            }
+            self.require_gate_log_idle(&attempt)?;
         }
         Ok(())
     }
@@ -213,6 +229,12 @@ impl Engine {
     fn require_gate_log_idle(&self, attempt: &GateAttempt) -> Result<()> {
         if attempt.check.is_some() {
             return Ok(());
+        }
+        if attempt.cleanup_pending {
+            return Err(refuse(
+                "the previous gate is awaiting cleanup or result persistence",
+                vec![],
+            ));
         }
         if tree_unconfirmed(&self.gate_path(&attempt.task, &attempt.id)) {
             return Err(refuse(
@@ -391,6 +413,13 @@ impl Engine {
         }
         let path = self.gate_path(&stored.attempt.task, &stored.attempt.id);
         let alive = lease_held(&path);
+        // An owner may have admitted cancellation just before the runner died.
+        // Read the decision after that short filesystem critical section ends.
+        let launch = if alive == Some(false) {
+            control::lock_launch(&path)?
+        } else {
+            None
+        };
         if alive != Some(true)
             && let Some(latest) = self
                 .store
@@ -402,6 +431,8 @@ impl Engine {
                 return Ok(stored);
             }
         }
+        let decision = control::read_decision(&path)?.or(stored.decision);
+        drop(launch);
         let attempt = &mut stored.attempt;
         if let Some(progress) = read_progress(&path) {
             progress.apply(attempt);
@@ -412,11 +443,11 @@ impl Engine {
         let fresh = attempt
             .heartbeat
             .is_some_and(|at| now.as_second().saturating_sub(at.as_second()) < STALE_SECONDS);
-        let stop = stored.decision.and_then(Decision::stop);
+        let stop = decision.and_then(Decision::stop);
         attempt.cleanup_pending |= stop.is_some();
         attempt.can_cancel = cfg!(target_os = "linux")
             && alive == Some(true)
-            && stored.decision.is_none()
+            && decision.is_none()
             && !attempt.cleanup_pending;
         attempt.state = if alive == Some(true) && fresh {
             GateAttemptState::Running
@@ -441,43 +472,27 @@ impl Engine {
             .connection
             .is_readonly("main")
             .context("read gate store mode")?;
+        if let Some(stop) = stop {
+            if !read_only {
+                self.reconcile_stopped_gate(&mut stored, &path, stop, now)?;
+            }
+            return Ok(stored);
+        }
+        attempt.state = GateAttemptState::Interrupted;
         attempt.finished = Some(now);
         attempt.cleanup_pending = false;
         stored.interrupted_end = Some(
             log.and_then(|file| file.metadata().ok())
                 .map_or(0, |m| m.len()),
         );
-        if let Some((state, requested)) = stop {
-            attempt.state = state;
-            if !read_only {
-                let actor = if state == GateAttemptState::Cancelled {
-                    Actor::Owner
-                } else {
-                    stored.by.unwrap_or(Actor::Auto)
-                };
-                let notes = GateStopped::new(state, &attempt.id, None).to_string();
-                let blob = self.snapshot_gate_log(&path, || {})?;
-                attempt.check = Some(self.store_gate_result(
-                    attempt,
-                    blob,
-                    Some(notes),
-                    actor,
-                    Some(requested),
-                )?);
-                stored.interrupted_end = None;
+        if !read_only {
+            let observed = self.store.record_gate_interruption(stored)?;
+            // Older runners wrote cancellation to SQLite. If their decision
+            // won the CAS, re-observe it instead of allowing a retry.
+            if observed.attempt.finished.is_none() {
+                return self.observe_gate(observed);
             }
-        } else {
-            attempt.state = GateAttemptState::Interrupted;
-            if !read_only {
-                let observed = self.store.record_gate_interruption(stored)?;
-                // An owner can commit cancellation after the lease reread but
-                // before this CAS. Reconcile that decision before any caller
-                // treats the attempt as reusable or advances its pipeline.
-                if observed.attempt.finished.is_none() {
-                    return self.observe_gate(observed);
-                }
-                return Ok(observed);
-            }
+            return Ok(observed);
         }
         Ok(stored)
     }
@@ -551,6 +566,7 @@ impl GateRunner {
             .and_then(|name| name.to_str())
             .context("read gate attempt id")?;
         File::create(path.join("launch.lock")).context("create gate launch lock")?;
+        control::write_decision(&path, None)?;
         let lease = File::create(path.join("runner.lock")).context("create gate runner lease")?;
         lease.lock().context("acquire gate runner lease")?;
         let log = OpenOptions::new()
@@ -592,6 +608,7 @@ impl GateRunner {
                 cleanup_pending: false,
             },
             published: Instant::now(),
+            timeout: None,
         };
         runner.publish()?;
         let stored = StoredAttempt {
@@ -646,14 +663,13 @@ impl GateRunner {
 
     fn commands(
         &mut self,
-        store: &Store,
         run: &Run,
         project: Option<&EffectiveProject>,
         log: &mut File,
     ) -> Result<Option<String>> {
         if let Some(project) = project {
             for (index, line) in project.gate.iter().enumerate() {
-                if store.gate_decision(&self.attempt)?.is_some() {
+                if control::read_decision(&self.path)?.is_some() {
                     break;
                 }
                 self.progress.command = Some(command_title(line));
@@ -669,8 +685,7 @@ impl GateRunner {
                     .context("calculate gate command deadline")?,
                 );
                 self.publish()?;
-                let Some(status) = self.run_command(store, run, project, log, line, started)?
-                else {
+                let Some(status) = self.run_command(run, project, log, line, started)? else {
                     break;
                 };
                 if !status.success() {
@@ -684,7 +699,6 @@ impl GateRunner {
 
     fn run_command(
         &mut self,
-        store: &Store,
         run: &Run,
         project: &EffectiveProject,
         mut log: &File,
@@ -709,7 +723,7 @@ impl GateRunner {
             }
         }
         let launch = control::lock_launch(&self.path)?.context("gate launch lock disappeared")?;
-        if store.gate_decision(&self.attempt)?.is_some() {
+        if control::read_decision(&self.path)?.is_some() {
             return Ok(None);
         }
         writeln!(log, "$ {line}").context("write gate command to log")?;
@@ -741,11 +755,11 @@ impl GateRunner {
         loop {
             if !stopping {
                 let decision = if started.elapsed() >= limit {
-                    store
-                        .decide_gate(&self.attempt, Decision::TimedOut(Timestamp::now()))
-                        .map(Some)
+                    let at = Timestamp::now();
+                    self.timeout = Some(at);
+                    control::decide_gate(&self.path, Decision::TimedOut(at)).map(Some)
                 } else {
-                    store.gate_decision(&self.attempt)
+                    control::read_decision(&self.path)
                 };
                 match decision {
                     Ok(decision) => stopping = decision.and_then(Decision::stop).is_some(),
