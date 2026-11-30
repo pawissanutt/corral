@@ -368,7 +368,7 @@ impl Host {
                 let command = request["command"].as_str().unwrap();
                 if !matches!(
                     command,
-                    "hello" | "live_since" | "events_since" | "get_state"
+                    "hello" | "live_since" | "events_since" | "watch_since" | "get_state"
                 ) {
                     state
                         .requests
