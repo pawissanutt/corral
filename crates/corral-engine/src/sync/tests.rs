@@ -5,6 +5,10 @@ use serde_json::{Value, json};
 use super::*;
 use crate::events::NewEvent;
 
+#[cfg(unix)]
+#[path = "tests/reminder.rs"]
+mod reminder_tests;
+
 struct Fixture {
     root: tempfile::TempDir,
     engine: Engine,

@@ -13,28 +13,40 @@ use crate::{
 
 const PICKUP_WINDOW_SECS: u64 = 30;
 
+pub(super) struct BoardObligation {
+    pub seq: i64,
+    pub pickup: Option<Pickup>,
+}
+
 impl Store {
-    pub(super) fn obligation_pickup(&self, run: &Run) -> Result<Option<Pickup>> {
+    pub(super) fn board_obligation(&self, run: &Run) -> Result<Option<BoardObligation>> {
         let kind = match run.role {
             Role::Worker => "sent_back",
             Role::Reviewer => "review_started",
         };
-        let pickup: Option<String> = self
+        let row: Option<(i64, Option<String>)> = self
             .connection
             .query_row(
-                "SELECT detail -> 'pickup' FROM events WHERE task=?1 AND kind=?2 AND run=?3
+                "SELECT seq, detail -> 'pickup' FROM events WHERE task=?1 AND kind=?2 AND run=?3
              AND seq > COALESCE((SELECT MAX(seq) FROM events WHERE task=?1 AND kind='done'),0)
              ORDER BY seq DESC LIMIT 1",
                 params![run.task, kind, run.id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
-            .context("read current board obligation input")?
-            .flatten();
-        match pickup {
-            Some(pickup) => serde_json::from_str(&pickup).context("decode board obligation input"),
-            None => Ok(None),
-        }
+            .context("read current board obligation")?;
+        row.map(|(seq, pickup)| {
+            Ok(BoardObligation {
+                seq,
+                pickup: match pickup {
+                    Some(pickup) => {
+                        serde_json::from_str(&pickup).context("decode board obligation input")?
+                    }
+                    None => None,
+                },
+            })
+        })
+        .transpose()
     }
 }
 

@@ -30,6 +30,10 @@ export class ActivityInputs {
     return this.pending.has(id) ? "pending" : this.recent.get(id)?.state;
   }
 
+  hasPending(except?: string): boolean {
+    return this.pending.size > (except !== undefined && this.pending.has(except) ? 1 : 0);
+  }
+
   admit(id: string): boolean {
     if (!isBoardInputId(id) || this.get(id) !== undefined || this.pending.size >= MAX_PENDING) return false;
     this.pending.set(id, this.now());

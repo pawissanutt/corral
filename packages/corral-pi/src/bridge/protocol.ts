@@ -1,6 +1,6 @@
 // Session socket v2: one JSON request and reply per line, with the Unix socket as the boundary.
 import { parseOwnerAttachments, type OwnerAttachment } from "../host/owner-attachments.ts";
-import { parseInputTag, type InputTag } from "../host/remote/input.ts";
+import { isInputId, parseInputTag, type InputTag } from "../host/remote/input.ts";
 export type BusyPolicy = "prompt" | "steer" | "follow_up";
 
 export const BRIDGE_VERSION = 2;
@@ -15,7 +15,7 @@ export const EVENT_PAGE_BYTES = FRAME_MAX_BYTES - 4 * 1024;
 
 export const COMMANDS = [
   "hello", "get_state", "submit_input", "submit_input_manifest", "submit_automation_v2", "retire_automation", "cancel", "events_since", "live_since", "shutdown", "queue_state", "queue_withdraw",
-  "set_model", "answer", "pause", "resume", "rewind",
+  "set_model", "answer", "pause", "resume", "rewind", "remind_worker",
 ] as const;
 export type Command = typeof COMMANDS[number];
 
@@ -51,6 +51,17 @@ export interface SubmitResult {
   readonly turn?: number;
   readonly reason?: string;
 }
+
+export interface WorkerReminder {
+  readonly text: string;
+  readonly inputId: string;
+  readonly turn: number;
+  readonly epoch: string;
+  readonly expiresAtMs: number;
+}
+
+/** A settlement promise exists only after the host synchronously reserves the input. */
+export type ReminderAdmission = SubmitResult | { readonly settlement: Promise<SubmitResult> };
 
 const ID = /^[A-Za-z0-9._:-]{1,80}$/;
 const KEY = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -91,6 +102,18 @@ export function parseSubmitInput(args: Record<string, unknown>): SessionInput {
   if (origin !== "owner" && origin !== "auto") throw new BridgeRefusal("bad_input", "origin must be owner or auto");
   return { text, busyPolicy, origin, ...parseInputTag(args),
     ...(attachments !== undefined ? { attachments: parseOwnerAttachments(attachments) } : {}) };
+}
+
+export function parseWorkerReminder(args: Record<string, unknown>): WorkerReminder {
+  const { text, input_id: inputId, epoch, expires_at_ms: expiresAtMs } = args;
+  const turn = parseTurn(args);
+  if (typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > INPUT_MAX_BYTES ||
+      !isInputId(inputId) || !inputId.startsWith("board-reminder-") || inputId === "board-reminder-" ||
+      turn === undefined || typeof epoch !== "string" || !ID.test(epoch) ||
+      typeof expiresAtMs !== "number" || !Number.isSafeInteger(expiresAtMs) || expiresAtMs < 0) {
+    throw new BridgeRefusal("bad_input", "invalid worker reminder");
+  }
+  return { text, inputId, turn, epoch, expiresAtMs };
 }
 
 export function parseQueueLimit(args: Record<string, unknown>): number {

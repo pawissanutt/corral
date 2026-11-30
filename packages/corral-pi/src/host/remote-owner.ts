@@ -1,6 +1,7 @@
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { EventLog } from "../bridge/events.ts";
-import { BridgeRefusal, type AnswerInput, type RewindInput, type SessionInput, type SubmitResult } from "../bridge/protocol.ts";
+import { BridgeRefusal, type AnswerInput, type ReminderAdmission, type RewindInput, type SessionInput, type SubmitResult,
+  type WorkerReminder } from "../bridge/protocol.ts";
 import { isBoardInputId } from "./activity-inputs.ts";
 import { loadOwnerAttachments } from "./owner-attachments.ts";
 import type { PlanAnswer } from "./plan-mode.ts";
@@ -16,6 +17,8 @@ type CompactionAdmission = { readonly key: string; readonly arrival: number };
 /** One ordering point for pause and input admission; provider turns run outside it. */
 export class RemoteOwner {
   private transitions: Promise<unknown> = Promise.resolve();
+  private transitionCount = 0;
+  private transitionEpoch = 0;
   private automationRetired = false;
   private flushing: HeldInput | undefined;
   // An idle manual compaction has no Pi run to consume its follow-ups. Admit these to
@@ -38,12 +41,46 @@ export class RemoteOwner {
   }
 
   private order<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.transitions.then(operation);
+    this.transitionEpoch++;
+    this.transitionCount++;
+    const result = this.transitions.then(operation).finally(() => { this.transitionCount--; });
     this.transitions = result.catch(() => undefined);
     return result;
   }
 
   get paused(): boolean { return this.record.paused; }
+
+  private get reminderQueueClear(): boolean {
+    return !this.automationRetired && !this.record.held.length && !this.afterCompaction.length;
+  }
+
+  controlState() {
+    return this.host.controlState(this.paused, this.transitionCount === 0 && this.reminderQueueClear);
+  }
+
+  /** Try the order now instead of queuing an admission beyond the engine's writer-lock window. */
+  remindWorker(reminder: WorkerReminder): ReminderAdmission {
+    const refused = this.host.workerReminderRefusal(reminder, this.paused);
+    if (refused) return { disposition: "rejected", reason: refused };
+    if (this.transitionCount || !this.reminderQueueClear) return { disposition: "rejected", reason: "busy" };
+    if (Date.now() >= reminder.expiresAtMs) return { disposition: "rejected", reason: "reminder_expired" };
+    const id = reminder.inputId;
+    const duplicate = this.reserveReceipt(id);
+    if (duplicate) return duplicate;
+    // The receipt and SDK admission are reserved synchronously. Don't hold the
+    // owner order across async SDK preflight; any newer transition supersedes it.
+    const transitionEpoch = this.transitionEpoch;
+    const settlement = this.finishTracked(id, async () => {
+      const outcome = this.host.submitWorkerReminder(reminder, () => ({
+        paused: this.paused, queueClear: transitionEpoch === this.transitionEpoch && this.reminderQueueClear,
+      }));
+      this.host.liveEvents.input({ input: id, state: "accepted" });
+      const result = await outcome;
+      if (result.disposition === "rejected") this.host.liveEvents.input(rejectInput(id, result.reason));
+      return result;
+    });
+    return { settlement };
+  }
 
   /**
    * Start an input now or not at all. It is ordered against pause like every admission, but a paused
@@ -120,7 +157,10 @@ export class RemoteOwner {
 
   private async track(input: SessionInput, submit: () => Promise<SubmitResult>): Promise<SubmitResult> {
     const id = input.inputId;
-    if (!isBoardInputId(id)) return submit();
+    return isBoardInputId(id) ? this.reserveReceipt(id) ?? this.finishTracked(id, submit) : submit();
+  }
+
+  private reserveReceipt(id: string): SubmitResult | undefined {
     const receipts = this.host.activityInputs;
     // The explicit ID names one submission, even across requests on different connections.
     switch (receipts.get(id)) {
@@ -133,6 +173,10 @@ export class RemoteOwner {
       return { disposition: "rejected", reason: "input_already_queued" };
     }
     if (!receipts.admit(id)) return { disposition: "rejected", reason: "input_tracking_limit" };
+  }
+
+  private async finishTracked(id: string, submit: () => Promise<SubmitResult>): Promise<SubmitResult> {
+    const receipts = this.host.activityInputs;
     try {
       const result = await submit();
       // A command/answer/child send can be handled without entering this agent's transcript.
@@ -371,10 +415,12 @@ export class RemoteOwner {
     if (typeof model !== "string" || !model.trim() || model.length > 512 || (effort !== undefined && typeof effort !== "string")) {
       throw new BridgeRefusal("bad_input", "model and effort must be strings");
     }
-    await this.host.selectRemoteModel(model, effort);
-    const selected = this.host.session.model;
-    const selection = { model: selected ? `${selected.provider}/${selected.id}` : null, effort: this.host.session.thinkingLevel };
-    this.events.emit("owner_model", selection);
-    return selection;
+    return this.order(async () => {
+      await this.host.selectRemoteModel(model, effort);
+      const selected = this.host.session.model;
+      const selection = { model: selected ? `${selected.provider}/${selected.id}` : null, effort: this.host.session.thinkingLevel };
+      this.events.emit("owner_model", selection);
+      return selection;
+    });
   }
 }

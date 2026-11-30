@@ -58,7 +58,8 @@ import { buildParentPolicy } from "../roles/build/guard.ts";
 import type { RemoteOwner } from "./remote-owner.ts";
 import { CLAUDE_SDK_API, type ClaudeLaneConfig, registerClaudeSdkApi } from "../claude/stream.ts";
 import { closeResidentSession, residentLifecycle } from "../claude/resident.ts";
-import { BridgeRefusal, type AnswerInput, type RewindInput, type SessionInput, type SubmitResult } from "../bridge/protocol.ts";
+import { BridgeRefusal, type AnswerInput, type RewindInput, type SessionInput, type SubmitResult,
+  type WorkerReminder } from "../bridge/protocol.ts";
 import { listRewinds, parseRewindCommand, recordRewind, restoreRewind, rewindPoint } from "./rewind.ts";
 import type { HostIdentity, RoleContext } from "../roles/types.ts";
 import { LIVE_CHILD_STATES, type BuildContext, type BuildProfile, type ChildSnapshot, type FleetSnapshot } from "../build/types.ts";
@@ -408,6 +409,9 @@ export class HostSession {
   private readonly closeWaiters: (() => void)[] = [];
   /** Inputs handed to Pi whose admission is not answered yet, by queue tag, with how to refuse each. */
   private readonly admissions = new Map<unknown, (reason: string) => void>();
+  private readonly reminderChecks = new WeakMap<InputFacts, (starting?: boolean) => string | undefined>();
+  private reminderStarting = false;
+  private readonly reminderEpoch = randomUUID();
   private compactionEpoch = 0;
   private readonly remotePrompts: RemotePrompts;
   private readonly local: LocalControlPlane;
@@ -1727,8 +1731,17 @@ export class HostSession {
     session.setQueueObserver({
       ...this.queue.observer,
       lifecycle: event => {
-        this.queue.observer.lifecycle(event);
         const facts = this.queue.inputFacts(event.tag);
+        if (event.event === "started" && facts) {
+          // The SDK owns its startup here. Recheck after before_agent_start without treating
+          // that startup (or our own admission/receipt) as competing activity.
+          const refused = this.reminderChecks.get(facts)?.(true);
+          if (refused) {
+            this.admissions.get(event.tag)?.(refused);
+            throw new Error(refused);
+          }
+        }
+        this.queue.observer.lifecycle(event);
         // Pi reports "started" just before prompting with the prepared user message, which it emits before
         // draining any queued inputs. Only the prompt that owns the run reports it: the patched Pi refuses a
         // second prompt whose preflight overlapped before it starts, so one slot is enough.
@@ -1743,6 +1756,18 @@ export class HostSession {
       // Pi asks after asynchronous preflight, in the same tick as either native admission.
       admit: (tag, boundary) => {
         const facts = this.queue.inputFacts(tag);
+        const reminderCheck = facts && this.reminderChecks.get(facts);
+        if (reminderCheck) {
+          if (boundary === "enqueue") return "busy";
+          const refused = reminderCheck();
+          if (!refused) this.reminderStarting = true;
+          return refused;
+        }
+        // Pi reports streaming during startup. Don't accept input into a native
+        // queue that no turn can drain if this reminder is superseded.
+        if (boundary === "enqueue" && this.reminderStarting && !this.open) {
+          return "Pi is preparing a worker reminder; try again when the session is ready";
+        }
         const compaction = facts?.compaction;
         // A compaction can begin and end while an input hook is still running.
         const defer = compaction && (this.liveEvents.compacting || compaction.epoch !== this.compactionEpoch)
@@ -1752,6 +1777,10 @@ export class HostSession {
         if (this.switchingCode) return "code_handoff_in_progress";
         return (facts && this.pendingAutomation.has(facts) ? this.automationRefusal() : undefined)
           ?? this.planAnswerRefused(facts?.planAnswer) ?? defer;
+      },
+      prepare: tag => {
+        const facts = this.queue.inputFacts(tag);
+        return facts && this.reminderChecks.get(facts)?.(true);
       },
       queue: change => {
         this.queue.observer.queue(change);
@@ -1816,7 +1845,7 @@ export class HostSession {
           // Its input is delivered once Pi has appended this very message, which it does next.
           this.arriving = tagged && { message: event.message, input: tagged };
           const content = event.message.content;
-          this.ownerQuestions?.observeUser(typeof content === "string" ? content
+          if (!tagged || !this.reminderChecks.has(tagged)) this.ownerQuestions?.observeUser(typeof content === "string" ? content
             : content.map(p => p.type === "text" ? p.text : "").join(""));
         }
       }
@@ -2317,7 +2346,7 @@ export class HostSession {
       ...(compaction ? { compaction: { mode: compaction, epoch: this.compactionEpoch } } : {}) });
     const facts = this.queue.inputFacts(tag);
     if (permit && facts) this.pendingAutomation.add(facts);
-    return this.promptInput(input, tag, images, delivered, permit ? () => {
+    return this.promptInput(input, tag, images, { delivered, admit: permit ? () => {
       if (!facts) throw new Error("invalid_automation_input");
       // Pi calls this synchronously just before agent.prompt, after all async run preparation.
       if (this.options.paused?.()) throw new Error("paused");
@@ -2325,7 +2354,7 @@ export class HostSession {
       if (this.ownerQuestions?.pending().length || this.planMode?.review) throw new Error("waiting");
       try { unlinkSync(permit); } catch { throw new Error("automation_permit_missing"); }
       this.automationInputs.add(facts);
-    } : undefined).then(result => {
+    } : undefined }).then(result => {
       if (compaction !== "queued" && input.origin === "owner" && (result.disposition === "started" || result.disposition === "queued")) {
         this.buildControls?.noteOwnerInput(source?.text ?? input.text);
       }
@@ -2338,8 +2367,30 @@ export class HostSession {
     this.buildControls?.noteOwnerInput(text);
   }
 
-  private promptInput(input: SessionInput, queueTag: unknown, images?: ImageContent[],
-    delivery?: (delivered: boolean) => void, admit?: () => void): Promise<SubmitResult> {
+  /** RemoteOwner reserves the receipt and owns its admission order before calling this. */
+  async submitWorkerReminder(reminder: WorkerReminder,
+    readOwner: () => { paused: boolean; queueClear: boolean }): Promise<SubmitResult> {
+    const input: SessionInput = { text: reminder.text, inputId: reminder.inputId, origin: "auto", busyPolicy: "prompt" };
+    const tag = this.queue.bridgeInput(input, { socketId: reminder.inputId, transcriptId: reminder.inputId });
+    const check = (starting = false) => {
+      const { paused, queueClear } = readOwner();
+      return this.workerReminderRefusal(reminder, paused, { tag, starting }) ?? (queueClear ? undefined : "busy");
+    };
+    this.reminderChecks.set(this.queue.inputFacts(tag)!, check);
+    const delivery = Promise.withResolvers<boolean>();
+    try {
+      const result = await this.promptInput(input, tag, undefined, { delivered: delivery.resolve, literal: true });
+      if (result.disposition === "rejected") return result;
+      return result.disposition === "started" && await delivery.promise ? result : { disposition: "rejected", reason: "not_recorded" };
+    } finally {
+      this.reminderStarting = false;
+    }
+  }
+
+  private promptInput(input: SessionInput, queueTag: unknown, images: ImageContent[] | undefined,
+    { delivered: delivery, admit, literal }: {
+      delivered?: (delivered: boolean) => void; admit?: () => void; literal?: boolean;
+    }): Promise<SubmitResult> {
     const { promise, resolve } = Promise.withResolvers<SubmitResult>();
     if (delivery) this.deliveries.set(queueTag, delivery);
     const settle = (result: SubmitResult) => {
@@ -2354,7 +2405,7 @@ export class HostSession {
     // prompt is reported only through the queue's lifecycle. Without this the admission would never be answered.
     this.admissions.set(queueTag, refuse);
     this.session.prompt(input.text, {
-      source: "rpc", queueTag, ...(images ? { images } : {}),
+      source: "rpc", queueTag, ...(images ? { images } : {}), ...(literal ? { expandPromptTemplates: false } : {}),
       ...(input.busyPolicy === "steer" ? { streamingBehavior: "steer" as const } : {}),
       ...(input.busyPolicy === "follow_up" ? { streamingBehavior: "followUp" as const } : {}),
       preflightResult: (disposition) => {
@@ -2722,18 +2773,44 @@ export class HostSession {
     return page;
   }
 
+  private activityBusy(own?: { tag: unknown; starting: boolean }): boolean {
+    return !this.bound || !this.extensionsReady || this.closing || this.rewinding || this.switchingCode
+      || this.open || this.admissions.size > (own && this.admissions.has(own.tag) ? 1 : 0)
+      || (own?.starting ? this.session.isBashRunning || this.session.isCompacting : !this.session.isReadyForHandoff);
+  }
+
+  private activityWaiting(paused: boolean): boolean {
+    return paused || this.dialogs.hasOpen || this.planMode?.review !== undefined
+      || this.remoteBuild.exitState()?.phase === "pending" || (this.ledger?.current?.waits?.length ?? 0) > 0
+      || this.commands?.delivering === true || this.code?.delivering === true || this.currentWaits().length > 0;
+  }
+
+  private reminderEligible(except?: string): boolean {
+    return this.options.identity.role === "worker" && !this.automationRetired && this.remoteActionsReady
+      && this.transcriptBindingCurrent() && this.session.model !== undefined && this.turnError === null
+      && this.stopCause === undefined && !this.session.hasQueuedInput && !this.activityInputs.hasPending(except);
+  }
+
+  workerReminderRefusal(reminder: WorkerReminder, paused: boolean, own?: { tag: unknown; starting: boolean }): string | undefined {
+    if (this.options.identity.role !== "worker") return "not_worker";
+    if (paused) return "paused";
+    if (reminder.epoch !== this.reminderEpoch) return "stale_epoch";
+    if (reminder.turn !== this.activityTurn) return "turn_not_current";
+    if (!this.reminderEligible(own ? reminder.inputId : undefined) || this.activityBusy(own)
+      || this.settledTurn !== this.turn || this.ownerQuestions?.list().some(question => question.status === "pending")
+      || this.activityWaiting(paused)) return "busy";
+  }
+
   /** Protocol v2 status: bounded independently of transcript and diagnostic history. */
-  controlState(paused: boolean) {
+  controlState(paused: boolean, ownerReadyForReminder = false) {
     const session = this.session;
     const identity = { bound_id: this.boundSessionId ?? null, current_id: session.sessionId, created: this.sessionsCreated };
     const questions = this.ownerQuestions?.pending() ?? [];
-    const busy = !this.bound || !this.extensionsReady || this.closing || this.rewinding || this.switchingCode
-      || this.open || this.admissions.size > 0 || !session.isReadyForHandoff;
+    const busy = this.activityBusy();
     // An unrelated dormant queue is not progress; the board checks its own input receipt.
     const settled = !busy && this.settledTurn === this.turn;
-    const waiting = paused || this.dialogs.hasOpen || this.planMode?.review !== undefined
-      || this.remoteBuild.exitState()?.phase === "pending" || (this.ledger?.current?.waits?.length ?? 0) > 0
-      || this.commands?.delivering === true || this.code?.delivering === true || this.currentWaits().length > 0;
+    const waiting = this.activityWaiting(paused);
+    const offerReminder = ownerReadyForReminder && settled && !waiting && !questions.length && this.reminderEligible();
     return {
       role: this.options.identity.role,
       bound: this.bound,
@@ -2744,7 +2821,8 @@ export class HostSession {
         ? { session: identity } : {}),
       streaming: session.isStreaming,
       turn: { current: this.turn, open: this.open },
-      activity: { settled, busy, waiting, turn: this.activityTurn, inputs: this.activityInputs.snapshot() },
+      activity: { settled, busy, waiting, turn: this.activityTurn, inputs: this.activityInputs.snapshot(),
+        ...(offerReminder ? { reminder_epoch: this.reminderEpoch } : {}) },
       paused,
       last_error: this.turnError === null ? null : clipText(this.turnError.toWellFormed(), 512),
       last_seq: this.options.events.last,

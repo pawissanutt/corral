@@ -9,15 +9,16 @@ import type { BridgeEvent, EventLog, EventPage } from "./events.ts";
 import { FrameInvalid, FrameTooLarge, LineReader } from "./framing.ts";
 import {
   BRIDGE_VERSION, BridgeRefusal, EVENT_PAGE_BYTES, FRAME_MAX_BYTES, INPUT_REPLY_MS, MAX_IN_FLIGHT, SESSION_PART_MAX,
-  type AnswerInput, type Command, type RequestFrame, type RewindInput, type SessionInput, type SubmitResult,
-  frameId, isBuiltinCommand, parseAnswer, parseFrame, parseQueueLimit, parseQueueWithdraw, parseRewind, parseSeq,
-  parseSubmitInput, parseTurn,
+  type AnswerInput, type Command, type ReminderAdmission, type RequestFrame, type RewindInput, type SessionInput,
+  type SubmitResult, type WorkerReminder, frameId, isBuiltinCommand, parseAnswer, parseFrame, parseQueueLimit,
+  parseQueueWithdraw, parseRewind, parseSeq, parseSubmitInput, parseTurn, parseWorkerReminder,
 } from "./protocol.ts";
 
 export interface BridgeHandlers {
   hello(): Record<string, unknown>;
   state(): Record<string, unknown>;
   submit(input: SessionInput, requestId: string): Promise<SubmitResult>;
+  remindWorker?(reminder: WorkerReminder): ReminderAdmission;
   submitAutomation?(input: SessionInput, requestId: string, nonce: unknown): Promise<SubmitResult>;
   retireAutomation?(): Promise<{ retired: boolean; reason?: string }>;
   answer(input: AnswerInput): Promise<Record<string, unknown>>;
@@ -135,6 +136,7 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
   const resolveCommand = (name: string): Command | RemoteHandler | undefined =>
     isBuiltinCommand(name) ? name : remote?.get(name);
   const sockets = new Set<Socket>();
+  let shuttingDown = false;
 
   const reply = (socket: Socket, id: string | null, body: Record<string, unknown>) => {
     if (socket.destroyed) return;
@@ -149,6 +151,16 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
   const refuse = (socket: Socket, id: string | null, { code, reason }: BridgeRefusal, close = false) => {
     reply(socket, id, { ok: false, error: { code, reason } });
     if (close) socket.end();
+  };
+
+  const inputSettles = (request: Record<string, unknown>, outcome: Promise<SubmitResult>) => {
+    void outcome.then(
+      settled => options.events.emit("input_settled", { ...request, ...settled }),
+      error => {
+        const { code, reason } = refusal(error);
+        options.events.emit("input_settled", { ...request, error: { code, reason } });
+      },
+    );
   };
 
   const submit = async (host: BridgeHandlers, frame: Pick<RequestFrame, "id" | "args">,
@@ -173,20 +185,15 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
     // caller with the existing pending result so it can read status and send more.
     const unwatch = input.origin === "owner" && !liveEvents?.compacting
       ? liveEvents?.onAutomaticCompaction?.(() => deadline.resolve(pending)) : undefined;
-    const outcome = Promise.resolve().then(() => host.submit(input, frame.id));
+    // Enter the ordering point before handling the next frame in this same socket read.
+    const outcome = (async () => host.submit(input, frame.id))();
     const result = await Promise.race([outcome, deadline.promise]).finally(() => {
       clearTimeout(timer);
       unwatch?.();
     });
     if (result === pending) {
       options.events.emit("input", { ...request, disposition: "pending" });
-      void outcome.then(
-        settled => options.events.emit("input_settled", { ...request, ...settled }),
-        error => {
-          const { code, reason } = refusal(error);
-          options.events.emit("input_settled", { ...request, error: { code, reason } });
-        },
-      );
+      inputSettles(request, outcome);
       return { ...identity, disposition: "pending", reason: "preflight_pending" };
     }
     options.events.emit("input", { ...request, ...result });
@@ -201,6 +208,22 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
       case "get_state": return host.state();
       case "submit_input": return submit(host, frame);
       case "submit_input_manifest": return submit(host, frame, "manifest");
+      case "remind_worker": {
+        const reminder = parseWorkerReminder(frame.args);
+        const identity = { request_id: frame.id, input: reminder.inputId };
+        const request = { ...identity, origin: "auto", busy_policy: "prompt" };
+        // The engine holds the board writer lock. This handler must reserve or refuse here, never await a transition.
+        const admission = shuttingDown ? { disposition: "rejected", reason: "host_not_ready" }
+          : host.remindWorker?.(reminder) ?? { disposition: "rejected", reason: "not_worker" };
+        if ("settlement" in admission) {
+          const result = { disposition: "pending", reason: "preflight_pending" };
+          options.events.emit("input", { ...request, ...result });
+          inputSettles(request, admission.settlement);
+          return { ...identity, ...result };
+        }
+        options.events.emit("input", { ...request, ...admission });
+        return { ...identity, ...admission };
+      }
       case "submit_automation_v2": return submit(host, frame, "automation");
       case "retire_automation": return host.retireAutomation?.() ?? { retired: false, reason: "unbound_automation" };
       case "answer": return host.answer(parseAnswer(frame.args));
@@ -221,6 +244,7 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
         return { ...liveEvents.since(seq, EVENT_PAGE_BYTES) };
       }
       case "shutdown":
+        shuttingDown = true;
         setImmediate(() => host.shutdown());
         return { shutting_down: true };
       default: return frame.command(frame.args);

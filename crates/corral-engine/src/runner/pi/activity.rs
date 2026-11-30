@@ -35,6 +35,7 @@ pub(crate) struct Activity {
     pub waiting: bool,
     pub turn: u64,
     pub inputs: std::collections::HashMap<String, InputState>,
+    pub reminder_epoch: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -53,6 +54,48 @@ struct Turn {
 #[derive(Deserialize)]
 struct Question {
     question: String,
+}
+
+impl Client<'_> {
+    /// Reserve a reminder against this exact live host and settled turn. The
+    /// short deadline bounds the engine writer lock held at admission time.
+    pub(crate) fn remind_worker(
+        &self,
+        text: &str,
+        input_id: &str,
+        turn: u64,
+        epoch: &str,
+    ) -> Result<super::SubmitReply> {
+        #[cfg(unix)]
+        {
+            use std::time::{Duration, Instant};
+
+            use anyhow::{Context, ensure};
+            const WINDOW_MS: i64 = 1_000;
+            let deadline = Instant::now() + Duration::from_millis(WINDOW_MS as u64);
+            let expires_at_ms = jiff::Timestamp::now().as_millisecond() + WINDOW_MS;
+            self.require_pi()?;
+            let stream = super::super::socket::connect(self.socket, deadline)
+                .context("connect to Pi worker for reminder")?;
+            let reply: super::SubmitReply = Self::request_on(
+                stream,
+                "remind_worker",
+                json!({"text": text, "input_id": input_id, "turn": turn, "epoch": epoch,
+                    "expires_at_ms": expires_at_ms}),
+                deadline,
+            )?;
+            ensure!(
+                reply.input.as_deref() == Some(input_id),
+                "Pi did not acknowledge the reminder input ID"
+            );
+            Ok(reply)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (text, input_id, turn, epoch);
+            anyhow::bail!("Pi worker reminders require Unix sockets")
+        }
+    }
 }
 
 impl PiRunner<'_> {

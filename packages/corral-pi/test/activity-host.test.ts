@@ -28,8 +28,8 @@ test("a fresh socket sees actual settlement and exact queued feedback pickup acr
     const { host, events } = fx;
     const owner = new RemoteOwner(host, events, new SessionRecord(dir, "R1", "reviewer", fx.cwd), host.session.sessionFile!, dir);
     const bridge = await startBridge({ path: join(dir, "host.sock"), sessionId: "R1", events, handlers: testHandlers({
-      state: () => host.controlState(owner.paused), submit: (input, id) => owner.submit(input, undefined, id),
-      queueWithdraw: key => owner.withdraw(key),
+      state: () => owner.controlState(), submit: (input, id) => owner.submit(input, undefined, id),
+      remindWorker: reminder => owner.remindWorker(reminder), queueWithdraw: key => owner.withdraw(key),
     }) });
     try {
       let seq = 0;
@@ -81,7 +81,11 @@ test("a fresh socket sees actual settlement and exact queued feedback pickup acr
       admit.resolve();
       expect(await requested).toMatchObject({ disposition: "started", turn: 3 });
       await ended;
-      expect((await state()).activity).toMatchObject({ settled: true, inputs: { "board-new": { state: "applied", turn: 3 } } });
+      const activity = (await state()).activity;
+      expect(activity).toMatchObject({ settled: true, inputs: { "board-new": { state: "applied", turn: 3 } } });
+      expect(activity.reminder_epoch).toBeUndefined();
+      expect(await call("remind_worker", { input_id: "board-reminder-reviewer", text: "work", epoch: "other",
+        turn: activity.turn, expires_at_ms: Date.now() + 1_000 })).toMatchObject({ disposition: "rejected", reason: "not_worker" });
 
       await host.session.followUp("dormant follow-up");
       expect((await state()).activity).toMatchObject({ settled: true, busy: false });

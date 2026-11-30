@@ -18,6 +18,7 @@ use crate::{
 mod acp_worker;
 mod attention;
 pub(crate) mod episodes;
+mod reminder;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +26,12 @@ struct Observation {
     status: Option<SessionStatus>,
     paused: Option<bool>,
     activity: Option<Activity>,
+}
+
+#[derive(Default)]
+struct RunAttention {
+    reason: Option<attention::Reason>,
+    obligation: Option<attention::BoardObligation>,
 }
 
 impl Engine {
@@ -172,15 +179,15 @@ impl Engine {
         failure: Option<&episodes::Failure>,
         now: Timestamp,
     ) -> Result<()> {
-        self.store.transaction(|store| {
+        let reminder = self.store.transaction(|store| {
             let Some(mut run) = store.get_run(&observed.task, &observed.id)? else {
-                return Ok(());
+                return Ok(None);
             };
             if run.ended.is_some()
                 || run.session != observed.session
                 || store.task_event_seq(&run.task)? != seq
             {
-                return Ok(());
+                return Ok(None);
             }
             // Every live run is sampled, even if a newer run owns its role's
             // lifecycle. Attribute any incident to the exact sampled run only.
@@ -199,22 +206,23 @@ impl Engine {
                 .latest_run(&run.task, run.role)?
                 .is_none_or(|latest| latest.id != run.id)
             {
-                return Ok(());
+                return Ok(None);
             }
             // ACP activity is never a verdict or release of the checkout.
             if matches!(run.session, Some(SessionRef::Acp { .. })) {
-                return self.reconcile_acp_worker(
+                self.reconcile_acp_worker(
                     store,
                     &run,
                     failure.is_some() || sample.status == Some(SessionStatus::Gone),
-                );
+                )?;
+                return Ok(None);
             }
             let mut task = store.require_task(&run.task)?;
             let review_requested = run.role == Role::Reviewer
                 && task.status == Status::Review
                 && store.has_review_request_since_done(&task.id, &run.id, task.round)?
                 && !store.has_verdict_since_done(&task.id, task.round)?;
-            let reason = self.reconcile_attention(
+            let RunAttention { reason, obligation } = self.reconcile_attention(
                 store,
                 &mut run,
                 &mut task,
@@ -223,7 +231,7 @@ impl Engine {
                 now,
             )?;
             let Some(status) = sample.status else {
-                return Ok(());
+                return Ok(None);
             };
             if run.role == Role::Reviewer {
                 if status == SessionStatus::Gone {
@@ -255,7 +263,7 @@ impl Engine {
                         )?;
                     }
                 }
-                return Ok(());
+                return Ok(None);
             }
             let waiting_for_reply = task
                 .blocked
@@ -283,9 +291,18 @@ impl Engine {
                         Actor::Auto,
                     )?;
                 }
-                return Ok(());
+                return Ok(None);
             }
             match status {
+                SessionStatus::Idle if reason == Some(attention::Reason::Unfinished) => {
+                    return reminder::claim(
+                        store,
+                        &task,
+                        &run,
+                        obligation.as_ref(),
+                        sample.activity.as_ref(),
+                    );
+                }
                 // Keep a current pending or missed pickup visible to reconciliation
                 // instead of replacing it with Pi's coarse provider error. An actual
                 // wait can't produce a pickup reason.
@@ -310,8 +327,12 @@ impl Engine {
                 }
                 _ => (),
             }
-            Ok(())
-        })
+            Ok(None)
+        })?;
+        if let Some(reminder) = reminder {
+            reminder.deliver(&self.store, observed)?;
+        }
+        Ok(())
     }
 
     fn reconcile_attention(
@@ -322,7 +343,7 @@ impl Engine {
         review_requested: bool,
         sample: &Observation,
         now: Timestamp,
-    ) -> Result<Option<attention::Reason>> {
+    ) -> Result<RunAttention> {
         let pi = matches!(run.session, Some(SessionRef::Pi { .. }));
         let quiet = if pi {
             // Pi can report a diagnostic Blocked status after a terminal error
@@ -348,14 +369,16 @@ impl Engine {
             (run.role, task.status),
             (Role::Worker, Status::Running) | (Role::Reviewer, Status::Review)
         ) {
-            return Ok(None);
+            return Ok(RunAttention::default());
         }
         let owed = run.role == Role::Worker || review_requested;
+        let mut obligation = None;
         let reason = if !quiet || !owed {
             None
         } else if let Some(activity) = &sample.activity {
-            let pickup = store.obligation_pickup(run)?;
-            attention::pi_reason(activity, pickup.as_ref(), since, now)
+            obligation = store.board_obligation(run)?;
+            let pickup = obligation.as_ref().and_then(|o| o.pickup.as_ref());
+            attention::pi_reason(activity, pickup, since, now)
         } else if attention::elapsed(since, now, self.config.sync.quiet_after_secs) {
             Some(attention::Reason::PossiblyStalled)
         } else {
@@ -366,7 +389,7 @@ impl Engine {
             task.attention = message.map(str::to_owned);
             store.update_task(task)?;
         }
-        Ok(reason)
+        Ok(RunAttention { reason, obligation })
     }
 
     fn sync_error(

@@ -303,8 +303,9 @@ async function runSession(config: HostConfig, overrides: HostOverrides, events: 
         protocol: BRIDGE_VERSION, role: config.identity.role, session_id: config.local.id,
         session_file: sessionFile, pid: process.pid,
       }),
-      state: () => session.controlState(owner.paused),
+      state: () => owner.controlState(),
       submit: (input, requestId) => owner.submit(input, undefined, requestId),
+      remindWorker: reminder => owner.remindWorker(reminder),
       ...(overrides.automation ? {
         submitAutomation: (input, requestId, nonce) => owner.startAutomation(input, requestId, nonce),
         retireAutomation: () => owner.retireAutomation(),

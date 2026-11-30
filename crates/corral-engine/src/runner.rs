@@ -14,6 +14,8 @@ mod fake;
 mod herdr;
 pub mod pi;
 mod process;
+#[cfg(unix)]
+mod socket;
 
 pub use corral_types::{SessionRef, SessionStatus};
 pub use fake::{FakeRunner, SendRecord};
