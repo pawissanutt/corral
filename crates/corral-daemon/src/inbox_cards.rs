@@ -2,10 +2,13 @@
 //! the chats' and builds' current questions become items as their rows are read, and a card
 //! answered through `session.card.answer` keeps the answer its host confirmed. A task run's
 //! question is the task's block, bound to its card by the engine's sync.
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::atomic::Ordering,
+};
 
 use anyhow::Result;
-use corral_engine::inbox::{CardScope, SessionCard, SessionSeen};
+use corral_engine::inbox::{AttemptEnd, CardScope, SessionCard, SessionSeen};
 use corral_protocol::{
     rows::{AssistantRow, AssistantState},
     session_host::{CardAnswer, SessionCardAnswered},
@@ -28,10 +31,11 @@ pub(crate) struct PendingCard {
 pub(crate) struct HeldCards {
     pub cards: Vec<PendingCard>,
     pub complete: bool,
-    /// The answer attempts its host reports failed, as (host, epoch): a plan approval that
-    /// was `preparing` and did not start.
-    pub failed: Vec<(String, String)>,
 }
+
+/// How long a closed, idle review may say nothing of an attempt before it counts as not
+/// started: the host records a start as it admits it, so silence after this is final.
+const ATTEMPT_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_secs(120);
 
 /// How many cards a host lists at most (`briefedCards`, `PENDING_MAX`).
 pub(crate) const LISTED_MAX: usize = 8;
@@ -69,11 +73,10 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, HeldCards)]) -> 
                     | AssistantState::Ended
             )
         })
-        .map(|(row, held)| SessionSeen {
+        .map(|(row, _)| SessionSeen {
             session: row.id.clone(),
             // Ended by the owner: its cards will never be answered, which is not an answer.
             ended: row.state == AssistantState::Ended,
-            failed: held.failed.clone(),
         })
         .collect();
     let mut hasher = DefaultHasher::new();
@@ -85,13 +88,65 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, HeldCards)]) -> 
             .lock()
             .unwrap_or_else(|error| error.into_inner())
     };
-    if *last() == Some(fingerprint) {
+    let attempts = shared.inbox_attempts.load(Ordering::Acquire);
+    if !attempts && *last() == Some(fingerprint) {
         return Ok(());
     }
     // Not held across the engine: a pass waiting on the store must not stall another reader's
     // rows. Two passes at once write the same changes, and the engine skips unchanged ones.
-    shared.engine()?.inbox_session_cards(&sessions, &cards)?;
+    let engine = shared.engine()?;
+    engine.inbox_session_cards(&sessions, &cards)?;
     *last() = Some(fingerprint);
+    if attempts {
+        let ended: Vec<&str> = sessions
+            .iter()
+            .filter(|seen| seen.ended)
+            .map(|seen| seen.session.as_str())
+            .collect();
+        settle_attempts(shared, &engine, &ended)?;
+    }
+    Ok(())
+}
+
+/// Ask each attempt's host what became of it, by its exact card and epoch.
+fn settle_attempts(shared: &Shared, engine: &corral_engine::Engine, ended: &[&str]) -> Result<()> {
+    let open = engine.store.inbox_open_attempts()?;
+    for (session, card, attempt) in &open {
+        let end = match crate::sessions::forward::plan_status(shared, session, card) {
+            Ok(done) => done.plan_status.and_then(|status| {
+                if status.host != attempt.host {
+                    // A new host instance never carried this attempt out.
+                    return Some(AttemptEnd::NotStarted);
+                }
+                if status.started.as_deref() == Some(attempt.epoch.as_str()) {
+                    return Some(AttemptEnd::Started);
+                }
+                let failed = status
+                    .failures
+                    .iter()
+                    .any(|failure| failure.epoch == attempt.epoch);
+                let silent = !status.open
+                    && !status.pending
+                    && jiff::Timestamp::now().duration_since(attempt.at) > ATTEMPT_GRACE;
+                (failed || silent).then_some(AttemptEnd::NotStarted)
+            }),
+            // Only an ended session's silence settles it; an unreadable live host says nothing.
+            Err(_) => ended
+                .contains(&session.as_str())
+                .then_some(AttemptEnd::Ended),
+        };
+        if let Some(end) = end {
+            engine.inbox_attempt_settled(session, card, &attempt.host, &attempt.epoch, end)?;
+            // A dropped attempt leaves its card for the next pass to settle.
+            *shared
+                .inbox_cards
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = None;
+        }
+    }
+    if open.is_empty() || engine.store.inbox_open_attempts()?.is_empty() {
+        shared.inbox_attempts.store(false, Ordering::Release);
+    }
     Ok(())
 }
 
@@ -99,7 +154,7 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, HeldCards)]) -> 
 /// stale card or a status another answer left behind records nothing.
 pub(crate) fn answered(
     shared: &Shared,
-    session: &str,
+    session: &crate::sessions::Session,
     card: &str,
     answers: &[CardAnswer],
     dismiss: bool,
@@ -119,11 +174,12 @@ pub(crate) fn answered(
         .collect::<Vec<_>>()
         .join("; ");
     let text = Some(text.as_str()).filter(|text| !text.is_empty());
-    // The session's project and focus, as a pass over its rows would find them.
+    // The resolved session: an alias (`quick`, `T-1/R1`) names the same cards as its id.
     let scope = CardScope {
-        project: crate::builds::project_of(shared, session),
-        task: crate::assistant::focus_of(shared, session),
+        project: crate::builds::project_of(shared, &session.id),
+        task: session.task.clone(),
     };
+    let session = session.id.as_str();
     let engine = shared.engine()?;
     match (
         reply.status.as_str(),
@@ -137,7 +193,12 @@ pub(crate) fn answered(
         // A plan approval being prepared can still fail: kept as this attempt until the host
         // reports how it ended.
         ("preparing", Some(host), Some(epoch)) => {
-            engine.inbox_card_attempt(session, card, host, epoch, &choices, text, &scope)?;
+            if engine
+                .inbox_card_attempt(session, card, host, epoch, &choices, text, &scope)?
+                .is_some()
+            {
+                shared.inbox_attempts.store(true, Ordering::Release);
+            }
         }
         _ => {}
     }

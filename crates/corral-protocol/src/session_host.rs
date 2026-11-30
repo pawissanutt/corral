@@ -284,6 +284,10 @@ pub struct PlanStatus {
     /// Recent failures for this exact card on this host.
     pub failures: Vec<PlanApprovalFailure>,
     pub open: bool,
+    /// The latest epoch whose execution this host started for this card; absent from hosts
+    /// that do not tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<String>,
 }
 
 #[cfg(test)]
@@ -423,6 +427,7 @@ mod tests {
                 error: None,
                 failures: Vec::new(),
                 open: false,
+                started: None,
             }
         );
         let legacy: SessionActionDone = round_trip(json!({"text": "Done"}));

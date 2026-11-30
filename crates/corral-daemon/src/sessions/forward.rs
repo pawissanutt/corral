@@ -256,7 +256,7 @@ pub(crate) fn card_answer(
             accepted: Some(reply.status == "answered"),
             ..reply.clone()
         };
-        let _ = crate::inbox_cards::answered(shared, &id, &card, &answers, false, &confirmed);
+        let _ = crate::inbox_cards::answered(shared, &session, &card, &answers, false, &confirmed);
         return Ok(reply);
     }
     // Never let a stale ACP card fall through to an unrelated Pi session with a
@@ -277,7 +277,7 @@ pub(crate) fn card_answer(
         HostCall::Act,
     )?;
     // The host's confirmation is the answer; recording it afterwards cannot undo or repeat it.
-    let _ = crate::inbox_cards::answered(shared, &id, &card, &answers, dismiss, &reply);
+    let _ = crate::inbox_cards::answered(shared, &session, &card, &answers, dismiss, &reply);
     Ok(reply)
 }
 
@@ -436,7 +436,7 @@ pub(crate) fn action(shared: &Shared, request: SessionActionRequest) -> Result<S
     }
 }
 
-fn plan_status(shared: &Shared, id: &str, card: &str) -> Result<SessionActionDone> {
+pub(crate) fn plan_status(shared: &Shared, id: &str, card: &str) -> Result<SessionActionDone> {
     ensure!(valid_plan_card(card), "invalid: invalid plan review card");
     let reply = host_call(
         shared,

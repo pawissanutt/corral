@@ -175,23 +175,28 @@ fn an_accepted_build_exit_is_recorded_with_its_choice() {
         options: vec!["land".into()],
         text: None,
     }];
+    let build = crate::sessions::Session {
+        acp: None,
+        id: "B-test".into(),
+        role: "build",
+        task: None,
+        run: None,
+        dir: None,
+        session: None,
+        transcript: None,
+        ended: false,
+        unreachable: false,
+    };
     let reply = SessionCardAnswered {
         status: "started".into(),
         accepted: Some(true),
         approval_epoch: None,
         approval_host: None,
     };
-    crate::inbox_cards::answered(fixture.shared(), "B-test", "exit-0", &answers, true, &reply)
+    crate::inbox_cards::answered(fixture.shared(), &build, "exit-0", &answers, true, &reply)
         .unwrap();
-    crate::inbox_cards::answered(
-        fixture.shared(),
-        "B-test",
-        "exit-1",
-        &answers,
-        false,
-        &reply,
-    )
-    .unwrap();
+    crate::inbox_cards::answered(fixture.shared(), &build, "exit-1", &answers, false, &reply)
+        .unwrap();
     let mut owner = Client::connect(&fixture.unix_server());
     let history = inbox(&mut owner, true, Some("land"));
     assert_eq!(
@@ -228,4 +233,72 @@ fn ending_a_chat_stops_its_waiting_question() {
         history[0].outcome.as_ref().unwrap().resolution,
         InboxResolution::Stopped
     );
+}
+
+/// A plan approval the host takes and prepares is kept as that attempt until the host's own
+/// plan status for that card and epoch says it started: the card leaving proves nothing, and a
+/// reported failure is no decision.
+#[test]
+fn a_preparing_plan_approval_is_decided_by_its_host_status() {
+    let (fixture, placement) = chat_fixture();
+    crate::topics::start_session_live(fixture.shared()).unwrap();
+    let path = fixture.unix_server();
+    let mut owner = Client::connect(&path);
+    let sent: SessionSent = owner.ok(SESSION_SEND, quick_send("first", "first chat"));
+    text(&mut watch(&path, &sent.session), "assistant live text");
+    let state = placement.state(&sent.session);
+    let approve = |owner: &mut Client, card: &str| -> SessionCardAnswered {
+        owner.ok(
+            SESSION_CARD_ANSWER,
+            json!({"id": sent.session, "card": card, "answers": [{"options": ["execute"]}],
+                "expected_model": "fake"}),
+        )
+    };
+    let status = |card: &str, started: Option<&str>, failed: bool| {
+        let failures = if failed {
+            json!([{"epoch": "1", "error": "not started"}])
+        } else {
+            json!([])
+        };
+        let mut status = json!({"card": card, "host": "fake-host", "epoch": "1",
+            "pending": false, "open": false, "failures": failures});
+        if let Some(started) = started {
+            status["started"] = json!(started);
+        }
+        status
+    };
+    let pass = || crate::assistant::rows(fixture.shared(), true).unwrap();
+    let item = |owner: &mut Client, card: &str| {
+        let mut items = inbox(owner, false, None);
+        items.extend(inbox(owner, true, None));
+        items
+            .into_iter()
+            .find(|item| item.card.as_ref().is_some_and(|held| held.id == card))
+    };
+
+    assert_eq!(approve(&mut owner, "plan-1").status, "preparing");
+    pass();
+    assert!(
+        item(&mut owner, "plan-1").unwrap().open(),
+        "preparing is no decision"
+    );
+    let started = status("plan-1", Some("1"), false);
+    state.lock().unwrap().plans.insert("plan-1".into(), started);
+    pass();
+    let decided = item(&mut owner, "plan-1").unwrap().outcome.unwrap();
+    assert_eq!(decided.resolution, InboxResolution::Answered);
+    assert_eq!(decided.note.as_deref(), Some("execute"));
+
+    approve(&mut owner, "plan-2");
+    let failed = status("plan-2", None, true);
+    state.lock().unwrap().plans.insert("plan-2".into(), failed);
+    pass();
+    pass();
+    let failed = item(&mut owner, "plan-2").unwrap();
+    assert_ne!(
+        failed.outcome.map(|outcome| outcome.resolution),
+        Some(InboxResolution::Answered),
+        "a failed attempt is no approval"
+    );
+    end(&mut owner, &sent.session);
 }

@@ -512,6 +512,7 @@ pub(super) fn action(feed: &mut Feed, request: &SessionActionRequest) -> Result<
                     error: None,
                     failures: Vec::new(),
                     open,
+                    started: None,
                 }),
             });
         }

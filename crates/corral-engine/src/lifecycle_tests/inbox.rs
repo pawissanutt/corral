@@ -353,73 +353,85 @@ fn build_card(card: &str) -> crate::inbox::SessionCard {
     }
 }
 
-fn seen(failed: &[(&str, &str)], ended: bool) -> Vec<crate::inbox::SessionSeen> {
+fn seen(ended: bool) -> Vec<crate::inbox::SessionSeen> {
     vec![crate::inbox::SessionSeen {
         session: "B-1".into(),
         ended,
-        failed: failed
-            .iter()
-            .map(|(host, epoch)| ((*host).into(), (*epoch).into()))
-            .collect(),
     }]
 }
 
-/// A plan approval the host is still preparing is no decision yet: a failed attempt keeps the
-/// review in To review, and only an attempt that did not fail becomes the outcome when the
-/// card leaves. A card that leaves after a failure and no new attempt is no approval.
+fn held(cx: &Fixture, card: &str) -> crate::model::inbox::InboxItem {
+    let mut items = list(cx, InboxView::ToReview, None);
+    items.extend(list(cx, InboxView::History, None));
+    items
+        .into_iter()
+        .find(|item| item.card.as_ref().is_some_and(|held| held.id == card))
+        .unwrap()
+}
+
+/// A plan approval the host is still preparing is no decision yet, and its card leaving proves
+/// nothing: only the host's word on that exact attempt settles it. A late reply for an earlier
+/// attempt never replaces a later one, and an ended session stops what it never started.
 #[test]
-fn a_plan_approval_is_the_outcome_only_once_its_attempt_did_not_fail() {
+fn a_plan_approval_is_the_outcome_only_once_its_host_says_it_started() {
+    use crate::inbox::AttemptEnd;
     let cx = Fixture::new(&[]);
     let engine = &cx.engine;
     let scope = crate::inbox::CardScope::default();
-    let review = [build_card("plan-1")];
+    let attempt = |card: &str, epoch: &str, choice: &str| {
+        engine
+            .inbox_card_attempt("B-1", card, "h", epoch, &[choice.to_owned()], None, &scope)
+            .unwrap()
+    };
+    let settle = |card: &str, epoch: &str, end| {
+        engine
+            .inbox_attempt_settled("B-1", card, "h", epoch, end)
+            .unwrap()
+    };
     engine
-        .inbox_session_cards(&seen(&[], false), &review)
+        .inbox_session_cards(&seen(false), &[build_card("plan-1")])
         .unwrap();
-    let execute = ["execute".to_owned()];
-    engine
-        .inbox_card_attempt("B-1", "plan-1", "h", "1", &execute, None, &scope)
-        .unwrap();
-    engine
-        .inbox_session_cards(&seen(&[("h", "1")], false), &review)
-        .unwrap();
-    let open = list(&cx, InboxView::ToReview, None);
-    assert_eq!(open.len(), 1);
+    assert!(attempt("plan-1", "2", "execute").is_some());
     assert!(
-        open[0].attempt.is_none(),
-        "the failed attempt is no decision"
+        attempt("plan-1", "1", "older").is_none(),
+        "a late earlier reply is ignored"
     );
+    engine.inbox_session_cards(&seen(false), &[]).unwrap();
+    assert!(held(&cx, "plan-1").open(), "absence alone settles nothing");
+    assert!(settle("plan-1", "2", AttemptEnd::Started).is_some());
+    let decided = held(&cx, "plan-1").outcome.unwrap();
+    assert_eq!(decided.resolution, InboxResolution::Answered);
+    assert_eq!(decided.note.as_deref(), Some("execute"));
+
     engine
-        .inbox_card_attempt("B-1", "plan-1", "h", "2", &execute, None, &scope)
+        .inbox_session_cards(&seen(false), &[build_card("plan-2")])
         .unwrap();
-    engine
-        .inbox_session_cards(&seen(&[("h", "1")], false), &[])
-        .unwrap();
-    let decided = list(&cx, InboxView::History, Some("execute"));
-    assert_eq!(decided.len(), 1, "{decided:?}");
+    attempt("plan-2", "3", "execute");
+    settle("plan-2", "3", AttemptEnd::NotStarted);
+    let dropped = held(&cx, "plan-2");
+    assert!(
+        dropped.open() && dropped.attempt.is_none(),
+        "a failed attempt is no decision"
+    );
+    engine.inbox_session_cards(&seen(false), &[]).unwrap();
     assert_eq!(
-        decided[0].outcome.as_ref().unwrap().resolution,
-        InboxResolution::Answered
+        held(&cx, "plan-2").outcome.unwrap().resolution,
+        InboxResolution::Resumed
     );
 
-    let other = [build_card("plan-2")];
     engine
-        .inbox_session_cards(&seen(&[], false), &other)
+        .inbox_session_cards(&seen(false), &[build_card("plan-3")])
         .unwrap();
-    engine
-        .inbox_card_attempt("B-1", "plan-2", "h", "3", &execute, None, &scope)
-        .unwrap();
-    engine
-        .inbox_session_cards(&seen(&[("h", "3")], false), &[])
-        .unwrap();
-    let left = list(&cx, InboxView::History, None)
-        .into_iter()
-        .find(|item| item.card.as_ref().is_some_and(|card| card.id == "plan-2"))
-        .unwrap();
+    attempt("plan-3", "4", "execute");
+    engine.inbox_session_cards(&seen(true), &[]).unwrap();
+    assert!(
+        held(&cx, "plan-3").open(),
+        "an ended session waits for the attempt's word"
+    );
+    settle("plan-3", "4", AttemptEnd::Ended);
     assert_eq!(
-        left.outcome.unwrap().resolution,
-        InboxResolution::Resumed,
-        "disappearance after a failed attempt is not an approval"
+        held(&cx, "plan-3").outcome.unwrap().resolution,
+        InboxResolution::Stopped
     );
 }
 
@@ -440,9 +452,9 @@ fn an_early_answer_keeps_its_project_and_an_ended_session_stops_its_cards() {
     assert_eq!(list(&cx, InboxView::History, Some("land")).len(), 1);
 
     engine
-        .inbox_session_cards(&seen(&[], false), &[build_card("q-1")])
+        .inbox_session_cards(&seen(false), &[build_card("q-1")])
         .unwrap();
-    engine.inbox_session_cards(&seen(&[], true), &[]).unwrap();
+    engine.inbox_session_cards(&seen(true), &[]).unwrap();
     let stopped = list(&cx, InboxView::History, None)
         .into_iter()
         .find(|item| item.card.as_ref().is_some_and(|card| card.id == "q-1"))

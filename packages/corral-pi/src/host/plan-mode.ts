@@ -204,6 +204,8 @@ function scan(entries: readonly PlanEntry[]): Scan {
 
 export interface PlanStatus {
   card: string;
+  /** The latest epoch whose execution this host started for this card: proof of approval. */
+  started?: string;
   host: string;
   epoch: string;
   pending: boolean;
@@ -222,6 +224,7 @@ export class PlanMode {
   private approvalEpoch = 0;
   private approvalError: { card: string; text: string } | undefined;
   private approvalFailures: { card: string; epoch: string; error: string }[] = [];
+  private approvalStarts: { card: string; epoch: string }[] = [];
 
   private rememberFailure(card: string, error: string, epoch = String(this.approvalEpoch)): void {
     const text = clipText(error, 1024);
@@ -334,7 +337,9 @@ export class PlanMode {
     const open = this.review === card;
     const pending = open && (this.starting?.card === card || this.kickoff?.card === card || this.feedback?.card === card);
     const error = this.approvalError;
+    const started = this.approvalStarts.findLast(start => start.card === card)?.epoch;
     return { card, host: this.approvalHost, epoch: String(this.approvalEpoch), open, pending,
+      ...(started === undefined ? {} : { started }),
       ...(open && error?.card === card ? { error: error.text } : {}), failures: this.failuresFor(card) };
   }
 
@@ -624,6 +629,8 @@ export class PlanMode {
       const kickoff = this.kickoff;
       if (!await this.host.submit(text, "auto", { card, kickoff: true, model })) throw new Error("the session did not take it");
       kickoff.admitted = true;
+      this.approvalStarts.push({ card, epoch });
+      if (this.approvalStarts.length > 4) this.approvalStarts.shift();
       return "started";
     } catch (error) {
       this.kickoff = undefined;

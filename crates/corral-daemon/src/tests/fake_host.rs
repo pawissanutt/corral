@@ -47,7 +47,7 @@ pub(super) struct Script {
 
 impl Default for Script {
     fn default() -> Self {
-        let handlers: [(&str, Handler); 10] = [
+        let handlers: [(&str, Handler); 11] = [
             ("get_state", |state, _, _| {
                 json!({"mode": state.mode, "paused": state.paused,
                 "turn": {"current": 1, "open": state.open}, "owner_questions": state.questions,
@@ -91,8 +91,20 @@ impl Default for Script {
                 state.text.append(&mut state.held);
                 json!({"paused": false})
             }),
+            // A plan review answer is taken and prepared; how it ends is in `plans`.
+            ("plan_status", |state, request, _| {
+                let card = request["args"]["card"].as_str().unwrap_or_default();
+                json!({"plan_status": state.plans.get(card).cloned().unwrap_or_else(|| json!({
+                    "card": card, "host": "fake-host", "epoch": "0", "pending": false,
+                    "failures": [], "open": false,
+                }))})
+            }),
             ("card_answer", |state, request, _| {
                 let card = &request["args"]["card"];
+                if card.as_str().is_some_and(|card| card.starts_with("plan-")) {
+                    return json!({"status": "preparing", "accepted": true,
+                        "approval_host": "fake-host", "approval_epoch": "1"});
+                }
                 let before = state.questions.len();
                 state.questions.retain(|question| &question["id"] != card);
                 let question_removed = state.questions.len() < before;
@@ -178,6 +190,8 @@ pub(super) struct HostState {
     pub open: bool,
     pub stopped: bool,
     pub questions: Vec<Value>,
+    /// What `plan_status` reports per review card.
+    pub plans: BTreeMap<String, Value>,
     mode: &'static str,
     projection: Option<Value>,
     pages: VecDeque<Value>,
@@ -293,6 +307,7 @@ impl Host {
             open: false,
             stopped: false,
             questions: Vec::new(),
+            plans: BTreeMap::new(),
             mode,
             projection,
             pages,

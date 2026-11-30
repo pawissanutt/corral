@@ -300,9 +300,13 @@ impl Build {
             })
         });
         let mut status_unavailable = false;
+        let mut read = page.is_some();
         let legacy = if let Some(socket) = socket.filter(|_| page.is_none()) {
             match probe(socket, "get_state", json!({})) {
-                Ok(state) => state,
+                Ok(state) => {
+                    read = true;
+                    state
+                }
                 Err(error) => {
                     status_unavailable = oversized_status(&error);
                     LegacyState::default()
@@ -366,23 +370,11 @@ impl Build {
                 .collect(),
         };
         // Briefs and questions are listed up to a cap: a full list may leave cards out.
-        let failed = page
-            .as_ref()
-            .and_then(|state| state.plan_mode.as_ref())
-            .and_then(|plan| {
-                let host = plan.approval_host.as_ref()?;
-                Some(
-                    plan.approval_failures
-                        .iter()
-                        .map(|failure| (host.clone(), failure.epoch.clone()))
-                        .collect(),
-                )
-            })
-            .unwrap_or_default();
-        let pending = HeldCards {
-            complete: cards.len() < crate::inbox_cards::LISTED_MAX,
+        // Only a list the host actually gave is all its cards: a probe that failed reads as no
+        // questions. A build that ended for good holds none (below).
+        let mut pending = HeldCards {
+            complete: read && cards.len() < crate::inbox_cards::LISTED_MAX,
             cards,
-            failed,
         };
         let offline = acp
             .filter(|_| live.is_none())
@@ -414,6 +406,12 @@ impl Build {
         } else {
             AssistantState::Ready
         };
+        if state == AssistantState::Ended {
+            pending = HeldCards {
+                cards: Vec::new(),
+                complete: true,
+            };
+        }
         let live_in = match (live, page.as_ref().map(|s| s.mode).or(mode)) {
             (None, _) => AssistantLocation::None,
             (Some(_), Some(SessionMode::Interactive)) => AssistantLocation::Pane,

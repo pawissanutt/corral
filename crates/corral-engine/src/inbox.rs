@@ -25,7 +25,7 @@ use crate::{
 
 #[path = "inbox_cards.rs"]
 mod cards;
-pub use cards::{CardScope, SessionCard, SessionSeen};
+pub use cards::{AttemptEnd, CardScope, SessionCard, SessionSeen};
 
 pub(crate) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS inbox (

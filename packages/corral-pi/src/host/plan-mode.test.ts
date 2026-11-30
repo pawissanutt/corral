@@ -181,6 +181,9 @@ test("an approval is durable only with its kickoff, and holds the mode until the
   add({ type: "compaction" });
   const review = plan.review, copy = plan.record.path;
   expect(await plan.choose("execute")).toBe("started");
+  // The status of that exact card proves the start by its epoch, whatever the review does next.
+  const status = plan.status(review!);
+  expect(status.started).toBe(status.epoch);
   const kickoff = sent[0];
   if (!kickoff) throw new Error("no kickoff was submitted");
   // Then nothing else decides or changes the mode meanwhile, and a second answer is told so,

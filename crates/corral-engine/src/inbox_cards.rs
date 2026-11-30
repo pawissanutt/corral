@@ -22,8 +22,17 @@ pub struct SessionSeen {
     pub session: String,
     /// The owner ended it: its cards will never be answered.
     pub ended: bool,
-    /// The answer attempts its host reports failed, as (host, epoch).
-    pub failed: Vec<(String, String)>,
+}
+
+/// What a session's host says became of one answer attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttemptEnd {
+    /// The host started it: the decision stands.
+    Started,
+    /// The host did not start it: no decision; the card may be answered again.
+    NotStarted,
+    /// The session ended and its host can no longer tell: never answered.
+    Ended,
 }
 
 /// Where a card's session belongs, for an answer recorded before any pass saw the card.
@@ -42,46 +51,45 @@ struct CardChanges<'a> {
     new: Vec<&'a SessionCard>,
     /// Items a pass closed as gone whose card the session still holds.
     back: Vec<InboxItem>,
-    /// Held items whose attempt the host reports failed.
-    failed: Vec<InboxItem>,
 }
 
 impl CardChanges<'_> {
     fn is_empty(&self) -> bool {
-        self.gone.is_empty()
-            && self.new.is_empty()
-            && self.back.is_empty()
-            && self.failed.is_empty()
+        self.gone.is_empty() && self.new.is_empty() && self.back.is_empty()
     }
 }
 
-fn failed(seen: &SessionSeen, attempt: &InboxAttempt) -> bool {
-    seen.failed
-        .iter()
-        .any(|(host, epoch)| *host == attempt.host && *epoch == attempt.epoch)
-}
-
-/// How an open item ends when its session no longer holds its card.
-fn departure(seen: &SessionSeen, item: &InboxItem) -> InboxOutcome {
-    let auto = |resolution| InboxOutcome {
+fn settled(resolution: InboxResolution) -> InboxOutcome {
+    InboxOutcome {
         resolution,
         at: Timestamp::now(),
         by: Actor::Auto,
         seq: None,
         note: None,
-    };
-    match &item.attempt {
-        _ if seen.ended => auto(InboxResolution::Stopped),
-        // The answer the host took left with its card and never failed: it is the decision.
-        Some(attempt) if !failed(seen, attempt) => InboxOutcome {
-            resolution: InboxResolution::Answered,
-            at: Timestamp::now(),
-            by: attempt.by,
-            seq: None,
-            note: attempt.note.clone(),
-        },
-        _ => auto(InboxResolution::Resumed),
     }
+}
+
+/// How an open item ends when its session no longer holds its card. An answer attempt still
+/// unresolved waits for its host's word (`inbox_attempt_settled`): absence proves nothing.
+fn departure(seen: &SessionSeen, item: &InboxItem) -> Option<InboxOutcome> {
+    if item.attempt.is_some() {
+        return None;
+    }
+    Some(settled(if seen.ended {
+        InboxResolution::Stopped
+    } else {
+        InboxResolution::Resumed
+    }))
+}
+
+/// Whether `epoch` of `host` is older than the attempt already kept: a late reply for an
+/// earlier attempt never replaces a later one.
+fn older(kept: Option<&InboxAttempt>, host: &str, epoch: &str) -> bool {
+    kept.is_some_and(|kept| {
+        kept.host == host
+            && epoch.parse::<u64>().ok() <= kept.epoch.parse::<u64>().ok()
+            && kept.epoch != epoch
+    })
 }
 
 /// What an item keeps of a card answer: the chosen options and, except for an approval, the
@@ -318,15 +326,8 @@ impl Store {
                     card.session == seen.session
                         && item.card.as_ref().is_some_and(|held| held.id == card.card)
                 });
-                if !held {
-                    let outcome = departure(seen, &item);
+                if !held && let Some(outcome) = departure(seen, &item) {
                     changes.gone.push((item, outcome));
-                } else if item
-                    .attempt
-                    .as_ref()
-                    .is_some_and(|attempt| failed(seen, attempt))
-                {
-                    changes.failed.push(item);
                 }
             }
         }
@@ -360,6 +361,21 @@ impl Store {
             Some(item) => Ok(Some(item)),
             None => self.unseen_card(session, card, scope),
         }
+    }
+
+    /// The answer attempts still waiting for their host's word, as (session, card, attempt).
+    pub fn inbox_open_attempts(&self) -> Result<Vec<(String, String, InboxAttempt)>> {
+        if !self.has_inbox()? {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .open_where("card IS NOT NULL", [])?
+            .into_iter()
+            .filter_map(|item| {
+                let card = item.card?;
+                Some((card.session, card.id, item.attempt?))
+            })
+            .collect())
     }
 
     /// Whether `card` of `session` was already answered through its card operation: a host
@@ -432,6 +448,9 @@ impl Engine {
             let Some(mut item) = store.card_to_answer(session, card, scope)? else {
                 return Ok(None);
             };
+            if older(item.attempt.as_ref(), host, epoch) {
+                return Ok(None);
+            }
             item.outcome = None;
             item.attempt = Some(InboxAttempt {
                 host: host.to_owned(),
@@ -472,6 +491,52 @@ impl Engine {
         Ok(())
     }
 
+    /// The host's word on attempt `epoch` of `host` for `card`: it started, which makes it the
+    /// outcome; it did not, which drops it and leaves the card to be answered again; or its
+    /// session ended first, which stops the card. Nothing else settles an attempt.
+    pub fn inbox_attempt_settled(
+        &self,
+        session: &str,
+        card: &str,
+        host: &str,
+        epoch: &str,
+        end: AttemptEnd,
+    ) -> Result<Option<InboxItem>> {
+        self.store.transaction(|store| {
+            let Some(mut item) = store
+                .open_where("card_session=?1 AND card=?2", params![session, card])?
+                .into_iter()
+                .find(|item| {
+                    item.attempt
+                        .as_ref()
+                        .is_some_and(|attempt| attempt.host == host && attempt.epoch == epoch)
+                })
+            else {
+                return Ok(None);
+            };
+            let attempt = item.attempt.take();
+            match end {
+                AttemptEnd::Started => {
+                    let attempt = attempt.context("an attempt to settle")?;
+                    item.outcome = Some(InboxOutcome {
+                        resolution: InboxResolution::Answered,
+                        at: Timestamp::now(),
+                        by: attempt.by,
+                        seq: None,
+                        note: attempt.note,
+                    });
+                }
+                AttemptEnd::NotStarted => {}
+                AttemptEnd::Ended => item.outcome = Some(settled(InboxResolution::Stopped)),
+            }
+            store.write_inbox(&item)?;
+            if end == AttemptEnd::Started {
+                self.end_card_block(store, &item)?;
+            }
+            Ok(Some(item))
+        })
+    }
+
     /// Bring the chats' and builds' current questions to the Inbox: open an item for each card
     /// `current` shows, and close the open items of `sessions` whose card is gone (answered in
     /// the session itself, cancelled or ended). Writes only when something changed.
@@ -484,23 +549,12 @@ impl Engine {
             return Ok(());
         }
         self.store.transaction(|store| {
-            let CardChanges {
-                gone,
-                new,
-                back,
-                failed,
-            } = store.card_changes(sessions, current)?;
+            let CardChanges { gone, new, back } = store.card_changes(sessions, current)?;
             for mut item in back {
                 item.outcome = None;
                 store.write_inbox(&item)?;
             }
-            // A failed attempt leaves the card to be answered again; it is no decision.
-            for mut item in failed {
-                item.attempt = None;
-                store.write_inbox(&item)?;
-            }
             for (mut item, outcome) in gone {
-                item.attempt = None;
                 item.outcome = Some(outcome);
                 store.write_inbox(&item)?;
             }

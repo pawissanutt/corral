@@ -541,7 +541,6 @@ impl Chat {
                         })
                     })
                     .collect(),
-                failed: Vec::new(),
             },
         };
         let state = if chat.meta.ended {
@@ -652,16 +651,6 @@ pub(crate) fn rows(shared: &Shared, include_builds: bool) -> Result<Vec<Assistan
         let _ = crate::inbox_cards::reconcile(shared, &rows);
     }
     Ok(rows.into_iter().map(|(row, _)| row).collect())
-}
-
-/// The task chat `id` is focused on, if it is a chat.
-pub(crate) fn focus_of(shared: &Shared, id: &str) -> Option<String> {
-    records(shared)
-        .ok()?
-        .into_iter()
-        .find(|chat| chat.id() == id)?
-        .meta
-        .task
 }
 
 pub(crate) fn input_entry_id(session: &str, request_id: &str) -> String {
