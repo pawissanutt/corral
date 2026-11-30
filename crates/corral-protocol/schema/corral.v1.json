@@ -8519,6 +8519,13 @@
           },
           "pending": {
             "type": "boolean"
+          },
+          "started": {
+            "description": "The latest epoch whose execution this host started for this card; absent from hosts\nthat do not tell.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
