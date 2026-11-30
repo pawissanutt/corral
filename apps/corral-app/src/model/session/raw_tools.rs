@@ -24,19 +24,24 @@ impl State {
 }
 
 impl Ui {
-    /// Opens or folds the row `key`; whether it opened.
+    /// Opens or folds the row `key` as it shows: while Expand all is on, a row's key in the set
+    /// folds it, so a press flips what shows rather than the key. Whether it now shows.
     pub(super) fn toggle_row(&mut self, key: String) -> bool {
-        let opening = !self.expanded.remove(&key);
+        let inner = disclosure(&key);
+        // Expand all inverts rows, never itself nor a row's own disclosures.
+        let inverted = !inner && key != EXPAND_ALL && self.expanded.contains(EXPAND_ALL);
+        let listed = self.expanded.remove(&key);
+        if !listed {
+            self.expanded.insert(key.clone());
+        }
+        let shown = !listed != inverted;
         if key == EXPAND_ALL {
             self.expanded.retain(|key| !disclosure(key));
-        } else if !opening && !disclosure(&key) {
-            let inner = [format!("{key}{MORE_OUTPUT}"), format!("{key}{RAW_DETAILS}")];
-            self.expanded.retain(|key| !inner.contains(key));
+        } else if !shown && !inner {
+            let own = [format!("{key}{MORE_OUTPUT}"), format!("{key}{RAW_DETAILS}")];
+            self.expanded.retain(|key| !own.contains(key));
         }
-        if opening {
-            self.expanded.insert(key);
-        }
-        opening
+        shown
     }
 }
 
@@ -81,5 +86,25 @@ mod tests {
             ui.expanded.iter().collect::<Vec<_>>(),
             [EXPAND_ALL, "call:c2"]
         );
+    }
+
+    #[test]
+    fn under_expand_all_folding_then_reopening_a_row_opens_none_of_its_disclosures() {
+        let mut ui = Ui::default();
+        ui.toggle_row(EXPAND_ALL.into());
+        assert!(
+            ui.toggle_row(format!("call:c1{RAW_DETAILS}")),
+            "raw details open"
+        );
+        assert!(
+            !ui.toggle_row("call:c1".into()),
+            "the first press folds the shown row"
+        );
+        assert!(!ui.expanded.contains(&format!("call:c1{RAW_DETAILS}")));
+        assert!(
+            ui.toggle_row("call:c1".into()),
+            "the second press shows it again"
+        );
+        assert!(!ui.expanded.contains(&format!("call:c1{RAW_DETAILS}")));
     }
 }

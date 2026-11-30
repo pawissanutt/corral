@@ -2,7 +2,7 @@ use corral_protocol::detail::{DetailRef, SessionItem, SessionToolState};
 
 use super::super::Ui;
 use super::group_tests::{ID, feed_with, said};
-use super::tool_open::PREVIEW_LINES;
+use super::tool_open::{PREVIEW_BYTES, PREVIEW_LINES};
 use super::{Action, EXPAND_ALL, MessageItem, RAW_DETAILS, Section, Tool};
 use crate::model::Id;
 use crate::model::daemon::Feed;
@@ -225,4 +225,94 @@ fn an_acp_row_leaves_its_recorded_json_to_raw_details() {
     let feed = feed_with(vec![said("assistant", "2026-11-15T10:00:00Z", vec![call])]);
     let opened = row(&feed, &ui(false, &[KEY]));
     assert_eq!(labels(&opened.body), ["output"]);
+}
+
+/// A settled Bash call whose output is `output`, its page holding only a preview when `token`.
+fn bash_with(output: &str, token: Option<&str>) -> Feed {
+    let mut items = vec![SessionItem::ToolCall {
+        call_id: "c1".into(),
+        name: "bash".into(),
+        arguments: r#"{"command":"cargo build"}"#.into(),
+        summary: String::new(),
+        state: SessionToolState::Done,
+        paired: true,
+        call: None,
+        output: Some(output.into()),
+        result: Some(
+            serde_json::json!({"role": "toolResult", "details": {"exit_code": 0, "text": output}})
+                .to_string(),
+        ),
+        elapsed_ms: None,
+        diff: None,
+        content: None,
+    }];
+    items.extend(token.map(|token| SessionItem::Continuation {
+        token: token.into(),
+        bytes: 9000,
+    }));
+    feed_with(vec![said("assistant", "2026-11-15T10:00:00Z", items)])
+}
+
+#[test]
+fn a_short_preview_under_expand_all_still_offers_the_rest() {
+    let feed = bash_with("one line, the rest is on its way", Some("t-rest"));
+    let all = row(&feed, &ui(false, &[EXPAND_ALL]));
+    let more = all.more_output.expect("Show more output asks for the rest");
+    assert_eq!(more.label, "Show more output · 8.8 KB in all");
+    let Action::Expand { fetch, .. } = more.action else {
+        panic!("Show more output toggles its own key");
+    };
+    assert_eq!(fetch.as_deref(), Some("t-rest"));
+}
+
+#[test]
+fn one_long_line_is_bounded_too() {
+    let long = "x".repeat(PREVIEW_BYTES * 3);
+    let feed = bash_with(&long, None);
+    let first = row(&feed, &ui(false, &[KEY]));
+    assert_eq!(output(&first).len(), PREVIEW_BYTES);
+    let more = first.more_output.expect("Show more output");
+    assert_eq!(more.label, "Show more output · 16 KB more");
+    let whole = row(&feed, &ui(false, &[KEY, &format!("{KEY}#more-output")]));
+    assert_eq!(output(&whole).len(), long.len());
+}
+
+#[test]
+fn output_that_only_starts_like_json_stays() {
+    let feed = bash_with("[warn] unused import\n{not json either}", None);
+    let opened = row(&feed, &ui(false, &[KEY]));
+    assert!(output(&opened).starts_with("[warn]"));
+}
+
+#[test]
+fn a_helper_keeps_its_whole_prompt_beside_its_findings() {
+    let prompt = "Find where tool rows are drawn.\nList every caller and the files they touch.";
+    let call = SessionItem::ToolCall {
+        call_id: "c1".into(),
+        name: "explore".into(),
+        arguments: serde_json::json!({ "prompt": prompt }).to_string(),
+        summary: String::new(),
+        state: SessionToolState::Done,
+        paired: true,
+        call: None,
+        output: Some("## Findings\nscreens/agents/transcript/tool.rs".into()),
+        result: Some(
+            serde_json::json!({"details": {"text": "## Findings\nscreens/agents/transcript/tool.rs",
+                "outcome": "completed"}})
+            .to_string(),
+        ),
+        elapsed_ms: None,
+        diff: None,
+        content: None,
+    };
+    let feed = feed_with(vec![said("assistant", "2026-11-15T10:00:00Z", vec![call])]);
+    let opened = row(&feed, &ui(false, &[KEY]));
+    assert_eq!(
+        opened.body.first(),
+        Some(&Section::Text {
+            label: "input".into(),
+            text: format!("prompt:\n{prompt}"),
+        })
+    );
+    assert!(labels(&opened.body).contains(&"findings"));
 }
