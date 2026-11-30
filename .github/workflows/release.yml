@@ -133,8 +133,8 @@ jobs:
           (
             cd "$RUNNER_TEMP"
             asset=nsh-linux-x86_64.tar.gz
-            curl -fsSLO "https://github.com/longbridge/nsh/releases/download/v0.6.1/$asset"
-            echo "9a7ac692f1c229df476be8ff83a3c5912d271453b644e313f02cb19d18696070  $asset" | sha256sum -c -
+            curl -fsSLO "https://github.com/longbridge/nsh/releases/download/v0.7.2/$asset"
+            echo "cb087e1e6afeb4ce4c2e70d8f803ccffe376b0a73d48605e492ec50fbbd45bec  $asset" | sha256sum -c -
             tar -xzf "$asset"
           )
           "$RUNNER_TEMP/nsh/bin/nsh" --version

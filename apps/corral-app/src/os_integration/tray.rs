@@ -1,8 +1,10 @@
 //! The tray icon: the way back to Corral once its window is closed to the background, and the
 //! one place to quit it from then.
 
-use nsh_core::element::desktop::{MenuItem, main_window, quit, set_tray, tray};
+use nsh_core::element::desktop::{MenuItem, quit, set_tray, tray};
 use nsh_core::prelude::*;
+
+use super::raise;
 
 use crate::state::AppState;
 
@@ -27,11 +29,4 @@ pub(super) fn install(app: AppState) {
             ])
             .on_click(|_| raise()),
     );
-}
-
-/// Shows the main window if it was hidden and gives it the focus.
-fn raise() {
-    let window = main_window();
-    window.show();
-    window.focus();
 }

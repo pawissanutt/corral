@@ -615,7 +615,7 @@ fn shown(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nsh_engine::{EngineConfig, Root};
+    use nsh_engine::EngineConfig;
     use nsh_testing::Headless;
 
     #[component]
@@ -631,7 +631,10 @@ mod tests {
 
     #[test]
     fn rendered_external_link_opens_once_and_unsafe_link_does_not() {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<LinkFixture>())).unwrap();
+        let mut app = Headless::start(EngineConfig::new(nsh_testing::root::windowed_root::<
+            LinkFixture,
+        >()))
+        .unwrap();
         app.wait_for("text:External").unwrap();
         app.press("text:External").unwrap();
         assert_eq!(

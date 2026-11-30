@@ -10,7 +10,7 @@ use nsh_core::{
     Size,
     platform::{Idiom, Os},
 };
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, LayoutNode};
 
 const TABLE_START: &str = "## Comparison\n\n- Outer item\n  - Nested item\n\n> Quoted note\n\n\
@@ -90,7 +90,7 @@ fn ComparisonFixture() -> impl IntoElement {
 #[test]
 fn wide_chat_aligns_comparison_columns_and_finishes_streaming_in_place() {
     for os in [Os::Web, Os::Linux] {
-        let mut config = EngineConfig::new(Root::of::<ComparisonFixture>());
+        let mut config = EngineConfig::new(nsh_testing::root::windowed_root::<ComparisonFixture>());
         config.viewport = Size::new(px(1100.0), px(700.0));
         config.environment.os = os;
         config.environment.idiom = Idiom::Desktop;
@@ -372,7 +372,7 @@ fn ThinkingFixture() -> impl IntoElement {
 /// the one before it, and the reasoning is no taller than its lines.
 #[test]
 fn expanded_thinking_hugs_its_lines_before_tool_rows() {
-    let mut config = EngineConfig::new(Root::of::<ThinkingFixture>());
+    let mut config = EngineConfig::new(nsh_testing::root::windowed_root::<ThinkingFixture>());
     config.viewport = Size::new(px(1100.0), px(900.0));
     config.environment.os = Os::Web;
     config.environment.idiom = Idiom::Desktop;
@@ -519,7 +519,7 @@ fn chat_table_last_column_is_visible_in_a_narrow_conversation() {
         (Idiom::Desktop, Os::Web, 1440.0), // a narrow dock in a wide window
         (Idiom::Phone, Os::Web, 320.0),
     ] {
-        let mut config = EngineConfig::new(Root::of::<TableFixture>());
+        let mut config = EngineConfig::new(nsh_testing::root::windowed_root::<TableFixture>());
         config.viewport = Size::new(px(width), px(600.0));
         config.environment.os = os;
         config.environment.idiom = idiom;

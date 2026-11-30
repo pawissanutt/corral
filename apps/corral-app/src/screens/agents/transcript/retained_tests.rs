@@ -2,7 +2,7 @@ use super::*;
 use crate::model::session::Action;
 use crate::model::session::transcript::{More, Prose, Thinking};
 use crate::model::{Id, daemon::Feed, session::Ui};
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
 fn message_at(anchor: &str, live: bool, words: &str) -> Message {
@@ -170,7 +170,7 @@ fn ReplacementFixture() -> impl IntoElement {
 
 #[test]
 fn replacing_open_message_keeps_its_text_node() {
-    let mut config = EngineConfig::new(Root::of::<ReplacementFixture>());
+    let mut config = EngineConfig::new(nsh_testing::root::windowed_root::<ReplacementFixture>());
     config.environment.idiom = nsh_core::platform::Idiom::Terminal;
     config.environment.cell = Some(nsh_core::Size::new(
         nsh_core::Points(8.0),
@@ -201,7 +201,7 @@ fn replacing_open_message_keeps_its_text_node() {
 
 #[test]
 fn streaming_delta_retains_mounted_messages_and_item_wrappers() {
-    let mut config = EngineConfig::new(Root::of::<StreamingFixture>());
+    let mut config = EngineConfig::new(nsh_testing::root::windowed_root::<StreamingFixture>());
     config.environment.idiom = nsh_core::platform::Idiom::Terminal;
     config.environment.cell = Some(nsh_core::Size::new(
         nsh_core::Points(8.0),
@@ -318,7 +318,7 @@ fn HandoffFixture() -> impl IntoElement {
 /// reply puts the recorded Markdown, quote lines and breaks included, on the clipboard.
 #[test]
 fn a_desktop_reply_with_a_quoted_handoff_selects_and_copies_whole() {
-    let mut config = EngineConfig::new(Root::of::<HandoffFixture>());
+    let mut config = EngineConfig::new(nsh_testing::root::windowed_root::<HandoffFixture>());
     config.environment.os = nsh_core::platform::Os::Web;
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     let mut app = Headless::start(config).unwrap();

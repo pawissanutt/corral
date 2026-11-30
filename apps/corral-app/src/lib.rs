@@ -8,6 +8,11 @@ pub mod model;
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
 mod os_integration;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+pub use os_integration::launch_size;
 pub mod screens;
 pub mod shell;
 pub mod state;
@@ -44,13 +49,37 @@ pub fn App() -> impl IntoElement {
     };
     let app = AppState::install(form);
     crate::ui::composer::install_terminal_copy(app);
+    // NSH 0.7's desktop root is an invisible application host: the app's UI shows only in a
+    // window it declares. Off the desktops (web, phone, terminal, headless) the window is the
+    // app's one surface, so every form shares this tree.
+    let main = nsh_core::element::desktop::window()
+        .id("main")
+        .title("Corral");
     #[cfg(all(
         not(target_arch = "wasm32"),
         any(target_os = "linux", target_os = "macos", target_os = "windows")
     ))]
-    if form == Form::Desktop {
+    let main = if form == Form::Desktop {
         os_integration::install(app);
-    }
+        os_integration::main_window(main)
+    } else {
+        main
+    };
+    main.content(move || {
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        ))]
+        if form == Form::Desktop {
+            os_integration::remember_window();
+        }
+        frame(app, form)
+    })
+    .into_element()
+}
+
+/// The shell of `form` over the app's state, inside the main window.
+fn frame(app: AppState, form: Form) -> impl IntoElement {
     let frame = match form {
         Form::Desktop => shell::desktop::shell(app),
         Form::Phone => shell::phone::shell(app),

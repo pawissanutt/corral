@@ -1,7 +1,7 @@
 use super::super::*;
 use crate::model::session::transcript::{More, Prose};
 use crate::model::{Id, daemon::Feed, session::Ui};
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
 fn message_at(anchor: &str, live: bool, words: &str) -> Message {
@@ -77,7 +77,7 @@ fn FollowFixture() -> impl IntoElement {
 }
 
 fn start() -> Headless {
-    let mut config = EngineConfig::new(Root::of::<FollowFixture>());
+    let mut config = EngineConfig::new(nsh_testing::root::windowed_root::<FollowFixture>());
     config.environment.idiom = nsh_core::platform::Idiom::Terminal;
     config.environment.cell = Some(nsh_core::Size::new(px(8.0), px(16.0)));
     let mut app = Headless::start(config).unwrap();

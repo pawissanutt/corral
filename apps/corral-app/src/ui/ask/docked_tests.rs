@@ -1,5 +1,5 @@
 use super::*;
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
 fn desktop(mut config: EngineConfig) -> Headless {
@@ -47,7 +47,9 @@ fn bounds(app: &mut Headless, id: &str) -> Bounds<Points> {
 
 #[test]
 fn long_titles_stay_inside_their_own_tab_buttons() {
-    let mut app = desktop(EngineConfig::new(Root::of::<DockFixture>()));
+    let mut app = desktop(EngineConfig::new(nsh_testing::root::windowed_root::<
+        DockFixture,
+    >()));
     app.wait_for("id:dock-tab-2").unwrap();
     for n in 1..=2 {
         let select = bounds(&mut app, &format!("dock-tab-{n}"));
@@ -98,7 +100,9 @@ fn TightDockFixture() -> impl IntoElement {
 
 #[test]
 fn tight_dock_scrolls_only_its_tabs_to_reveal_selection() {
-    let mut app = desktop(EngineConfig::new(Root::of::<TightDockFixture>()));
+    let mut app = desktop(EngineConfig::new(nsh_testing::root::windowed_root::<
+        TightDockFixture,
+    >()));
     app.wait_for("id:dock-tab-B-code").unwrap();
     let viewport = bounds(&mut app, "dock-tab-strip");
     let new = bounds(&mut app, "pane-new");

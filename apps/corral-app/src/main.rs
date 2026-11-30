@@ -38,11 +38,17 @@ fn asset_base() -> Result<platform::AssetBase, String> {
     Ok(platform::AssetBase::Directory(dir.join("assets")))
 }
 
+/// The main window's first size in points.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+const SIZE: (i32, i32) = (480, 640);
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn main() -> Result<std::process::ExitCode, String> {
     use std::process::Termination;
 
     env_logger::init();
+    // NSH 0.7 opens the app's UI in the window the root declares; this is its first size.
+    nsh_app_corral::launch_size(SIZE.0 as f32, SIZE.1 as f32);
     Ok(platform::run_app(
         platform::AppSource::Rust(root()?),
         platform::AppOptions {
@@ -55,7 +61,7 @@ fn main() -> Result<std::process::ExitCode, String> {
             asset_base: Some(asset_base()?),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             single_instance: true,
-            size: (480, 640),
+            size: SIZE,
             ..Default::default()
         },
     )

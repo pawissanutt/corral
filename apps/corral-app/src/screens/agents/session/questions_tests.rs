@@ -261,7 +261,11 @@ fn config(shape: Shape, root: Root) -> EngineConfig {
 }
 
 fn start_long(shape: Shape) -> Headless {
-    let mut app = Headless::start(config(shape, Root::of::<LongQuestions>())).unwrap();
+    let mut app = Headless::start(config(
+        shape,
+        nsh_testing::root::windowed_root::<LongQuestions>(),
+    ))
+    .unwrap();
     app.wait_for("id:answer-body").unwrap();
     app
 }
@@ -679,7 +683,11 @@ fn lengthen(app: AppState, id: &'static str) {
 }
 
 fn start_pane(shape: Shape) -> Headless {
-    let mut app = Headless::start(config(shape, Root::of::<AskedInPane>())).unwrap();
+    let mut app = Headless::start(config(
+        shape,
+        nsh_testing::root::windowed_root::<AskedInPane>(),
+    ))
+    .unwrap();
     app.wait_for("id:lengthen").unwrap();
     app
 }

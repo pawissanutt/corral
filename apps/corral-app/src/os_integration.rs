@@ -7,8 +7,10 @@
 
 mod tray;
 
+use std::cell::RefCell;
+
 use nsh_core::desktop::{Shortcut, WindowAttributes};
-use nsh_core::element::desktop::{main_window, register_global_shortcut};
+use nsh_core::element::desktop::{Window, WindowRef, current_window, register_global_shortcut};
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 
@@ -16,19 +18,57 @@ use crate::state::AppState;
 
 const DEFAULT_SHORTCUT: &str = "mod+shift+space";
 
+/// The main window's size when it first opens, set by the desktop binary before it runs the app.
+/// Unset (headless tests) the window fills the surface it opens on.
+static LAUNCH_SIZE: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
+
+/// Opens the main window at `width` by `height` points; the first call wins.
+pub fn launch_size(width: f32, height: f32) {
+    let _ = LAUNCH_SIZE.set((width, height));
+}
+
+thread_local! {
+    /// The open main window's ref (NSH 0.7's `main_window()` is the invisible application host,
+    /// which never shows, hides or takes focus), kept by [`remember_window`] from inside it.
+    static MAIN: RefCell<Option<WindowRef>> = const { RefCell::new(None) };
+}
+
+/// The main window's desktop behaviour: its close button hides it, so the root, tray and
+/// global shortcut stay alive until the tray's Quit.
+pub(crate) fn main_window(window: Window) -> Window {
+    let mut attributes = WindowAttributes::default();
+    attributes.close_on_press = Some(false);
+    let window = match LAUNCH_SIZE.get() {
+        Some(&(width, height)) => window.default_size(size(px(width), px(height))),
+        None => window,
+    };
+    window.attributes(attributes).on_close_press(|_| {
+        if let Some(main) = MAIN.with_borrow(Clone::clone) {
+            main.hide();
+        }
+    })
+}
+
+/// Called while the main window's content renders: keeps its ref for the tray and shortcut.
+pub(crate) fn remember_window() {
+    let main = current_window();
+    MAIN.with_borrow_mut(|slot| *slot = Some(main));
+}
+
+/// Shows the main window if it was hidden and gives it the focus.
+pub(crate) fn raise() {
+    if let Some(main) = MAIN.with_borrow(Clone::clone) {
+        main.show();
+        main.focus();
+    }
+}
+
 /// Installed once under the app root, never under the drawer's shorter-lived owner.
 pub(crate) fn install(app: AppState) {
     if !os().is_desktop() {
         return;
     }
     tray::install(app);
-
-    let main = main_window();
-    let mut attributes = WindowAttributes::default();
-    attributes.close_on_press = Some(false);
-    main.set(attributes);
-    let closing = main.clone();
-    main.on_close_press(move |_| closing.hide());
 
     let shortcut = match std::env::var("CORRAL_ASK_SHORTCUT") {
         Ok(shortcut) => shortcut,
@@ -44,7 +84,7 @@ pub(crate) fn install(app: AppState) {
         return;
     }
     let registered = register_global_shortcut(&shortcut, move || {
-        main.focus();
+        raise();
         app.open_ask();
     });
     spawn(async move {

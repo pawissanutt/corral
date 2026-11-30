@@ -204,6 +204,7 @@ fn customize_arranges_the_board_and_keeps_it_on_this_device() {
     app.drag(
         "id:board-grip-stat-cost",
         nsh_core::geometry::point(Points(to_x - grip.x.0), Points(to_y - grip.y.0)),
+        nsh_testing::DragOptions::default(),
     )
     .unwrap();
     assert_eq!(&widgets(&app)[..2], ["stat-cost", "stat-needs"]);
@@ -212,6 +213,7 @@ fn customize_arranges_the_board_and_keeps_it_on_this_device() {
     app.drag(
         "id:board-resize-stat-cost",
         nsh_core::geometry::point(Points(cell * 0.5 + 4.0), Points(0.0)),
+        nsh_testing::DragOptions::default(),
     )
     .unwrap();
     let kept = storage

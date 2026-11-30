@@ -9,7 +9,7 @@ use super::*;
 use crate::model::Id;
 use crate::model::daemon::{DetailCache, detail_key};
 use corral_types::{Actor, Check, CheckKind, CheckResult, GateAttempt, GateAttemptState};
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
 fn open() -> GateOpen {
@@ -142,7 +142,7 @@ fn GateFixture() -> impl IntoElement {
 }
 
 fn start<C: Component<Props: Default>>() -> Headless {
-    let mut config = EngineConfig::new(Root::of::<C>());
+    let mut config = EngineConfig::new(nsh_testing::root::windowed_root::<C>());
     config.environment.idiom = nsh_core::platform::Idiom::Terminal;
     config.environment.cell = Some(nsh_core::Size::new(px(8.0), px(16.0)));
     Headless::start(config).unwrap()

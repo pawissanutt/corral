@@ -283,7 +283,7 @@ fn destination_is_restored_from_storage() {
             app.wait_for("id:list-home").unwrap();
         }
         // `inbox` names Activity › Inbox now, no longer the former Home.
-        let mut app = with_storage(config.clone(), &[("corral.destination", "inbox")]);
+        let app = with_storage(config.clone(), &[("corral.destination", "inbox")]);
         let titles: Vec<String> = app
             .screen()
             .layout_nodes()

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use nsh_core::platform::{Idiom, Os};
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use serde_json::json;
 
@@ -43,7 +43,7 @@ fn ModelPickerFixture() -> impl IntoElement {
 
 #[test]
 fn pi_hosted_model_discovery_preserves_keyboard_focus() {
-    let mut config = EngineConfig::new(Root::of::<ModelPickerFixture>());
+    let mut config = EngineConfig::new(nsh_testing::root::windowed_root::<ModelPickerFixture>());
     config.environment.os = Os::Linux;
     config.environment.idiom = Idiom::Desktop;
     let mut app = Headless::start(config).unwrap();
