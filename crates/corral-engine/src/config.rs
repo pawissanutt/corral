@@ -428,6 +428,9 @@ impl Config {
             path: project.path.clone(),
             base: project.base.clone().or_else(|| self.defaults.base.clone()),
             gate: project.gate.clone(),
+            gate_timeout_seconds: project
+                .gate_timeout_seconds
+                .map_or(1800, |value| value.get()),
             reviewer: project.reviewer.clone(),
             profile: project
                 .profile

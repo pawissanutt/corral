@@ -212,6 +212,7 @@ fn op_verb(op: &Op) -> Option<Verb> {
         Op::Drop { .. } => Verb::Drop,
         Op::Reopen { .. } => Verb::Reopen,
         Op::New { .. }
+        | Op::CancelGate { .. }
         | Op::LensDraft { .. }
         | Op::LensRepair { .. }
         | Op::ArtifactAdd { .. }

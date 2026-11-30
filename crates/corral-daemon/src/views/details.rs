@@ -18,6 +18,8 @@ use super::{
     NotFound, REPLY_MAX, citation, fingerprint, json_len, review, rows, task_number, terminal,
 };
 
+mod gate;
+
 const ROW_LIMIT: usize = 100;
 const TEXT_BYTES: usize = 8 * 1024; // Worst-case JSON escaping still fits CONTROL.
 const BINARY_BYTES: usize = 32 * 1024;
@@ -45,59 +47,19 @@ pub(super) fn read(engine: &Engine, query: DetailGet) -> Result<DetailReply> {
             None,
         );
     }
-    // The runner's state can change outside SQLite. Don't pin a snapshot across
-    // liveness probes: the engine may need to re-read a newly committed result.
     if let DetailRef::GateAttempt {
         task,
         attempt,
         before,
     } = &query.target
     {
-        ensure!(
-            query.page.is_none(),
-            "invalid: gate output uses the before offset"
-        );
-        let seq = engine.store.latest_seq()?;
-        let page = engine
-            .gate_attempt_page(task, attempt, *before)?
-            .ok_or(NotFound("gate attempt not found"))?;
-        let etag = fingerprint(&(&query.target, &page))?;
-        return reply(&query, seq, etag, DetailBody::GateAttempt(page), None);
+        return gate::read(engine, &query, task, attempt, *before);
     }
     if matches!(
         &query.target,
         DetailRef::Task { .. } | DetailRef::Plan { .. }
     ) {
-        let (seq, mut model) = engine
-            .store
-            .read_snapshot(|| Ok((engine.store.latest_seq()?, body(engine, &query.target)?)))?;
-        let stable = fingerprint(&(&query.target, &model))?;
-        let attempts = match &mut model {
-            DetailBody::Task(model) => {
-                model.gate_attempt = engine.latest_gate_attempt(&model.task.id)?;
-                model.gate_attempt.iter().collect::<Vec<_>>()
-            }
-            DetailBody::Plan(model) => {
-                if let Some(rows) = &mut model.child_rows {
-                    rows::observe_gate_attempts(engine, rows)?;
-                }
-                model
-                    .child_rows
-                    .iter()
-                    .flatten()
-                    .filter_map(|row| row.gate_attempt.as_ref())
-                    .collect()
-            }
-            _ => Vec::new(),
-        };
-        // A heartbeat or log write must not invalidate an in-progress task/plan page walk.
-        // Conditional live readers use the dedicated GateAttempt detail's full observation.
-        let lifecycle: Vec<_> = attempts
-            .iter()
-            .map(|a| (&a.id, a.state, a.finished))
-            .collect();
-        let etag = fingerprint(&(stable, lifecycle))?;
-        return paginate_reply(&query, seq, etag, model);
+        return gate::task_or_plan(engine, &query);
     }
     if let DetailRef::ProjectBranches { project } = &query.target {
         return project_branches(engine, &query, project);

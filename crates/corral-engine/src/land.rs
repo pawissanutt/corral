@@ -5,6 +5,7 @@ use crate::{
     Actor, CheckKind, CheckResult, Engine, Next, Op, Outcome, Run, Runner, Status, Store, Task,
     checkout::Checkout,
     events::EventKind,
+    gate_attempts::GateStopped,
     pipeline::OperationFailure,
     refuse,
     review::{SendBack, gate_notes, next_done},
@@ -40,8 +41,11 @@ impl Engine {
         let task = self.store.require_task(id)?;
         let worker = self.last_worker(&self.store, &task)?;
         let landing_repo = Checkout::from_run(&worker)?.repo;
-        let _lock =
+        let lock =
             corral_git::landing_lock(&landing_repo).context("acquire repository landing lock")?;
+        #[cfg(target_os = "linux")]
+        crate::gate_fences::require_held_closed(&lock)?;
+        let _lock = corral_git::CommandLease::hold(lock);
         let task = self.store.require_task(id)?;
         let mut worker = self.last_worker(&self.store, &task)?;
         let checkout = Checkout::from_run(&worker)?;
@@ -102,6 +106,16 @@ impl Engine {
         }
         let _target_writer = self.landing_target_writer(&checkout.repo, target)?;
         self.require_previous_gate_closed(id)?;
+        if force {
+            // A stopped attempt is not an ordinary test failure that can be
+            // waived. Explicitly run a new gate instead of reusing its result.
+            let head = corral_git::rev_sha(&checkout.repo, &checkout.branch_ref())
+                .context("read candidate before forced landing")?;
+            self.check_unattended_gate(&worker, &head)?;
+            if let Some(check) = self.store.latest_check(id, CheckKind::Gate, &head)? {
+                self.check_reused_gate(&check)?;
+            }
+        }
         let mut effects_started = false;
         let result = (|| -> Result<()> {
             let target_ref = format!("refs/heads/{target}");
@@ -157,12 +171,25 @@ impl Engine {
             }
             let head = corral_git::rev_sha(&checkout.repo, &checkout.branch_ref())
                 .context("read rebased branch HEAD")?;
+            let gate_can_be_reused = match self.check_unattended_gate(&worker, &head) {
+                // An explicit non-forced approval may run a fresh gate, but an
+                // older green check must not mask a later interrupted attempt.
+                Err(error) if !force && actor != Actor::Auto && error.is::<GateStopped>() => false,
+                result => {
+                    result?;
+                    true
+                }
+            };
+            let prior = self.store.latest_check(id, CheckKind::Gate, &head)?;
+            if (force || actor == Actor::Auto)
+                && let Some(check) = &prior
+            {
+                self.check_reused_gate(check)?;
+            }
             let project = self.project_for(&task)?;
             if let Some(project) = project.as_ref().filter(|project| !project.gate.is_empty()) {
-                let green = self
-                    .store
-                    .latest_check(id, CheckKind::Gate, &head)?
-                    .is_some_and(|check| check.result == CheckResult::Pass);
+                let green = gate_can_be_reused
+                    && prior.is_some_and(|check| check.result == CheckResult::Pass);
                 if !green {
                     if force {
                         skipped.push("gate");
@@ -277,14 +304,18 @@ impl Engine {
                         operation: "approve",
                         reason: APPROVE_FAILED,
                         error: &error,
-                        next: vec![Next::run(approve_op(id, onto)), next_force()],
+                        next: if error.is::<GateStopped>() {
+                            vec![Next::run(approve_op(id, onto))]
+                        } else {
+                            vec![Next::run(approve_op(id, onto)), next_force()]
+                        },
                     },
                     actor,
                 )?;
                 self.record_forced_approve(store, &current, &worker.id, force, &skipped, actor)?;
                 Ok(true)
             })?;
-            if !recorded {
+            if !recorded || error.is::<GateStopped>() {
                 return Err(error);
             }
         }

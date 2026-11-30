@@ -1,6 +1,6 @@
 use std::{
-    fs::{self, File, TryLockError},
-    io::{self, Read, Seek, SeekFrom, Write},
+    fs::{self, File, OpenOptions, TryLockError},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
     thread,
@@ -12,6 +12,17 @@ use corral_types::{GateAttempt, GateAttemptPage, GateAttemptState};
 use jiff::Timestamp;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+
+#[cfg(not(target_os = "linux"))]
+mod compat;
+mod control;
+mod log;
+
+#[cfg(target_os = "linux")]
+use crate::gate_process;
+use control::Decision;
+pub(crate) use control::GateStopped;
+use log::{last_output, read_window};
 
 use crate::{
     Actor, Check, CheckKind, CheckResult, Engine, Next, Op, Run, Store,
@@ -33,10 +44,10 @@ pub(crate) const SCHEMA: &str = "
         UNIQUE(task, id)
     );
     CREATE INDEX IF NOT EXISTS gate_attempts_latest ON gate_attempts(task, seq);
+    CREATE INDEX IF NOT EXISTS gate_attempts_log ON gate_attempts(task, json_extract(document, '$.check.log'));
+    CREATE INDEX IF NOT EXISTS gate_attempts_candidate ON gate_attempts(task, json_extract(document, '$.run'), json_extract(document, '$.sha'), seq);
 ";
 
-const LOG_WINDOW: u64 = 8 * 1024;
-const LOG_LINES: usize = 200;
 // Leave room for both the command and a failed check's notes in worst-case JSON.
 const COMMAND_LIMIT: usize = 768;
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
@@ -48,6 +59,10 @@ struct StoredAttempt {
     attempt: GateAttempt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     interrupted_end: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    decision: Option<Decision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    by: Option<Actor>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -55,6 +70,23 @@ struct Progress {
     heartbeat: Timestamp,
     command: Option<String>,
     step: Option<u32>,
+    #[serde(default)]
+    command_started: Option<Timestamp>,
+    #[serde(default)]
+    command_deadline: Option<Timestamp>,
+    #[serde(default)]
+    cleanup_pending: bool,
+}
+
+impl Progress {
+    fn apply(&self, attempt: &mut GateAttempt) {
+        attempt.heartbeat = Some(self.heartbeat);
+        attempt.command.clone_from(&self.command);
+        attempt.step = self.step;
+        attempt.command_started = self.command_started;
+        attempt.command_deadline = self.command_deadline;
+        attempt.cleanup_pending = self.cleanup_pending;
+    }
 }
 
 struct GateRunner {
@@ -104,11 +136,47 @@ impl Engine {
         let steps = u32::try_from(project.map_or(0, |project| project.gate.len()))
             .context("too many gate commands")?;
         self.require_previous_gate_closed(&run.task)?;
+        if actor == Actor::Auto {
+            self.check_unattended_gate(run, &sha)?;
+        }
         *effects_started = true;
-        let (mut runner, mut log) = GateRunner::start(self, run, sha, round, steps)?;
+        let (mut runner, mut log) = GateRunner::start(self, run, sha, round, steps, actor)?;
+        let commands = runner.commands(&self.store, run, project, &mut log);
+        let path = runner.path.clone();
+        let decision = self
+            .store
+            .decide_gate(&runner.attempt, Decision::Complete)?;
+        if let Some((state, requested)) = decision.stop() {
+            let notes = GateStopped::new(state, &runner.attempt.id, None).to_string();
+            let _ = writeln!(log, "\n{notes}");
+            runner.finish(state, last_output(&log));
+            let by = if state == GateAttemptState::Cancelled {
+                Actor::Owner
+            } else {
+                actor
+            };
+            let blob = self.snapshot_gate_log(&path, || runner.beat())?;
+            let check =
+                self.store_gate_result(&runner.attempt, blob, Some(notes), by, Some(requested))?;
+            let _ = fs::remove_dir_all(&runner.path);
+            return Err(GateStopped::new(state, &runner.attempt.id, check.log.as_deref()).into());
+        }
         let result = (|| {
-            let notes = runner.commands(run, project, &mut log)?;
-            self.record_gate_result(&mut runner, run, notes, actor)
+            let notes = commands?;
+            let blob = self.snapshot_gate_log(&path, || runner.beat())?;
+            ensure!(
+                corral_git::rev_sha(&run.worktree, "HEAD").context("read HEAD after gate")?
+                    == runner.attempt.sha,
+                "HEAD changed while gate was running; run corral gate {} again",
+                run.task
+            );
+            let state = if notes.is_none() {
+                GateAttemptState::Passed
+            } else {
+                GateAttemptState::Failed
+            };
+            runner.finish(state, last_output(&log));
+            self.store_gate_result(&runner.attempt, blob, notes, actor, None)
         })();
         match result {
             Ok(check) => {
@@ -118,7 +186,7 @@ impl Engine {
             }
             Err(error) => {
                 let _ = writeln!(log, "\nGate error: {error:#}");
-                runner.finish(GateAttemptState::Error, None, last_output(&log));
+                runner.finish(GateAttemptState::Error, last_output(&log));
                 self.store
                     .transaction(|store| store.finish_gate_attempt(&runner.attempt))?;
                 Err(error)
@@ -146,6 +214,12 @@ impl Engine {
         if attempt.check.is_some() {
             return Ok(());
         }
+        if tree_unconfirmed(&self.gate_path(&attempt.task, &attempt.id)) {
+            return Err(refuse(
+                "the previous gate command tree is not confirmed stopped",
+                vec![],
+            ));
+        }
         let Some(log) = self.open_gate_log(attempt)? else {
             return Ok(());
         };
@@ -163,32 +237,37 @@ impl Engine {
         }
     }
 
-    fn record_gate_result(
+    fn snapshot_gate_log(&self, path: &Path, heartbeat: impl FnMut()) -> Result<(String, u64)> {
+        let log = File::open(path.join("output.log")).context("open completed gate log")?;
+        let bytes = log.metadata().context("stat completed gate log")?.len();
+        self.prepare_gate_log(log, bytes, heartbeat)
+    }
+
+    fn store_gate_result(
         &self,
-        runner: &mut GateRunner,
-        run: &Run,
+        attempt: &GateAttempt,
+        blob: (String, u64),
         notes: Option<String>,
         actor: Actor,
+        stop_requested: Option<Timestamp>,
     ) -> Result<Check> {
-        let log = File::open(runner.path.join("output.log")).context("open completed gate log")?;
-        let output_at = last_output(&log);
-        let bytes = log.metadata().context("stat completed gate log")?.len();
-        let blob = self.prepare_gate_log(log, bytes, || runner.beat())?;
-        ensure!(
-            corral_git::rev_sha(&run.worktree, "HEAD").context("read HEAD after gate")?
-                == runner.attempt.sha,
-            "HEAD changed while gate was running; run corral gate {} again",
-            run.task
-        );
-        let pass = notes.is_none();
-        let prefix = runner.attempt.sha.get(..8).context("invalid gate SHA")?;
-        let title = format!("gate-{prefix}-{}.log", runner.attempt.id);
+        let pass = attempt.state == GateAttemptState::Passed;
+        let prefix = attempt.sha.get(..8).context("invalid gate SHA")?;
+        let title = format!("gate-{prefix}-{}.log", attempt.id);
         self.store.transaction(|store| {
+            // Concurrent observers may both discover a drained orphan. Only one
+            // attaches its immutable log and records a check for the attempt.
+            if let Some(check) = store
+                .gate_attempt(&attempt.task, &attempt.id)?
+                .and_then(|stored| stored.attempt.check)
+            {
+                return Ok(check);
+            }
             let artifact = self.add_gate_log_in(
                 store,
                 ArtifactTarget {
-                    owner: ArtifactOwner::Task(&run.task),
-                    run: Some(&run.id),
+                    owner: ArtifactOwner::Task(&attempt.task),
+                    run: Some(&attempt.run),
                     actor,
                     replaces: None,
                     note: Default::default(),
@@ -197,9 +276,9 @@ impl Engine {
                 &title,
             )?;
             let check = Check {
-                task: run.task.clone(),
+                task: attempt.task.clone(),
                 kind: CheckKind::Gate,
-                key: runner.attempt.sha.clone(),
+                key: attempt.sha.clone(),
                 result: if pass {
                     CheckResult::Pass
                 } else {
@@ -209,26 +288,26 @@ impl Engine {
                 log: Some(artifact.reference()),
                 by: actor,
                 at: Timestamp::now(),
-                round: Some(runner.attempt.round),
-                run: Some(run.id.clone()),
+                round: Some(attempt.round),
+                run: Some(attempt.run.clone()),
             };
-            runner.finish(
-                if pass {
-                    GateAttemptState::Passed
-                } else {
-                    GateAttemptState::Failed
-                },
-                Some(check.clone()),
-                output_at,
-            );
-            store.finish_gate_attempt(&runner.attempt)?;
+            let finished = GateAttempt {
+                check: Some(check.clone()),
+                ..attempt.clone()
+            };
+            store.finish_gate_attempt(&finished)?;
             store.insert_check(&check)?;
             let mut event = serde_json::to_value(&check).context("encode gate event")?;
-            event["attempt_id"] = serde_json::Value::String(runner.attempt.id.clone());
+            event["attempt_id"] = attempt.id.clone().into();
+            event["state"] = serde_json::to_value(attempt.state).context("encode gate state")?;
+            if let Some(at) = stop_requested {
+                event["stop_requested_at"] =
+                    serde_json::to_value(at).context("encode gate stop time")?;
+            }
             self.event(
                 store,
-                Some(&run.task),
-                Some(&run.id),
+                Some(&attempt.task),
+                Some(&attempt.run),
                 EventKind::Gate,
                 actor,
                 event,
@@ -307,23 +386,25 @@ impl Engine {
     }
 
     fn observe_gate(&self, mut stored: StoredAttempt) -> Result<StoredAttempt> {
-        let attempt = &mut stored.attempt;
-        if attempt.finished.is_some() {
+        if stored.attempt.finished.is_some() {
             return Ok(stored);
         }
-        let path = self.gate_path(&attempt.task, &attempt.id);
+        let path = self.gate_path(&stored.attempt.task, &stored.attempt.id);
         let alive = lease_held(&path);
         if alive != Some(true)
-            && let Some(finished) = self.store.gate_attempt(&attempt.task, &attempt.id)?
-            && finished.attempt.finished.is_some()
+            && let Some(latest) = self
+                .store
+                .gate_attempt(&stored.attempt.task, &stored.attempt.id)?
         {
             // A normal exit publishes its result before releasing its lease.
-            return Ok(finished);
+            stored = latest;
+            if stored.attempt.finished.is_some() {
+                return Ok(stored);
+            }
         }
+        let attempt = &mut stored.attempt;
         if let Some(progress) = read_progress(&path) {
-            attempt.heartbeat = Some(progress.heartbeat);
-            attempt.command = progress.command;
-            attempt.step = progress.step;
+            progress.apply(attempt);
         }
         let log = File::open(path.join("output.log")).ok();
         attempt.last_output = log.as_ref().and_then(last_output);
@@ -331,20 +412,72 @@ impl Engine {
         let fresh = attempt
             .heartbeat
             .is_some_and(|at| now.as_second().saturating_sub(at.as_second()) < STALE_SECONDS);
-        attempt.state = match alive {
-            Some(false) => GateAttemptState::Interrupted,
-            Some(true) if fresh => GateAttemptState::Running,
-            _ => GateAttemptState::Stale,
+        let stop = stored.decision.and_then(Decision::stop);
+        attempt.cleanup_pending |= stop.is_some();
+        attempt.can_cancel = cfg!(target_os = "linux")
+            && alive == Some(true)
+            && stored.decision.is_none()
+            && !attempt.cleanup_pending;
+        attempt.state = if alive == Some(true) && fresh {
+            GateAttemptState::Running
+        } else {
+            GateAttemptState::Stale
         };
-        if attempt.state == GateAttemptState::Interrupted {
-            // The exact exit time is unknown. Freeze the log at observation, even if an
-            // orphaned shell still has its old output handle.
-            attempt.finished = Some(now);
-            stored.interrupted_end = Some(
-                log.and_then(|file| file.metadata().ok())
-                    .map_or(0, |m| m.len()),
-            );
-            return self.store.record_gate_interruption(stored);
+        if alive != Some(false) {
+            return Ok(stored);
+        }
+        // After runner loss, a distinct descriptor in the command supervisor keeps
+        // the log lease until the entire tree has drained. Do not settle early.
+        if log
+            .as_ref()
+            .is_some_and(|file| file.try_lock_shared().is_err())
+            || tree_unconfirmed(&path)
+        {
+            attempt.cleanup_pending = true;
+            return Ok(stored);
+        }
+        let read_only = self
+            .store
+            .connection
+            .is_readonly("main")
+            .context("read gate store mode")?;
+        attempt.finished = Some(now);
+        attempt.cleanup_pending = false;
+        stored.interrupted_end = Some(
+            log.and_then(|file| file.metadata().ok())
+                .map_or(0, |m| m.len()),
+        );
+        if let Some((state, requested)) = stop {
+            attempt.state = state;
+            if !read_only {
+                let actor = if state == GateAttemptState::Cancelled {
+                    Actor::Owner
+                } else {
+                    stored.by.unwrap_or(Actor::Auto)
+                };
+                let notes = GateStopped::new(state, &attempt.id, None).to_string();
+                let blob = self.snapshot_gate_log(&path, || {})?;
+                attempt.check = Some(self.store_gate_result(
+                    attempt,
+                    blob,
+                    Some(notes),
+                    actor,
+                    Some(requested),
+                )?);
+                stored.interrupted_end = None;
+            }
+        } else {
+            attempt.state = GateAttemptState::Interrupted;
+            if !read_only {
+                let observed = self.store.record_gate_interruption(stored)?;
+                // An owner can commit cancellation after the lease reread but
+                // before this CAS. Reconcile that decision before any caller
+                // treats the attempt as reusable or advances its pipeline.
+                if observed.attempt.finished.is_none() {
+                    return self.observe_gate(observed);
+                }
+                return Ok(observed);
+            }
         }
         Ok(stored)
     }
@@ -367,10 +500,16 @@ impl Store {
 
     fn record_gate_interruption(&self, stored: StoredAttempt) -> Result<StoredAttempt> {
         let attempt = &stored.attempt;
-        let updated = self.connection.execute(
-            "UPDATE gate_attempts SET document=?3 WHERE task=?1 AND id=?2 AND json_extract(document, '$.finished') IS NULL",
-            params![attempt.task, attempt.id, encode(&stored)?],
-        ).context("record observed gate interruption")?;
+        let updated = self
+            .connection
+            .execute(
+                "UPDATE gate_attempts SET document=?3 WHERE task=?1 AND id=?2
+                AND json_extract(document, '$.finished') IS NULL
+                AND json_extract(document, '$.decision.cancelled') IS NULL
+                AND json_extract(document, '$.decision.timed_out') IS NULL",
+                params![attempt.task, attempt.id, encode(&stored)?],
+            )
+            .context("record observed gate interruption")?;
         if updated == 0 {
             return self
                 .gate_attempt(&attempt.task, &attempt.id)?
@@ -397,6 +536,7 @@ impl GateRunner {
         sha: String,
         round: u32,
         steps: u32,
+        by: Actor,
     ) -> Result<(Self, File)> {
         let parent = engine.gate_path(&run.task, "");
         fs::create_dir_all(&parent).context("create gate attempts directory")?;
@@ -410,9 +550,14 @@ impl GateRunner {
             .file_name()
             .and_then(|name| name.to_str())
             .context("read gate attempt id")?;
+        File::create(path.join("launch.lock")).context("create gate launch lock")?;
         let lease = File::create(path.join("runner.lock")).context("create gate runner lease")?;
         lease.lock().context("acquire gate runner lease")?;
-        let log = File::create(path.join("output.log")).context("create gate log")?;
+        let log = OpenOptions::new()
+            .create_new(true)
+            .append(true)
+            .open(path.join("output.log"))
+            .context("create gate log")?;
         log.lock().context("lock gate output for command writers")?;
         let started = Timestamp::now();
         let mut runner = Self {
@@ -427,6 +572,10 @@ impl GateRunner {
                 last_output: None,
                 command: None,
                 step: None,
+                command_started: None,
+                command_deadline: None,
+                cleanup_pending: false,
+                can_cancel: false,
                 steps,
                 state: GateAttemptState::Running,
                 finished: None,
@@ -438,35 +587,37 @@ impl GateRunner {
                 heartbeat: started,
                 command: None,
                 step: None,
+                command_started: None,
+                command_deadline: None,
+                cleanup_pending: false,
             },
             published: Instant::now(),
         };
         runner.publish()?;
+        let stored = StoredAttempt {
+            attempt: runner.attempt.clone(),
+            interrupted_end: None,
+            decision: None,
+            by: Some(by),
+        };
         engine
             .store
             .connection
             .execute(
                 "INSERT INTO gate_attempts(task, id, document) VALUES(?1, ?2, ?3)",
-                params![run.task, runner.attempt.id, encode(&runner.attempt)?],
+                params![run.task, runner.attempt.id, encode(&stored)?],
             )
             .context("start gate attempt")?;
         let _ = dir.keep();
         Ok((runner, log))
     }
 
-    fn finish(
-        &mut self,
-        state: GateAttemptState,
-        check: Option<Check>,
-        last_output: Option<Timestamp>,
-    ) {
+    fn finish(&mut self, state: GateAttemptState, last_output: Option<Timestamp>) {
+        self.progress.apply(&mut self.attempt);
+        self.attempt.cleanup_pending = false;
         self.attempt.state = state;
         self.attempt.finished = Some(Timestamp::now());
-        self.attempt.check = check;
         self.attempt.last_output = last_output;
-        self.attempt.heartbeat = Some(self.progress.heartbeat);
-        self.attempt.command.clone_from(&self.progress.command);
-        self.attempt.step = self.progress.step;
     }
 
     fn publish(&mut self) -> Result<()> {
@@ -495,18 +646,33 @@ impl GateRunner {
 
     fn commands(
         &mut self,
+        store: &Store,
         run: &Run,
         project: Option<&EffectiveProject>,
         log: &mut File,
     ) -> Result<Option<String>> {
         if let Some(project) = project {
             for (index, line) in project.gate.iter().enumerate() {
+                if store.gate_decision(&self.attempt)?.is_some() {
+                    break;
+                }
                 self.progress.command = Some(command_title(line));
                 self.progress.step =
                     Some(u32::try_from(index + 1).context("gate step index overflow")?);
+                let started = Instant::now();
+                let wall = Timestamp::now();
+                self.progress.command_started = Some(wall);
+                self.progress.command_deadline = Some(
+                    wall.checked_add(jiff::SignedDuration::from_secs(i64::from(
+                        project.gate_timeout_seconds,
+                    )))
+                    .context("calculate gate command deadline")?,
+                );
                 self.publish()?;
-                writeln!(log, "$ {line}").context("write gate command to log")?;
-                let status = self.run_command(run, project, log, line)?;
+                let Some(status) = self.run_command(store, run, project, log, line, started)?
+                else {
+                    break;
+                };
                 if !status.success() {
                     writeln!(log, "\n{status}").context("write gate failure to log")?;
                     return Ok(Some(command_title(line)));
@@ -518,19 +684,19 @@ impl GateRunner {
 
     fn run_command(
         &mut self,
+        store: &Store,
         run: &Run,
         project: &EffectiveProject,
-        log: &File,
+        mut log: &File,
         line: &str,
-    ) -> Result<ExitStatus> {
+        started: Instant,
+    ) -> Result<Option<ExitStatus>> {
         let mut command = Command::new("sh");
         command
             .args(["-c", line])
             .current_dir(&run.worktree)
             .envs(&project.env)
-            .stdin(Stdio::null())
-            .stdout(log.try_clone().context("clone gate stdout log")?)
-            .stderr(log.try_clone().context("clone gate stderr log")?);
+            .stdin(Stdio::null());
         if is_acp_worker(run) {
             for key in std::env::vars_os()
                 .map(|(key, _)| key)
@@ -542,15 +708,70 @@ impl GateRunner {
                 }
             }
         }
-        #[cfg(unix)]
-        let _work_lease = inherit_work_lease(&mut command, log)?;
-        let _checkout_leases = corral_git::inherit_command_leases(&mut command)?;
-        let mut child = command
-            .spawn()
-            .with_context(|| format!("run gate line {:?}", command_title(line)))?;
+        let launch = control::lock_launch(&self.path)?.context("gate launch lock disappeared")?;
+        if store.gate_decision(&self.attempt)?.is_some() {
+            return Ok(None);
+        }
+        writeln!(log, "$ {line}").context("write gate command to log")?;
+        #[cfg(target_os = "linux")]
+        let fences;
+        #[cfg(target_os = "linux")]
+        let process = {
+            let mut tree = OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .open(self.path.join("tree.state"))
+                .context("open gate command tree state")?;
+            tree.write_all(format!("0{}", linux_boot_id()?).as_bytes())
+                .context("write gate command boot identity")?;
+            fences = crate::gate_fences::GateFences::arm(&self.path)?;
+            gate_process::spawn(command, log, &tree)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let process = compat::spawn(command, log, &self.path);
+        drop(launch);
+        let mut child =
+            process.with_context(|| format!("run gate line {:?}", command_title(line)))?;
+        #[cfg(target_os = "linux")]
+        let _fences = fences;
+        let limit = Duration::from_secs(u64::from(project.gate_timeout_seconds));
+        let mut failure = None;
+        let mut stopping = false;
         loop {
-            if let Some(status) = child.try_wait().context("wait for gate command")? {
-                return Ok(status);
+            if !stopping {
+                let decision = if started.elapsed() >= limit {
+                    store
+                        .decide_gate(&self.attempt, Decision::TimedOut(Timestamp::now()))
+                        .map(Some)
+                } else {
+                    store.gate_decision(&self.attempt)
+                };
+                match decision {
+                    Ok(decision) => stopping = decision.and_then(Decision::stop).is_some(),
+                    Err(error) => {
+                        failure = Some(error);
+                        stopping = true;
+                    }
+                }
+                if stopping {
+                    child.request_stop();
+                    self.progress.cleanup_pending = true;
+                    self.beat();
+                }
+            }
+            match child.try_wait().context("wait for gate command tree") {
+                Ok(Some(status)) => {
+                    self.progress.cleanup_pending = false;
+                    return failure.map_or_else(|| Ok((!stopping).then_some(status)), Err);
+                }
+                Ok(None) => (),
+                Err(error) => {
+                    failure.get_or_insert(error);
+                    stopping = true;
+                    child.request_stop();
+                    self.progress.cleanup_pending = true;
+                }
             }
             self.beat();
             thread::sleep(Duration::from_millis(100));
@@ -558,24 +779,40 @@ impl GateRunner {
     }
 }
 
-#[cfg(unix)]
-fn inherit_work_lease(command: &mut Command, log: &File) -> Result<std::os::fd::OwnedFd> {
-    use std::os::{fd::AsRawFd as _, unix::process::CommandExt as _};
+#[cfg(target_os = "linux")]
+fn linux_boot_id() -> Result<String> {
+    Ok(fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .context("read Linux boot identity")?
+        .trim()
+        .to_owned())
+}
 
-    let hold = rustix::io::fcntl_dupfd_cloexec(log, 3).context("duplicate gate command lease")?;
-    let fd = hold.as_raw_fd();
-    // SAFETY: the caller keeps `hold` open across spawn. The descriptor is never
-    // stdin/out/err, and the post-fork hook does only an async-signal-safe fcntl in
-    // the child, leaving the parent's close-on-exec flag intact for other spawns.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
+pub(crate) fn tree_unconfirmed(path: &Path) -> bool {
+    let marker = path.join("tree.state");
+    match fs::symlink_metadata(&marker) {
+        Ok(meta) if meta.is_file() => (),
+        // Legacy attempts depended on the inherited log lock. A new attempt has
+        // no marker until its first command is ready to spawn.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return false,
+        _ => return true,
     }
-    Ok(hold)
+    let mut state = String::new();
+    if File::open(&marker)
+        .and_then(|file| file.take(128).read_to_string(&mut state))
+        .is_err()
+    {
+        return true;
+    }
+    match state.as_bytes().first() {
+        None | Some(b'0' | b'D') => false,
+        // Only a valid marker from a previous boot can be treated as drained.
+        #[cfg(target_os = "linux")]
+        Some(b'A') => {
+            let boot = &state[1..];
+            !linux_boot_id().is_ok_and(|current| boot.len() == current.len() && boot != current)
+        }
+        _ => true,
+    }
 }
 
 fn command_title(line: &str) -> String {
@@ -586,7 +823,7 @@ fn command_title(line: &str) -> String {
     }
 }
 
-fn lease_held(path: &Path) -> Option<bool> {
+pub(crate) fn lease_held(path: &Path) -> Option<bool> {
     let lease = File::open(path.join("runner.lock")).ok()?;
     match lease.try_lock_shared() {
         Ok(()) => Some(false),
@@ -598,78 +835,4 @@ fn lease_held(path: &Path) -> Option<bool> {
 fn read_progress(path: &Path) -> Option<Progress> {
     let file = File::open(path.join("progress.json")).ok()?;
     serde_json::from_reader(file.take(8 * 1024)).ok()
-}
-
-fn last_output(file: &File) -> Option<Timestamp> {
-    let metadata = file.metadata().ok()?;
-    if metadata.len() == 0 {
-        return None;
-    }
-    Timestamp::try_from(metadata.modified().ok()?).ok()
-}
-
-fn read_window(
-    mut log: File,
-    before: Option<u64>,
-    limit: Option<u64>,
-) -> Result<(u64, u64, u64, String)> {
-    let metadata = log.metadata().context("stat gate log")?;
-    ensure!(metadata.is_file(), "gate log is not a regular file");
-    let total = metadata.len().min(limit.unwrap_or(u64::MAX));
-    let end = before.unwrap_or(total).min(total);
-    let start = end.saturating_sub(LOG_WINDOW);
-    log.seek(SeekFrom::Start(start))
-        .context("seek gate log window")?;
-    let mut bytes = Vec::with_capacity((end - start) as usize);
-    log.take(end - start)
-        .read_to_end(&mut bytes)
-        .context("read gate log window")?;
-    // Limit rendered rows as well as bytes. Keep an exact byte cursor for what was omitted.
-    let content_end = bytes.len() - usize::from(bytes.last() == Some(&b'\n'));
-    let first = bytes[..content_end]
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, byte)| **byte == b'\n')
-        .nth(LOG_LINES - 1)
-        .map_or_else(
-            || {
-                // If the byte cap split a UTF-8 scalar, leave it whole in the earlier
-                // window. Align forward to stay within the byte cap.
-                if start == 0 {
-                    0
-                } else {
-                    bytes
-                        .iter()
-                        .take(3)
-                        .take_while(|b| **b & 0xc0 == 0x80)
-                        .count()
-                }
-            },
-            |(at, _)| at + 1,
-        );
-    Ok((
-        start + first as u64,
-        start + bytes.len() as u64,
-        total,
-        String::from_utf8_lossy(&bytes[first..]).into_owned(),
-    ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn earlier_cursor_keeps_a_utf8_scalar_at_the_window_boundary() {
-        let mut file = tempfile::tempfile().unwrap();
-        // The default tail byte offset is two bytes into the four-byte scalar.
-        let text = format!("prefix🧪{}", "x".repeat(LOG_WINDOW as usize - 2));
-        file.write_all(text.as_bytes()).unwrap();
-        let (start, end, total, tail) = read_window(file.try_clone().unwrap(), None, None).unwrap();
-        let (head_start, head_end, _, head) = read_window(file, Some(start), None).unwrap();
-        assert_eq!((head_start, head_end, end), (0, start, total));
-        assert!(end - start <= LOG_WINDOW);
-        assert!(head + &tail == text, "paging lost the multibyte marker");
-    }
 }

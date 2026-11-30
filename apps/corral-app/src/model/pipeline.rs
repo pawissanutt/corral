@@ -2,7 +2,7 @@
 //! says it, and the plain phrase a row shows ("gate passed · review round 1 of 2"). Both read
 //! the served row and the rail `daemon_board` derives from it; nothing here is guessed.
 
-use corral_types::{CheckResult, GateAttemptState, Status};
+use corral_types::{CheckResult, Status};
 
 use crate::model::board::Mark;
 use crate::model::daemon::{Feed, Link, Task};
@@ -117,9 +117,15 @@ pub fn pipeline(task: &Task) -> [PipelineStep; 4] {
 /// On a disconnected board the last live observation cannot claim a runner is still alive.
 pub fn observed_pipeline(task: &Task, feed: &Feed) -> [PipelineStep; 4] {
     let mut steps = pipeline(task);
-    if feed.link != Link::Up && task.gate_attempt().is_some_and(gate::live) {
-        steps[1].stage = Stage::Stale;
-        steps[1].sentence = "runner liveness unknown offline".to_owned();
+    if feed.link != Link::Up
+        && let Some(attempt) = task.gate_attempt()
+    {
+        if attempt.cleanup_pending {
+            steps[1].sentence = "gate cleanup unconfirmed offline".to_owned();
+        } else if gate::live(attempt) {
+            steps[1].stage = Stage::Stale;
+            steps[1].sentence = "runner liveness unknown offline".to_owned();
+        }
     }
     steps
 }
@@ -151,12 +157,10 @@ pub fn phrase(task: &Task, feed: &Feed) -> String {
                 match gate.stage {
                     Stage::Ok => parts.push("gate passed".to_owned()),
                     Stage::Fail => parts.push(
-                        match task.gate_attempt().map(|attempt| attempt.state) {
-                            Some(GateAttemptState::Interrupted) => "gate interrupted",
-                            Some(GateAttemptState::Error) => "gate could not run",
-                            _ => "gate failed",
-                        }
-                        .to_owned(),
+                        task.gate_attempt()
+                            .and_then(gate::status)
+                            .unwrap_or("gate failed")
+                            .to_owned(),
                     ),
                     Stage::Wait => parts.push("no gate result yet".to_owned()),
                     _ => {}
@@ -225,7 +229,7 @@ fn children(task: &Task, feed: &Feed) -> String {
 
 #[cfg(test)]
 mod tests {
-    use corral_types::{Actor, Check, CheckKind};
+    use corral_types::{Actor, Check, CheckKind, GateAttemptState};
 
     use super::*;
     use crate::model::daemon::{bare_task, task_row};

@@ -732,34 +732,61 @@ pub fn fast_forward_in_worktree_guarded<G>(
 
 /// Serialize corral landing across worktrees and workspace stores sharing this repository.
 pub fn landing_lock(repo: &Path) -> Result<std::fs::File> {
-    let file = open_landing_lock(repo)?;
+    let (file, path) = open_landing_lock(repo)?;
     file.lock().context("locking project landing")?;
+    confirm_landing_lock(&file, &path)?;
     Ok(file)
 }
 
 /// Nonblocking variant for sync, which must not wait behind a running post-land command.
 pub fn try_landing_lock(repo: &Path) -> Result<Option<std::fs::File>> {
-    let file = open_landing_lock(repo)?;
+    let (file, path) = open_landing_lock(repo)?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => {
+            confirm_landing_lock(&file, &path)?;
+            Ok(Some(file))
+        }
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(e)) => Err(e).context("locking project landing"),
     }
 }
 
-fn open_landing_lock(repo: &Path) -> Result<std::fs::File> {
+fn open_landing_lock(repo: &Path) -> Result<(std::fs::File, std::path::PathBuf)> {
     let common = git(
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
     let path = Path::new(common.trim()).join("corral-landing.lock");
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options
         .open(&path)
         .with_context(|| format!("opening {}", path.display()))?;
-    Ok(file)
+    confirm_landing_lock(&file, &path)?;
+    Ok((file, path))
+}
+
+fn confirm_landing_lock(file: &std::fs::File, path: &Path) -> Result<()> {
+    let open = file.metadata().context("stat the open landing lock")?;
+    let visible = std::fs::symlink_metadata(path).context("stat the visible landing lock")?;
+    anyhow::ensure!(
+        open.is_file() && visible.is_file(),
+        "landing lock must be a regular file"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        anyhow::ensure!(
+            open.nlink() == 1 && open.dev() == visible.dev() && open.ino() == visible.ino(),
+            "landing lock was replaced or aliased"
+        );
+    }
+    Ok(())
 }
 
 /// Fast-forward the exact checked candidate, refusing base/branch movement.

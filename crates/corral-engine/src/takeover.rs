@@ -206,7 +206,8 @@ impl Engine {
                 vec![],
             ));
         }
-        let result = self.takeover_snapshot(id, path, &file);
+        let result = require_gate_resource_closed(&path)
+            .and_then(|()| self.takeover_snapshot(id, path, &file));
         // An unrelated concurrent fork can briefly copy a CLOEXEC descriptor.
         // This probe doesn't enroll the lock in any child, so unlock explicitly.
         file.unlock().context("release task checkout probe")?;
@@ -226,6 +227,7 @@ impl Engine {
                 vec![],
             ));
         }
+        require_gate_resource_closed(&path)?;
         self.takeover_snapshot(id, path, &file)
     }
 
@@ -259,6 +261,7 @@ impl Engine {
         crate::checkout::verify_linked_checkout(&repo, &run.worktree, &run.branch, false)?;
         let lock = repo_lock_path(&repo, id)?;
         let file = open_checkout_lock(&lock, true)?;
+        require_gate_resource_closed(&lock)?;
         let (device, inode) = file_identity(&require_visible_lock(&lock, &file)?);
         Ok(WriterLock {
             lock: Some(lock),
@@ -460,7 +463,18 @@ fn try_writer(path: &Path) -> Result<Option<CheckoutGuard>> {
         return Ok(None);
     }
     require_visible_lock(path, &file)?;
+    require_gate_resource_closed(path)?;
     Ok(Some(CheckoutGuard::hold(file)))
+}
+
+fn require_gate_resource_closed(path: &Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    return crate::gate_fences::require_closed(path);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        Ok(())
+    }
 }
 
 fn is_task_id(id: &str) -> bool {

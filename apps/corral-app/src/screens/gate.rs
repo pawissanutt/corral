@@ -5,7 +5,7 @@
 //! up from the end pins the window the owner is reading (`GateUi::held`) so the text does not
 //! slide under them, and scrolling back to the end, or Newest, follows again. Earlier output
 //! reads the window before the shown one. test ids `gate` (`gate-done`), `gate-facts`,
-//! `gate-log`, `btn-gate-cite`, `btn-gate-older`, `btn-gate-newest`, `btn-gate-retry`.
+//! `gate-log`, `btn-cancel-gate`, `btn-gate-cite`, `btn-gate-older`, `btn-gate-newest`, `btn-gate-retry`.
 
 use corral_protocol::detail::{DetailBody, DetailGet, DetailRef};
 use corral_types::GateAttemptPage;
@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 use crate::model::daemon::{Feed, Link};
 use crate::model::gate::{self, GateOpen, GateUi, GateView, due, target};
 use crate::model::text::span;
-use crate::model::{Effect, Form};
+use crate::model::{Act, Effect, Form};
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, button};
 use crate::ui::kit::notice::notice;
@@ -223,9 +223,23 @@ fn head(app: AppState, v: &GateView) -> AnyElement {
         .follow
         .clone()
         .map(|(hue, said)| notice(app, hue, &vec![span(said)], None));
+    let cancel = v.cancel.clone().map(|op| {
+        button(
+            app,
+            "Cancel gate…",
+            ButtonKind::Ghost,
+            "btn-cancel-gate",
+            move || {
+                let op = op.clone();
+                app.act(app.work, |state, _| {
+                    vec![Effect::Act(Act::new(&mut state.ids, op, false))]
+                });
+            },
+        )
+    });
     view()
         .gap(px(if form == Form::Terminal { 0.0 } else { 10.0 }))
-        .child(notice(app, hue, &vec![span(said)], None))
+        .child(notice(app, hue, &vec![span(said)], cancel))
         .child(facts)
         .children(result)
         .children(cite)

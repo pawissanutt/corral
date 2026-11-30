@@ -11,8 +11,9 @@ use serde_json::json;
 use crate::{
     Actor, Blocked, CheckKind, CheckResult, Engine, Next, Op, PipelineMode, Role, Run, Status,
     Store, Task, as_refusal, checkout::Checkout, dispatch::worker::candidate::is_acp_worker,
-    events::EventKind, review::gate_notes, review_verdict::changed_approved_candidate,
-    takeover::is_checkout_reserved, tasks::next_force_approve,
+    events::EventKind, gate_attempts::GateStopped, review::gate_notes,
+    review_verdict::changed_approved_candidate, takeover::is_checkout_reserved,
+    tasks::next_force_approve,
 };
 
 pub(crate) const GATE_FAILED: &str = "gate failed";
@@ -34,9 +35,10 @@ impl Engine {
         if task.status != Status::Review {
             return self.clean_terminal_pipeline_lock(&task);
         }
-        let Some(_lock) = self.pipeline_lock(id, false, true)? else {
+        let Some(lock) = self.pipeline_lock(id, false, true)? else {
             return Ok(());
         };
+        let _lock = corral_git::CommandLease::hold(lock);
         if let Some(worker) = self
             .store
             .latest_run(id, Role::Worker)?
@@ -66,10 +68,14 @@ impl Engine {
                             operation: "pipeline",
                             reason: PIPELINE_FAILED,
                             error,
-                            next: vec![
-                                Next::run(Op::Gate { id: id.into() }),
-                                next_force_approve(id),
-                            ],
+                            next: if error.is::<GateStopped>() {
+                                vec![Next::run(Op::Gate { id: id.into() })]
+                            } else {
+                                vec![
+                                    Next::run(Op::Gate { id: id.into() }),
+                                    next_force_approve(id),
+                                ]
+                            },
                         },
                         Actor::Auto,
                     )?;
@@ -120,15 +126,23 @@ impl Engine {
         let outcome = if let Some(project) = project.as_ref().filter(|p| !p.gate.is_empty()) {
             // A legacy gate for this SHA may have read a mutable worktree.
             // Reuse only an isolated check from this same ACP run.
-            match self
-                .store
-                .latest_check(id, CheckKind::Gate, sha)?
-                .filter(|check| check.run.as_deref() == Some(run.id.as_str()))
-            {
-                Some(check) => Ok(check),
-                None => self.run_gate(run, task.round, Some(project), Actor::Auto, &mut false),
-            }
-            .map(|check| (check.result == CheckResult::Pass, check.notes))
+            self.check_unattended_gate(run, sha)
+                .and_then(|()| {
+                    match self
+                        .store
+                        .latest_check(id, CheckKind::Gate, sha)?
+                        .filter(|check| check.run.as_deref() == Some(run.id.as_str()))
+                    {
+                        Some(check) => {
+                            self.check_reused_gate(&check)?;
+                            Ok(check)
+                        }
+                        None => {
+                            self.run_gate(run, task.round, Some(project), Actor::Auto, &mut false)
+                        }
+                    }
+                })
+                .map(|check| (check.result == CheckResult::Pass, check.notes))
         } else {
             Ok((true, None))
         };
@@ -201,6 +215,7 @@ impl Engine {
         let checkout = Checkout::from_run(&worker)?;
         let head = corral_git::rev_sha(&checkout.repo, &checkout.branch_ref())
             .context("read pipeline branch HEAD")?;
+        self.check_unattended_gate(&worker, &head)?;
         if self
             .store
             .bound_approval_sha(&task)?
@@ -211,7 +226,10 @@ impl Engine {
         let project = self.project_for(&task)?;
         let checked = if let Some(project) = project.as_ref().filter(|p| !p.gate.is_empty()) {
             let check = match self.store.latest_check(id, CheckKind::Gate, &head)? {
-                Some(check) => check,
+                Some(check) => {
+                    self.check_reused_gate(&check)?;
+                    check
+                }
                 None => self.run_gate(
                     &worker,
                     task.round,
@@ -313,9 +331,10 @@ impl Engine {
         operation: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         self.store.require_task(id)?;
-        let _lock = self
+        let lock = self
             .pipeline_lock(id, true, true)?
             .context("acquire task pipeline lock")?;
+        let _lock = corral_git::CommandLease::hold(lock);
         let result = operation();
         let cleanup = self.unlink_terminal_pipeline_lock(id);
         match result {

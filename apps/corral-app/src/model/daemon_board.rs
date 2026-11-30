@@ -113,18 +113,17 @@ impl Task {
         }
         match self.status() {
             Status::Review if self.row.ready => "ready to land".into(),
-            Status::Review => match (&self.row.gate, &self.row.review) {
-                _ if self.gate_attempt().is_some_and(|attempt| {
-                    attempt.state == corral_types::GateAttemptState::Running
-                }) =>
-                {
-                    "gate running".into()
+            Status::Review => {
+                if let Some(words) = self.gate_attempt().and_then(crate::model::gate::status) {
+                    return words.to_owned();
                 }
-                (Some(gate), _) if gate.result == CheckResult::Fail => "gate failed".into(),
-                (None, _) => "no gate result yet".into(),
-                (Some(_), None) => "in review".into(),
-                (Some(_), Some(_)) => "reviewed".into(),
-            },
+                match (&self.row.gate, &self.row.review) {
+                    (Some(gate), _) if gate.result == CheckResult::Fail => "gate failed".into(),
+                    (None, _) => "no gate result yet".into(),
+                    (Some(_), None) => "in review".into(),
+                    (Some(_), Some(_)) => "reviewed".into(),
+                }
+            }
             Status::Running => match &self.row.run {
                 Some(run) => format!("{} running", run.profile),
                 None => "running".into(),

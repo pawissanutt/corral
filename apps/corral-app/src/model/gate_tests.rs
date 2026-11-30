@@ -12,6 +12,10 @@ pub(crate) fn attempt(state: GateAttemptState) -> GateAttempt {
         heartbeat: Some(jiff::Timestamp::from_second(102).unwrap()),
         last_output: Some(jiff::Timestamp::from_second(101).unwrap()),
         command: Some("just gate".into()),
+        command_started: None,
+        command_deadline: None,
+        cleanup_pending: false,
+        can_cancel: false,
         step: Some(1),
         steps: 3,
         state,
@@ -91,6 +95,62 @@ fn the_log_catches_up_after_reconnect_without_moving_a_held_window() {
     assert_eq!(pinned.standing.0, Hue::Ok);
     assert_eq!(view(&feed, &open, &GateUi::default()).end, first.total);
     assert!(!due(&feed, &open, 102));
+}
+
+#[test]
+fn an_exact_cancel_target_becomes_unavailable_while_cleanup_is_unconfirmed() {
+    let open = GateOpen {
+        task: Id::new("T-1"),
+        attempt: "gate-one".into(),
+    };
+    let mut feed = Feed {
+        link: Link::Up,
+        now: 120,
+        ..Feed::default()
+    };
+    let mut observed = attempt(GateAttemptState::Running);
+    observed.command_started = Some(jiff::Timestamp::from_second(111).unwrap());
+    let deadline = jiff::Timestamp::from_second(125).unwrap();
+    observed.command_deadline = Some(deadline);
+    observed.can_cancel = true;
+    let mut page = GateAttemptPage {
+        attempt: observed,
+        start: 0,
+        end: 0,
+        total: 0,
+        text: String::new(),
+    };
+    let ui = GateUi::default();
+    show(&mut feed, &open, &page);
+    let reading = view(&feed, &open, &ui);
+    assert_eq!(
+        reading.cancel,
+        Some(Op::CancelGate {
+            id: "T-1".into(),
+            attempt: "gate-one".into()
+        })
+    );
+    assert!(reading.facts.contains(&("Command elapsed", "9s".into())));
+    assert!(
+        reading
+            .facts
+            .contains(&("Command deadline", deadline.to_string()))
+    );
+
+    page.attempt.state = GateAttemptState::Stale;
+    page.attempt.cleanup_pending = true;
+    show(&mut feed, &open, &page);
+    let reading = view(&feed, &open, &ui);
+    assert!(reading.cancel.is_none());
+    assert_eq!(reading.standing.0, Hue::Held);
+    assert!(due(&feed, &open, 118));
+
+    page.attempt.state = GateAttemptState::Cancelled;
+    page.attempt.cleanup_pending = false;
+    page.attempt.can_cancel = false;
+    show(&mut feed, &open, &page);
+    assert_eq!(view(&feed, &open, &ui).standing.0, Hue::Fail);
+    assert!(!due(&feed, &open, 118));
 }
 
 #[test]

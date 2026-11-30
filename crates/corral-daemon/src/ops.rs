@@ -36,6 +36,7 @@ pub(crate) fn submit(
         .name("corrald-op".into())
         .spawn(move || {
             let shared = &permit.0;
+            let cancelling = matches!(submit.op, Op::CancelGate { .. });
             let advance = match &submit.op {
                 Op::Done { id, .. } | Op::Verdict { id, .. } | Op::Gate { id } => Some(id.clone()),
                 _ => None,
@@ -46,7 +47,10 @@ pub(crate) fn submit(
             };
             let succeeded = result.is_ok();
             shared.publish();
-            shared.nudge(None);
+            // A cancellation refreshes observations but must not kick off an advance pass.
+            if !cancelling {
+                shared.nudge(None);
+            }
             complete.finish(result);
             if let (true, Some(task), Some(engine)) = (succeeded, advance, engine) {
                 if let Err(error) = engine.advance(&task) {

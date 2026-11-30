@@ -400,7 +400,9 @@ fn board_gate_attempt(engine: &Engine, task: &str) -> Result<Option<GateAttempt>
 }
 
 fn poll_attempt(row: &TaskRow) -> bool {
-    row.gate_attempt.as_ref().is_some_and(live_attempt)
+    row.gate_attempt
+        .as_ref()
+        .is_some_and(|attempt| attempt.cleanup_pending || live_attempt(attempt))
 }
 
 fn poll_task_attempts(shared: &Shared, old: &Arc<Rows>, rows: &[TaskRow]) -> Result<Arc<Rows>> {

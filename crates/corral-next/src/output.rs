@@ -2,12 +2,13 @@ use std::{
     borrow::Cow,
     io::{self, StdoutLock, Write},
     path::Path,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result};
 use corral_engine::{
-    Actor, Applied, Artifact, ArtifactCitation, Check, Event, Next, PendingReviewVerdict, Run,
-    Task, UsageSummary, UsageTotal, WorkerRoutePreview, as_refusal,
+    Actor, Applied, Artifact, ArtifactCitation, Check, Event, GateAttempt, GateAttemptState, Next,
+    PendingReviewVerdict, Run, Task, UsageSummary, UsageTotal, WorkerRoutePreview, as_refusal,
 };
 use serde::Serialize;
 use unicode_width::UnicodeWidthStr;
@@ -92,6 +93,7 @@ impl Output<'_> {
                 references,
                 pending_review_verdict,
                 worker_route,
+                gate_attempt,
             } = view;
             writeln!(out, "{}: {}", task.id, task.title)?;
             writeln!(
@@ -176,6 +178,9 @@ impl Output<'_> {
                     writeln!(out, "    {summary}")?;
                 }
             }
+            if let Some(attempt) = gate_attempt {
+                gate_attempt_lines(out, attempt)?;
+            }
             writeln!(out, "\nChecks:")?;
             for check in checks {
                 writeln!(
@@ -199,6 +204,45 @@ impl Output<'_> {
                 .try_for_each(|artifact| artifact_line(out, artifact))
         })
     }
+}
+
+fn gate_attempt_lines(out: &mut impl Write, attempt: &GateAttempt) -> io::Result<()> {
+    let state = if attempt.cleanup_pending {
+        "cleanup pending (confirmation outstanding)"
+    } else {
+        attempt.state.as_str()
+    };
+    writeln!(out, "\nGate attempt: {} — {state}", attempt.id)?;
+    if attempt.can_cancel {
+        writeln!(out, "  Owner cancellation available")?;
+    }
+    if let (Some(step), Some(command)) = (attempt.step, &attempt.command) {
+        writeln!(out, "  Step {step}/{}: {command}", attempt.steps)?;
+    }
+    if let Some(start) = attempt.command_started {
+        let interrupted = attempt.state == GateAttemptState::Interrupted;
+        let (end, estimate) = if interrupted {
+            (attempt.heartbeat.unwrap_or(start).as_second(), "at least ")
+        } else {
+            let end = attempt.finished.map_or_else(
+                || {
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .ok()
+                        .and_then(|d| i64::try_from(d.as_secs()).ok())
+                        .unwrap_or_else(|| start.as_second())
+                },
+                |at| at.as_second(),
+            );
+            (end, "")
+        };
+        let elapsed = end.saturating_sub(start.as_second()).max(0);
+        writeln!(out, "  Command elapsed: {estimate}{elapsed}s")?;
+    }
+    if let Some(deadline) = attempt.command_deadline {
+        writeln!(out, "  Command deadline: {deadline}")?;
+    }
+    Ok(())
 }
 
 fn applied_lines(out: &mut StdoutLock<'static>, applied: &Applied) -> io::Result<()> {
@@ -245,6 +289,8 @@ pub(crate) struct TaskView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_review_verdict: Option<PendingVerdictView>,
     pub worker_route: WorkerRoutePreview,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate_attempt: Option<GateAttempt>,
 }
 
 #[derive(Serialize)]

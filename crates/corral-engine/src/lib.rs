@@ -16,6 +16,10 @@ pub mod events;
 pub mod extension;
 pub mod facts;
 mod gate_attempts;
+#[cfg(target_os = "linux")]
+mod gate_fences;
+#[cfg(target_os = "linux")]
+mod gate_process;
 pub mod git_history;
 mod land;
 mod lens_tasks;
@@ -165,6 +169,10 @@ impl Engine {
                     .transpose()?
                     .flatten();
                 applied
+            }
+            Op::CancelGate { id, attempt } => {
+                self.cancel_gate(&id, &attempt)?;
+                self.applied_for(&id, None)?
             }
             Op::Review { id, profile } => {
                 let run = self.review(&id, profile.as_deref())?;

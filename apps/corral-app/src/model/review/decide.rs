@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use corral_protocol::detail::{DetailGet, DetailRef};
-use corral_types::Op;
+use corral_types::{GateAttemptState, Op};
 
 use crate::model::act::{self, Act, ActStatus};
 use crate::model::daemon::Feed;
@@ -133,7 +133,19 @@ pub(super) fn decide_bar(state: &State, feed: &Feed, shown: &Shown, env: Env) ->
             && sent.approve
             && matches!(act::status(feed, &sent.key), Some(ActStatus::Refused(_)))
     });
-    if shown.gate_red() || refused {
+    let must_rerun_gate = shown
+        .detail
+        .and_then(|detail| detail.gate_attempt.as_ref())
+        .is_some_and(|gate| {
+            gate.cleanup_pending
+                || matches!(
+                    gate.state,
+                    GateAttemptState::TimedOut
+                        | GateAttemptState::Cancelled
+                        | GateAttemptState::Interrupted
+                )
+        });
+    if !must_rerun_gate && (shown.gate_red() || refused) {
         let land = approve_op(id, onto.clone());
         secondary.push(Button {
             hint: act::skips(&land).map(|skips| format!("Skips {skips}.")),

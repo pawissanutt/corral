@@ -141,6 +141,7 @@ fn apply(feed: &mut Feed, op: &Op, force: bool) -> Applied {
         } => retry(feed, rec, profile.as_deref(), *fresh, note)?,
         Op::Done { summary, .. } => done(feed, rec, summary)?,
         Op::Gate { .. } => run_gate(feed, rec)?,
+        Op::CancelGate { .. } => return Err(refuse("Preview has no live gate runner", vec![])),
         Op::Review { profile, .. } => start_review(feed, rec, profile.as_deref())?,
         Op::Verdict { approve, notes, .. } => verdict(feed, rec, *approve, notes.as_deref())?,
         Op::Changes { text, .. } => {

@@ -9,7 +9,7 @@ use std::{
     cell::RefCell,
     io,
     os::{
-        fd::{AsRawFd, OwnedFd},
+        fd::{AsRawFd, OwnedFd, RawFd},
         unix::process::CommandExt as _,
     },
     rc::{Rc, Weak},
@@ -47,12 +47,13 @@ impl CommandLease {
 /// Keeps the duplicate CLOEXEC descriptors open in the parent through `spawn`.
 pub struct InheritedCommandLeases {
     #[cfg(unix)]
-    _files: Vec<OwnedFd>,
+    files: Vec<OwnedFd>,
 }
 
-pub fn inherit_command_leases(command: &mut Command) -> Result<InheritedCommandLeases> {
-    #[cfg(unix)]
-    {
+#[cfg(unix)]
+impl InheritedCommandLeases {
+    /// Take a snapshot of the enrolled leases without installing an exec hook.
+    pub fn duplicate_registered() -> Result<Self> {
         use anyhow::Context as _;
 
         let files = LEASES
@@ -63,9 +64,22 @@ pub fn inherit_command_leases(command: &mut Command) -> Result<InheritedCommandL
                     .map(|file| rustix::io::fcntl_dupfd_cloexec(&*file, 3))
                     .collect::<rustix::io::Result<Vec<_>>>()
             })
-            .context("duplicate command checkout leases")?;
-        if !files.is_empty() {
-            let fds: Vec<_> = files.iter().map(AsRawFd::as_raw_fd).collect();
+            .context("duplicate registered command leases")?;
+        Ok(Self { files })
+    }
+
+    /// These descriptors remain CLOEXEC until a caller explicitly changes that flag.
+    pub fn fds(&self) -> impl Iterator<Item = RawFd> + '_ {
+        self.files.iter().map(AsRawFd::as_raw_fd)
+    }
+}
+
+pub fn inherit_command_leases(command: &mut Command) -> Result<InheritedCommandLeases> {
+    #[cfg(unix)]
+    {
+        let leases = InheritedCommandLeases::duplicate_registered()?;
+        if !leases.files.is_empty() {
+            let fds: Vec<_> = leases.fds().collect();
             // SAFETY: the caller holds the returned descriptors across spawn. The
             // child hook only calls async-signal-safe fcntl on private descriptors.
             unsafe {
@@ -79,7 +93,7 @@ pub fn inherit_command_leases(command: &mut Command) -> Result<InheritedCommandL
                 });
             }
         }
-        Ok(InheritedCommandLeases { _files: files })
+        Ok(leases)
     }
     #[cfg(not(unix))]
     {

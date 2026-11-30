@@ -10,6 +10,7 @@ const ROOT: &str = "CORRAL_TEST_GATE_ATTEMPT_ROOT";
 const WAIT: &str = "printf 'started-%s\\n' \"$MARKER\"; if test \"$MARKER\" = interrupted; then exec >\"$BARRIER.redirected\" 2>&1; printf 'redirected\\n'; fi; if test \"$PAUSE\" = yes; then i=0; until test -f \"$BARRIER\"; do i=$((i+1)); test \"$i\" -lt 200 || exit 1; sleep .05; done; printf 'released-%s\\n' \"$MARKER\"; fi";
 const OUTPUT: &str =
     "head -c 12000 /dev/zero | tr '\\000' x; printf '\\nfinished-%s\\n' \"$MARKER\"";
+const TREE: &str = "printf 'started-%s\\n' \"$MARKER\"; setsid sh -c 'echo $$ >\"$BARRIER.pid\"; exec sleep 30' & wait";
 
 struct Runner(Child);
 
@@ -54,18 +55,29 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
         let marker = std::env::var("CORRAL_TEST_GATE_ATTEMPT_MARKER").unwrap();
         let pause = std::env::var("CORRAL_TEST_GATE_ATTEMPT_PAUSE").unwrap();
         let mut engine = Engine::open(&root).unwrap();
+        engine.actor = if marker == "timeout" {
+            Actor::Agent
+        } else {
+            Actor::Owner
+        };
+        let gate = match marker.as_str() {
+            "timeout" | "cancelled" | "landing" => vec![TREE.into(), "exit 97".into()],
+            "waiting" => vec!["true".into()],
+            _ => vec![WAIT.into(), OUTPUT.into()],
+        };
         engine.config.projects.insert(
             "project".into(),
             Project {
                 path: "project".into(),
                 profile: Some("generic".into()),
-                gate: vec![WAIT.into(), OUTPUT.into()],
+                gate,
+                gate_timeout_seconds: (marker == "timeout").then(|| 1.try_into().unwrap()),
                 env: [
                     ("MARKER".into(), marker.clone()),
                     ("PAUSE".into(), pause),
                     (
                         "BARRIER".into(),
-                        PathBuf::from(root).join(marker).to_str().unwrap().into(),
+                        PathBuf::from(&root).join(&marker).to_str().unwrap().into(),
                     ),
                 ]
                 .into(),
@@ -73,7 +85,21 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
             },
         );
         engine.pipeline = PipelineMode::Off;
-        assert_eq!(engine.gate(&id).unwrap().result, CheckResult::Pass);
+        match marker.as_str() {
+            "landing" | "waiting" => {
+                engine.runner = Box::new(FakeRunner::new());
+                fs::write(Path::new(&root).join(format!("{marker}.ready")), "ready").unwrap();
+                assert_eq!(
+                    engine.approve(&id, None, false).unwrap().outcome,
+                    Some(Outcome::Landed)
+                );
+            }
+            "timeout" | "cancelled" => {
+                let error = engine.gate(&id).unwrap_err();
+                assert!(error.is::<crate::gate_attempts::GateStopped>(), "{error:#}");
+            }
+            _ => assert_eq!(engine.gate(&id).unwrap().result, CheckResult::Pass),
+        }
         return;
     }
 
@@ -165,17 +191,16 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
     });
     runner.0.kill().unwrap();
     assert!(!runner.0.wait().unwrap().success());
-    // The runner disappeared; the command is still alive after redirecting stdout/stderr.
+    // EOF on the scope's control pipe stops even a command that redirected both
+    // output descriptors. Reopening Corral may briefly observe cleanup pending.
     let reader = Engine::open_read_only(root).unwrap();
-    let orphan = reader
+    let interrupted = until(|| {
+        let observed = page(&active.attempt.id, None);
+        (observed.attempt.state == GateAttemptState::Interrupted).then_some(observed)
+    });
+    reader
         .require_previous_gate_closed_read_only(&task)
-        .unwrap_err();
-    assert!(as_refusal(&orphan).is_some());
-    let interrupted = page(&active.attempt.id, None);
-    let premature_retry = cx.engine.gate(&task);
-    fs::write(root.join("interrupted"), "release orphaned shell").unwrap();
-    assert!(as_refusal(&premature_retry.unwrap_err()).is_some());
-    assert_eq!(interrupted.attempt.state, GateAttemptState::Interrupted);
+        .unwrap();
     assert!(interrupted.attempt.finished.is_some());
     assert!(interrupted.attempt.check.is_none());
     let raw = cx
@@ -186,11 +211,11 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
         .join("gates")
         .join(&active.attempt.id)
         .join("output.log");
-    until(|| {
-        fs::read_to_string(&redirected)
-            .ok()
-            .filter(|log| log.contains("released-interrupted"))
-    });
+    assert!(
+        !fs::read_to_string(&redirected)
+            .unwrap()
+            .contains("released-interrupted")
+    );
     use std::io::Write as _;
     writeln!(
         fs::OpenOptions::new().append(true).open(raw).unwrap(),
@@ -199,4 +224,192 @@ fn quiet_gate_retry_and_runner_exit_are_observable() {
     .unwrap();
     assert_eq!(page(&active.attempt.id, None), interrupted);
     assert_eq!(cx.events(&task, EventKind::Gate).len(), 2);
+
+    // A subsequent gate for another SHA must not hide the interrupted attempt
+    // when selecting the older candidate, even though it had a previous pass.
+    git(
+        &run.worktree,
+        &["commit", "--allow-empty", "-m", "another candidate"],
+    );
+    let mut switched = Runner::start(root, &task, "other-sha", false);
+    assert!(until(|| switched.0.try_wait().unwrap()).success());
+    assert!(
+        cx.engine
+            .check_unattended_gate(&run, &sha)
+            .unwrap_err()
+            .is::<crate::gate_attempts::GateStopped>()
+    );
+    git(&run.worktree, &["reset", "--hard", &sha]);
+
+    for (marker, state, actor) in [
+        ("timeout", GateAttemptState::TimedOut, Actor::Agent),
+        ("cancelled", GateAttemptState::Cancelled, Actor::Owner),
+    ] {
+        let mut runner = Runner::start(root, &task, marker, true);
+        let active = wait_for_start(marker);
+        let pid = sleeper(root, marker);
+        assert!(active.attempt.can_cancel);
+        let start = active.attempt.command_started.unwrap();
+        let deadline = active.attempt.command_deadline.unwrap();
+        assert_eq!(
+            deadline.duration_since(start).as_secs(),
+            if marker == "timeout" { 1 } else { 1800 }
+        );
+        let cancel = |id: &str| Op::CancelGate {
+            id: task.clone(),
+            attempt: id.into(),
+        };
+        if marker == "cancelled" {
+            assert!(as_refusal(&cx.engine.apply(cancel(&retry.id), false).unwrap_err()).is_some());
+            let mut agent = Engine::open(root).unwrap();
+            agent.actor = Actor::Agent;
+            assert!(
+                as_refusal(&agent.apply(cancel(&active.attempt.id), false).unwrap_err()).is_some()
+            );
+            cx.apply(cancel(&active.attempt.id), false);
+            assert!(
+                as_refusal(
+                    &cx.engine
+                        .apply(cancel(&active.attempt.id), false)
+                        .unwrap_err()
+                )
+                .is_some()
+            );
+        }
+        assert!(until(|| runner.0.try_wait().unwrap()).success());
+        let finished = page(&active.attempt.id, None);
+        assert_eq!(finished.attempt.state, state);
+        assert!(!finished.attempt.cleanup_pending);
+        assert!(
+            !Path::new("/proc").join(pid).exists(),
+            "setsid descendant survived"
+        );
+        let check = finished.attempt.check.unwrap();
+        assert_eq!((check.result, check.by), (CheckResult::Fail, actor));
+        assert!(check.log.is_some());
+        assert!(finished.text.contains(&format!("started-{marker}")));
+        assert!(
+            !finished.text.contains("exit 97"),
+            "a later step ran after stop"
+        );
+        assert!(
+            as_refusal(
+                &cx.engine
+                    .apply(cancel(&active.attempt.id), false)
+                    .unwrap_err()
+            )
+            .is_some()
+        );
+    }
+}
+
+fn sleeper(root: &Path, marker: &str) -> String {
+    until(|| {
+        let pid = fs::read_to_string(root.join(format!("{marker}.pid"))).ok()?;
+        (!pid.trim().is_empty()).then(|| pid.trim().to_owned())
+    })
+}
+
+#[test]
+fn landing_cancel_survives_runner_loss_and_releases_the_waiter() {
+    let mut cx = Fixture::new(&[]);
+    cx.engine.pipeline = PipelineMode::Off;
+    let root = &cx.engine.root;
+    let first = cx.backlog("interrupted landing");
+    let worker = cx.dispatch(&first);
+    let base = git(&worker.worktree, &["rev-parse", "HEAD"]);
+    git(
+        &worker.worktree,
+        &["commit", "--allow-empty", "-m", "candidate to cancel"],
+    );
+    cx.done(&first);
+    let second = cx.backlog("waiting landing");
+    cx.dispatch(&second);
+    cx.done(&second);
+
+    let mut active = Runner::start(root, &first, "landing", true);
+    let pid = sleeper(root, "landing");
+    let attempt = cx.engine.latest_gate_attempt(&first).unwrap().unwrap();
+    assert_eq!(attempt.state, GateAttemptState::Running);
+    assert!(corral_git::try_landing_lock(&cx.repo).unwrap().is_none());
+    let mut waiting = Runner::start(root, &second, "waiting", false);
+    until(|| root.join("waiting.ready").is_file().then_some(()));
+    assert!(waiting.0.try_wait().unwrap().is_none());
+
+    // Hold the runner before accepting the cancellation: it cannot record a check
+    // before it is killed, so the next engine must reconcile the durable intent.
+    let runner_pid = i32::try_from(active.0.id()).unwrap();
+    // SAFETY: active is our unreaped child and pins the targeted PID.
+    assert_eq!(unsafe { libc::kill(runner_pid, libc::SIGSTOP) }, 0);
+    let mut status = 0;
+    // SAFETY: wait only for the owned child's stop; it stays unreaped.
+    assert_eq!(
+        unsafe { libc::waitpid(runner_pid, &mut status, libc::WUNTRACED) },
+        runner_pid
+    );
+    assert!(libc::WIFSTOPPED(status));
+    cx.apply(
+        Op::CancelGate {
+            id: first.clone(),
+            attempt: attempt.id.clone(),
+        },
+        false,
+    );
+    assert!(
+        cx.engine
+            .latest_gate_attempt(&first)
+            .unwrap()
+            .unwrap()
+            .cleanup_pending
+    );
+    assert!(corral_git::try_landing_lock(&cx.repo).unwrap().is_none());
+    active.0.kill().unwrap();
+    assert!(!active.0.wait().unwrap().success());
+    assert!(until(|| waiting.0.try_wait().unwrap()).success());
+    assert!(!Path::new("/proc").join(pid).exists());
+    assert_eq!(cx.task(&second).status, Status::Done);
+    assert_eq!(cx.task(&first).status, Status::Review);
+
+    let mut reopened = Engine::open(root).unwrap();
+    reopened.config = cx.engine.config.clone();
+    reopened.pipeline = PipelineMode::Off;
+    let settled = reopened.latest_gate_attempt(&first).unwrap().unwrap();
+    assert_eq!(
+        (settled.id.as_str(), settled.state),
+        (attempt.id.as_str(), GateAttemptState::Cancelled)
+    );
+    let check = settled.check.unwrap();
+    assert_eq!((check.result, check.by), (CheckResult::Fail, Actor::Owner));
+    assert!(
+        String::from_utf8(reopened.show_artifact(&check.log.unwrap()).unwrap())
+            .unwrap()
+            .contains("started-landing")
+    );
+    assert!(
+        reopened
+            .advance(&first)
+            .unwrap_err()
+            .is::<crate::gate_attempts::GateStopped>()
+    );
+    assert_eq!(cx.events(&first, EventKind::Gate).len(), 1);
+    assert!(
+        reopened
+            .approve(&first, None, true)
+            .unwrap_err()
+            .is::<crate::gate_attempts::GateStopped>()
+    );
+    let blocked = cx.task(&first).blocked.unwrap();
+    assert!(blocked.next.iter().all(|next| !next.force));
+
+    // Even if the inspected source HEAD is clear, rebasing can recover the
+    // cancelled SHA from the target. Force must check the resulting candidate.
+    git(&cx.repo, &["merge", "--ff-only", &worker.branch]);
+    git(&worker.worktree, &["reset", "--hard", &base]);
+    assert!(
+        reopened
+            .approve(&first, None, true)
+            .unwrap_err()
+            .is::<crate::gate_attempts::GateStopped>()
+    );
+    assert!(cx.branch_exists(&worker.branch));
 }

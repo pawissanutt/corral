@@ -63,6 +63,10 @@ pub enum Op {
     Gate {
         id: String,
     },
+    CancelGate {
+        id: String,
+        attempt: String,
+    },
     Review {
         id: String,
         profile: Option<String>,
@@ -245,6 +249,7 @@ impl Next {
                 invocation(f, "done", &[id], |f| option(f, "--summary", summary))
             }
             Op::Gate { id } => plain(f, "gate", &[id]),
+            Op::CancelGate { id, attempt } => plain(f, "cancel-gate", &[id, attempt]),
             Op::Review { id, profile } => invocation(f, "review", &[id], |f| {
                 optional(f, "--profile", profile.as_deref())
             }),

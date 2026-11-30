@@ -137,6 +137,16 @@ fn checked_landing_rejects_candidate_move_at_the_final_barrier() {
     assert_eq!(rev_sha(&repo, "main").unwrap(), base);
 }
 
+#[cfg(unix)]
+#[test]
+fn landing_lock_refuses_an_aliased_inode() {
+    let (_tmp, repo) = init();
+    let alias = repo.join(".git/other.lock");
+    fs::write(&alias, "").unwrap();
+    std::os::unix::fs::symlink(alias, repo.join(".git/corral-landing.lock")).unwrap();
+    assert!(landing_lock(&repo).is_err());
+}
+
 #[test]
 fn landing_lock_is_shared_across_worktrees() {
     let (tmp, repo) = init();

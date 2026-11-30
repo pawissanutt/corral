@@ -7,6 +7,8 @@ use serde_json::json;
 use crate::output::{Output, PendingVerdictView, TaskView};
 
 pub(crate) fn show(engine: &Engine, out: &mut Output<'_>, id: &str) -> Result<()> {
+    // The observation may reconcile an attempt and commit its check before the snapshot.
+    let gate_attempt = engine.latest_gate_attempt(id)?;
     let view = engine.store.read_snapshot(|| {
         let task = engine.store.require_task(id)?;
         let pending_review_verdict = engine
@@ -37,6 +39,7 @@ pub(crate) fn show(engine: &Engine, out: &mut Output<'_>, id: &str) -> Result<()
             checks: engine.store.list_latest_checks(id)?,
             artifacts: engine.list_artifacts(Some(id))?,
             pending_review_verdict,
+            gate_attempt,
         })
     })?;
     out.show(&view)

@@ -47,15 +47,22 @@ async function lockTask(path: string, corral: string | undefined, workspace: str
     }
     let failure: unknown;
     for (const root of roots) {
+      const locate = async () => WriterLock.parse(await json(engineRun(corral || "corral-next"),
+        ["--root", root, "--json", "takeover-writer-lock", task, checkout], root, 15_000));
       let receipt: z.infer<typeof WriterLock>;
-      try {
-        receipt = WriterLock.parse(await json(engineRun(corral || "corral-next"),
-          ["--root", root, "--json", "takeover-writer-lock", task, checkout], root, 15_000));
-      } catch (error) { failure ??= error; continue; }
+      try { receipt = await locate(); }
+      catch (error) { failure ??= error; continue; }
       if (receipt.lock === null) continue;
       const lock = tryWorktreeLock(receipt.lock, false);
       try {
-        if (lock.device !== receipt.lockDevice || lock.inode !== receipt.lockInode) throw new Error("Task worktree writer lock changed during admission.");
+        // A gate's durable cleanup fence can appear without changing the lock
+        // inode. Verify admission again with the actual descriptor held.
+        const current = await locate();
+        if (current.lock === null || current.lock !== receipt.lock ||
+          lock.device !== current.lockDevice || lock.inode !== current.lockInode ||
+          lock.device !== receipt.lockDevice || lock.inode !== receipt.lockInode) {
+          throw new Error("Task worktree writer lock changed during admission.");
+        }
         return lock;
       } catch (error) {
         lock.close();

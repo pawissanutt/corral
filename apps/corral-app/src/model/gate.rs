@@ -8,7 +8,7 @@
 
 use corral_protocol::detail::{DetailBody, DetailRef};
 use corral_protocol::rows::TaskRow;
-use corral_types::{CheckResult, GateAttempt, GateAttemptPage, GateAttemptState, Role};
+use corral_types::{CheckResult, GateAttempt, GateAttemptPage, GateAttemptState, Op, Role};
 
 use crate::model::Id;
 use crate::model::board::Mark;
@@ -48,12 +48,16 @@ pub fn live(attempt: &GateAttempt) -> bool {
     )
 }
 
-/// The attempt a task's row stands for: a live one always (it is confirmed activity), a finished
-/// one only when its round/run are still relevant. An attempt with a result cannot replace
+fn watch(attempt: &GateAttempt) -> bool {
+    live(attempt) || attempt.cleanup_pending
+}
+
+/// The attempt a task's row stands for: an outstanding one always, a finished one only when its
+/// round/run are still relevant. An attempt with a result cannot replace
 /// the daemon's current-check lookup (which observes HEAD).
 pub fn current(row: &TaskRow) -> Option<&GateAttempt> {
     row.gate_attempt.as_ref().filter(|attempt| {
-        if live(attempt) {
+        if watch(attempt) {
             return true;
         }
         let worker = row.run.as_ref().filter(|run| run.role == Role::Worker);
@@ -83,12 +87,17 @@ pub fn open_of(row: &TaskRow) -> Option<GateOpen> {
 
 /// The rail's mark for the selected attempt, independent of an earlier result for that SHA.
 pub fn mark(attempt: &GateAttempt) -> Mark {
+    if attempt.cleanup_pending && live(attempt) {
+        return Mark::Next;
+    }
     match attempt.state {
         GateAttemptState::Running | GateAttemptState::Stale => Mark::Active,
         GateAttemptState::Passed => Mark::Done,
-        GateAttemptState::Failed | GateAttemptState::Interrupted | GateAttemptState::Error => {
-            Mark::Fail
-        }
+        GateAttemptState::Failed
+        | GateAttemptState::Interrupted
+        | GateAttemptState::Error
+        | GateAttemptState::TimedOut
+        | GateAttemptState::Cancelled => Mark::Fail,
     }
 }
 
@@ -110,6 +119,9 @@ fn sha7(sha: &str) -> String {
 /// The gate stage and its sentence for an attempt that has no check to speak for it.
 pub fn stage(attempt: &GateAttempt) -> (Stage, String) {
     let on = format!("on {}", sha7(&attempt.sha));
+    if attempt.cleanup_pending && live(attempt) {
+        return (Stage::Wait, format!("cleanup confirmation pending {on}"));
+    }
     match attempt.state {
         GateAttemptState::Running => {
             let steps = steps(attempt);
@@ -129,14 +141,39 @@ pub fn stage(attempt: &GateAttempt) -> (Stage, String) {
             format!("interrupted {on}: the runner exited without a result"),
         ),
         GateAttemptState::Error => (Stage::Fail, format!("could not run {on}")),
+        GateAttemptState::TimedOut => (Stage::Fail, format!("timed out {on}")),
+        GateAttemptState::Cancelled => (Stage::Fail, format!("cancelled {on}")),
         GateAttemptState::Failed => (Stage::Fail, format!("failed {on}")),
         GateAttemptState::Passed => (Stage::Ok, format!("passed {on}")),
+    }
+}
+
+/// A compact status when the attempt itself explains more than the check's result does.
+pub fn status(attempt: &GateAttempt) -> Option<&'static str> {
+    if attempt.cleanup_pending {
+        return Some("gate cleanup confirmation pending");
+    }
+    match attempt.state {
+        GateAttemptState::Running => Some("gate running"),
+        GateAttemptState::Stale => Some("gate runner not heard from"),
+        GateAttemptState::Interrupted => Some("gate interrupted"),
+        GateAttemptState::Error => Some("gate could not run"),
+        GateAttemptState::TimedOut => Some("gate timed out"),
+        GateAttemptState::Cancelled => Some("gate cancelled"),
+        GateAttemptState::Passed | GateAttemptState::Failed => None,
     }
 }
 
 /// What a row says of a live attempt: `gate running · step 2 of 5`, or that its liveness is
 /// unknown while this device is offline.
 pub fn phrase(attempt: &GateAttempt, feed: &Feed) -> Option<String> {
+    if attempt.cleanup_pending {
+        return if feed.link == Link::Up {
+            status(attempt).map(str::to_owned)
+        } else {
+            Some("gate cleanup unconfirmed offline".to_owned())
+        };
+    }
     if !live(attempt) {
         return None;
     }
@@ -154,6 +191,17 @@ pub fn phrase(attempt: &GateAttempt, feed: &Feed) -> Option<String> {
 
 /// Where the attempt stands, as the Gate view's head says it.
 pub fn standing(attempt: &GateAttempt, online: bool) -> (Hue, String) {
+    if attempt.cleanup_pending && live(attempt) {
+        return (
+            Hue::Held,
+            if online {
+                "◌ cleanup pending: command cleanup has not been confirmed"
+            } else {
+                "◌ cleanup unconfirmed: this device is offline; last known state shown"
+            }
+            .to_owned(),
+        );
+    }
     match attempt.state {
         GateAttemptState::Running | GateAttemptState::Stale if !online => (
             Hue::Held,
@@ -169,6 +217,8 @@ pub fn standing(attempt: &GateAttempt, online: bool) -> (Hue, String) {
             "✗ interrupted: the runner exited without a result".to_owned(),
         ),
         GateAttemptState::Error => (Hue::Fail, "✗ error: the gate could not run".to_owned()),
+        GateAttemptState::TimedOut => (Hue::Fail, "✗ timed out".to_owned()),
+        GateAttemptState::Cancelled => (Hue::Fail, "✗ cancelled".to_owned()),
         GateAttemptState::Failed => (Hue::Fail, "✗ failed".to_owned()),
         GateAttemptState::Passed => (Hue::Ok, "✓ passed".to_owned()),
     }
@@ -183,12 +233,13 @@ fn ago(at: Option<jiff::Timestamp>, now: u64) -> String {
     }
 }
 
-/// The attempt's facts in order: command, step, elapsed, heartbeat, last output, candidate.
+/// The attempt's facts in order: command, step, timing, heartbeat, last output, candidate.
 pub fn facts(attempt: &GateAttempt, now: u64) -> Vec<(&'static str, String)> {
-    let started = seconds(attempt.started);
+    let start = attempt.command_started.unwrap_or(attempt.started);
+    let started = seconds(start);
     let interrupted = attempt.state == GateAttemptState::Interrupted;
     let ended = if interrupted {
-        attempt.heartbeat.or(Some(attempt.started))
+        attempt.heartbeat.or(Some(start))
     } else {
         attempt.finished
     };
@@ -215,7 +266,15 @@ pub fn facts(attempt: &GateAttempt, now: u64) -> Vec<(&'static str, String)> {
     if !steps.is_empty() {
         facts.push(("Step", steps));
     }
-    facts.extend(elapsed.map(|elapsed| ("Elapsed", elapsed)));
+    let elapsed_label = if attempt.command_started.is_some() {
+        "Command elapsed"
+    } else {
+        "Elapsed"
+    };
+    facts.extend(elapsed.map(|elapsed| (elapsed_label, elapsed)));
+    if let Some(deadline) = attempt.command_deadline {
+        facts.push(("Command deadline", deadline.to_string()));
+    }
     facts.push(("Runner heartbeat", ago(attempt.heartbeat, now)));
     facts.push(("Last output", ago(attempt.last_output, now)));
     facts.push((
@@ -264,6 +323,8 @@ pub fn attempt<'f>(feed: &'f Feed, open: &GateOpen) -> Option<&'f GateAttempt> {
         .max_by_key(|attempt| {
             (
                 !live(attempt),
+                live(attempt) && attempt.cleanup_pending,
+                attempt.step,
                 attempt.heartbeat,
                 attempt.state == GateAttemptState::Stale,
                 attempt.last_output,
@@ -291,8 +352,8 @@ pub fn due(feed: &Feed, open: &GateOpen, last: u64) -> bool {
     {
         return false;
     }
-    let window_live = page(cache).is_none_or(|page| live(&page.attempt));
-    window_live || attempt(feed, open).is_some_and(live)
+    let window_live = page(cache).is_none_or(|page| watch(&page.attempt));
+    window_live || attempt(feed, open).is_some_and(watch)
 }
 
 /// The Gate view.
@@ -302,6 +363,8 @@ pub struct GateView {
     pub sub: String,
     pub standing: (Hue, String),
     pub facts: Vec<(&'static str, String)>,
+    /// The exact attempt the owner can ask to cancel; the engine decides whether it still can.
+    pub cancel: Option<Op>,
     /// The retained check log's artifact reference (`T-12:3`), once the attempt has one.
     pub artifact: Option<String>,
     /// The check's result and notes, once it is recorded.
@@ -364,7 +427,7 @@ pub fn view(feed: &Feed, open: &GateOpen, ui: &GateUi) -> GateView {
         (None, None) => newest,
     };
     let attempt = attempt(feed, open);
-    let follow = match (attempt.is_some_and(live), ui.before, &ui.held) {
+    let follow = match (attempt.is_some_and(watch), ui.before, &ui.held) {
         (_, Some(_), _) => Some((
             Hue::Neutral,
             "‖ showing older output · Newest returns to the end".to_owned(),
@@ -391,7 +454,10 @@ pub fn view(feed: &Feed, open: &GateOpen, ui: &GateUi) -> GateView {
         standing: attempt.map_or_else(
             || (Hue::Neutral, "not read yet".to_owned()),
             |attempt| {
-                if tail_failed && attempt.state == GateAttemptState::Running {
+                if tail_failed
+                    && attempt.state == GateAttemptState::Running
+                    && !attempt.cleanup_pending
+                {
                     (
                         Hue::Held,
                         "◌ liveness unconfirmed: the latest read failed".to_owned(),
@@ -402,6 +468,14 @@ pub fn view(feed: &Feed, open: &GateOpen, ui: &GateUi) -> GateView {
             },
         ),
         facts: attempt.map_or_else(Vec::new, |attempt| facts(attempt, feed.now)),
+        cancel: (online
+            && attempt.is_some_and(|attempt| {
+                live(attempt) && attempt.can_cancel && !attempt.cleanup_pending
+            }))
+        .then(|| Op::CancelGate {
+            id: task.to_owned(),
+            attempt: open.attempt.clone(),
+        }),
         artifact: check
             .and_then(|check| check.log.as_deref())
             .and_then(|log| {

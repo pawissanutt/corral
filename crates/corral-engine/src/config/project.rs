@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, num::NonZeroU32, path::PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -9,6 +9,8 @@ pub struct Project {
     pub base: Option<String>,
     #[serde(deserialize_with = "deserialize_gate")]
     pub gate: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate_timeout_seconds: Option<NonZeroU32>,
     pub reviewer: Option<String>,
     pub profile: Option<String>,
     pub wrap: Option<String>,
@@ -37,6 +39,7 @@ pub struct EffectiveProject {
     pub path: PathBuf,
     pub base: Option<String>,
     pub gate: Vec<String>,
+    pub gate_timeout_seconds: u32,
     pub reviewer: Option<String>,
     pub profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

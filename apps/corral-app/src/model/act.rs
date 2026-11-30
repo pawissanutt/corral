@@ -117,13 +117,14 @@ impl Act {
     }
 
     /// Destructive or forced operations ask once, locally, before they are sent: `drop`,
-    /// `stop`, `approve`, `retry` with `fresh`, `move` to Done or Dropped, and anything forced.
+    /// `stop`, `cancel_gate`, `approve`, `retry` with `fresh`, `move` to Done or Dropped, and anything forced.
     pub fn asks(&self) -> bool {
         self.force
             || matches!(
                 &self.op,
                 Op::Drop { .. }
                     | Op::Stop { .. }
+                    | Op::CancelGate { .. }
                     | Op::Approve { .. }
                     | Op::Retry { fresh: true, .. }
                     | Op::Move {
@@ -203,6 +204,7 @@ pub fn target(op: &Op) -> Option<&str> {
         | Op::Retry { id, .. }
         | Op::Done { id, .. }
         | Op::Gate { id }
+        | Op::CancelGate { id, .. }
         | Op::Review { id, .. }
         | Op::Verdict { id, .. }
         | Op::Changes { id, .. }
@@ -261,6 +263,7 @@ pub fn label(op: &Op, force: bool) -> String {
         Op::Retry { .. } => "Retry".into(),
         Op::Done { .. } => "Mark done".into(),
         Op::Gate { .. } => "Run gate".into(),
+        Op::CancelGate { .. } => "Cancel gate".into(),
         Op::Review { .. } => "Start review".into(),
         Op::Verdict { approve: true, .. } => "Record approve".into(),
         Op::Verdict { .. } => "Record changes".into(),
@@ -290,6 +293,9 @@ const fn effect(op: &Op) -> Option<&'static str> {
     match op {
         Op::Drop { .. } => Some("Moves the task to Dropped and stops its sessions."),
         Op::Stop { .. } => Some("Kills the live session; the task becomes Blocked."),
+        Op::CancelGate { .. } => {
+            Some("Requests that this gate attempt stop; it does not start another gate.")
+        }
         Op::Approve { .. } => Some(
             "Rebases onto the target (the run's base unless --onto names another), fast-forwards it, removes the worktree and branch.",
         ),
@@ -485,6 +491,9 @@ pub fn receipt(feed: &Feed, act: &Act, status: &ActStatus) -> String {
             "{} · outcome unknown: {why}; the task's status shows whether it ran",
             act.title
         );
+    }
+    if matches!(act.op, Op::CancelGate { .. }) && *status == ActStatus::Done {
+        return "Gate cancellation requested · open the attempt for the result".into();
     }
     // A lens draft or repair files a task too; its receipt names it.
     let new = matches!(

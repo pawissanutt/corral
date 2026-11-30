@@ -40,6 +40,7 @@
 # path = "example"          # Relative to the workspace root; use "." for the root itself.
 # base = "develop"         # Optional per-project target branch.
 # gate = ["just check"]     # Optional shell commands run in the task worktree.
+# gate_timeout_seconds = 1800 # Wall-clock deadline for each command (positive integer).
 # running = 2               # Optional per-project slot cap.
 # reviewer = "omp-sol"      # Optional reviewer profile.
 

@@ -93,7 +93,7 @@ pub(crate) enum Command {
         #[arg(long)]
         all: bool,
     },
-    /// Show task details, runs, newest checks and artifacts.
+    /// Show task details, runs, the latest gate attempt, newest checks and artifacts.
     Show(Id),
     /// Show a task's event log in sequence order.
     Log(Id),
@@ -144,6 +144,12 @@ pub(crate) enum Command {
     },
     /// Run the project's gate on the worktree HEAD.
     Gate(Id),
+    /// Request cancellation of the exact gate attempt reported by show (Linux, owner only).
+    CancelGate {
+        #[arg(value_name = "TASK")]
+        id: String,
+        attempt: String,
+    },
     /// Start a reviewer.
     Review {
         id: String,

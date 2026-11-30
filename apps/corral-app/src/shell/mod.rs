@@ -209,7 +209,7 @@ pub fn refusal(app: AppState) -> AnyElement {
     )
 }
 
-/// The same read-only attempt view regardless of which task control opened it.
+/// The same exact-attempt view regardless of which task control opened it.
 pub fn gate(app: AppState) -> AnyElement {
     dynamic(move || {
         let open = app.gate_open.get()?;

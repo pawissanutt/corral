@@ -330,6 +330,9 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
             apply(&engine, out, Op::Done { id, summary }, false)?;
         }
         Command::Gate(Id { id }) => apply(&engine, out, Op::Gate { id }, false)?,
+        Command::CancelGate { id, attempt } => {
+            apply(&engine, out, Op::CancelGate { id, attempt }, false)?
+        }
         Command::Review { id, profile } => apply(&engine, out, Op::Review { id, profile }, false)?,
         Command::Verdict {
             id,

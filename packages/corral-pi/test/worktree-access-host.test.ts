@@ -21,6 +21,31 @@ const call = (callId: string, name: string, args: Record<string, unknown>): Fake
   toolCalls: [{ callId, name, arguments: args }],
 });
 
+test("a new gate fence invalidates an already-issued checkout writer receipt", async () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "corral-gate-fence-host-"));
+  try {
+    const checkout = join(root, ".worktrees", task), state = join(root, ".corral-next");
+    const lock = join(state, "writer.lock"), engine = join(root, "corral-next");
+    const firstReceipt = join(root, "served");
+    mkdirSync(checkout, { recursive: true });
+    mkdirSync(state);
+    writeFileSync(join(state, "corral.toml"), "");
+    writeFileSync(lock, "");
+    const identity = lstatSync(lock, { bigint: true });
+    const receipt = { lock, lockDevice: String(identity.dev), lockInode: String(identity.ino) };
+    writeFileSync(engine, `#!${process.execPath}
+import { existsSync, writeFileSync } from "node:fs";
+const served = ${JSON.stringify(firstReceipt)};
+if (existsSync(served)) process.exit(1);
+writeFileSync(served, "yes");
+console.log(${JSON.stringify(JSON.stringify(receipt))});
+`, { mode: 0o700 });
+    await expect(taskWriterLock(checkout, engine, root)).rejects.toThrow();
+    expect(existsSync(firstReceipt)).toBeTrue();
+    tryWorktreeLock(lock, true).close(); // the rejected admission did not retain a shared lock
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("assistant checkout takeover uses the owner card and guards direct and nested SDK writes until hand-back", async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "corral-takeover-host-"));
   const fetch = globalThis.fetch, env = { ...process.env };
