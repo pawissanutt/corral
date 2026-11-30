@@ -23,6 +23,11 @@ pub const SESSION_FLEET_V1: &str = "session.fleet.v1";
 pub const SESSION_ACP_V1: &str = "session.acp.v1";
 /// Opt into ACP probe, option controls and typed permission cards; not a launch capability.
 pub const ACP_SETTINGS_V1: &str = "acp.settings.v1";
+/// Opt into the ACP workbench: harness command catalogs, ACP question cards, text-file
+/// attachments, checkout changes, harness plans and `SessionState::acp_observation`.
+/// Additive to `session.acp.v1` and `acp.settings.v1`; it negotiates client understanding
+/// only. Each operation also requires the live host's `can` entry and private capability.
+pub const ACP_WORKBENCH_V1: &str = "acp.workbench.v1";
 /// The daemon can bind an ACP profile and native mode to a dispatched worker.
 pub const ACP_WORKER_V1: &str = "worker.acp.v1";
 /// Grants live state and its events, session parts, and session host operations whenever requested.

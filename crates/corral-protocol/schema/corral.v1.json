@@ -71,6 +71,52 @@
           }
         ]
       },
+      "AcpObservation": {
+        "description": "The latest harness-reported session facts (`session_info_update`, `usage_update`).\nEach field is absent when unknown; none is a Corral measurement.",
+        "properties": {
+          "context_size": {
+            "description": "Positive context window size, as reported.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "context_used": {
+            "description": "Context tokens in use, as reported; requires `context_size`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cost_amount": {
+            "description": "Finite nonnegative reported cost; present only with `cost_currency`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cost_currency": {
+            "description": "ISO-4217-like currency code, 1 to 8 ASCII letters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Harness title, at most 512 bytes, subordinate to the owner's session name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "AcpOptionValue": {
         "properties": {
           "description": {
@@ -12496,6 +12542,17 @@
               }
             ],
             "description": "ACP-only: requested startup settings and the agent's effective option catalog."
+          },
+          "acp_observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AcpObservation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ACP-only, `acp.workbench.v1` clients: what the harness last reported about itself.\nNot billable usage; never folded into `usage` or workspace Usage rows."
           },
           "acp_permission_receipts": {
             "description": "Latest ACP permission outcomes, at most eight in host order.",

@@ -32,6 +32,10 @@ pub struct SessionState {
     /// Latest ACP permission outcomes, at most eight in host order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub acp_permission_receipts: Vec<AcpPermissionReceipt>,
+    /// ACP-only, `acp.workbench.v1` clients: what the harness last reported about itself.
+    /// Not billable usage; never folded into `usage` or workspace Usage rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_observation: Option<AcpObservation>,
     pub usage: UsageBrief,
     /// First 12 in host order. `queue_total` includes omitted items.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -81,6 +85,52 @@ pub struct Activity {
     /// When a retry's backoff ends, if known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_at: Option<String>,
+}
+
+/// The latest harness-reported session facts (`session_info_update`, `usage_update`).
+/// Each field is absent when unknown; none is a Corral measurement.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AcpObservation {
+    /// Harness title, at most 512 bytes, subordinate to the owner's session name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Context tokens in use, as reported; requires `context_size`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_used: Option<u64>,
+    /// Positive context window size, as reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_size: Option<u64>,
+    /// Finite nonnegative reported cost; present only with `cost_currency`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_amount: Option<f64>,
+    /// ISO-4217-like currency code, 1 to 8 ASCII letters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_currency: Option<String>,
+}
+
+impl AcpObservation {
+    /// Whether every present field is within its bound and paired as documented.
+    pub fn is_valid(&self) -> bool {
+        let title = self.title.as_ref().is_none_or(|title| {
+            !title.is_empty() && title.len() <= 512 && !title.chars().any(char::is_control)
+        });
+        let context = match (self.context_used, self.context_size) {
+            (None, None) | (None, Some(1..)) => true,
+            (Some(used), Some(size)) => size > 0 && used <= u64::MAX / 2,
+            _ => false,
+        };
+        let cost = match (self.cost_amount, &self.cost_currency) {
+            (None, None) => true,
+            (Some(amount), Some(currency)) => {
+                amount.is_finite()
+                    && amount >= 0.0
+                    && (1..=8).contains(&currency.len())
+                    && currency.bytes().all(|b| b.is_ascii_alphabetic())
+            }
+            _ => false,
+        };
+        title && context && cost
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]

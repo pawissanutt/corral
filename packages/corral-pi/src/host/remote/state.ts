@@ -49,6 +49,13 @@ export interface SessionState {
   queue: QueuedInput[]; queue_total: number; cards: CardBrief[]; exit?: ExitBrief;
   children: Counts; jobs: Counts; changes?: number; board?: BoardBrief; plan?: PlanBrief;
   plan_mode?: PlanModeBrief; notices: HostNotice[]; can: Capability[];
+  /** ACP-only: harness-reported facts; never billable usage. Absent fields are unknown. */
+  acp_observation?: AcpObservation;
+}
+
+/** Mirrors corral_protocol::session_state::AcpObservation. */
+export interface AcpObservation {
+  title?: string; context_used?: number; context_size?: number; cost_amount?: number; cost_currency?: string;
 }
 
 export type SessionPart = "cards" | "children" | "jobs" | "changes" | "usage" | "plan" | "context" | "board" | "record" | "models" | "commands";
