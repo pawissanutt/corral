@@ -84,6 +84,18 @@ fn a_chat_question_answered_on_its_card_leaves_one_outcome_after_reconnecting() 
         assert!(inbox(&mut again, history, Some(MARKER)).is_empty());
     }
     assert!(!serde_json::to_string(&history).unwrap().contains(MARKER));
+    end(&mut again, &sent.session);
+}
+
+/// Stop the chat's fake host before the fixture tears down, as the other chat tests do: a
+/// host still serving would wait on a connection the daemon never finishes.
+fn end(owner: &mut Client, session: &str) {
+    owner.ok::<Value>(
+        ASSISTANT_SESSION,
+        AssistantSessionOp::End {
+            session: session.into(),
+        },
+    );
 }
 
 /// Every card a session holds is its own item: answering the second of two pending cards
@@ -151,6 +163,7 @@ fn every_pending_card_keeps_its_own_item_and_outcome() {
     assert_eq!(resolution("q-1"), Some(InboxResolution::Resumed));
     assert_eq!(resolution("q-2"), Some(InboxResolution::Answered));
     assert_eq!(resolution("q-3"), Some(InboxResolution::Answered));
+    end(&mut owner, &sent.session);
 }
 
 /// A build's exit the host accepted and carries out (`started`) is the owner's decision, kept
@@ -206,12 +219,7 @@ fn ending_a_chat_stops_its_waiting_question() {
     })];
     crate::assistant::rows(fixture.shared(), true).unwrap();
     assert_eq!(inbox(&mut owner, false, None).len(), 1);
-    owner.ok::<Value>(
-        ASSISTANT_SESSION,
-        AssistantSessionOp::End {
-            session: sent.session.clone(),
-        },
-    );
+    end(&mut owner, &sent.session);
     crate::assistant::rows(fixture.shared(), true).unwrap();
     assert!(inbox(&mut owner, false, None).is_empty());
     let history = inbox(&mut owner, true, None);

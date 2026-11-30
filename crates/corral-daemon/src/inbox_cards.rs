@@ -79,15 +79,19 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, HeldCards)]) -> 
     let mut hasher = DefaultHasher::new();
     (&sessions, &cards).hash(&mut hasher);
     let fingerprint = hasher.finish();
-    let mut last = shared
-        .inbox_cards
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    if *last == Some(fingerprint) {
+    let last = || {
+        shared
+            .inbox_cards
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    };
+    if *last() == Some(fingerprint) {
         return Ok(());
     }
+    // Not held across the engine: a pass waiting on the store must not stall another reader's
+    // rows. Two passes at once write the same changes, and the engine skips unchanged ones.
     shared.engine()?.inbox_session_cards(&sessions, &cards)?;
-    *last = Some(fingerprint);
+    *last() = Some(fingerprint);
     Ok(())
 }
 
