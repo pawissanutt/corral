@@ -39,6 +39,8 @@ fn git_output(repo: &Path, args: &[&str]) -> std::process::Output {
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        // A gate runs the suite with replacements off; fixtures that plant one need them on.
+        .env_remove("GIT_NO_REPLACE_OBJECTS")
         .output()
         .unwrap()
 }
