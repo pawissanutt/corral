@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate as nextTick } from "node:timers/promises";
 import { test } from "node:test";
-import { AcpSession, TURN_TEXT_MAX, type AcpPermissionRequest, type AcpSessionHooks, type AcpSessionUpdate } from "./session.ts";
+import { AcpSession, TURN_TEXT_MAX, type AcpPermissionRequest, type AcpQuestionOutcome, type AcpQuestionRequest, type AcpSessionHooks, type AcpSessionUpdate } from "./session.ts";
 import type { AcpTransportCallbacks } from "./transport.ts";
 
 const sessionId = "agent-session";
@@ -17,9 +17,9 @@ class Agent {
   opened: Record<string, unknown> = { sessionId };
   promptReply = Promise.withResolvers<unknown>();
 
-  session(hooks?: AcpSessionHooks) {
+  session(hooks?: AcpSessionHooks, expected: Parameters<AcpSession["start"]>[0] = launch) {
     return new AcpSession(hooks, (options, callbacks) => {
-      assert.deepEqual(options, launch);
+      assert.deepEqual(options, expected);
       this.callbacks = callbacks;
       return this;
     });
@@ -41,6 +41,12 @@ class Agent {
   update(update: unknown, id: unknown = sessionId) {
     return this.callbacks?.notification?.("session/update", { sessionId: id, update });
   }
+  question(overrides: Record<string, unknown> = {}, id = 456) {
+    return this.callbacks?.request?.("elicitation/create", {
+      mode: "form", sessionId, message: "How much detail?",
+      requestedSchema: questionSchema({ type: "string", enum: ["brief", "full"] }), ...overrides,
+    }, id);
+  }
   permission(options: unknown, id: unknown = sessionId) {
     return this.callbacks?.request?.("session/request_permission", {
       sessionId: id, options,
@@ -49,6 +55,12 @@ class Agent {
   }
 }
 
+const commands = (...names: string[]) => ({
+  sessionUpdate: "available_commands_update", availableCommands: names.map(name => ({ name, description: "" })),
+});
+const questionSchema = (field: Record<string, unknown>) => ({ type: "object", required: ["detail"], properties: { detail: field } });
+const decline = { action: "decline" } as const;
+const cancelQuestion = { action: "cancel" } as const;
 const select = (id: string, category: string, currentValue: string, ...values: string[]) => ({
   id, category, type: "select", currentValue, options: [{ group: "native", options: values.map(value => ({ value })) }],
 });
@@ -69,6 +81,7 @@ test("ACP v1 opens one session, with no client services and no implicit setters"
   assert.equal(session.state, "idle");
   assert.equal(session.loadSessionAvailable, true);
   assert.equal(session.negotiated?.agent_session_id, sessionId);
+  assert.equal(session.negotiated?.question_form, false);
   assert.deepEqual(session.negotiated?.options, { mode: "ask", model: "m1", effort: "low" });
   assert.deepEqual(session.negotiated?.settings.requested, {});
   assert.deepEqual(session.negotiated?.settings.options.map(option => [option.id, option.current_value]),
@@ -557,4 +570,208 @@ test("permission return is rechecked against a single safe offer and the exact a
   assert.deepEqual(await pending, cancelled);
   await session.stop();
   await turn;
+});
+
+test("startup replays only observations for the verified session and idle updates replace them", async () => {
+  const agent = new Agent();
+  const events: unknown[] = [];
+  const session = agent.session({ onObservation(kind) {
+    events.push([kind, session.observations[kind]]);
+    if (kind === "title") throw new Error("local hook failure");
+  }, onUpdate: update => events.push(update) });
+  agent.script["session/new"] = () => {
+    agent.update(commands("foreign"), "foreign-session");
+    agent.update(commands("first"));
+    agent.update({ sessionUpdate: "session_info_update", title: "First title" });
+    agent.update({ sessionUpdate: "plan", entries: [{ content: "Build", status: "in_progress" }] });
+    agent.update({ sessionUpdate: "tool_call", toolCallId: "not-buffered" });
+    agent.update({ sessionUpdate: "config_option_update", configOptions: [select("premature", "mode", "ask", "ask")] });
+    agent.update({ sessionUpdate: "usage_update", used: 80, size: 100 });
+    agent.update(commands("Latest"));
+    assert.deepEqual(events, []);
+    assert.deepEqual(session.observations, { commands: [] });
+    return { sessionId };
+  };
+  await session.start(launch);
+  assert.deepEqual(events, [
+    ["commands", [{ name: "first", description: "" }]], ["title", "First title"],
+    ["plan", [{ content: "Build", status: "in_progress" }]], ["usage", { used: 80, size: 100 }],
+    ["commands", [{ name: "Latest", description: "" }]],
+  ]);
+  assert.deepEqual(session.negotiated?.settings.options, []);
+  agent.update(commands("wrong-session"), "foreign-session");
+  assert.equal(session.observations.commands[0]?.name, "Latest");
+  agent.update(commands());
+  assert.deepEqual(events.at(-1), ["commands", []]);
+  await session.stop();
+  agent.update(commands("late"));
+  assert.deepEqual(session.observations.commands, []);
+});
+
+test("failed startup and startup buffer overflow drop all buffered observations", async () => {
+  for (const scenario of ["bad-identity", "later-failure", "count-limit", "entries-overflow", "bytes-overflow"]) {
+    const agent = new Agent();
+    let count = 0;
+    const session = agent.session({ onObservation: () => { count++; } });
+    agent.script["session/new"] = () => {
+      agent.update(commands("early"));
+      if (scenario === "count-limit" || scenario === "entries-overflow") {
+        for (let i = 0; i < 6; i++) agent.update(commands(`early-${i}`));
+        if (scenario === "entries-overflow") agent.update(commands("overflow"));
+      }
+      if (scenario === "bytes-overflow") {
+        agent.update({ sessionUpdate: "session_info_update", title: "x".repeat(25 * 1024) });
+        agent.update({ sessionUpdate: "usage_update", used: 80, size: 100, _meta: { padding: "x".repeat(25 * 1024) } });
+      }
+      agent.update(commands("latest"));
+      return scenario === "bad-identity" ? {} : { sessionId };
+    };
+    const start = session.start({ ...launch, ...(scenario === "later-failure" ? { model: "unsupported" } : {}) });
+    if (scenario === "bad-identity" || scenario === "later-failure") {
+      await assert.rejects(start, { reason: scenario === "bad-identity" ? "invalid_session_identity" : "option_not_advertised" });
+    } else {
+      await start;
+    }
+    assert.equal(count, scenario === "count-limit" ? 8 : 0);
+    assert.deepEqual(session.observations.commands.map(({ name }) => name), scenario === "count-limit" ? ["latest"] : []);
+    if (session.state === "idle") {
+      agent.update(commands("recovered"));
+      assert.equal(session.observations.commands[0]?.name, "recovered");
+    }
+    await session.stop();
+  }
+});
+
+test("a single exact choice is accepted once for the current prompting session", async () => {
+  const agent = new Agent();
+  const heard: AcpQuestionRequest[] = [];
+  const answer = Promise.withResolvers<AcpQuestionOutcome>();
+  const session = agent.session({ async holdQuestion(request, signal) {
+    assert.equal(signal.aborted, false);
+    heard.push(request);
+    return answer.promise;
+  } });
+  await session.start(launch);
+  assert.equal(session.negotiated?.question_form, true);
+  assert.deepEqual(agent.requests[0]?.params, { protocolVersion: 1, clientCapabilities: {
+    fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} },
+  } });
+  assert.deepEqual(await agent.question(), decline);
+  const turn = session.prompt("go");
+  assert.deepEqual(await agent.question({ sessionId: "foreign-session" }), decline);
+  const exact = agent.question({ message: "\x1b[31mHow much detail?\x1b[0m", requestedSchema: questionSchema({
+    type: "string", title: "Detail", description: "The level of detail", enum: ["brief", "full"], maxLength: 5,
+  }) });
+  assert.deepEqual(heard, [{ requestId: 456, sessionId, message: "How much detail?", field: {
+    name: "detail", title: "Detail", description: "The level of detail", choices: ["brief", "full"], maxBytes: 5,
+  } }]);
+  assert.ok(Object.isFrozen(heard[0]?.field.choices));
+  assert.deepEqual(await agent.question(), decline); // An in-flight duplicate cannot create a second card.
+  answer.resolve({ action: "accept", value: "brief" });
+  assert.deepEqual(await exact, { action: "accept", content: { detail: "brief" } });
+  assert.deepEqual(await agent.question(), decline); // Reusing an answered id cannot answer twice.
+  assert.equal(heard.length, 1);
+  agent.promptReply.resolve({ stopReason: "end_turn" });
+  await turn;
+  assert.deepEqual(await agent.question({}, 457), decline);
+  await session.stop();
+});
+
+test("unsupported schemas, tool-linked and secret forms decline without an owner hold", async () => {
+  const agent = new Agent();
+  let held = 0;
+  const session = agent.session({ async holdQuestion() { held++; return { action: "accept", value: "bad" }; } });
+  await session.start(launch);
+  const turn = session.prompt("go");
+  const valid = questionSchema({ type: "string" });
+  const schemas = [
+    null, { ...valid, required: [] }, { ...valid, required: ["other"] },
+    { ...valid, properties: { ...valid.properties, second: { type: "string" } } },
+    ...[
+      { type: "object" }, { type: "array", items: { type: "string" } }, { type: "string", format: "password" },
+      { type: "string", default: "unsafe" }, { type: "string", title: "API key" }, { type: "string", pattern: ".*" },
+      { type: "string", oneOf: [{ const: "a" }] }, { type: "string", maxLength: 0 },
+      { type: "string", maxLength: 1.25 }, { type: "string", enum: ["x", "x"] },
+      { type: "string", enum: Array.from({ length: 9 }, (_, i) => String(i)) },
+    ].map(questionSchema),
+  ];
+  for (const [index, overrides] of [
+    ...schemas.map(requestedSchema => ({ requestedSchema })),
+    { toolCallId: "approval" }, { mode: "url", url: "https://example.invalid/" }, { message: "Enter your password" },
+  ].entries()) assert.deepEqual(await agent.question(overrides, index), decline);
+  assert.equal(held, 0);
+  await session.stop();
+  await turn;
+});
+
+test("answers are revalidated; decline and expiry never synthesize content", async () => {
+  const agent = new Agent();
+  let answer: AcpQuestionOutcome = { action: "decline" };
+  const session = agent.session({ async holdQuestion() { return answer; } });
+  await session.start(launch);
+  const turn = session.prompt("go");
+  const text = { requestedSchema: questionSchema({ type: "string" }) };
+  assert.deepEqual(await agent.question(text, 1), decline);
+  answer = { action: "cancel" }; // The holder signals its two-minute expiry via cancel.
+  assert.deepEqual(await agent.question(text, 2), cancelQuestion);
+  answer = { action: "accept", value: "not offered" };
+  assert.deepEqual(await agent.question({}, 3), decline);
+  assert.deepEqual(await agent.question({ requestedSchema: questionSchema({ type: "string", maxLength: 5 }) }, 4), decline);
+  for (const [index, value] of ["", "\uD800", "夏".repeat(342)].entries()) {
+    answer = { action: "accept", value };
+    assert.deepEqual(await agent.question(text, 5 + index), decline);
+  }
+  for (const [index, value] of ["   ", "  yes 夏  "].entries()) {
+    answer = { action: "accept", value };
+    assert.deepEqual(await agent.question(text, 8 + index), { action: "accept", content: { detail: value } });
+  }
+  await session.stop();
+  await turn;
+});
+
+test("turn abort or end releases a held question and ignores a late acceptance", async () => {
+  for (const finish of ["cancelled", "turn_ended", "transport_lost", "session_stopped"]) {
+    const agent = new Agent();
+    const answer = Promise.withResolvers<AcpQuestionOutcome>();
+    let signal: AbortSignal | undefined;
+    const session = agent.session({ holdQuestion(_, abort) { signal = abort; return answer.promise; } });
+    await session.start(launch);
+    const turn = session.prompt("go");
+    const question = agent.question();
+    if (finish === "cancelled") {
+      assert.equal(await session.cancel(), true);
+      agent.promptReply.resolve({ stopReason: "cancelled" });
+    } else if (finish === "turn_ended") {
+      agent.promptReply.resolve({ stopReason: "end_turn" });
+    } else if (finish === "transport_lost") {
+      agent.loss();
+    } else {
+      await session.stop();
+    }
+    await turn;
+    assert.equal(signal?.reason, finish);
+    answer.resolve({ action: "accept", value: "brief" });
+    assert.deepEqual(await question, cancelQuestion);
+    await session.stop();
+  }
+});
+
+test("no hook and worker runs never advertise or hold forms", async () => {
+  for (const worker of [false, true]) {
+    const agent = new Agent();
+    const binding = { task: "T-1", run: "R-1", actor: "agent" as const, root: "/fake", initialSha256: "a".repeat(64) };
+    const options = worker ? { ...launch, binding } : launch;
+    let held = 0;
+    const session = agent.session(worker ? { async holdQuestion() { held++; return { action: "decline" }; } } : {}, options);
+    await session.start(options);
+    assert.equal(session.negotiated?.question_form, false);
+    assert.deepEqual(agent.requests[0]?.params, { protocolVersion: 1, clientCapabilities: {
+      fs: { readTextFile: false, writeTextFile: false }, terminal: false,
+    } });
+    const turn = session.prompt("go");
+    assert.deepEqual(await agent.question(), decline);
+    assert.equal(held, 0);
+    await session.stop();
+    await turn;
+  }
 });

@@ -1,4 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
+import { SESSION_PART_MAX } from "../bridge/protocol.ts";
+import { EMPTY_OBSERVATIONS, observationKind, replaceObservation, type AcpObservationKind } from "./observations.ts";
 import { cutBytes } from "./shape.ts";
 import { AcpExecutableError, AcpRequestError, AcpResponseError, AcpTransport, type AcpTransportCallbacks, type AcpTransportStartOptions } from "./transport.ts";
 
@@ -22,6 +24,8 @@ export interface AcpNegotiatedSession {
   readonly load_session: boolean;
   /** The agent advertised `promptCapabilities.image`. */
   readonly prompt_image: boolean;
+  /** This client advertised the validated ACP form subset. */
+  readonly question_form: boolean;
   readonly options: Readonly<{ mode?: string; model?: string; effort?: string }>;
   readonly settings: AcpSessionSettings;
   readonly agent?: Readonly<NonNullable<AcpTransport["agentIdentity"]>>;
@@ -76,8 +80,19 @@ export interface AcpPermissionRequest {
   readonly options: ReadonlyArray<Readonly<{ optionId: string; kind: (typeof permissionKinds)[number] }>>;
 }
 
+export interface AcpQuestionRequest {
+  readonly requestId: string | number;
+  readonly sessionId: string;
+  readonly message: string;
+  readonly field: Readonly<{ name: string; title?: string; description?: string; choices?: readonly string[]; maxBytes: number }>;
+}
+
+export type AcpQuestionOutcome = { action: "accept"; value: string } | { action: "decline" } | { action: "cancel" };
+
 export interface AcpSessionHooks {
   onUpdate?(update: AcpSessionUpdate): void;
+  onObservation?(kind: AcpObservationKind): void;
+  holdQuestion?(request: AcpQuestionRequest, signal: AbortSignal): Promise<AcpQuestionOutcome>;
   onTextLimit?(): void;
   onLoss?(): void;
   onOptionChanged?(receipt: AcpOptionReceipt, snapshot: AcpNegotiatedSession): void;
@@ -106,6 +121,9 @@ export class AcpSessionError extends Error {
 }
 
 const STARTUP_MS = 30_000;
+const STARTUP_OBSERVATIONS_MAX = 8;
+const QUESTION_ANSWER_MAX = 1024;
+const TURN_QUESTIONS_MAX = 64;
 const OPTION_MS = 30_000;
 const CANCEL_CONFIRM_MS = 5_000;
 export const TURN_TEXT_MAX = 262_144;
@@ -135,6 +153,54 @@ type Rpc = (method: string, params: Obj) => Promise<Obj>;
 function clean(text: string): string {
   return stripVTControlCharacters(text)
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").toWellFormed();
+}
+
+const onlyKeys = (value: Obj, keys: readonly string[]) => Object.keys(value).every(key => keys.includes(key));
+const sensitive = /password|passphrase|\bsecret\b|\b(?:access|auth|bearer)[_ -]?token\b|api[_ -]?key|credential|private[_ -]?key/i;
+
+function questionText(value: unknown, max: number): string | undefined {
+  if (typeof value !== "string") return;
+  return cutBytes(clean(value).trim(), max) || undefined;
+}
+
+function questionValue(value: unknown, max: number): value is string {
+  return typeof value === "string" && value.length > 0 && value.isWellFormed() && Buffer.byteLength(value) <= max;
+}
+
+function questionChoices(value: unknown, max: number): readonly string[] | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 8) return;
+  const choices: string[] = [];
+  for (const choice of value) {
+    if (!questionValue(choice, max) || !choice.trim() || sensitive.test(choice) || choice !== clean(choice) || choices.includes(choice)) return;
+    choices.push(choice);
+  }
+  return Object.freeze(choices);
+}
+
+function questionField(value: unknown): AcpQuestionRequest["field"] | undefined {
+  const schema = obj(value);
+  if (!schema || schema.type !== "object" || !onlyKeys(schema, ["type", "properties", "required", "title", "description"])) return;
+  const properties = obj(schema.properties);
+  if (!properties || !Array.isArray(schema.required) || schema.required.length !== 1) return;
+  const names = Object.keys(properties);
+  const [name] = names;
+  if (names.length !== 1 || !recordableId(name) || name !== schema.required[0]) return;
+  const field = obj(properties[name]);
+  if (!field || field.type !== "string" || !onlyKeys(field, ["type", "enum", "maxLength", "title", "description"])) return;
+  for (const label of [name, field.title, field.description, schema.title, schema.description]) {
+    if (label !== undefined && (typeof label !== "string" || sensitive.test(clean(label)))) return;
+  }
+  const { maxLength, enum: choices } = field;
+  if (maxLength !== undefined && (typeof maxLength !== "number" || !Number.isSafeInteger(maxLength) || maxLength <= 0)) return;
+  // The holder has a byte budget, which conservatively also bounds the
+  // schema's maximum number of Unicode characters without altering answers.
+  const maxBytes = Math.min(QUESTION_ANSWER_MAX, maxLength ?? QUESTION_ANSWER_MAX);
+  const offered = choices === undefined ? undefined : questionChoices(choices, maxBytes);
+  if (choices !== undefined && !offered) return;
+  const title = questionText(field.title, 512);
+  const description = questionText(field.description, 512);
+  return Object.freeze({ name, maxBytes, ...(title ? { title } : {}), ...(description ? { description } : {}),
+    ...(offered ? { choices: offered } : {}) });
 }
 
 /** Cut to at most `max` UTF-16 units without leaving a lone high surrogate. */
@@ -213,6 +279,7 @@ interface Turn {
   thinkingLeft: number;
   thinkingOmitted?: boolean;
   cancelTimer?: ReturnType<typeof setTimeout>;
+  questionIds?: Set<string | number>;
   resolve(result: AcpPromptResult): void;
 }
 
@@ -226,6 +293,9 @@ export class AcpSession {
   #requested: AcpStartupOptions = Object.freeze({});
   #sessionId?: string;
   #negotiated?: AcpNegotiatedSession;
+  #observations = EMPTY_OBSERVATIONS;
+  #startupObservations: string[] = [];
+  #startupObservationBytes = 0;
   #turn?: Turn;
   #config: unknown;
   #configRevision = 0;
@@ -242,6 +312,7 @@ export class AcpSession {
   get state(): AcpSessionState { return this.#state; }
   /** Startup facts, not evidence of authentication or permission to resume. */
   get negotiated(): AcpNegotiatedSession | undefined { return this.#negotiated; }
+  get observations() { return this.#observations; }
   get loadSessionAvailable(): boolean { return this.#negotiated?.load_session === true; }
 
   async start({ mode, model, effort, ...launch }: AcpSessionStartOptions): Promise<void> {
@@ -281,9 +352,11 @@ export class AcpSession {
         }
         return result;
       };
+      const questionForm = !launch.binding && this.#hooks.holdQuestion !== undefined;
       const init = await rpc("initialize", {
         protocolVersion: 1,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false,
+          ...(questionForm ? { elicitation: { form: {} } } : {}) },
       });
       if (init.protocolVersion !== 1) throw new AcpSessionError("protocol_version");
       const opened = await rpc("session/new", { cwd: launch.cwd, mcpServers: [] });
@@ -295,6 +368,7 @@ export class AcpSession {
         agent_session_id: opened.sessionId,
         load_session: obj(init.agentCapabilities)?.loadSession === true,
         prompt_image: obj(obj(init.agentCapabilities)?.promptCapabilities)?.image === true,
+        question_form: questionForm,
         ...(agent ? { agent: Object.freeze({ ...agent }) } : {}),
       });
     };
@@ -308,6 +382,7 @@ export class AcpSession {
       }
       this.#negotiated = Object.freeze({ ...negotiated, ...settings });
       this.#state = "idle";
+      for (const observation of this.#startupObservations) this.#notification("session/update", JSON.parse(observation));
     } catch (error) {
       const failure = error instanceof AcpSessionError ? error : new AcpSessionError(
         error instanceof AcpExecutableError ? "executable_unavailable" : error instanceof AcpRequestError ? "agent_rejected" : "startup_failed");
@@ -320,6 +395,8 @@ export class AcpSession {
     } finally {
       clearTimeout(timer);
       this.#startup = undefined;
+      this.#startupObservations = [];
+      this.#startupObservationBytes = 0;
     }
   }
 
@@ -594,7 +671,43 @@ export class AcpSession {
     try { this.#hooks.onLoss?.(); } catch { /* Local observation only. */ }
   }
 
+  async #questionFromAgent(params: unknown, requestId: string | number): Promise<unknown> {
+    // Verified statically in OpenCode's embedded ACP client (not its MCP SDK)
+    // and agy's ACP Go structs: initialize clientCapabilities.elicitation.form,
+    // then mode/sessionId/message/requestedSchema and result action/content.
+    // Neither provider's richer schemas or any tool-linked request are enabled.
+    const decline = { action: "decline" };
+    const cancel = { action: "cancel" };
+    const request = obj(params);
+    const { holdQuestion } = this.#hooks;
+    const turn = this.#turn;
+    if (!this.#negotiated?.question_form || !holdQuestion || !turn || this.#state !== "prompting" ||
+        !request || !this.#sessionId || request.sessionId !== this.#sessionId || request.mode !== "form" ||
+        !onlyKeys(request, ["sessionId", "mode", "message", "requestedSchema"]) ||
+        (!safeId(requestId) && !Number.isSafeInteger(requestId))) return decline;
+    const ids = turn.questionIds ??= new Set();
+    if (ids.has(requestId) || ids.size >= TURN_QUESTIONS_MAX) return decline;
+    ids.add(requestId);
+    const field = questionField(request.requestedSchema);
+    const message = questionText(request.message, 1024);
+    if (!field || !message || typeof request.message !== "string" || sensitive.test(clean(request.message))) return decline;
+    const exact = Object.freeze({ requestId, sessionId: this.#sessionId, message, field });
+    const signal = turn.abort.signal;
+    const decision = await new Promise<AcpQuestionOutcome | undefined>(resolve => {
+      const finish = (outcome?: AcpQuestionOutcome) => { signal.removeEventListener("abort", abort); resolve(outcome); };
+      const abort = () => finish();
+      if (signal.aborted) { abort(); return; }
+      signal.addEventListener("abort", abort, { once: true });
+      try { void holdQuestion(exact, signal).then(finish, () => finish()); } catch { finish(); }
+    });
+    if (this.#turn !== turn || this.#state !== "prompting" || signal.aborted || decision?.action === "cancel") return cancel;
+    if (decision?.action !== "accept" || !questionValue(decision.value, field.maxBytes) ||
+        (field.choices && !field.choices.includes(decision.value))) return decline;
+    return { action: "accept", content: { [field.name]: decision.value } };
+  }
+
   async #requestFromAgent(method: string, params: unknown, requestId: string | number): Promise<unknown> {
+    if (method === "elicitation/create") return this.#questionFromAgent(params, requestId);
     if (method !== "session/request_permission") throw new AcpResponseError(-32601);
     const request = obj(params);
     const turn = this.#turn;
@@ -637,13 +750,36 @@ export class AcpSession {
     return deny ? { outcome: { outcome: "selected", optionId: deny.optionId } } : cancelPermission();
   }
 
+  #bufferObservation(sessionId: string, update: Obj): void {
+    if (this.#startupObservationBytes > SESSION_PART_MAX) return;
+    if (this.#startupObservations.length < STARTUP_OBSERVATIONS_MAX) {
+      try {
+        const wire = JSON.stringify({ sessionId, update });
+        this.#startupObservationBytes += Buffer.byteLength(wire);
+        if (this.#startupObservationBytes <= SESSION_PART_MAX) { this.#startupObservations.push(wire); return; }
+      } catch { /* Unserializable updates cannot be preserved for replay. */ }
+    }
+    this.#startupObservations = [];
+    this.#startupObservationBytes = SESSION_PART_MAX + 1; // No partial replay or reopening after overflow.
+  }
+
   #notification(method: string, params: unknown): void {
-    if (method !== "session/update" || !this.#sessionId) return;
+    if (method !== "session/update" || this.#state === "lost" || this.#state === "stopped") return;
     const notification = obj(params);
-    if (notification?.sessionId !== this.#sessionId) return;
-    const update = obj(notification.update);
+    const update = obj(notification?.update);
     if (!update) return;
-    if (this.#state === "lost" || this.#state === "stopped") return;
+    const kind = observationKind(update.sessionUpdate);
+    if (kind && this.#state === "starting") {
+      const id = notification?.sessionId;
+      if (recordableId(id) && (!this.#sessionId || id === this.#sessionId)) this.#bufferObservation(id, update);
+      return;
+    }
+    if (!this.#sessionId || notification?.sessionId !== this.#sessionId) return;
+    if (kind) {
+      this.#observations = replaceObservation(this.#observations, kind, update);
+      try { this.#hooks.onObservation?.(kind); } catch { /* Local observation only. */ }
+      return;
+    }
     switch (update.sessionUpdate) {
       case "config_option_update":
         this.#config = update.configOptions;
