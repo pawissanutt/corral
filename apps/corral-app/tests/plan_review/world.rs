@@ -200,6 +200,7 @@ impl World {
             error: plan.and_then(|plan| plan.approval_error.clone()),
             failures: plan.map_or_else(Vec::new, |plan| plan.approval_failures.clone()),
             open,
+            started: None,
         };
         serde_json::to_value(SessionActionDone {
             text: None,

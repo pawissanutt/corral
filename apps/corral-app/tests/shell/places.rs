@@ -267,7 +267,7 @@ fn disconnected_state_shows_no_healthy_segment_and_no_count() {
 }
 
 /// A restart shows the place stored, and a slug the nine-destination app stored opens the
-/// place that took its content over.
+/// place that took its content over (except `inbox`, which is Activity › Inbox again).
 #[test]
 fn destination_is_restored_from_storage() {
     for (config, phone) in [(desktop(), false), (phone(), true)] {
@@ -276,14 +276,25 @@ fn destination_is_restored_from_storage() {
             app.wait_for("id:list-tasks").unwrap();
             assert_text(&mut app, "page-title", "Tasks");
         }
-        for stored in ["inbox", "now"] {
-            let mut app = preview(config.clone(), &[("corral.destination", stored)]);
-            if phone {
-                assert_text(&mut app, "page-title", "Home");
-            } else {
-                app.wait_for("id:list-home").unwrap();
-            }
+        let mut app = preview(config.clone(), &[("corral.destination", "now")]);
+        if phone {
+            assert_text(&mut app, "page-title", "Home");
+        } else {
+            app.wait_for("id:list-home").unwrap();
         }
+        // `inbox` names Activity › Inbox now, no longer the former Home.
+        let mut app = with_storage(config.clone(), &[("corral.destination", "inbox")]);
+        let titles: Vec<String> = app
+            .screen()
+            .layout_nodes()
+            .iter()
+            .filter(|node| node.test_id.as_deref() == Some("page-title"))
+            .filter_map(|node| node.text.as_ref().map(|text| text.text.text.clone()))
+            .collect();
+        assert!(
+            !titles.is_empty() && titles.iter().all(|title| title == "Inbox"),
+            "{titles:?}"
+        );
     }
 }
 
