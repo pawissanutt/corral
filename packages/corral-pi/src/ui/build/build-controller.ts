@@ -588,6 +588,8 @@ export class BuildController implements BuildCardSource {
    * moment and takes focus only then.
    */
   private show(shown: Shown, auto: boolean): void {
+    // Another decision takes the dock: the reader over the plan closes rather than outlive it.
+    if (shown.kind !== "plan") { this.reading?.abort(); this.reading = undefined; }
     this.shown = shown;
     this.watching?.dispose();
     this.watching = this.host.dialogs?.watch(cardOf(shown), result => this.resolved(shown, result));
@@ -711,6 +713,9 @@ export class BuildController implements BuildCardSource {
 
   /** A new proposed plan starts a plan episode and its preview. */
   private track(plan: BoardPlan | undefined): void {
+    // A reader shows one proposal: a replaced or withdrawn one closes it, docked or not.
+    this.reading?.abort();
+    this.reading = undefined;
     this.tracked = plan;
     this.fileError = undefined;
     const board = this.host.ui.board;
