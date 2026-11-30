@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Markdown, type MarkdownTheme } from "@earendil-works/pi-tui";
 import examples from "../../../../docs/contracts/reading-marks-v1/examples.json" with { type: "json" };
-import { blockText, effectivePhrases, markToken, tokenMarks, type MarkSettings } from "./reading-marks.ts";
+import { blockText, effectivePhrases, markBlock, markToken, tokenMarks, type MarkSettings } from "./reading-marks.ts";
 
 const plain = (text: string) => text;
 const BASE: MarkdownTheme = {
@@ -51,6 +51,11 @@ describe("reading marks v1 shared examples", () => {
       expect(marks).toEqual(example.marks as [number, number, number, string][]);
     });
   }
+  test("Unicode 17 simple folding matches and deduplicates (U+1FD3 folds to U+0390)", () => {
+    expect(effectivePhrases(["\u1fd3", "\u0390"])).toEqual(["\u1fd3"]);
+    const block = { segments: [{ text: "Greek: \u1fd3", token: {} }], cue: true };
+    expect(markBlock(block, { cues: true, phrases: ["\u0390"] })).toEqual([{ start: 7, end: 8, kind: "personal" }]);
+  });
   for (const list of examples.phraseLists) {
     test(`phrase list: ${list.id}`, () => expect(effectivePhrases(list.input)).toEqual(list.effective));
   }

@@ -78,9 +78,9 @@ export function markStyle(kind: MarkKind, p: PanelPalette = palette): (text: str
   if (kind === "personal") {
     const roles = themeCatalog.presets[p.id].roles;
     const open = ansi(roles.personal_mark_background, true) + ansi(roles.personal_mark_text);
-    // The fill covers each word and ends before every space: a phrase wrapped at a space never carries its fill into
-    // the row's padding or a table's borders (the wrapper re-opens colours on the next row, not backgrounds' ends).
-    return text => text.split(/( +)/).map(part => part === "" || part.startsWith(" ") ? part : `${open}${part}\x1b[39;49m`).join("");
+    // Markdown closes a fill still open at a wrapped row's end and the wrapper re-opens it on the next row, so the
+    // padding and table borders keep their own background.
+    return text => `${open}${text}\x1b[39;49m`;
   }
   const open = ansi(canvasInk(p.id, CUE_ROLE[kind]));
   return text => `${open}${text}\x1b[39m`;

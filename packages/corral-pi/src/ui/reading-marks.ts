@@ -2,6 +2,8 @@
 // A pure projection of one parsed top-level Markdown block into prose blocks (paragraphs, headings, table cells), and
 // the marked ranges in each. Marks are presentation only: they name ranges of text the renderer already draws, never
 // new text, so prompts, the stored transcript and copied text stay exactly as they were.
+import { decodeHTMLStrict } from "entities";
+import unicode from "../../assets/unicode/reading-marks-17.json" with { type: "json" };
 
 /** At most this many personal phrases, each of 1–64 Unicode scalars. */
 export const PHRASE_LIMIT = 32;
@@ -16,8 +18,11 @@ export interface MarkSettings {
   readonly phrases: readonly string[];
 }
 
-/** One run of a block's visible text. `token` is set for markable text: the parser token the renderer styles. */
-interface Segment { readonly text: string; readonly token?: object }
+/**
+ * One run of a block's visible text, entity references decoded. `token` is set for markable text: the parser token the
+ * renderer styles. `map` takes each decoded offset to the offset in the text the renderer draws, where they differ.
+ */
+interface Segment { readonly text: string; readonly token?: object; readonly map?: readonly number[] }
 /** A projected prose block: its runs in order, and whether a review cue may start it. */
 export interface ProseBlock { readonly segments: readonly Segment[]; readonly cue: boolean }
 /** A half-open range in UTF-16 code units of a block's text. */
@@ -35,6 +40,32 @@ interface Token {
 }
 
 const OPAQUE = "\uFFFC";
+/** A CommonMark entity or numeric character reference; a name the HTML5 list lacks stays literal. */
+const ENTITY = /&(?:#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});/g;
+
+/**
+ * `text` with its character references decoded, as CommonMark reads text, and the offset map back to `text`. A range
+ * that ends inside a decoded reference covers the whole reference.
+ */
+export function decodeEntities(text: string): { text: string; map?: number[] } {
+  if (!text.includes("&")) return { text };
+  let out = "", from = 0;
+  const map: number[] = [];
+  for (const match of text.matchAll(ENTITY)) {
+    const decoded = decodeHTMLStrict(match[0]);
+    if (decoded === match[0]) continue;
+    const at = match.index;
+    for (let i = from; i < at; i++) map.push(i);
+    out += text.slice(from, at);
+    map.push(at);
+    for (let i = 1; i < decoded.length; i++) map.push(at + match[0].length);
+    out += decoded;
+    from = at + match[0].length;
+  }
+  if (from === 0) return { text };
+  for (let i = from; i <= text.length; i++) map.push(i);
+  return { text: out + text.slice(from), map };
+}
 
 /** A block's visible text, as the contract projects it. */
 export function blockText(block: ProseBlock): string {
@@ -48,7 +79,7 @@ function plainText(tokens: readonly Token[] | undefined): string {
     else if (token.type === "br") text += "\n";
     else if (token.type === "checkbox") continue;
     else if (token.tokens?.length) text += plainText(token.tokens);
-    else text += token.text ?? "";
+    else text += token.type === "codespan" ? token.text ?? "" : decodeEntities(token.text ?? "").text;
   }
   return text;
 }
@@ -58,7 +89,7 @@ function inline(tokens: readonly Token[] | undefined, out: Segment[]): void {
     switch (token.type) {
       case "text":
         if (token.tokens?.length) inline(token.tokens, out);
-        else out.push({ text: token.text ?? "", token });
+        else out.push({ ...decodeEntities(token.text ?? ""), token });
         break;
       case "escape": out.push({ text: token.text ?? "", token }); break;
       case "strong": case "em": case "del": inline(token.tokens, out); break;
@@ -107,30 +138,35 @@ export function projectBlocks(token: unknown): ProseBlock[] {
 
 // --- Matching -------------------------------------------------------------------------------------------------------
 
-const WORD = /[\p{L}\p{M}\p{N}\p{Pc}]/u;
+// Pinned Unicode 17 data (assets/unicode/generate_reading_marks.py), never the runtime's own tables.
+if (unicode.unicode !== "17.0.0") throw new Error("Unsupported reading-marks Unicode data");
+/** Default simple case folding, statuses C and S. */
+const FOLD = new Map<number, number>();
+for (let i = 0; i < unicode.fold.length; i += 2) FOLD.set(unicode.fold[i] ?? 0, unicode.fold[i + 1] ?? 0);
+/** Inclusive code point ranges of L*, M*, N* and Pc, sorted. */
+const WORD_RANGES: readonly number[] = unicode.word;
+/** Whether `scalar` is a word character: Unicode 17 categories L*, M*, N* or Pc. */
+export function isWordScalar(scalar: string): boolean {
+  const code = scalar.codePointAt(0);
+  if (code === undefined) return false;
+  let low = 0, high = WORD_RANGES.length / 2 - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (code < (WORD_RANGES[2 * mid] ?? 0)) high = mid - 1;
+    else if (code > (WORD_RANGES[2 * mid + 1] ?? 0)) low = mid + 1;
+    else return true;
+  }
+  return false;
+}
 /** Unicode White_Space without LF, which is a break and never skipped. */
 const LEADING_SPACE = /[\t\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
 const CUES: readonly (readonly [string, CueKind])[] = [
   ["decision:", "decision"], ["warning:", "warning"], ["blocker:", "blocker"], ["next step:", "next-step"],
 ];
-/** Simple case folding (statuses C and S) where a scalar's lowercase is not its fold, or is several scalars. */
-const FOLD: Readonly<Record<string, string>> = {
-  "\u00b5": "\u03bc", "\u017f": "s", "\u0345": "\u03b9", "\u03c2": "\u03c3", "\u03d0": "\u03b2", "\u03d1": "\u03b8",
-  "\u03d5": "\u03c6", "\u03d6": "\u03c0", "\u03f0": "\u03ba", "\u03f1": "\u03c1", "\u03f5": "\u03b5", "\u1e9b": "\u1e61",
-  "\u1fbe": "\u03b9", "\u1e9e": "\u00df", "\u0130": "\u0130",
-  "\u1c80": "\u0432", "\u1c81": "\u0434", "\u1c82": "\u043e", "\u1c83": "\u0441", "\u1c84": "\u0442",
-  "\u1c85": "\u0442", "\u1c86": "\u044a", "\u1c87": "\u0463", "\u1c88": "\ua64b", "\ufb05": "\ufb06",
-};
-/** One scalar's default simple case fold (no multi-scalar expansion, no normalization). */
+/** One scalar's Unicode 17 default simple case fold (no multi-scalar expansion, no normalization). */
 export function foldScalar(scalar: string): string {
-  const fixed = FOLD[scalar];
-  if (fixed !== undefined) return fixed;
-  const code = scalar.codePointAt(0) ?? 0;
-  // Cherokee folds to its uppercase letters.
-  if (code >= 0xab70 && code <= 0xabbf) return String.fromCodePoint(code - 0xab70 + 0x13a0);
-  if (code >= 0x13f8 && code <= 0x13fd) return String.fromCodePoint(code - 8);
-  const lower = scalar.toLowerCase();
-  return lower.length === scalar.length || [...lower].length === 1 ? lower : scalar;
+  const code = scalar.codePointAt(0) ?? 0, folded = FOLD.get(code);
+  return folded === undefined ? scalar : String.fromCodePoint(folded);
 }
 const fold = (text: string): string[] => Array.from(text, foldScalar);
 
@@ -207,7 +243,7 @@ export function markBlock(block: ProseBlock, settings: MarkSettings): BlockMark[
       at = next;
     }
   }
-  const word = (index: number) => index >= 0 && index < scalars.length && WORD.test(scalars[index] ?? "");
+  const word = (index: number) => index >= 0 && index < scalars.length && isWordScalar(scalars[index] ?? "");
   const personal: BlockMark[] = [];
   for (let s = 0; s < scalars.length;) {
     let best = 0;
@@ -271,8 +307,10 @@ export function tokenMarks<S>(token: unknown, settings: MarkSettings, open: bool
         for (const mark of blockMarks) {
           const start = Math.max(mark.start, at), end = Math.min(mark.end, next);
           if (start >= end) continue;
-          const list = result.get(segment.token) ?? [];
-          list.push({ start: start - at, end: end - at, style: style(mark.kind) });
+          const list = result.get(segment.token) ?? [], map = segment.map;
+          // Offsets into the text the renderer draws, which may still spell an entity out.
+          const local = (offset: number) => map ? map[offset - at] ?? offset - at : offset - at;
+          list.push({ start: local(start), end: local(end), style: style(mark.kind) });
           result.set(segment.token, list);
         }
       }

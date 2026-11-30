@@ -21,16 +21,21 @@ function paint(palette: PanelPalette, markdown: MarkdownStyle): void {
   setReadingPalette(palette);
   setThemeInstance(panelTheme(sdk.Theme, "truecolor", palette));
 }
-/** Rendered rows of a finished reply (the real SGR a terminal receives), keyed by their visible text. */
-function reply(text: string): Map<string, string> {
-  const rows = new sdk.AssistantMessageComponent({ stopReason: "stop", content: [{ type: "text", text }] },
-    false, sdk.getMarkdownTheme(), "", 1, []).render(80);
-  return new Map(rows.map(row => [stripTerminalSequences(row).trim(), row]));
+/** Rendered rows of a reply (the real SGR a terminal receives); `streaming` keeps the reply open. */
+function reply(text: string, width = 80, streaming = false): readonly string[] {
+  const message = { stopReason: "stop" as const, content: [{ type: "text" as const, text }] };
+  const component = new sdk.AssistantMessageComponent(message, false, sdk.getMarkdownTheme(), "", 1, []);
+  if (streaming) component.updateContent(message, true);
+  return component.render(width);
+}
+/** Rendered rows of a finished reply, keyed by their visible text. */
+function rowsOf(text: string): Map<string, string> {
+  return new Map(reply(text).map(row => [stripTerminalSequences(row).trim(), row]));
 }
 
 test("Colorful paints Markdown and fence syntax roles, cue labels and personal phrases on a truecolor terminal", () => {
   paint(DARK, "colorful");
-  const rows = reply(REPLY);
+  const rows = rowsOf(REPLY);
   expect(rows.get("Plan")).toContain(ansi(roles.markdown_heading));
   const cue = rows.get("Warning: review the docs.")!;
   expect(cue).toContain(`${ansi(canvasInk("corral-dark", "review_warning"))}Warning:`);
@@ -41,25 +46,77 @@ test("Colorful paints Markdown and fence syntax roles, cue labels and personal p
 
 test("a quote's ink resumes after a mark inside it", () => {
   paint(DARK, "colorful");
-  const quote = reply("> Blocker: none, review done.").get("│ Blocker: none, review done.")!;
+  const quote = rowsOf("> Blocker: none, review done.").get("│ Blocker: none, review done.")!;
   const ink = ansi(canvasInk("corral-dark", "markdown_quote"));
   expect(quote).toContain(`Blocker:\x1b[39m${ink}`);
   expect(quote).toContain(`review\x1b[39;49m${ink}`);
 });
 
-test("a personal phrase wrapped across rows or table cells never leaves its fill on", () => {
+/** Each visible cell of a rendered row and whether a background fill is open over it. */
+function cells(row: string): { char: string; fill: boolean }[] {
+  const out: { char: string; fill: boolean }[] = [];
+  let fill = false;
+  for (let i = 0; i < row.length;) {
+    const rest = row.slice(i), osc = /^\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/.exec(rest), sgr = /^\x1b\[([0-9;:]*)m/.exec(rest);
+    if (osc) { i += osc[0].length; continue; }
+    if (sgr) {
+      const params = (sgr[1] ?? "").split(";");
+      for (let k = 0; k < params.length; k++) {
+        const code = Number(params[k] || 0);
+        if (code === 38 || code === 48) { fill ||= code === 48; k += params[k + 1] === "2" ? 4 : 2; }
+        else if (code === 0 || code === 49) fill = false;
+      }
+      i += sgr[0].length;
+      continue;
+    }
+    out.push({ char: row[i] ?? "", fill });
+    i++;
+  }
+  return out;
+}
+/** No fill over a row's trailing padding or a table border. */
+function fillStaysOnText(rows: readonly string[]): void {
+  for (const row of rows) {
+    const drawn = cells(row), last = drawn.findLastIndex(cell => cell.char !== " ");
+    expect(drawn.filter((cell, index) => cell.fill && (index > last || "│┼├┤".includes(cell.char)))).toEqual([]);
+  }
+}
+
+test("a personal phrase wrapped across rows or table cells keeps its fill on its text only", () => {
   paint(DARK, "colorful");
-  setReading({ markdown: "colorful", reviewCues: true, phrases: ["review review review review review review"] });
-  const rows = new sdk.AssistantMessageComponent({ stopReason: "stop", content: [{ type: "text",
-    text: "review review review review review review\n\n| A | B |\n|---|---|\n| review review review review review review | b |" }] },
-  false, sdk.getMarkdownTheme(), "", 1, []).render(24);
-  expect(rows.join("")).toContain(ansi(roles.personal_mark_background, true));
-  for (const row of rows) if (row.includes("\x1b[48;2;")) expect(row.lastIndexOf("\x1b[48;2;") < row.lastIndexOf("\x1b[39;49m")).toBeTrue();
+  const long = "review review review review review review review review";
+  setReading({ markdown: "colorful", reviewCues: true, phrases: ["abcdefghijklmnopqrstuvwxyz", long] });
+  const word = reply("abcdefghijklmnopqrstuvwxyz next", 15);
+  expect(word.join("")).toContain(ansi(roles.personal_mark_background, true));
+  fillStaysOnText(word);
+  // The fill resumes on the continuation row.
+  expect(cells(word.find(row => row.includes("nopq")) ?? "").find(cell => cell.char === "n")?.fill).toBeTrue();
+  const table = reply(`| A | B |\n|---|---|\n| ${long} | b |`, 60);
+  // The phrase wraps inside its cell and keeps its fill on both rows.
+  expect(table.filter(row => cells(row).some(cell => cell.fill)).length).toBe(2);
+  fillStaysOnText(table);
+});
+
+test("a streaming reply marks a paragraph once a blank line or a hidden block ends it, not at a soft newline", () => {
+  paint(DARK, "colorful");
+  const cue = ansi(canvasInk("corral-dark", "review_decision"));
+  for (const source of ["Decision: review\n\n", "Decision: review\n\n<!-- hidden -->"]) {
+    expect(reply(source, 60, true).join("\n")).toContain(`${cue}Decision:`);
+  }
+  expect(reply("Decision: review\n", 60, true).join("\n")).not.toContain(cue);
+});
+
+test("tab-indented code is not prose, and an encoded cue colon still marks the label as drawn", () => {
+  paint(DARK, "colorful");
+  expect(reply("Intro\n\n\tDecision: review").join("\n")).not.toContain(ansi(canvasInk("corral-dark", "review_decision")));
+  const encoded = reply("Warning&#58; review").join("\n");
+  expect(encoded).toContain(`${ansi(canvasInk("corral-dark", "review_warning"))}Warning&#58;\x1b[39m`);
+  expect(encoded).toContain(`${ansi(roles.personal_mark_text)}review`);
 });
 
 test("Quiet reads headings and code in body ink but keeps cues and personal marks", () => {
   paint(DARK, "quiet");
-  const rows = reply(REPLY);
+  const rows = rowsOf(REPLY);
   expect(rows.get("Plan")).not.toContain(ansi(roles.markdown_heading));
   expect(rows.get("const name = \"corral\";")).not.toContain(ansi(canvasInk("corral-dark", "syntax_string")));
   expect(rows.get("Warning: review the docs.")).toContain(ansi(roles.personal_mark_background, true));
@@ -75,15 +132,15 @@ test("the owner's own message is never marked, and marks add no text", () => {
   paint(DARK, "colorful");
   const user = new sdk.UserMessageComponent("Warning: review this", sdk.getMarkdownTheme(), 1, []).render(80).join("\n");
   expect(user).not.toContain(ansi(roles.personal_mark_background, true));
-  const marked = [...reply(REPLY).keys()];
+  const marked = [...rowsOf(REPLY).keys()];
   setReading({ ...DEFAULT_READING, reviewCues: false });
   setThemeInstance(panelTheme(sdk.Theme, "truecolor", DARK));
-  expect([...reply(REPLY).keys()]).toEqual(marked);
+  expect([...rowsOf(REPLY).keys()]).toEqual(marked);
 });
 
 test("terminal default colours underline marks instead of painting catalog colours", () => {
   paint(REDUCED, "colorful");
-  const cue = reply(REPLY).get("Warning: review the docs.")!;
+  const cue = rowsOf(REPLY).get("Warning: review the docs.")!;
   expect(cue).toContain("\x1b[4mWarning:\x1b[24m");
   expect(cue).toContain("\x1b[4mreview\x1b[24m");
   expect(cue).not.toMatch(/\x1b\[(?:38|48);2;/);

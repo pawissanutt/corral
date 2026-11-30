@@ -624,7 +624,7 @@ index a5211b8bb590a88e03ece604b072ab0a1e0598ad..fbb982a1844a51074e215344c41d0eb3
  //# sourceMappingURL=assistant-message.d.ts.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/assistant-message.js b/dist/modes/interactive/components/assistant-message.js
-index 4789d613cd1fe3cd60e21f40b78a88075f673b1b..66175de4d2dc43ff4341516231b5b874f2a83a24 100644
+index 4789d613cd1fe3cd60e21f40b78a88075f673b1b..6bb982427092ed257131210d73b2312b605cd88b 100644
 --- a/dist/modes/interactive/components/assistant-message.js
 +++ b/dist/modes/interactive/components/assistant-message.js
 @@ -1,9 +1,26 @@
@@ -707,15 +707,23 @@ index 4789d613cd1fe3cd60e21f40b78a88075f673b1b..66175de4d2dc43ff4341516231b5b874
          const addVisibleChild = (child) => {
              if (needsSpacer) {
                  this.contentContainer.addChild(new Spacer(1));
-@@ -112,6 +151,7 @@ export class AssistantMessageComponent extends Container {
+@@ -112,9 +151,13 @@ export class AssistantMessageComponent extends Container {
                  // Assistant text messages with no background - trim the text
                  // Set paddingY=0 to avoid extra spacing before tool executions
                  const text = content.text.trim();
+-                addVisibleChild(markdownBlock("text", text, () => new Markdown(text, this.outputPad, 0, this.markdownTheme, undefined, {
 +                this.lastBlock = "text";
-                 addVisibleChild(markdownBlock("text", text, () => new Markdown(text, this.outputPad, 0, this.markdownTheme, undefined, {
++                const markdown = markdownBlock("text", text, () => new Markdown(text, this.outputPad, 0, this.markdownTheme, undefined, {
                      transform: createMarkdownTransform("assistant", () => this.isStreaming, this.markdownTransformers, this.messageId, this.timestamp),
-                 })));
-@@ -147,6 +187,7 @@ export class AssistantMessageComponent extends Container {
+-                })));
++                }));
++                // Reading marks: a blank line the trim removed, or content after this text, settles its last block.
++                markdown.setSourceSettled(i < message.content.length - 1 || /\n[^\S\n]*\n\s*$/.test(content.text));
++                addVisibleChild(markdown);
+             }
+             else if (content.type === "thinking") {
+                 const thinkingBlocks = [];
+@@ -147,6 +190,7 @@ export class AssistantMessageComponent extends Container {
                      }, {
                          transform: createMarkdownTransform("assistant-thinking", () => this.isStreaming, this.markdownTransformers, this.messageId, this.timestamp),
                      }));
@@ -723,7 +731,7 @@ index 4789d613cd1fe3cd60e21f40b78a88075f673b1b..66175de4d2dc43ff4341516231b5b874
                  addVisibleChild(new MouseRegion(thinkingComponent, (event) => {
                      if (event.type !== "click" || event.button !== "left")
                          return undefined;
-@@ -163,26 +204,58 @@ export class AssistantMessageComponent extends Container {
+@@ -163,26 +207,58 @@ export class AssistantMessageComponent extends Container {
          // Check if incomplete/failed - show after partial content.
          // For aborted/error tool calls, tool execution components show the error.
          // Length stops can happen before a tool call is complete, so surface them here too.
