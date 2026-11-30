@@ -81,16 +81,23 @@ pub fn App() -> impl IntoElement {
 
 /// The shell of `form` over the app's state, inside the main window.
 fn frame(app: AppState, form: Form) -> impl IntoElement {
-    let frame = match form {
-        Form::Desktop => shell::desktop::shell(app),
-        Form::Phone => shell::phone::shell(app),
-        Form::Terminal => shell::terminal::shell(app),
-    };
+    // Views read most colours once, as they are built. A named palette replaces the tokens
+    // while the app runs (`state::palette`), so the shell is built again over the new ones;
+    // what it shows lives in `AppState`, so the open page and its place stay. The original
+    // theme never replaces them, so it is built once.
+    let frame = dynamic(move || {
+        let _ = tokens();
+        untracked(move || match form {
+            Form::Desktop => shell::desktop::shell(app),
+            Form::Phone => shell::phone::shell(app),
+            Form::Terminal => shell::terminal::shell(app),
+        })
+    });
     view()
         .flex_1()
         .element_ref(&app.focus_root)
-        .bg(color(Token::Bg))
-        .text_color(color(Token::Ink))
+        .bg(move || color(Token::Bg))
+        .text_color(move || color(Token::Ink))
         .child(frame)
 }
 

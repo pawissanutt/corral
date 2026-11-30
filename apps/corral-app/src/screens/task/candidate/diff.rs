@@ -217,8 +217,8 @@ fn split_rows(app: AppState, rows: &[SplitRow]) -> Vec<AnyElement> {
         .map(|row| {
             view()
                 .flex_row()
-                .child(half(app.form, row.left.as_ref(), false))
-                .child(half(app.form, row.right.as_ref(), true))
+                .child(half(app, row.left.as_ref(), false))
+                .child(half(app, row.right.as_ref(), true))
                 .into_element()
         })
         .collect()
@@ -240,12 +240,13 @@ pub(crate) fn unified_line(app: AppState, line: &NumberedLine) -> AnyElement {
         })
         .child(gutter(form, line.new))
         .child(sign(form, line))
-        .child(code_cell(form, line))
+        .child(code_cell(app, line))
         .into_element()
 }
 
 /// One side of a split row; a missing side is the sunk ground, not a context line.
-fn half(form: Form, line: Option<&NumberedLine>, new_side: bool) -> AnyElement {
+fn half(app: AppState, line: Option<&NumberedLine>, new_side: bool) -> AnyElement {
+    let form = app.form;
     let cell = view()
         .flex_1()
         .min_w(px(0.0))
@@ -260,7 +261,7 @@ fn half(form: Form, line: Option<&NumberedLine>, new_side: bool) -> AnyElement {
             .bg(tint(line.kind))
             .child(gutter(form, if new_side { line.new } else { line.old }))
             .child(sign(form, line))
-            .child(code_cell(form, line))
+            .child(code_cell(app, line))
             .into_element(),
     }
 }
@@ -394,7 +395,12 @@ fn sign(form: Form, line: &NumberedLine) -> AnyElement {
 /// The code of a row, wrapping inside its column rather than cut at its edge: a narrow window
 /// or a phone shows the whole line over as many rows as it takes, the gutters and the tint
 /// running down beside it, each side of a split row wrapping on its own.
-fn code_cell(form: Form, line: &NumberedLine) -> AnyElement {
+fn code_cell(app: AppState, line: &NumberedLine) -> AnyElement {
+    let form = app.form;
+    // A named palette checks the row's ink on the row's fill only; its ink blended into a
+    // word's fill would fall under it, so there the changed word is underlined instead. The
+    // shell is built again when the palette changes (`lib.rs`), so this is read as built.
+    let underline = untracked(|| app.palettes.with(|palettes| !palettes.original()));
     let (before, word, after) = pieces(line);
     view()
         .flex_1()
@@ -414,9 +420,12 @@ fn code_cell(form: Form, line: &NumberedLine) -> AnyElement {
                 }))
                 .child(before.to_owned())
                 .children(word.map(|word| {
-                    text(word.to_owned())
-                        .bg(word_fill(line.kind))
-                        .rounded(px(2.0))
+                    let word = text(word.to_owned());
+                    if underline {
+                        word.underline()
+                    } else {
+                        word.bg(word_fill(line.kind)).rounded(px(2.0))
+                    }
                 }))
                 .child(after.to_owned()),
         )

@@ -50,6 +50,14 @@ pub enum Token {
     DiffDel,
     DiffDelInk,
     DiffDelText,
+    /// Marks on the shell, which stays dark under the original theme in both appearances: the
+    /// focus ring, the health tones, the needs-you count, and the failing pill with its ink.
+    ShellFocus,
+    ShellOk,
+    ShellHeld,
+    ShellYou,
+    ShellFail,
+    ShellOnFail,
 }
 
 impl Token {
@@ -96,6 +104,12 @@ impl Token {
             Token::DiffDel => "diff-del",
             Token::DiffDelInk => "diff-del-ink",
             Token::DiffDelText => "diff-del-text",
+            Token::ShellFocus => "shell-focus",
+            Token::ShellOk => "shell-ok",
+            Token::ShellHeld => "shell-held",
+            Token::ShellYou => "shell-you",
+            Token::ShellFail => "shell-fail",
+            Token::ShellOnFail => "shell-on-fail",
         }
     }
 }

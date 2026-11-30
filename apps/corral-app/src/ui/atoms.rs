@@ -3,8 +3,9 @@
 //!
 //! The shell surfaces (desktop title bar and sidebar, phone health strip) stay dark in both
 //! appearances while pages follow the appearance. Colours drawn on the shell therefore take the
-//! dark value of a tone in both appearances ([`on_shell`]); the light values are tuned for light
-//! pages and fall under AA contrast on the dark shell. Counts and key caps carry their own fill,
+//! shell's own tokens (`Token::ShellFocus`, `ShellYou`, ...), which hold the dark value of a tone
+//! in both appearances; the light values are tuned for light pages and fall under AA contrast on
+//! the dark shell. Counts and key caps carry their own fill,
 //! because the same atom sits on the shell in the sidebar and on a page in the content.
 
 use nsh_core::AccessibilityCurrent;
@@ -261,7 +262,7 @@ impl RowLook {
                 ink_selected: color(Token::ShellInk),
                 selected_bg: color(Token::ShellSel),
                 hover: color(Token::ShellSel).opacity(0.6),
-                focus: Some(on_shell(Token::Focus)),
+                focus: Some(color(Token::ShellFocus)),
                 icon: Some(16.0),
                 pad: 8.0,
                 gap: 10.0,
@@ -296,12 +297,6 @@ impl RowLook {
     }
 }
 
-/// The token's dark value in both appearances, for marks drawn on the always-dark shell.
-pub(crate) fn on_shell(token: Token) -> AdaptiveColor {
-    let dark = color(token).dark;
-    AdaptiveColor { light: dark, dark }
-}
-
 /// A count, named by its `words`, which are also its hint on desktop and in a terminal. On the
 /// phone a pill of its own fill: the Home count (what needs you) a solid needs-you pill in bold,
 /// the others quiet. The desktop sidebar's counts are bare figures on the shell, as the mock's;
@@ -326,7 +321,7 @@ fn count_chip(form: Form, n: u32, needs_you: bool, words: String, test_id: &str)
             .tabular_nums()
             .text_size(px(11.0))
             .text_color(if needs_you {
-                on_shell(Token::You)
+                color(Token::ShellYou)
             } else {
                 color(Token::ShellInk2)
             })

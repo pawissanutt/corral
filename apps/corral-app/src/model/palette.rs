@@ -77,6 +77,15 @@ const ROLES: &[(&str, &str)] = &[
     ("diff-del", "diff_removed_background"),
     ("diff-del-ink", "diff_removed_text"),
     ("diff-del-text", "diff_removed_text"),
+    // The shell keeps to its own roles: the catalog checks only shell text on the shell, and a
+    // light preset's status inks do not read on its dark shell. The dot, the frame, the word
+    // and the pill still tell the tones apart.
+    ("shell-focus", "shell_focus"),
+    ("shell-ok", "shell_text"),
+    ("shell-held", "shell_text"),
+    ("shell-you", "shell_text"),
+    ("shell-fail", "error_background"),
+    ("shell-on-fail", "text"),
 ];
 
 /// The preset chosen for each appearance slot, as stored: `None` is the original theme. A

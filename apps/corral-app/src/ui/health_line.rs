@@ -1,6 +1,6 @@
 //! The health line on the shell: the desktop top bar's, and the phone's strip under the status
 //! bar (its one-row line while the window is short). It stays dark in both appearances, as the
-//! shell does ([`on_shell`]).
+//! shell does (its `Shell*` tokens).
 //!
 //! While every component is healthy the line is one chip, the ok dot and the model's word, its
 //! hint naming each component and the reach; the moment one is not, each component shows by name
@@ -20,7 +20,7 @@ use nsh_core::prelude::*;
 use crate::model::health::{self, Condensed, SampleTag};
 use crate::model::{Form, Segment, SettingsSection, Snapshot, Tone, compact_segments};
 use crate::state::AppState;
-use crate::ui::atoms::{TOUCH_TARGET, on_shell, touch_shell};
+use crate::ui::atoms::{TOUCH_TARGET, touch_shell};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::hint::{hint_on, hinted};
 use crate::ui::tokens::{FONT_MONO, Token, color};
@@ -88,7 +88,7 @@ pub fn health_line(app: AppState, layout: HealthLayout) -> AnyElement {
             .cursor_pointer()
             .focus_visible(|s| {
                 s.outline(px(FOCUS_RING))
-                    .outline_color(on_shell(Token::Focus))
+                    .outline_color(color(Token::ShellFocus))
                     .outline_offset(px(-FOCUS_RING))
             })
             .on_press(move || app.go_settings(SettingsSection::Connection))
@@ -454,7 +454,7 @@ fn healthy_face(word: &'static str, compact: bool) -> View {
         .h(px(height))
         .px(px(pad))
         .when(compact, |v| v.pl(px(0.0)))
-        .child(tone_dot(on_shell(Token::Ok)))
+        .child(tone_dot(color(Token::ShellOk)))
         .child(
             text(word)
                 .number_of_lines(1u32)
@@ -471,12 +471,12 @@ fn healthy_face(word: &'static str, compact: bool) -> View {
 fn shell_segment(segment: &Segment, compact: bool, first: bool) -> View {
     let tone = segment.tone;
     let framed = matches!(tone, Tone::Warn | Tone::Fail);
-    let held = on_shell(Token::Held);
+    let held = color(Token::ShellHeld);
     let (name_ink, value_ink, dot) = match tone {
         Tone::Ok => (
             color(Token::ShellInk2),
             color(Token::ShellInk),
-            on_shell(Token::Ok),
+            color(Token::ShellOk),
         ),
         Tone::Muted => (
             color(Token::ShellInk2),
@@ -485,7 +485,7 @@ fn shell_segment(segment: &Segment, compact: bool, first: bool) -> View {
         ),
         Tone::Warn => (held, held, held),
         Tone::Fail => {
-            let ink = on_shell(Token::Shell);
+            let ink = color(Token::ShellOnFail);
             (ink, ink, ink)
         }
     };
@@ -507,7 +507,7 @@ fn shell_segment(segment: &Segment, compact: bool, first: bool) -> View {
         .when(tone == Tone::Warn, |v| {
             v.border_1().border_color(held.opacity(0.55))
         })
-        .when(tone == Tone::Fail, |v| v.bg(on_shell(Token::Fail)))
+        .when(tone == Tone::Fail, |v| v.bg(color(Token::ShellFail)))
         .child(tone_dot(dot))
         .child(
             text(segment.name.as_ref().to_owned())
@@ -543,7 +543,7 @@ fn to_connection(app: AppState, face: View, test_id: &str, label: String, filled
         })
         .focus_visible(|s| {
             s.outline(px(FOCUS_RING))
-                .outline_color(on_shell(Token::Focus))
+                .outline_color(color(Token::ShellFocus))
                 .outline_offset(px(-FOCUS_RING))
         })
         .on_press(move || app.go_settings(SettingsSection::Connection))
@@ -640,7 +640,7 @@ fn shell_clock(content: &str, size: f32) -> AnyElement {
 /// never reads as live. Its words are `size`: a step under the bar's caption, the strip's own
 /// size.
 fn shell_source(content: &str, size: f32) -> AnyElement {
-    let held = on_shell(Token::Held);
+    let held = color(Token::ShellHeld);
     view()
         .flex_row()
         .items_center()

@@ -64,7 +64,13 @@
       "diff-add-text": "oklch(0.21 0.02 245)",
       "diff-del": "oklch(0.95 0.035 25)",
       "diff-del-ink": "oklch(0.53 0.19 27)",
-      "diff-del-text": "oklch(0.21 0.02 245)"
+      "diff-del-text": "oklch(0.21 0.02 245)",
+      "shell-focus": "oklch(0.86 0.09 215)",
+      "shell-ok": "oklch(0.78 0.13 152)",
+      "shell-held": "oklch(0.84 0.13 92)",
+      "shell-you": "oklch(0.76 0.15 58)",
+      "shell-fail": "oklch(0.70 0.18 25)",
+      "shell-on-fail": "oklch(0.155 0.022 238)"
     },
     "dark": {
       "background": "oklch(0.195 0.012 240)",
@@ -124,7 +130,13 @@
       "diff-add-text": "oklch(0.94 0.006 240)",
       "diff-del": "oklch(0.27 0.06 25)",
       "diff-del-ink": "oklch(0.70 0.18 25)",
-      "diff-del-text": "oklch(0.94 0.006 240)"
+      "diff-del-text": "oklch(0.94 0.006 240)",
+      "shell-focus": "oklch(0.86 0.09 215)",
+      "shell-ok": "oklch(0.78 0.13 152)",
+      "shell-held": "oklch(0.84 0.13 92)",
+      "shell-you": "oklch(0.76 0.15 58)",
+      "shell-fail": "oklch(0.70 0.18 25)",
+      "shell-on-fail": "oklch(0.155 0.022 238)"
     }
   }
 }

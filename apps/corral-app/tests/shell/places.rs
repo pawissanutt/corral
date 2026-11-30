@@ -518,19 +518,23 @@ fn a_palette_redraws_the_open_page_and_original_restores_it() {
     config.storage = Some(storage.clone());
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:seg-palette-dark-0").unwrap();
-    // The chosen theme option's words are drawn in the theme's body ink.
+    // The chosen theme option's words are drawn in the theme's body ink, which they read as
+    // they draw; a row's label reads its ink once, when it is built.
     let fill = |screen: &nsh_testing::Screen| {
-        screen
-            .span_style("id:seg-theme-2 >> text:Dark")
-            .ok()
-            .map(|style| format!("{:?}", style.color))
+        ["id:seg-theme-2 >> text:Dark", "text:Light palette"].map(|span| {
+            screen
+                .span_style(span)
+                .ok()
+                .map(|style| format!("{:?}", style.color))
+        })
     };
     let original = fill(app.screen());
-    assert!(original.is_some());
+    assert!(original.iter().all(Option::is_some), "{original:?}");
 
     app.press("text:Dracula Dark").unwrap();
     app.wait_until("the palette's fill", Duration::from_secs(5), |screen| {
-        fill(screen) != original
+        let now = fill(screen);
+        now[0] != original[0] && now[1] != original[1]
     })
     .unwrap();
     assert_eq!(
