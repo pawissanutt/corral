@@ -365,8 +365,7 @@ fn helper(call: &Call<'_>, kind: &'static str) -> Row {
         .collect();
     let mut row = Row::new(call, kind)
         .target(head(call.arg("prompt").unwrap_or_default()).to_owned())
-        .shows_one_line(call, "prompt")
-        .shows(&["profile", "effort"]);
+        .shows_one_line(call, "prompt");
     row.right = (!preset.is_empty()).then(|| preset.join(" · "));
     row.view = Some(call.view(View::Agents));
     let details = &call.details;

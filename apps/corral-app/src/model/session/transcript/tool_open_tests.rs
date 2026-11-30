@@ -513,3 +513,24 @@ fn a_bash_timeout_stays_input_even_when_the_command_holds_its_digits() {
     let opened = row(&feed, &ui(false, &[KEY]));
     assert_eq!(input_of(&opened), Some("timeout: 30"));
 }
+
+#[test]
+fn a_failed_monitor_keeps_its_trigger_as_input() {
+    let call = SessionItem::ToolCall {
+        call_id: "c1".into(),
+        name: "corral_job_monitor".into(),
+        arguments: r#"{"job":"j1","on":"line","pattern":"ready"}"#.into(),
+        summary: String::new(),
+        state: SessionToolState::Failed,
+        paired: true,
+        call: None,
+        output: Some("job not found".into()),
+        result: None,
+        elapsed_ms: None,
+        diff: None,
+        content: None,
+    };
+    let feed = feed_with(vec![said("assistant", "2026-11-15T10:00:00Z", vec![call])]);
+    let opened = row(&feed, &ui(false, &[KEY]));
+    assert_eq!(input_of(&opened), Some("on: line\npattern: ready"));
+}

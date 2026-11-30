@@ -30,7 +30,7 @@ pub(super) fn present(call: &Call<'_>) -> Option<Row> {
         "job_wait" => wait(call).shows(&["job"]),
         "job_output" => output(call).shows(&["job"]),
         "job_kill" => kill(call).shows(&["job"]),
-        "corral_job_monitor" => monitor(call).shows(&["job", "on", "pattern"]),
+        "corral_job_monitor" => monitor(call).shows(&["job"]),
         _ => return None,
     })
 }

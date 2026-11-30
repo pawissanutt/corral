@@ -21,7 +21,9 @@ const REASON_ROWS: usize = 3;
 
 pub(super) fn present(call: &Call<'_>) -> Option<Row> {
     let row = match call.name {
-        "read" => read(call).shows(&["offset", "limit"]),
+        // The summary names the lines read only when the read was bounded.
+        "read" if !range(&call.args).is_empty() => read(call).shows(&["offset", "limit"]),
+        "read" => read(call),
         "edit" => edit(call),
         "write" => write(call),
         "grep" => search(call, "grep").shows(&["pattern", "glob"]),

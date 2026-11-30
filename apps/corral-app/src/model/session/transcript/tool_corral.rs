@@ -259,23 +259,41 @@ fn operation(call: &Call<'_>) -> Row {
         Some(Settled::Result(_)) => did,
         Some(_) => noun,
     };
+    let targeted = target.is_some();
     let mut row = Row::new(call, verb).target(target.unwrap_or_default());
-    // What the verb, summary and prose state of the arguments.
-    let fields: &[&'static str] = match op {
-        "done" => &["summary"][..],
-        "verdict" => &["verdict", "notes"],
-        "checkpoint" => &["note"],
-        "artifact" if str_of(args, "title").is_some() => &["title", "kind"],
-        "todo" => match todo {
-            "append" if str_of(args, "label").is_some() => &["op", "label"][..],
-            "append" => &["op", "phase"],
-            "init" => &["op"],
-            "drop" => &["op", "step", "reason"],
-            _ => &["op", "step"],
-        },
-        _ => &[],
-    };
-    row = row.shows(fields);
+    // What the verb, summary and prose state of the arguments, on the branches that state
+    // them: a call whose arguments did not fit the schema states none.
+    if known {
+        if targeted {
+            row = row.shows(match op {
+                "artifact" if str_of(args, "title").is_some() => &["title", "kind"][..],
+                "todo" if todo == "append" && str_of(args, "label").is_some() => &["label"],
+                "todo" if todo == "append" => &["phase"],
+                _ => &[],
+            });
+        }
+        if prose.is_some() {
+            row = row.shows(match (op, todo) {
+                ("done", _) => &["summary"][..],
+                ("verdict", _) => &["notes"],
+                ("checkpoint", _) => &["note"],
+                ("todo", "drop") => &["reason"],
+                _ => &[],
+            });
+        }
+    }
+    // The verb names a verdict or a plan step's change only for the ones it knows, and only
+    // while the call is on its way or answered (a refusal reads as the noun).
+    let named = verb != noun;
+    if named && op == "verdict" && matches!(str_of(args, "verdict"), Some("approve" | "changes")) {
+        row = row.shows(&["verdict"]);
+    }
+    if named
+        && op == "todo"
+        && matches!(todo, "init" | "append" | "start" | "done" | "drop" | "wait")
+    {
+        row = row.shows(&["op"]);
+    }
     row.view = view;
     row.facet = match op {
         "todo" => Some(todo.to_owned()).filter(|op| !op.is_empty()),
