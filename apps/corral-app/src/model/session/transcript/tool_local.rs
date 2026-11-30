@@ -16,18 +16,22 @@ use super::tool::{
 
 pub(super) fn present(call: &Call<'_>) -> Option<Row> {
     Some(match call.name {
-        "lsp_diagnostics" => diagnostics(call),
-        "lsp_definition" => locations(call, "definition"),
-        "lsp_references" => locations(call, "references"),
+        "lsp_diagnostics" => diagnostics(call).shows(&["path"]),
+        "lsp_definition" => locations(call, "definition").shows(&["path"]),
+        "lsp_references" => locations(call, "references").shows(&["path"]),
         "web_fetch" => fetch(call),
         "web_read" => web_read(call),
-        "web_search" => search(call),
+        "web_search" => search(call).shows(&["query"]),
         "browser_navigate" => browser(call, "browse"),
         "browser_screenshot" => browser(call, "screenshot"),
         "explore" => helper(call, "explore"),
         "oracle" => helper(call, "oracle"),
-        "tool_search" => tool_search(call),
-        name if name.starts_with("mcp_") => mcp(call),
+        "tool_search" => tool_search(call).shows(&["query"]),
+        name if name.starts_with("mcp_") => {
+            let mut row = mcp(call);
+            row.shown.extend(super::tool::target_field(&call.args));
+            row
+        }
         _ => return None,
     })
 }
@@ -359,8 +363,10 @@ fn helper(call: &Call<'_>, kind: &'static str) -> Row {
         .into_iter()
         .flatten()
         .collect();
-    let mut row =
-        Row::new(call, kind).target(head(call.arg("prompt").unwrap_or_default()).to_owned());
+    let mut row = Row::new(call, kind)
+        .target(head(call.arg("prompt").unwrap_or_default()).to_owned())
+        .shows_one_line(call, "prompt")
+        .shows(&["profile", "effort"]);
     row.right = (!preset.is_empty()).then(|| preset.join(" · "));
     row.view = Some(call.view(View::Agents));
     let details = &call.details;

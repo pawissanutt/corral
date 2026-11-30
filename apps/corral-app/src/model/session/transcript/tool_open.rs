@@ -7,14 +7,10 @@
 //! pretty-printed only once it is pressed. Neither control opens with Expand all: each is its
 //! own key.
 
-use std::collections::HashSet;
-
-use serde_json::{Map, Value};
-
-use crate::model::review::ParsedHunk;
+use serde_json::Value;
 
 use super::replay::{Cx, Rest, lines, size};
-use super::tool::{Raw, diff, pretty, short_path, text, written};
+use super::tool::{Raw, diff, pretty, text, written};
 use super::{Action, Disclosure, MORE_OUTPUT, RAW_DETAILS, Section};
 
 /// Lines of each text or diff a first expansion shows.
@@ -27,22 +23,23 @@ fn pressed(cx: Cx<'_>, key: &str, suffix: &str) -> bool {
     cx.ui.expanded.contains(&format!("{key}{suffix}"))
 }
 
-/// What the row's presenter drew of the call: its full view's sections, its one-line summary,
-/// and whether that view draws the structured result the output's text holds.
+/// What the row's presenter drew of the call: its full view's sections, the arguments it
+/// states, and whether that view draws the structured result the output's text holds.
 pub(super) struct Presented<'a> {
     pub sections: Vec<Section>,
-    pub target: &'a str,
+    /// The argument fields the row states ([`super::tool::Row::shown`]).
+    pub shown: &'a [String],
     pub replaces_output: bool,
 }
 
 /// Whether an opened row would have anything to show, without building it.
-pub(super) fn has_body(expanded: &[Section], target: &str, raw: &Raw<'_>, cx: Cx<'_>) -> bool {
+pub(super) fn has_body(expanded: &[Section], shown: &[String], raw: &Raw<'_>, cx: Cx<'_>) -> bool {
     !expanded.is_empty()
         || !raw.output.trim().is_empty()
         || raw.diff.is_some()
         || raw.content.is_some()
         || (cx.ui.raw_tools && recorded(raw))
-        || input(raw.arguments, &[], target, cx).is_some()
+        || input(raw.arguments, shown).is_some()
 }
 
 /// Whether the call has a raw record to show.
@@ -70,14 +67,16 @@ pub(super) fn opened(
     cx: Cx<'_>,
 ) -> (Vec<Section>, Option<Disclosure>, Option<Disclosure>) {
     let mut view = presented.sections;
+    let mut shown = presented.shown.to_vec();
     if view.is_empty() {
         view.extend(raw.diff.and_then(|patch| diff("diff", patch)));
-        view.extend(raw.content.and_then(|content| written("content", content)));
+        if let Some(content) = raw.content.and_then(|content| written("content", content)) {
+            view.push(content);
+            shown.push("content".to_owned());
+        }
     }
-    // The arguments neither that view nor the summary says, first.
-    let mut body: Vec<Section> = input(raw.arguments, &view, presented.target, cx)
-        .into_iter()
-        .collect();
+    // The arguments the row does not state, first.
+    let mut body: Vec<Section> = input(raw.arguments, &shown).into_iter().collect();
     body.extend(view);
     let shows_output = body
         .iter()
@@ -147,90 +146,15 @@ fn raw_details(raw: &Raw<'_>, key: &str, cx: Cx<'_>) -> Option<Disclosure> {
     })
 }
 
-/// Whether every non-empty line of `words` is a row of the diff `hunks` (a written file's
-/// content, an edit's old or new text).
-fn in_diff(words: &str, hunks: &[ParsedHunk]) -> bool {
-    let rows: HashSet<&str> = hunks
-        .iter()
-        .flat_map(|hunk| &hunk.lines)
-        .map(|line| line.text.trim())
-        .collect();
-    let mut wanted = words.lines().map(str::trim).filter(|row| !row.is_empty());
-    let mut any = false;
-    let all = wanted.all(|row| {
-        any = true;
-        rows.contains(row)
-    });
-    any && all
-}
-
-/// Whether the row already says `value`: a single line its one-line summary `target` holds
-/// (a path as given or as the summary shortens it), text a section holds whole, lines a diff
-/// shows, or a structured value whose every string is said so. A multi-line value is never
-/// said by the summary, which shows only its first line.
-fn said(value: &Value, sections: &[Section], target: &str, cwd: Option<&str>) -> bool {
-    let target = target.trim();
-    match value {
-        Value::String(words) => {
-            let words = words.trim();
-            if words.is_empty() {
-                return true;
-            }
-            let in_summary = !words.contains('\n')
-                && !target.is_empty()
-                && (target.contains(words) || target.contains(&short_path(words, cwd)));
-            in_summary
-                || sections.iter().any(|section| match section {
-                    Section::Text { text, .. } => text.contains(words),
-                    Section::Prose(markdown) => markdown.contains(words),
-                    Section::Diff { hunks, .. } => in_diff(words, hunks),
-                })
-        }
-        Value::Array(_) | Value::Object(_) => {
-            let mut strings = Vec::new();
-            leaves(value, &mut strings);
-            !strings.is_empty()
-                && strings
-                    .iter()
-                    .all(|words| said(words, sections, target, cwd))
-        }
-        Value::Null => true,
-        value => !target.is_empty() && target.contains(&value.to_string()),
-    }
-}
-
-/// The strings anywhere in a structured value (its flags and counts are how, not what).
-fn leaves<'a>(value: &'a Value, into: &mut Vec<&'a Value>) {
-    match value {
-        Value::String(_) => into.push(value),
-        Value::Array(items) => items.iter().for_each(|item| leaves(item, into)),
-        Value::Object(fields) => fields.values().for_each(|item| leaves(item, into)),
-        _ => {}
-    }
-}
-
 /// A call's arguments in words, one `name: value` per field (a string as written, anything
-/// else as compact JSON): the fields neither the row's view `sections` nor its summary
-/// `target` says.
-pub(super) fn input(
-    arguments: &str,
-    sections: &[Section],
-    target: &str,
-    cx: Cx<'_>,
-) -> Option<Section> {
+/// else as compact JSON): every field but those the row states (`shown`).
+pub(super) fn input(arguments: &str, shown: &[String]) -> Option<Section> {
     let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(arguments) else {
         return None;
     };
-    let cwd = cx.journal.cwd.as_deref();
-    let kept: Map<String, Value> = fields
-        .into_iter()
-        .filter(|(_, value)| !said(value, sections, target, cwd))
-        .collect();
-    if kept.is_empty() {
-        return None;
-    }
-    let words: Vec<String> = kept
+    let words: Vec<String> = fields
         .iter()
+        .filter(|(name, _)| !shown.contains(name))
         .map(|(name, value)| match value {
             Value::String(words) if words.contains('\n') => format!("{name}:\n{words}"),
             Value::String(words) => format!("{name}: {words}"),

@@ -15,7 +15,9 @@ pub(super) fn present(call: &Call<'_>) -> Option<Row> {
     let places = locations(call);
     let diffs = list_of_either(call, "diffs");
 
-    let mut row = Row::new(call, verb(kind)).target(target(call, title, &places));
+    let mut row = Row::new(call, verb(kind))
+        .target(target(call, title, &places))
+        .shows(&["kind", "title", "locations", "diffs"]);
     row = match call.state {
         CallState::Failed => row.failed_with(call.text),
         CallState::Done if !diffs.is_empty() => {

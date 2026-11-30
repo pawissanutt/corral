@@ -198,6 +198,9 @@ pub(super) struct Row {
     /// The full view draws the structured result the output's text holds (diagnostics,
     /// locations), so the opened row leaves that text to raw details.
     pub replaces_output: bool,
+    /// The arguments the row states, by field: in its summary, its right-hand note or its full
+    /// view. The opened row lists every other argument as input.
+    pub shown: Vec<String>,
 }
 
 impl Row {
@@ -216,6 +219,27 @@ impl Row {
             expanded: Vec::new(),
             facet: None,
             replaces_output: false,
+            shown: Vec::new(),
+        }
+    }
+
+    /// Marks argument fields the row states (see [`Row::shown`]).
+    pub fn shows(mut self, fields: &[&'static str]) -> Row {
+        self.shown
+            .extend(fields.iter().map(|field| (*field).to_owned()));
+        self
+    }
+
+    /// Marks `field` as stated when the summary, which shows a value's first line, shows it
+    /// whole.
+    pub fn shows_one_line(self, call: &Call<'_>, field: &'static str) -> Row {
+        if call
+            .arg(field)
+            .is_some_and(|value| !value.trim().contains('\n'))
+        {
+            self.shows(&[field])
+        } else {
+            self
         }
     }
 
@@ -489,6 +513,25 @@ pub(super) fn written(label: &str, body: &str) -> Option<Section> {
     })
 }
 
+/// The field [`target`] reads, when the summary shows it whole: a single-line string, a list
+/// of strings, or a plain value.
+pub(super) fn target_field(args: &Value) -> Option<String> {
+    let Value::Object(fields) = args else {
+        return None;
+    };
+    let (name, value) = TARGETS
+        .iter()
+        .find_map(|name| fields.get_key_value(*name))
+        .or_else(|| fields.iter().next())?;
+    let whole = match value {
+        Value::String(words) => !words.trim().contains('\n'),
+        Value::Object(_) => false,
+        Value::Array(items) => items.iter().all(Value::is_string),
+        _ => true,
+    };
+    whole.then(|| name.clone())
+}
+
 /// What a call's arguments say it acts on: the first target-like string, its first line.
 pub(super) fn target(args: &Value) -> String {
     let Value::Object(fields) = args else {
@@ -549,7 +592,8 @@ fn summarise(value: &Value) -> Option<String> {
 /// Any tool no presenter knows: its name in words, the one argument that says what it does,
 /// a JSON result summarised in words.
 fn fallback(call: &Call<'_>) -> Row {
-    let row = Row::new(call, words(call.name)).target(target(&call.args));
+    let mut row = Row::new(call, words(call.name)).target(target(&call.args));
+    row.shown.extend(target_field(&call.args));
     match call.state {
         CallState::Done => {
             let outcome = summarise(&call.result())
@@ -623,13 +667,13 @@ pub(super) struct Raw<'a> {
 /// The row `row` as drawn: opened or folded by its key, with what it hides and how to open it.
 pub(super) fn finish(row: Row, key: &str, raw: Raw<'_>, rest: Rest<'_>, cx: Cx<'_>) -> Tool {
     let open = cx.open(key);
-    let has_body = tool_open::has_body(&row.expanded, &row.target, &raw, cx);
+    let has_body = tool_open::has_body(&row.expanded, &row.shown, &raw, cx);
     // A folded row builds nothing it would not show.
     let (body, more_output, raw_details) = if open {
         tool_open::opened(
             tool_open::Presented {
                 sections: row.expanded,
-                target: &row.target,
+                shown: &row.shown,
                 replaces_output: row.replaces_output,
             },
             &raw,

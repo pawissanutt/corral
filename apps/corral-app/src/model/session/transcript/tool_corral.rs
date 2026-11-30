@@ -260,6 +260,22 @@ fn operation(call: &Call<'_>) -> Row {
         Some(_) => noun,
     };
     let mut row = Row::new(call, verb).target(target.unwrap_or_default());
+    // What the verb, summary and prose state of the arguments.
+    let fields: &[&'static str] = match op {
+        "done" => &["summary"][..],
+        "verdict" => &["verdict", "notes"],
+        "checkpoint" => &["note"],
+        "artifact" if str_of(args, "title").is_some() => &["title", "kind"],
+        "todo" => match todo {
+            "append" if str_of(args, "label").is_some() => &["op", "label"][..],
+            "append" => &["op", "phase"],
+            "init" => &["op"],
+            "drop" => &["op", "step", "reason"],
+            _ => &["op", "step"],
+        },
+        _ => &[],
+    };
+    row = row.shows(fields);
     row.view = view;
     row.facet = match op {
         "todo" => Some(todo.to_owned()).filter(|op| !op.is_empty()),
@@ -463,7 +479,9 @@ fn ask_user(call: &Call<'_>) -> Row {
 
 fn ask_owner(call: &Call<'_>) -> Row {
     let options = list_of(&call.args, "options").len() as u64;
-    let mut row = Row::new(call, "ask").target(call.arg("question").unwrap_or_default());
+    let mut row = Row::new(call, "ask")
+        .target(call.arg("question").unwrap_or_default())
+        .shows_one_line(call, "question");
     if options > 0 {
         row.right = Some(plural(options, "option", "options"));
     }

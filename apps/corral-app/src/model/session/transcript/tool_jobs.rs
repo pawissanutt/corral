@@ -26,11 +26,11 @@ const RUNNING_ROWS: usize = 2;
 
 pub(super) fn present(call: &Call<'_>) -> Option<Row> {
     Some(match call.name {
-        "bash" | "job_start" => bash(call),
-        "job_wait" => wait(call),
-        "job_output" => output(call),
-        "job_kill" => kill(call),
-        "corral_job_monitor" => monitor(call),
+        "bash" | "job_start" => bash(call).shows(&["command"]),
+        "job_wait" => wait(call).shows(&["job"]),
+        "job_output" => output(call).shows(&["job"]),
+        "job_kill" => kill(call).shows(&["job"]),
+        "corral_job_monitor" => monitor(call).shows(&["job", "on", "pattern"]),
         _ => return None,
     })
 }

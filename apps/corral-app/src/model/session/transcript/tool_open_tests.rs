@@ -224,9 +224,7 @@ fn an_acp_row_leaves_its_recorded_json_to_raw_details() {
     };
     let feed = feed_with(vec![said("assistant", "2026-11-15T10:00:00Z", vec![call])]);
     let opened = row(&feed, &ui(false, &[KEY]));
-    assert_eq!(labels(&opened.body), ["input", "output"]);
-    let texts = format!("{:?}", opened.body);
-    assert!(texts.contains("kind: execute") && !texts.contains("exit"));
+    assert_eq!(labels(&opened.body), ["output"]);
 }
 
 #[test]
@@ -502,4 +500,16 @@ fn diff_notes_count_toward_the_line_bound() {
     };
     assert_eq!(notes.len(), PREVIEW_LINES);
     assert!(held.any());
+}
+
+#[test]
+fn a_bash_timeout_stays_input_even_when_the_command_holds_its_digits() {
+    let feed = settled(
+        "bash",
+        serde_json::json!({ "command": "sleep 300", "timeout": 30 }),
+        serde_json::json!({ "exit_code": 0, "text": "" }),
+        "",
+    );
+    let opened = row(&feed, &ui(false, &[KEY]));
+    assert_eq!(input_of(&opened), Some("timeout: 30"));
 }

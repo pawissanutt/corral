@@ -20,14 +20,27 @@ const WRITE_TAIL_ROWS: usize = 8;
 const REASON_ROWS: usize = 3;
 
 pub(super) fn present(call: &Call<'_>) -> Option<Row> {
-    Some(match call.name {
-        "read" => read(call),
+    let row = match call.name {
+        "read" => read(call).shows(&["offset", "limit"]),
         "edit" => edit(call),
         "write" => write(call),
-        "grep" => search(call, "grep"),
-        "find" => search(call, "find"),
+        "grep" => search(call, "grep").shows(&["pattern", "glob"]),
+        "find" => search(call, "find").shows(&["pattern", "glob"]),
         "ls" => ls(call),
         _ => return None,
+    };
+    // The summary names the file; a drawn diff states what an edit or write put in it.
+    let changed = row
+        .expanded
+        .iter()
+        .any(|section| matches!(section, super::Section::Diff { .. }));
+    let row = row.shows(&["path", "file_path"]);
+    Some(match call.name {
+        "edit" if changed => {
+            row.shows(&["edits", "oldText", "newText", "old_string", "new_string"])
+        }
+        "write" if changed => row.shows(&["content"]),
+        _ => row,
     })
 }
 
