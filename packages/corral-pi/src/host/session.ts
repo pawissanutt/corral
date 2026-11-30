@@ -43,7 +43,7 @@ import { commandsPart, registerCommands, typedSessionAction } from "./remote/com
 import { jobsPart, registerJobs } from "./remote/jobs.ts";
 import { ModelCatalogStatus, modelsPart, registerModels } from "./remote/models.ts";
 import { WorkspaceModelFavorites } from "./model-favorites.ts";
-import { readPersonalPreferences } from "./preferences.ts";
+import { readingPreferences, readPersonalPreferences } from "./preferences.ts";
 import { getTerminalColorMode } from "@earendil-works/pi-tui";
 import { detectTerminal } from "../ui/appearance.ts";
 import { terminalSettings } from "./terminal-settings.ts";
@@ -659,7 +659,7 @@ export class HostSession {
       imageInput: () => ({ accepts: this.session.model?.input.includes("image") ?? false, model: this.session.model?.id ?? "The selected model" }),
       compacting: () => this.session.isCompacting,
       modelFavorites: this.modelFavorites,
-      personal: readPersonalPreferences(),
+      ...(personal => ({ personal, reading: readingPreferences(personal) }))(readPersonalPreferences()),
       terminal: detectTerminal(getTerminalColorMode()),
       settings: terminalSettings(options.identity.role, startupRoot, options.client.executable, { modelsPath: this.buildModelsPath }),
       identity: options.identity, cwd: options.cwd, snapshot: () => this.panelSnapshot(),

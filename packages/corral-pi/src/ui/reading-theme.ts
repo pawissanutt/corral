@@ -1,0 +1,111 @@
+// Reading presentation for Pi's Markdown: Quiet or Colorful Markdown inks, syntax colours for language-tagged fences
+// only, and reading marks (review cue labels and personal phrases). Everything here is a presentation hook on Pi's
+// Markdown theme: no text is added to a message, a prompt, the stored transcript or a copy.
+import { highlightCode, setMarkdownThemeHooks } from "@earendil-works/pi-coding-agent";
+import type { MarkdownInlineMark, MarkdownMarkContext } from "@earendil-works/pi-tui";
+import { ansi, contrastRatio, PACKAGED, type PanelPalette } from "./appearance.ts";
+import { tokenMarks, type MarkKind } from "./reading-marks.ts";
+import { themeCatalog, type ThemeRole } from "./theme-catalog.ts";
+
+/** `colorful` paints Markdown with the palette's Markdown and syntax accents; `quiet` reads in body ink and type. */
+export type MarkdownStyle = "colorful" | "quiet";
+export interface ReadingPreferences {
+  readonly markdown: MarkdownStyle;
+  /** Review cue labels (`Decision:`, `Warning:`, `Blocker:`, `Next step:`) at a paragraph's start. */
+  readonly reviewCues: boolean;
+  /** The effective personal phrases: validated, at most 32, first case-folded occurrence only. */
+  readonly phrases: readonly string[];
+}
+export const DEFAULT_READING: ReadingPreferences = { markdown: "colorful", reviewCues: true, phrases: [] };
+export function isMarkdownStyle(value: unknown): value is MarkdownStyle {
+  return value === "colorful" || value === "quiet";
+}
+
+let reading: ReadingPreferences = DEFAULT_READING;
+let palette: PanelPalette = PACKAGED.dark;
+/** The reading options this terminal renders with. The caller repaints (Pi's theme change invalidates messages). */
+export function setReading(next: ReadingPreferences): void { reading = next; }
+export function currentReading(): ReadingPreferences { return reading; }
+/** The palette marks and fences paint with; the panels set it with every other surface. */
+export function setReadingPalette(next: PanelPalette): void { palette = next; }
+
+/**
+ * Ink of a catalog role drawn straight on the canvas or the user bubble: the catalog checks Markdown and review inks on
+ * both, but syntax inks only on `code_background`, which a terminal fence does not paint. A role not readable on both
+ * reads as body text there.
+ */
+export function canvasInk(id: PanelPalette["id"], role: ThemeRole): string {
+  const roles = themeCatalog.presets[id].roles;
+  const ink = roles[role];
+  return [roles.background, roles.surface_user].every(bg => contrastRatio(ink, bg) >= 4.5) ? ink : roles.text;
+}
+
+/** Markdown and syntax token inks for Pi's theme under `style`; empty under the terminal's default colours. */
+export function markdownInks(p: PanelPalette, style: MarkdownStyle = reading.markdown): Record<string, string> {
+  if (p.ink !== "catalog") return {};
+  const ink = (role: ThemeRole) => canvasInk(p.id, role);
+  const quiet = style === "quiet";
+  const syntax = (role: ThemeRole) => quiet ? "" : ink(role);
+  return {
+    mdHeading: quiet ? p.text : ink("markdown_heading"), mdLink: quiet ? p.text : ink("markdown_link"), mdLinkUrl: p.muted,
+    mdCode: p.code, mdCodeBlock: ink("code_text"), mdCodeBlockBorder: p.muted,
+    mdQuote: quiet ? p.text : ink("markdown_quote"), mdQuoteBorder: quiet ? p.line : ink("markdown_quote"),
+    mdHr: p.line, mdListBullet: quiet ? p.muted : ink("markdown_bullet"),
+    syntaxComment: syntax("syntax_comment"), syntaxKeyword: syntax("syntax_keyword"), syntaxFunction: syntax("syntax_function"),
+    syntaxVariable: syntax("syntax_variable"), syntaxString: syntax("syntax_string"), syntaxNumber: syntax("syntax_number"),
+    syntaxType: syntax("syntax_type"), syntaxOperator: syntax("syntax_operator"), syntaxPunctuation: syntax("syntax_punctuation"),
+  };
+}
+
+let fence = false;
+/** True only while a Markdown fence is highlighted: tool rows (read, write) keep their code plain. */
+export function highlightingFence(): boolean { return fence; }
+/** Markdown's fence highlighter: Pi's, with syntax inks enabled for its duration. Unknown languages stay plain code. */
+export function highlightFence(code: string, lang?: string): string[] {
+  fence = true;
+  try { return highlightCode(code, lang); } finally { fence = false; }
+}
+
+const CUE_ROLE: Readonly<Record<Exclude<MarkKind, "personal">, ThemeRole>> = {
+  decision: "review_decision", warning: "review_warning", blocker: "review_blocker", "next-step": "review_next_step",
+};
+/**
+ * The style of one mark. Truecolor: a cue label takes its review ink, a personal phrase its paired ink and fill.
+ * Terminal default colours: both are underlined (links never carry marks), and the cue label's own words say which.
+ */
+export function markStyle(kind: MarkKind, p: PanelPalette = palette): (text: string) => string {
+  if (p.ink !== "catalog") return text => `\x1b[4m${text}\x1b[24m`;
+  if (kind === "personal") {
+    const roles = themeCatalog.presets[p.id].roles;
+    const open = ansi(roles.personal_mark_background, true) + ansi(roles.personal_mark_text);
+    return text => `${open}${text}\x1b[39;49m`;
+  }
+  const open = ansi(canvasInk(p.id, CUE_ROLE[kind]));
+  return text => `${open}${text}\x1b[39m`;
+}
+
+/**
+ * Surfaces whose Markdown is never marked: the owner's own message (its bubble fill would not survive a mark's fill),
+ * the agent's thinking, and Pi's changelog. Everything else Markdown draws is prose: replies, summaries, custom messages.
+ */
+const UNMARKED: ReadonlySet<string> = new Set(["user", "assistant-thinking", "changelog"]);
+
+/** Pi's Markdown `inlineMarks` hook: one top-level block's marks, styled for the current palette. */
+export function inlineMarks(block: unknown, context: MarkdownMarkContext): ReadonlyMap<object, readonly MarkdownInlineMark[]> | undefined {
+  if (context.surface !== undefined && UNMARKED.has(context.surface)) return undefined;
+  const settings = { cues: reading.reviewCues, phrases: reading.phrases };
+  if (!settings.cues && settings.phrases.length === 0) return undefined;
+  const styles = new Map<MarkKind, (text: string) => string>();
+  const style = (kind: MarkKind) => {
+    let found = styles.get(kind);
+    if (!found) { found = markStyle(kind); styles.set(kind, found); }
+    return found;
+  };
+  const marks = tokenMarks(block, settings, context.open, style);
+  return marks.size > 0 ? marks : undefined;
+}
+
+/** Install the hooks on every Markdown theme Pi creates from now on. Idempotent; call before the first message. */
+export function installReadingHooks(): void {
+  setMarkdownThemeHooks({ inlineMarks, highlightCode: highlightFence });
+}

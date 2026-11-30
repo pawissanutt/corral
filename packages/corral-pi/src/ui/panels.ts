@@ -37,6 +37,7 @@ import { quietNote } from "./mark-rows.ts";
 import { effortPicker, modelPicker, optionPicker } from "./model-picker.ts";
 import type { FavoriteModels } from "../host/model-favorites.ts";
 import { settingsCard } from "./settings-card.ts";
+import { installReadingHooks, setReading, setReadingPalette, type ReadingPreferences } from "./reading-theme.ts";
 import { SettingsPage, settingsKeys, type PersonalSettings, type SettingsControl } from "./settings-view.ts";
 import { ownerBashPresenter } from "./owner-bash.ts";
 import { planLedger } from "./plan-detail.ts";
@@ -103,6 +104,8 @@ export interface NativePanelsOptions {
   readonly settings?: SettingsControl;
   /** The saved personal Display defaults this terminal opens with; F2 Display changes them for this session only. */
   readonly personal?: PersonalSettings;
+  /** The saved reading options (Quiet/Colorful Markdown, review cues, personal phrases); absent: the defaults. */
+  readonly reading?: ReadingPreferences;
   /** What the host's terminal supports, detected before the first frame; omitted, panels detect it at session start. */
   readonly terminal?: TerminalSupport;
 }
@@ -244,6 +247,9 @@ export class NativePanels implements PanelSurface {
     if (personal) { this.appearance = personal.appearance; this.density = personal.density; this.motion = personal.motion; this.bell = personal.bell; }
     // The terminal's colour depth is known before Pi enters the alternate screen: paint the first frame in the palette
     // that terminal can show (session_start applies the same detection to Pi's theme).
+    // Pi's Markdown carries the reading hooks (fence syntax, review cues, personal phrases) from its first message on.
+    installReadingHooks();
+    if (options.reading) setReading(options.reading);
     if (options.terminal) { setTerminalSupport(options.terminal); this.paint(undefined, undefined); }
     this.settingsPage = options.settings ? new SettingsPage({
       control: options.settings, role: options.identity.role, session: () => this.display(),
@@ -393,7 +399,7 @@ export class NativePanels implements PanelSurface {
    */
   private paint(ui: ExtensionUIContext | undefined, ThemeCtor: typeof Sdk.Theme | undefined): void {
     const palette = activePalette(this.appearance);
-    setPanelAppearance(palette); setCanvasAppearance(palette); setAgentHueAppearance(palette);
+    setPanelAppearance(palette); setCanvasAppearance(palette); setAgentHueAppearance(palette); setReadingPalette(palette);
     if (ui && ThemeCtor) ui.setTheme(panelTheme(ThemeCtor, ui.theme.getColorMode(), palette));
   }
   /** This terminal's Display: F2 changes it for this session; a saved personal setting changes it too. */
@@ -409,6 +415,16 @@ export class NativePanels implements PanelSurface {
     if (motion !== undefined) { this.motion = motion; setMotion(motion); this.clock.sync(); }
     if (bell !== undefined) this.bell = bell;
     this.refresh();
+  }
+  /**
+   * Change how this terminal reads Markdown: Pi's theme is rebuilt, which re-renders the visible transcript once;
+   * streaming afterwards re-renders only the block that changes.
+   */
+  applyReading(next: ReadingPreferences): void {
+    if (this.disposed) return;
+    setReading(next);
+    this.paint(this.ui, this.themeCtor);
+    this.requestRender?.(true);
   }
   /** The Plan presentation `/todo` drives; undefined until the panels have a terminal, and once disposed. */
   planSurface(): PlanSurface | undefined { return this.terminal && !this.disposed ? this.planView : undefined; }

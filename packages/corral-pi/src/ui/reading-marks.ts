@@ -1,0 +1,288 @@
+// Reading marks v1 (docs/contracts/reading-marks-v1): review cue labels and personal phrases over Markdown prose.
+// A pure projection of one parsed top-level Markdown block into prose blocks (paragraphs, headings, table cells), and
+// the marked ranges in each. Marks are presentation only: they name ranges of text the renderer already draws, never
+// new text, so prompts, the stored transcript and copied text stay exactly as they were.
+
+/** At most this many personal phrases, each of 1–64 Unicode scalars. */
+export const PHRASE_LIMIT = 32;
+export const PHRASE_SCALARS = 64;
+
+export type CueKind = "decision" | "warning" | "blocker" | "next-step";
+export type MarkKind = CueKind | "personal";
+
+/** What the owner chose to mark: cue labels on or off, and the effective (already validated) phrase list. */
+export interface MarkSettings {
+  readonly cues: boolean;
+  readonly phrases: readonly string[];
+}
+
+/** One run of a block's visible text. `token` is set for markable text: the parser token the renderer styles. */
+interface Segment { readonly text: string; readonly token?: object }
+/** A projected prose block: its runs in order, and whether a review cue may start it. */
+export interface ProseBlock { readonly segments: readonly Segment[]; readonly cue: boolean }
+/** A half-open range in UTF-16 code units of a block's text. */
+export interface BlockMark { readonly start: number; readonly end: number; readonly kind: MarkKind }
+
+/** The minimal shape of a `marked` token this projection reads. */
+interface Token {
+  readonly type: string;
+  readonly raw?: string;
+  readonly text?: string;
+  readonly tokens?: readonly Token[];
+  readonly items?: readonly { readonly tokens?: readonly Token[] }[];
+  readonly header?: readonly { readonly tokens?: readonly Token[] }[];
+  readonly rows?: readonly (readonly { readonly tokens?: readonly Token[] }[])[];
+}
+
+const OPAQUE = "\uFFFC";
+
+/** A block's visible text, as the contract projects it. */
+export function blockText(block: ProseBlock): string {
+  return block.segments.map(segment => segment.text).join("");
+}
+
+function plainText(tokens: readonly Token[] | undefined): string {
+  let text = "";
+  for (const token of tokens ?? []) {
+    if (token.type === "image" || token.type === "html") text += token.raw?.startsWith("<!--") ? "" : OPAQUE;
+    else if (token.type === "br") text += "\n";
+    else if (token.type === "checkbox") continue;
+    else if (token.tokens?.length) text += plainText(token.tokens);
+    else text += token.text ?? "";
+  }
+  return text;
+}
+
+function inline(tokens: readonly Token[] | undefined, out: Segment[]): void {
+  for (const token of tokens ?? []) {
+    switch (token.type) {
+      case "text":
+        if (token.tokens?.length) inline(token.tokens, out);
+        else out.push({ text: token.text ?? "", token });
+        break;
+      case "escape": out.push({ text: token.text ?? "", token }); break;
+      case "strong": case "em": case "del": inline(token.tokens, out); break;
+      // Opaque: their visible text counts for offsets and boundaries, but no mark starts in or crosses them.
+      case "codespan": out.push({ text: token.text ?? "" }); break;
+      case "link": out.push({ text: plainText(token.tokens) }); break;
+      case "image": out.push({ text: OPAQUE }); break;
+      case "html": if (!token.raw?.startsWith("<!--")) out.push({ text: OPAQUE }); break;
+      case "br": out.push({ text: "\n" }); break;
+      case "checkbox": break;
+      default: out.push({ text: token.raw ?? token.text ?? "" });
+    }
+  }
+}
+
+function prose(tokens: readonly Token[] | undefined, cue: boolean, out: ProseBlock[]): void {
+  const segments: Segment[] = [];
+  inline(tokens, segments);
+  out.push({ segments, cue });
+}
+
+function blocks(token: Token, out: ProseBlock[]): void {
+  switch (token.type) {
+    case "paragraph": prose(token.tokens, true, out); break;
+    // A tight list item's implicit paragraph.
+    case "text": prose(token.tokens?.length ? token.tokens : [token], true, out); break;
+    case "heading": prose(token.tokens, false, out); break;
+    case "list": for (const item of token.items ?? []) for (const child of item.tokens ?? []) blocks(child, out); break;
+    case "blockquote": for (const child of token.tokens ?? []) blocks(child, out); break;
+    case "table":
+      for (const cell of token.header ?? []) prose(cell.tokens, false, out);
+      for (const row of token.rows ?? []) for (const cell of row) prose(cell.tokens, false, out);
+      break;
+    // Code (any fence), raw HTML blocks, rules, math and spacing are not prose.
+    default: break;
+  }
+}
+
+/** The prose blocks of one top-level `marked` block token, in reading order. */
+export function projectBlocks(token: unknown): ProseBlock[] {
+  const out: ProseBlock[] = [];
+  if (token && typeof token === "object" && typeof (token as Token).type === "string") blocks(token as Token, out);
+  return out;
+}
+
+// --- Matching -------------------------------------------------------------------------------------------------------
+
+const WORD = /[\p{L}\p{M}\p{N}\p{Pc}]/u;
+/** Unicode White_Space without LF, which is a break and never skipped. */
+const LEADING_SPACE = /[\t\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+const CUES: readonly (readonly [string, CueKind])[] = [
+  ["decision:", "decision"], ["warning:", "warning"], ["blocker:", "blocker"], ["next step:", "next-step"],
+];
+/** Simple case folding (statuses C and S) where a scalar's lowercase is not its fold, or is several scalars. */
+const FOLD: Readonly<Record<string, string>> = {
+  "\u00b5": "\u03bc", "\u017f": "s", "\u0345": "\u03b9", "\u03c2": "\u03c3", "\u03d0": "\u03b2", "\u03d1": "\u03b8",
+  "\u03d5": "\u03c6", "\u03d6": "\u03c0", "\u03f0": "\u03ba", "\u03f1": "\u03c1", "\u03f5": "\u03b5", "\u1e9b": "\u1e61",
+  "\u1fbe": "\u03b9", "\u1e9e": "\u00df", "\u0130": "\u0130",
+};
+/** One scalar's default simple case fold (no multi-scalar expansion, no normalization). */
+export function foldScalar(scalar: string): string {
+  const fixed = FOLD[scalar];
+  if (fixed !== undefined) return fixed;
+  const code = scalar.codePointAt(0) ?? 0;
+  // Cherokee folds to its uppercase letters.
+  if (code >= 0xab70 && code <= 0xabbf) return String.fromCodePoint(code - 0xab70 + 0x13a0);
+  if (code >= 0x13f8 && code <= 0x13fd) return String.fromCodePoint(code - 8);
+  const lower = scalar.toLowerCase();
+  return lower.length === scalar.length || [...lower].length === 1 ? lower : scalar;
+}
+const fold = (text: string): string[] => Array.from(text, foldScalar);
+
+/** The settings' phrases, folded once per list. */
+const foldedPhrases = new WeakMap<readonly string[], readonly (readonly string[])[]>();
+function folded(phrases: readonly string[]): readonly (readonly string[])[] {
+  let list = foldedPhrases.get(phrases);
+  if (!list) { list = phrases.map(fold); foldedPhrases.set(phrases, list); }
+  return list;
+}
+
+/** The enabled cue at the start of a cue-eligible block: the label through its colon, in markable text only. */
+function cueAt(block: ProseBlock): BlockMark | undefined {
+  if (!block.cue) return undefined;
+  let at = 0, start = -1;
+  for (const segment of block.segments) {
+    if (start < 0) {
+      // Leading white space must be markable text too; anything else before the label ends the search.
+      if (!segment.token) { if (segment.text === "") continue; return undefined; }
+      let lead = 0;
+      while (lead < segment.text.length && LEADING_SPACE.test(segment.text[lead] ?? "")) lead++;
+      if (lead === segment.text.length) { at += lead; continue; }
+      start = at + lead;
+    }
+    break;
+  }
+  if (start < 0) return undefined;
+  const text = blockText(block);
+  for (const [label, kind] of CUES) {
+    const found = text.slice(start, start + label.length);
+    if (found.length !== label.length || found.replace(/[A-Z]/g, c => c.toLowerCase()) !== label) continue;
+    if (!markable(block, start, start + label.length)) return undefined;
+    return { start, end: start + label.length, kind };
+  }
+  return undefined;
+}
+
+/** Whether every code unit of [start, end) lies in markable text. */
+function markable(block: ProseBlock, start: number, end: number): boolean {
+  let at = 0;
+  for (const segment of block.segments) {
+    const next = at + segment.text.length;
+    if (!segment.token && next > start && at < end) return false;
+    at = next;
+    if (at >= end) break;
+  }
+  return true;
+}
+
+/** Marks of one prose block, ordered: the cue label first reserved, then personal phrases left to right. */
+export function markBlock(block: ProseBlock, settings: MarkSettings): BlockMark[] {
+  const marks: BlockMark[] = [];
+  const cue = settings.cues ? cueAt(block) : undefined;
+  if (cue) marks.push(cue);
+  const phrases = folded(settings.phrases);
+  if (phrases.length === 0) return marks;
+  const text = blockText(block);
+  // Scalars with their UTF-16 offsets, and which are markable.
+  const scalars = Array.from(text), offsets: number[] = [];
+  let unit = 0;
+  for (const scalar of scalars) { offsets.push(unit); unit += scalar.length; }
+  offsets.push(unit);
+  const foldedText = scalars.map(foldScalar);
+  const free: boolean[] = [];
+  {
+    let at = 0, index = 0;
+    for (const segment of block.segments) {
+      const next = at + segment.text.length;
+      while (index < scalars.length && (offsets[index] ?? 0) < next) { free.push(segment.token !== undefined); index++; }
+      at = next;
+    }
+  }
+  const word = (index: number) => index >= 0 && index < scalars.length && WORD.test(scalars[index] ?? "");
+  const personal: BlockMark[] = [];
+  for (let s = 0; s < scalars.length;) {
+    let best = 0;
+    // Both ends need a boundary: the scalar just outside is absent or not a word character, even for punctuation.
+    if (!word(s - 1)) {
+      for (const phrase of phrases) {
+        const n = phrase.length;
+        if (n <= best || s + n > scalars.length || word(s + n)) continue;
+        let ok = true;
+        for (let k = 0; k < n && ok; k++) ok = foldedText[s + k] === phrase[k] && free[s + k] === true;
+        const start = offsets[s] ?? 0, end = offsets[s + n] ?? 0;
+        if (!ok || cue && start < cue.end && end > cue.start) continue;
+        best = n;
+      }
+    }
+    if (best > 0) {
+      personal.push({ start: offsets[s] ?? 0, end: offsets[s + best] ?? 0, kind: "personal" });
+      s += best;
+    } else s++;
+  }
+  return [...marks, ...personal];
+}
+
+/** Projected blocks of a top-level token and their marks; an open (still streaming) source leaves its last block unmarked. */
+export function markToken(token: unknown, settings: MarkSettings, open = false): { blocks: ProseBlock[]; marks: BlockMark[][] } {
+  const projected = projectBlocks(token);
+  const marks = projected.map((block, index) => open && index === projected.length - 1 ? [] : markBlock(block, settings));
+  return { blocks: projected, marks };
+}
+
+/**
+ * The marks of a top-level token as ranges of the inline tokens the renderer styles: each block mark split at its text
+ * tokens, with offsets into each token's own text.
+ */
+export function tokenMarks<S>(token: unknown, settings: MarkSettings, open: boolean, style: (kind: MarkKind) => S):
+  Map<object, { start: number; end: number; style: S }[]> {
+  const result = new Map<object, { start: number; end: number; style: S }[]>();
+  if (!settings.cues && settings.phrases.length === 0) return result;
+  const { blocks: projected, marks } = markToken(token, settings, open);
+  projected.forEach((block, index) => {
+    const blockMarks = marks[index] ?? [];
+    if (blockMarks.length === 0) return;
+    let at = 0;
+    for (const segment of block.segments) {
+      const next = at + segment.text.length;
+      if (segment.token) {
+        for (const mark of blockMarks) {
+          const start = Math.max(mark.start, at), end = Math.min(mark.end, next);
+          if (start >= end) continue;
+          const list = result.get(segment.token) ?? [];
+          list.push({ start: start - at, end: end - at, style: style(mark.kind) });
+          result.set(segment.token, list);
+        }
+      }
+      at = next;
+    }
+  });
+  for (const list of result.values()) list.sort((a, b) => a.start - b.start);
+  return result;
+}
+
+// --- Settings -------------------------------------------------------------------------------------------------------
+
+const INVALID_PHRASE = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+/** A phrase as the editor would accept it: trimmed of U+0020 only; undefined when invalid. */
+export function phraseEntry(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.replace(/^ +| +$/g, "");
+  const length = [...trimmed].length;
+  return length === 0 || length > PHRASE_SCALARS || INVALID_PHRASE.test(trimmed) ? undefined : trimmed;
+}
+/** A saved list read tolerantly: the first 32 entries, invalid ones skipped, the first of each case-folded literal kept. */
+export function effectivePhrases(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>(), out: string[] = [];
+  for (const raw of input.slice(0, PHRASE_LIMIT)) {
+    const phrase = phraseEntry(raw);
+    if (phrase === undefined) continue;
+    const key = fold(phrase).join("");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(phrase);
+  }
+  return out;
+}

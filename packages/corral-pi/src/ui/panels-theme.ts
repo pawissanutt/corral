@@ -3,6 +3,7 @@ import { DRACULA_BG, DRACULA_FG, type ThemeClass } from "./dracula.ts";
 import { activePalette, type Appearance, type PanelPalette } from "./appearance.ts";
 import { keyLabel, piKey } from "./keymap.ts";
 import { PANEL_MUTED, PANEL_TEXT } from "./panels-view.ts";
+import { highlightingFence, markdownInks } from "./reading-theme.ts";
 
 /** Markdown that opens with block syntax keeps it: the label then stands on its own line. */
 const BLOCK_START = /^\s*(#|>|[-*+]\s|\d+[.)]\s|```|~~~|\|)/;
@@ -26,9 +27,9 @@ export function hiddenThinkingLabel(): string {
   return key ? `thinking hidden · ${keyLabel(key)} shows it` : "thinking hidden";
 }
 
-/** Syntax tokens draw no colour of their own: a fenced code block paints its code in `mdCodeBlock` around them. */
-const SYNTAX_TOKENS = ["syntaxComment", "syntaxKeyword", "syntaxFunction", "syntaxVariable", "syntaxString", "syntaxNumber",
-  "syntaxType", "syntaxOperator", "syntaxPunctuation"] as const;
+/** Syntax tokens: coloured in Markdown fences only; an empty ink leaves the fence's `mdCodeBlock` colour around them. */
+const SYNTAX: ReadonlySet<string> = new Set(["syntaxComment", "syntaxKeyword", "syntaxFunction", "syntaxVariable", "syntaxString",
+  "syntaxNumber", "syntaxType", "syntaxOperator", "syntaxPunctuation"]);
 
 const BOLD = ["\x1b[1m", "\x1b[22m"] as const, UNDERLINE = ["\x1b[4m", "\x1b[24m"] as const;
 /** Non-colour cues for tokens that otherwise read as body text under the terminal's default colours. */
@@ -73,12 +74,16 @@ export function panelTheme(ThemeCtor: ThemeClass, mode: ReturnType<Theme["getCol
   // Set all syntax/markdown tokens too: dark-theme inherited colors are unreadable on light panels.
   const fg = Object.fromEntries(Object.keys(DRACULA_FG).map(key => [key, p.text])) as typeof DRACULA_FG;
   const bg = Object.fromEntries(Object.keys(DRACULA_BG).map(key => [key, p.background])) as typeof DRACULA_BG;
-  // An empty colour is the default foreground, which the panel canvas sets to the text colour: highlighted code reads
-  // as plain text in a tool row and in the code colour inside a Markdown code block.
-  const syntax = Object.fromEntries(SYNTAX_TOKENS.map(key => [key, ""]));
-  return new ThemeCtor({ ...fg, ...syntax, accent: p.accent, border: p.line, borderAccent: p.accent, borderMuted: p.line,
+  // Syntax inks paint Markdown fences only (Colorful): elsewhere, such as a tool row's highlighted file, a syntax token
+  // draws no colour of its own and reads as plain text, so tool output stays apart from prose.
+  class PanelTheme extends ThemeCtor {
+    override fg(color: ThemeColor, text: string): string {
+      return SYNTAX.has(color) && !highlightingFence() ? text : super.fg(color, text);
+    }
+  }
+  return new PanelTheme({ ...fg, accent: p.accent, border: p.line, borderAccent: p.accent, borderMuted: p.line,
     muted: p.muted, dim: p.muted, success: p.success, warning: p.warning, error: p.error,
-    mdLink: p.accent, mdCode: p.code, mdCodeBlock: p.code, mdCodeBlockBorder: p.muted, mdHeading: p.head,
+    ...markdownInks(p),
     toolTitle: p.accent, toolDiffAdded: p.success, toolDiffRemoved: p.error, toolDiffContext: p.diffContext,
     thinkingText: p.muted,
     searchMatchText: p.searchText, scrollbarTrack: p.line, scrollbarThumb: p.rule,

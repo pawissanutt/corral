@@ -1,5 +1,5 @@
 diff --git a/dist/components/box.js b/dist/components/box.js
-index 20e84a1..4402bb8 100644
+index 20e84a156899b613b4e44dd37d21f27227c4c355..4402bb81b0fa1577755c93c38ddc04f4f1d6a7cf 100644
 --- a/dist/components/box.js
 +++ b/dist/components/box.js
 @@ -1,4 +1,4 @@
@@ -24,7 +24,7 @@ index 20e84a1..4402bb8 100644
          const contentWidth = Math.max(1, event.width - this.paddingX * 2);
          const contentY = event.y - this.paddingY;
 diff --git a/dist/components/editor.js b/dist/components/editor.js
-index 33970b5..9ba29fc 100644
+index 33970b53660e13ed50fe4f14ca47dedf1cc18805..9ba29fc06d9a13ca5da821491d885fde5d2d01a7 100644
 --- a/dist/components/editor.js
 +++ b/dist/components/editor.js
 @@ -489,6 +489,12 @@ export class Editor {
@@ -41,7 +41,7 @@ index 33970b5..9ba29fc 100644
          const autocompleteStartRow = this.renderedVisibleLineCount + 2;
          if (this.autocompleteState &&
 diff --git a/dist/components/image.d.ts b/dist/components/image.d.ts
-index 0a1a84a..8ae85f5 100644
+index 0a1a84a9e425ef0e6d7df672535fe96a1adefb83..8ae85f57decd974101285962e099e3c2cddec635 100644
 --- a/dist/components/image.d.ts
 +++ b/dist/components/image.d.ts
 @@ -1,5 +1,5 @@
@@ -69,7 +69,7 @@ index 0a1a84a..8ae85f5 100644
      render(width: number): readonly string[];
  }
 diff --git a/dist/components/image.js b/dist/components/image.js
-index 78719cd..ae543c6 100644
+index 78719cdf0b8c336512256fed7054f06c8bd77c87..ae543c62186b10d7d785116cb65b465ef70d7992 100644
 --- a/dist/components/image.js
 +++ b/dist/components/image.js
 @@ -1,6 +1,13 @@
@@ -100,7 +100,7 @@ index 78719cd..ae543c6 100644
      getImageId() {
          return this.imageId;
 diff --git a/dist/components/input.js b/dist/components/input.js
-index a27023e..91ffd46 100644
+index a27023e070788d2f143b77743eef1c8a5ad0de58..91ffd4657846d97adcd05a5b8db536b6e37df125 100644
 --- a/dist/components/input.js
 +++ b/dist/components/input.js
 @@ -33,6 +33,10 @@ export class Input {
@@ -115,10 +115,46 @@ index a27023e..91ffd46 100644
          return this.value;
      }
 diff --git a/dist/components/markdown.d.ts b/dist/components/markdown.d.ts
-index e2a21e4..0d97308 100644
+index e2a21e415faac531300d9793b603524a77a13848..0ea71cbb7070499d0b898c1352290239fe21d03b 100644
 --- a/dist/components/markdown.d.ts
 +++ b/dist/components/markdown.d.ts
-@@ -83,6 +83,12 @@ export declare class Markdown implements Component {
+@@ -40,14 +40,34 @@ export interface MarkdownTheme {
+     highlightCode?: (code: string, lang?: string) => string[];
+     /** Prefix applied to each rendered code block line (default: "  ") */
+     codeBlockIndent?: string;
++    /**
++     * Presentation-only reading marks for one top-level block token, keyed by the inline `text`/`escape` tokens they
++     * style, with UTF-16 offsets into that token's text. Called only when the block is (re)rendered; `open` is true
++     * for the last block of a source still streaming. Marks never change the text, selection or copy.
++     */
++    inlineMarks?: (block: unknown, context: MarkdownMarkContext) => ReadonlyMap<object, readonly MarkdownInlineMark[]> | undefined;
++}
++export interface MarkdownMarkContext {
++    readonly open: boolean;
++    /** The surface the source belongs to (`assistant`, `user`, …), when the transform names it. */
++    readonly surface?: string;
++}
++export interface MarkdownInlineMark {
++    readonly start: number;
++    readonly end: number;
++    readonly style: (text: string) => string;
+ }
++/** A transform may say which surface it renders and whether its source is still streaming. */
++export type MarkdownTransform = ((markdown: string, availableWidth: number) => string) & {
++    markContext?: () => { readonly surface?: string; readonly streaming?: boolean };
++};
+ export interface MarkdownOptions {
+     /** Preserve source list markers instead of normalizing them. */
+     preserveOrderedListMarkers?: boolean;
+     /** Preserve source backslash escapes instead of normalizing escaped punctuation. */
+     preserveBackslashEscapes?: boolean;
+     /** Transform source Markdown before parsing, with the exact width available for content. */
+-    transform?: (markdown: string, availableWidth: number) => string;
++    transform?: MarkdownTransform;
+     /** Render supported LaTeX math expressions as Unicode text (default: true). */
+     renderLatex?: boolean;
+ }
+@@ -83,6 +103,12 @@ export declare class Markdown implements Component {
      private getStylePrefix;
      private getDefaultInlineStyleContext;
      private renderToken;
@@ -131,7 +167,7 @@ index e2a21e4..0d97308 100644
      private renderInlineTokens;
      private getOrderedListMarker;
      private getUnorderedListMarker;
-@@ -101,6 +107,11 @@ export declare class Markdown implements Component {
+@@ -101,6 +127,11 @@ export declare class Markdown implements Component {
       * consistently with the rest of the renderer.
       */
      private wrapCellText;
@@ -144,7 +180,7 @@ index e2a21e4..0d97308 100644
       * Render a table with width-aware cell wrapping.
       * Cells that don't fit are wrapped to multiple lines.
 diff --git a/dist/components/markdown.js b/dist/components/markdown.js
-index 59d4418..b936d1f 100644
+index 59d44185a90b5fc6b74a049aee2006a93909d6ae..649440a271ee7c0f09b79af1ccc1df5c988c2e73 100644
 --- a/dist/components/markdown.js
 +++ b/dist/components/markdown.js
 @@ -2,7 +2,7 @@ import { Marked, Tokenizer } from "marked";
@@ -315,7 +351,16 @@ index 59d4418..b936d1f 100644
  export class Markdown {
      text;
      paddingX; // Left/right padding
-@@ -267,6 +419,7 @@ export class Markdown {
+@@ -233,6 +385,8 @@ export class Markdown {
+     blocks;
+     // Highlighted code of the block being rendered, only set while renderBlock runs.
+     blockHighlightedCode;
++    // Reading marks of the block being rendered (theme.inlineMarks), only set while renderBlock runs.
++    blockMarks;
+     constructor(text, paddingX, paddingY, theme, defaultTextStyle, options) {
+         this.text = text;
+         this.paddingX = paddingX;
+@@ -267,6 +421,7 @@ export class Markdown {
          // Don't render anything if there's no actual text
          if (!text || text.trim() === "") {
              this.blocks = undefined;
@@ -323,15 +368,33 @@ index 59d4418..b936d1f 100644
              const result = [];
              // Update cache
              this.cachedText = this.text;
-@@ -292,6 +445,7 @@ export class Markdown {
+@@ -292,20 +447,36 @@ export class Markdown {
          const blocks = new Map();
          this.blocks = new WeakRef(blocks);
          const contentLines = [];
 +        const selectionBlocks = [];
++        // Reading marks (theme.inlineMarks): only the last block of a source still streaming is provisional.
++        const markContext = this.theme.inlineMarks ? (this.options.transform?.markContext?.() ?? {}) : undefined;
++        let tail = tokens.length - 1;
++        while (tail >= 0 && tokens[tail].type === "space")
++            tail--;
          for (let i = 0; i < tokens.length; i++) {
              const token = tokens[i];
              const nextTokenType = tokens[i + 1]?.type;
-@@ -302,10 +456,12 @@ export class Markdown {
++            const open = markContext?.streaming === true && i === tail;
+             const reused = reuseBlocks ? (blocks.get(token.raw) ?? previousBlocks?.get(token.raw)) : undefined;
+             const block = reused ?? { width: -1, nextTokenType, lines: [], highlightedCode: new Map() };
+-            if (block.width !== width || block.nextTokenType !== nextTokenType) {
+-                this.renderBlock(block, token, nextTokenType, width, contentWidth);
++            if (block.width !== width || block.nextTokenType !== nextTokenType || block.open !== open) {
++                this.blockMarks = markContext ? this.theme.inlineMarks(token, { open, surface: markContext.surface }) : undefined;
++                try {
++                    this.renderBlock(block, token, nextTokenType, width, contentWidth);
++                }
++                finally {
++                    this.blockMarks = undefined;
++                }
++                block.open = open;
              }
              if (reuseBlocks)
                  blocks.set(token.raw, block);
@@ -344,7 +407,7 @@ index 59d4418..b936d1f 100644
          // Add top/bottom padding (empty lines)
          const bgFn = this.defaultTextStyle?.bgColor;
          const emptyLine = " ".repeat(width);
-@@ -323,6 +479,137 @@ export class Markdown {
+@@ -323,6 +494,137 @@ export class Markdown {
          this.cachedLines = result;
          return result.length > 0 ? result : [""];
      }
@@ -482,7 +545,7 @@ index 59d4418..b936d1f 100644
      /** Render one top-level block to output lines: wrapped, with margins, and padded or backgrounded to the width. */
      renderBlock(block, token, nextTokenType, width, contentWidth) {
          this.blockHighlightedCode = block.highlightedCode;
-@@ -337,7 +624,7 @@ export class Markdown {
+@@ -337,7 +639,7 @@ export class Markdown {
                  lines.push(line);
                  continue;
              }
@@ -491,7 +554,7 @@ index 59d4418..b936d1f 100644
                  const lineWithMargins = leftMargin + wrappedLine + rightMargin;
                  if (bgFn) {
                      lines.push(applyBackgroundToLine(lineWithMargins, width, bgFn));
-@@ -483,27 +770,7 @@ export class Markdown {
+@@ -483,27 +785,7 @@ export class Markdown {
                  break;
              }
              case "code": {
@@ -520,7 +583,7 @@ index 59d4418..b936d1f 100644
                  if (nextTokenType && nextTokenType !== "space") {
                      lines.push(""); // Add spacing after code blocks (unless space token follows)
                  }
-@@ -567,7 +834,7 @@ export class Markdown {
+@@ -567,7 +849,7 @@ export class Markdown {
                  }
                  for (const quoteLine of renderedQuoteLines) {
                      const styledLine = applyQuoteStyle(quoteLine);
@@ -529,7 +592,7 @@ index 59d4418..b936d1f 100644
                      for (const wrappedLine of wrappedLines) {
                          lines.push(this.theme.quoteBorder("│ ") + wrappedLine);
                      }
-@@ -601,6 +868,51 @@ export class Markdown {
+@@ -601,6 +883,51 @@ export class Markdown {
          }
          return lines;
      }
@@ -581,7 +644,54 @@ index 59d4418..b936d1f 100644
      renderInlineTokens(tokens, styleContext) {
          let result = "";
          const resolvedStyleContext = styleContext ?? this.getDefaultInlineStyleContext();
-@@ -748,7 +1060,7 @@ export class Markdown {
+@@ -628,7 +955,7 @@ export class Markdown {
+                     break;
+                 }
+                 case "escape":
+-                    result += applyTextWithNewlines(this.options.preserveBackslashEscapes ? token.raw : token.text);
++                    result += this.markedText(token, this.options.preserveBackslashEscapes ? token.raw : token.text, applyTextWithNewlines);
+                     break;
+                 case "text":
+                     // Text tokens in list items can have nested tokens for inline formatting
+@@ -636,7 +963,7 @@ export class Markdown {
+                         result += this.renderInlineTokens(token.tokens, resolvedStyleContext);
+                     }
+                     else {
+-                        result += applyTextWithNewlines(token.text);
++                        result += this.markedText(token, token.text, applyTextWithNewlines);
+                     }
+                     break;
+                 case "paragraph":
+@@ -708,6 +1035,28 @@ export class Markdown {
+         }
+         return result;
+     }
++    /**
++     * A text token's text with its reading marks (theme.inlineMarks): each marked range is styled inside the
++     * surrounding style, which resumes after it. The characters themselves never change.
++     */
++    markedText(token, text, applyText) {
++        const marks = this.blockMarks?.get(token);
++        if (!marks || marks.length === 0 || text !== token.text) {
++            return applyText(text);
++        }
++        let result = "";
++        let at = 0;
++        for (const mark of marks) {
++            const start = Math.max(at, Math.min(mark.start, text.length));
++            const end = Math.max(start, Math.min(mark.end, text.length));
++            if (start > at)
++                result += applyText(text.slice(at, start));
++            if (end > start)
++                result += applyText(mark.style(text.slice(start, end)));
++            at = end;
++        }
++        return result + (at < text.length ? applyText(text.slice(at)) : "");
++    }
+     getOrderedListMarker(item) {
+         const match = /^(?: {0,3})(\d{1,9}[.)])[ \t]+/.exec(item.raw);
+         return match ? `${match[1]} ` : undefined;
+@@ -748,7 +1097,7 @@ export class Markdown {
                  }
                  const itemLines = this.renderToken(itemToken, itemWidth, undefined, styleContext);
                  for (const line of itemLines) {
@@ -590,7 +700,7 @@ index 59d4418..b936d1f 100644
                          const linePrefix = renderedAnyLine ? continuationPrefix : firstPrefix;
                          lines.push(linePrefix + wrappedLine);
                          renderedAnyLine = true;
-@@ -781,17 +1093,70 @@ export class Markdown {
+@@ -781,17 +1130,70 @@ export class Markdown {
      /**
       * Wrap a table cell to fit into a column.
       *
@@ -663,7 +773,7 @@ index 59d4418..b936d1f 100644
      /**
       * Render a table with width-aware cell wrapping.
       * Cells that don't fit are wrapped to multiple lines.
-@@ -802,6 +1167,13 @@ export class Markdown {
+@@ -802,6 +1204,13 @@ export class Markdown {
          if (numCols === 0) {
              return lines;
          }
@@ -678,7 +788,7 @@ index 59d4418..b936d1f 100644
          // = 2 + (n-1) * 3 + 2 = 3n + 1
          const borderOverhead = 3 * numCols + 1;
 diff --git a/dist/components/mouse-region.js b/dist/components/mouse-region.js
-index 8dde35c..43ca017 100644
+index 8dde35c1e394d49682f6fad7fd6a77252bc4d123..43ca01770ec868aec737233cba12900e74e3567a 100644
 --- a/dist/components/mouse-region.js
 +++ b/dist/components/mouse-region.js
 @@ -10,6 +10,9 @@ export class MouseRegion {
@@ -692,7 +802,7 @@ index 8dde35c..43ca017 100644
          const childResult = dispatchMouseEvent(this.child, event);
          return childResult ?? this.onMouse(event);
 diff --git a/dist/components/text.js b/dist/components/text.js
-index 7e995a3..865a487 100644
+index 7e995a3ab8c67ddf9f9b54527e1a9361585929ab..865a487f70ebedf8076d40d7da49fa6e59dbf822 100644
 --- a/dist/components/text.js
 +++ b/dist/components/text.js
 @@ -1,4 +1,4 @@
@@ -721,10 +831,10 @@ index 7e995a3..865a487 100644
          // Check cache
          if (this.cachedLines && this.cachedText === this.text && this.cachedWidth === width) {
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 5779c1f..8734ceb 100644
+index 5779c1fff501582ae375ea597759c4f666ad92b0..c4f9c4fbb526a32c1c4254d0cf8d685e0d2e25d7 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -5,7 +5,7 @@ export { Box } from "./components/box.ts";
+@@ -5,10 +5,10 @@ export { Box } from "./components/box.ts";
  export { CancellableLoader } from "./components/cancellable-loader.ts";
  export { Editor, type EditorOptions, type EditorTheme } from "./components/editor.ts";
  export { HStack } from "./components/h-stack.ts";
@@ -732,7 +842,11 @@ index 5779c1f..8734ceb 100644
 +export { Image, type ImageSource, setImageActivationHandler, type ImageOptions, type ImageTheme, type ImageTranscoder, setImageTranscoder, } from "./components/image.ts";
  export { Input } from "./components/input.ts";
  export { Loader, type LoaderIndicatorOptions } from "./components/loader.ts";
- export { type DefaultTextStyle, Markdown, type MarkdownOptions, type MarkdownTheme } from "./components/markdown.ts";
+-export { type DefaultTextStyle, Markdown, type MarkdownOptions, type MarkdownTheme } from "./components/markdown.ts";
++export { type DefaultTextStyle, Markdown, type MarkdownInlineMark, type MarkdownMarkContext, type MarkdownOptions, type MarkdownTheme, type MarkdownTransform } from "./components/markdown.ts";
+ export { MouseRegion, type MouseRegionHandler } from "./components/mouse-region.ts";
+ export { ScrollView, type ScrollViewOptions, type ScrollViewScrollbar, type ScrollViewScrollToOptions, } from "./components/scroll-view.ts";
+ export { type SelectItem, SelectList, type SelectListLayoutOptions, type SelectListTheme, type SelectListTruncatePrimaryContext, } from "./components/select-list.ts";
 @@ -30,9 +30,9 @@ export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "
  export { isAppleTerminalSession, ProcessTerminal, type Terminal } from "./terminal.ts";
  export { parseTerminalColorSchemeReport, type RgbColor, type TerminalColorScheme, type TerminalColors, } from "./terminal-colors.ts";
@@ -747,7 +861,7 @@ index 5779c1f..8734ceb 100644
  //# sourceMappingURL=index.d.ts.map
 \ No newline at end of file
 diff --git a/dist/index.js b/dist/index.js
-index 48f5aaf..af26157 100644
+index 48f5aaf2f64c850d98b380edef05ed7f87fa47c7..af2615778dddc6d278042ad756a7ea9d922cadfe 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -9,7 +9,7 @@ export { Box } from "./components/box.js";
@@ -768,7 +882,7 @@ index 48f5aaf..af26157 100644
  //# sourceMappingURL=index.js.map
 \ No newline at end of file
 diff --git a/dist/tui-alt-screen.d.ts b/dist/tui-alt-screen.d.ts
-index e1f117f..cf89ef8 100644
+index e1f117f6d6b731aa0f29ddeca084c34172484c3d..cf89ef8a18a7a01a5e8fb25a71e2a84fcff28b43 100644
 --- a/dist/tui-alt-screen.d.ts
 +++ b/dist/tui-alt-screen.d.ts
 @@ -50,6 +50,7 @@ export declare class TuiAltScreen extends TuiBase implements ViewportTUI {
@@ -791,7 +905,7 @@ index e1f117f..cf89ef8 100644
      private getSelectionBounds;
      private getSelectionColumns;
 diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
-index 00161ec..d77186d 100644
+index 00161ec9766382c4abdfa85a080b2d76480d01bc..d77186dba6463d9b0f60b39a612a70d8bc74a504 100644
 --- a/dist/tui-alt-screen.js
 +++ b/dist/tui-alt-screen.js
 @@ -58,6 +58,7 @@ export class TuiAltScreen extends TuiBase {
@@ -1058,7 +1172,7 @@ index 00161ec..d77186d 100644
                  return line;
              const before = sliceByColumn(line, 0, columns.start, true);
 diff --git a/dist/tui.d.ts b/dist/tui.d.ts
-index 0934f1d..7e28d45 100644
+index 0934f1de5fb83428e404856474f4f7ce02b20ac3..7e28d45269a0bc6130ebd7fcf9f4aad2ed9f21fc 100644
 --- a/dist/tui.d.ts
 +++ b/dist/tui.d.ts
 @@ -65,6 +65,13 @@ export interface TuiMouseDispatchResult extends TuiMouseEventResult {
@@ -1088,7 +1202,7 @@ index 0934f1d..7e28d45 100644
       * If true, component receives key release events (Kitty protocol).
       * Default is false - release events are filtered out.
 diff --git a/dist/tui.js b/dist/tui.js
-index e36f266..75b14ab 100644
+index e36f266558d7310540dd03f67c567ea38cb1d14e..75b14ab78212eeb53c22560a3222a2a447c423b9 100644
 --- a/dist/tui.js
 +++ b/dist/tui.js
 @@ -135,6 +135,16 @@ export function dispatchMouseToChildLines(layout, event) {
@@ -1121,7 +1235,7 @@ index e36f266..75b14ab 100644
          if (event.y < 0 || event.y >= event.height)
              return undefined;
 diff --git a/dist/utils.d.ts b/dist/utils.d.ts
-index 6f8e3a7..b9d57c9 100644
+index 6f8e3a76f2e559e8a5d7e14fa3f6ce51295eccc8..b9d57c9d1b4216d774fec05f25e2c5ad08092daa 100644
 --- a/dist/utils.d.ts
 +++ b/dist/utils.d.ts
 @@ -16,6 +16,14 @@ export declare const autocompleteBoundaryRegex: RegExp;
@@ -1140,7 +1254,7 @@ index 6f8e3a7..b9d57c9 100644
  export declare function replaceControlCharacters(str: string): string;
  interface GraphemeCellRange {
 diff --git a/dist/utils.js b/dist/utils.js
-index 20a0ec9..11bc0d0 100644
+index 20a0ec9b9a25b2f1a252503d3b8a85473c449ed4..11bc0d09ae5e76f8fbdf4f56a38098b00403a5b6 100644
 --- a/dist/utils.js
 +++ b/dist/utils.js
 @@ -1425,4 +1425,33 @@ export function extractSegments(line, beforeEnd, afterStart, afterLen, strictAft

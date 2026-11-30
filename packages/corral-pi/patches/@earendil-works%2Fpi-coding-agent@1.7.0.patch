@@ -1,5 +1,5 @@
 diff --git a/dist/core/agent-session.d.ts b/dist/core/agent-session.d.ts
-index f61225f..c035ac5 100644
+index f61225f2da158f995127d6df58161937aa47afb3..fd21f89d597abd6e3e23fb7e179547520a1529b6 100644
 --- a/dist/core/agent-session.d.ts
 +++ b/dist/core/agent-session.d.ts
 @@ -12,7 +12,7 @@
@@ -73,7 +73,7 @@ index f61225f..c035ac5 100644
          followUp: string[];
      };
 diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
-index fc41fb4..231ce8a 100644
+index fc41fb4139ac8177a5d27704e057830ebdb55764..8b5de2f98ead985e83b27d9c34c93c7a42a6e719 100644
 --- a/dist/core/agent-session.js
 +++ b/dist/core/agent-session.js
 @@ -117,6 +117,33 @@ export class AgentSession {
@@ -129,7 +129,7 @@ index fc41fb4..231ce8a 100644
          this.sessionManager = config.sessionManager;
          this.settingsManager = config.settingsManager;
          this._scopedModels = config.scopedModels ?? [];
-@@ -753,10 +792,12 @@ export class AgentSession {
+@@ -753,11 +792,13 @@ export class AgentSession {
          }
          const deferred = this._deferredSettledActions.splice(0);
          if (deferred.length > 0) {
@@ -142,6 +142,7 @@ index fc41fb4..231ce8a 100644
 +                this._runningDeferredSettledActions--;
                  this._resolveIdleWaitIfIdle();
              }
+             return;
 @@ -789,21 +830,7 @@ export class AgentSession {
          // This ensures the UI sees the updated queue state
          if (event.type === "message_start" && event.message.role === "user") {
@@ -165,7 +166,8 @@ index fc41fb4..231ce8a 100644
              // Normalize queued images at delivery, before events and persistence see the message,
              // so they get the same resize as idle prompts with the current model's limits (#11738).
              if (this._queuedMessagesWithImages.has(event.message)) {
-@@ -1494,9 +1521,12 @@ export class AgentSession {
+@@ -1493,12 +1520,15 @@ export class AgentSession {
+      * starting another, and an abort requested meanwhile aborts the run as soon as it exists.
       * @param onStarted Called once the run's messages are prepared, before the first request.
       */
 -    async _startRun(trigger, onStarted) {
@@ -180,6 +182,8 @@ index fc41fb4..231ce8a 100644
 -            messages = await this._prepareRun(trigger);
 +            messages = await this._prepareRun(trigger, tag);
          }
+         catch (error) {
+             this._isAgentRunActive = false;
 @@ -1511,7 +1541,6 @@ export class AgentSession {
          // have while idle. No run exists yet, so they cannot split a tool call from its result.
          this._flushPendingBashMessages();
@@ -385,7 +389,7 @@ index fc41fb4..231ce8a 100644
      }
      /** Number of pending messages (includes both steering and follow-up) */
 diff --git a/dist/core/extensions/types.d.ts b/dist/core/extensions/types.d.ts
-index 7ef5e92..8223a99 100644
+index 7ef5e928931af7f5b2e1830a9a1cdbf58d578d9d..8223a9959ad929124d5cbe5c5b1151048f6f8c24 100644
 --- a/dist/core/extensions/types.d.ts
 +++ b/dist/core/extensions/types.d.ts
 @@ -386,6 +386,8 @@ export interface ToolRenderContext<TState = any, TArgs = any> extends Keybinding
@@ -398,7 +402,7 @@ index 7ef5e92..8223a99 100644
      isPartial: boolean;
      /** Whether the result view is expanded. */
 diff --git a/dist/core/session-manager.d.ts b/dist/core/session-manager.d.ts
-index c042aaf..53cdbd4 100644
+index c042aaf3f7aff9aa8dca36a83a6d96cdbbfc949e..53cdbd4fbcc1cdeb8337d98b20eda1e7cda8212e 100644
 --- a/dist/core/session-manager.d.ts
 +++ b/dist/core/session-manager.d.ts
 @@ -277,7 +277,7 @@ export declare class SessionManager {
@@ -411,7 +415,7 @@ index c042aaf..53cdbd4 100644
      appendSessionInfo(name: string): string;
      /** Get the current session name from the latest session_info entry, if any. */
 diff --git a/dist/core/session-manager.js b/dist/core/session-manager.js
-index 129679c..e0b56d9 100644
+index 129679cdfda1bd939828af147c255b72858a7f38..e0b56d93f7b6621ea1639bb53e08346c0bc27d4c 100644
 --- a/dist/core/session-manager.js
 +++ b/dist/core/session-manager.js
 @@ -805,11 +805,11 @@ export class SessionManager {
@@ -463,7 +467,7 @@ index 129679c..e0b56d9 100644
      }
      /** Append a session info entry (e.g., display name). Returns entry id. */
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index bb8acdb..b6518e4 100644
+index bb8acdb1b034f89e8fcb86a5933fa513d49a8ef3..62b005dbd13c02be118f4aacd5547bea2c8bcdef 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -1,8 +1,14 @@
@@ -482,16 +486,18 @@ index bb8acdb..b6518e4 100644
  export { type BranchPreparation, type BranchSummaryResult, type CollectEntriesResult, type CompactionResult, type CutPointResult, calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, type FileOperations, findCutPoint, findTurnStartIndex, type GenerateBranchSummaryOptions, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, serializeConversation, shouldCompact, } from "./core/compaction/index.ts";
  export { createEventBus, type EventBus, type EventBusController } from "./core/event-bus.ts";
  export type { AfterProviderResponseEvent, AgentActivityOutcome, AgentBeforeSettleEvent, AgentBeforeSettleEventResult, AgentEndEvent, AgentSettledEvent, AgentStartEvent, AgentToolResult, AgentToolUpdateCallback, AppKeybinding, AutocompleteProviderFactory, BashToolCallEvent, BeforeAgentStartCustomEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, BeforeAgentStartUserEvent, BeforeProviderHeadersEvent, BeforeProviderRequestEvent, BeforeProviderRequestEventResult, BoundaryContextPreview, BoundaryResult, BoundaryState, BuildSystemPromptOptions, CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult, CompactionEntryDraft, CompactOptions, ContextEditEntryDraft, ContextEvent, ContextEventResult, ContextUsage, ContextWithSystemEvent, CustomEntryDraft, CustomMessageEntryDraft, CustomToolCallEvent, EditToolCallEvent, EntryRenderer, EntryRenderOptions, ExecOptions, ExecResult, ExecuteToolOptions, Extension, ExtensionActions, ExtensionAPI, ExtensionCommandContext, ExtensionCommandContextActions, ExtensionContext, ExtensionContextActions, ExtensionError, ExtensionEvent, ExtensionFactory, ExtensionFlag, ExtensionHandler, ExtensionRuntime, ExtensionShortcut, ExtensionToolContext, ExtensionUIContext, ExtensionUIDialogOptions, ExtensionVirtualModel, ExtensionWidgetOptions, FindToolCallEvent, GrepToolCallEvent, InlineExtension, InputEvent, InputEventResult, InputSource, KeybindingHints, KeybindingsManager, LoadExtensionsResult, LsToolCallEvent, MarkdownMessageType, MarkdownTransformContext, MarkdownTransformer, MarkdownTransformerOptions, MarkdownTransformerRegistration, McpServersChangeEvent, MessageEndEvent, MessageEndEventResult, MessageRenderer, MessageRenderOptions, MessageStartEvent, MessageUpdateEvent, ModelSelectEvent, ModelSelectSource, NormalizedBuildSystemPromptOptions, PowerShellToolCallEvent, ProjectTrustContext, ProjectTrustEvent, ProjectTrustEventDecision, ProjectTrustEventResult, ProjectTrustHandler, ProviderConfig, ProviderModelConfig, ProviderStreamEvent, ReadToolCallEvent, RegisteredCommand, RegisteredTool, ResolvedCommand, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionBeforeCompactEvent, SessionBeforeCompactResult, SessionBeforeForkEvent, SessionBeforeForkResult, SessionBeforeSwitchEvent, SessionBeforeSwitchResult, SessionBeforeTreeEvent, SessionBeforeTreeResult, SessionBoundaryDraft, SessionCompactEvent, SessionCompactFailedEvent, SessionInfoChangedEvent, SessionShutdownEvent, SessionStartEvent, SessionTreeEvent, SlashCommandInfo, SlashCommandSource, SourceInfo, TerminalInputHandler, ThinkingLevelSelectEvent, ToolAnnotations, ToolCallEvent, ToolCallEventResult, ToolDefinition, ToolExecutionEndEvent, ToolExecutionMode, ToolExecutionStartEvent, ToolExecutionUpdateEvent, ToolExposure, ToolInfo, ToolLoadout, ToolLoadoutChanges, ToolNamespace, ToolRendererResolver, ToolRenderers, ToolRenderResultOptions, ToolResultEvent, ToolResultEventResult, TurnEndEvent, TurnEndEventResult, TurnStartEvent, UIPromptEndEvent, UIPromptKind, UIPromptStartEvent, UserBashEvent, UserBashEventResult, WidgetPlacement, WorkingIndicatorOptions, WriteToolCallEvent, } from "./core/extensions/index.ts";
-@@ -35,6 +41,7 @@ export { createToolSearchExtension } from "./extensions/tool-search/index.ts";
+@@ -35,7 +41,8 @@ export { createToolSearchExtension } from "./extensions/tool-search/index.ts";
  export { type MainOptions, main } from "./main.ts";
  export { InteractiveMode, type InteractiveModeOptions, type JsonAgentSessionEvent, type ModelInfo, type PrintModeOptions, RpcClient, type RpcClientOptions, type RpcCommand, type RpcEventListener, type RpcExtensionUIRequest, type RpcExtensionUIResponse, type RpcResponse, type RpcSessionState, runPrintMode, runRpcMode, } from "./modes/index.ts";
  export { ArminComponent, AssistantMessageComponent, BashExecutionComponent, BorderedLoader, BranchSummaryMessageComponent, CompactionSummaryMessageComponent, CustomEditor, type CustomEditorOptions, CustomMessageComponent, DynamicBorder, ExtensionEditorComponent, ExtensionInputComponent, ExtensionSelectorComponent, FooterComponent, keyHint, keyText, LoginDialogComponent, ModelSelectorComponent, OAuthSelectorComponent, type RenderDiffOptions, rawKeyHint, renderDiff, SessionSelectorComponent, type SettingsCallbacks, type SettingsConfig, SettingsSelectorComponent, ShowImagesSelectorComponent, SkillInvocationMessageComponent, ThemeSelectorComponent, ThinkingSelectorComponent, ToolExecutionComponent, type ToolExecutionOptions, TreeSelectorComponent, truncateToVisualLines, UserMessageComponent, UserMessageSelectorComponent, type VisualTruncateResult, } from "./modes/interactive/components/index.ts";
+-export { getLanguageFromPath, getMarkdownTheme, getSelectListTheme, getSettingsListTheme, highlightCode, initTheme, Theme, type ThemeAppearance, type ThemeBg, type ThemeColor, type ThemeStyle, type ThemeToken, } from "./modes/interactive/theme/theme.ts";
 +export { TranscriptContainer } from "./modes/interactive/components/index.ts";
- export { getLanguageFromPath, getMarkdownTheme, getSelectListTheme, getSettingsListTheme, highlightCode, initTheme, Theme, type ThemeAppearance, type ThemeBg, type ThemeColor, type ThemeStyle, type ThemeToken, } from "./modes/interactive/theme/theme.ts";
++export { getLanguageFromPath, getMarkdownTheme, getSelectListTheme, getSettingsListTheme, highlightCode, initTheme, setMarkdownThemeHooks, Theme, type ThemeAppearance, type ThemeBg, type ThemeColor, type ThemeStyle, type ThemeToken, } from "./modes/interactive/theme/theme.ts";
  export { copyToClipboard } from "./utils/clipboard.ts";
  export { parseFrontmatter, stripFrontmatter } from "./utils/frontmatter.ts";
+ export { convertToPng } from "./utils/image-convert.ts";
 diff --git a/dist/index.js b/dist/index.js
-index ab5cfcc..28d6e90 100644
+index ab5cfccc3a90939e533b9118122189507a7af326..ead1d7de30a3b62d5062f6ab2791662e83e37c08 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,9 +1,11 @@
@@ -506,16 +512,19 @@ index ab5cfcc..28d6e90 100644
  // Compaction
  export { calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, findCutPoint, findTurnStartIndex, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, serializeConversation, shouldCompact, } from "./core/compaction/index.js";
  export { createEventBus } from "./core/event-bus.js";
-@@ -41,6 +43,7 @@ export { main } from "./main.js";
+@@ -41,8 +43,9 @@ export { main } from "./main.js";
  export { InteractiveMode, RpcClient, runPrintMode, runRpcMode, } from "./modes/index.js";
  // UI components for extensions
  export { ArminComponent, AssistantMessageComponent, BashExecutionComponent, BorderedLoader, BranchSummaryMessageComponent, CompactionSummaryMessageComponent, CustomEditor, CustomMessageComponent, DynamicBorder, ExtensionEditorComponent, ExtensionInputComponent, ExtensionSelectorComponent, FooterComponent, keyHint, keyText, LoginDialogComponent, ModelSelectorComponent, OAuthSelectorComponent, rawKeyHint, renderDiff, SessionSelectorComponent, SettingsSelectorComponent, ShowImagesSelectorComponent, SkillInvocationMessageComponent, ThemeSelectorComponent, ThinkingSelectorComponent, ToolExecutionComponent, TreeSelectorComponent, truncateToVisualLines, UserMessageComponent, UserMessageSelectorComponent, } from "./modes/interactive/components/index.js";
 +export { TranscriptContainer } from "./modes/interactive/components/index.js";
  // Theme utilities for custom tools and extensions
- export { getLanguageFromPath, getMarkdownTheme, getSelectListTheme, getSettingsListTheme, highlightCode, initTheme, Theme, } from "./modes/interactive/theme/theme.js";
+-export { getLanguageFromPath, getMarkdownTheme, getSelectListTheme, getSettingsListTheme, highlightCode, initTheme, Theme, } from "./modes/interactive/theme/theme.js";
++export { getLanguageFromPath, getMarkdownTheme, getSelectListTheme, getSettingsListTheme, highlightCode, initTheme, setMarkdownThemeHooks, Theme, } from "./modes/interactive/theme/theme.js";
  // Clipboard utilities
+ export { copyToClipboard } from "./utils/clipboard.js";
+ export { parseFrontmatter, stripFrontmatter } from "./utils/frontmatter.js";
 diff --git a/dist/modes/interactive/chat-viewport.d.ts b/dist/modes/interactive/chat-viewport.d.ts
-index 65638e7..b94d737 100644
+index 65638e7fc46589141ca4b0d37e7032f553d6f573..b94d7375521752f911de63a0cd0dff5827b3e819 100644
 --- a/dist/modes/interactive/chat-viewport.d.ts
 +++ b/dist/modes/interactive/chat-viewport.d.ts
 @@ -1,6 +1,7 @@
@@ -527,7 +536,7 @@ index 65638e7..b94d737 100644
      readonly status: Component;
      readonly editor: Component;
 diff --git a/dist/modes/interactive/chat-viewport.js b/dist/modes/interactive/chat-viewport.js
-index afed5bd..e995c18 100644
+index afed5bdc99bad115f3e5c14b872aa714ef71d023..e995c18b1fc7c748d7630fccd91f623ba0deaf39 100644
 --- a/dist/modes/interactive/chat-viewport.js
 +++ b/dist/modes/interactive/chat-viewport.js
 @@ -20,7 +20,7 @@ export function createChatViewport(options) {
@@ -540,7 +549,7 @@ index afed5bd..e995c18 100644
          ]),
      };
 diff --git a/dist/modes/interactive/components/assistant-message.d.ts b/dist/modes/interactive/components/assistant-message.d.ts
-index a5211b8..fbb982a 100644
+index a5211b8bb590a88e03ece604b072ab0a1e0598ad..fbb982a1844a51074e215344c41d0eb3252cc865 100644
 --- a/dist/modes/interactive/components/assistant-message.d.ts
 +++ b/dist/modes/interactive/components/assistant-message.d.ts
 @@ -1,6 +1,43 @@
@@ -615,7 +624,7 @@ index a5211b8..fbb982a 100644
  //# sourceMappingURL=assistant-message.d.ts.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/assistant-message.js b/dist/modes/interactive/components/assistant-message.js
-index 4789d61..66175de 100644
+index 4789d613cd1fe3cd60e21f40b78a88075f673b1b..66175de4d2dc43ff4341516231b5b874f2a83a24 100644
 --- a/dist/modes/interactive/components/assistant-message.js
 +++ b/dist/modes/interactive/components/assistant-message.js
 @@ -1,9 +1,26 @@
@@ -779,7 +788,7 @@ index 4789d61..66175de 100644
  //# sourceMappingURL=assistant-message.js.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/bash-execution.d.ts b/dist/modes/interactive/components/bash-execution.d.ts
-index 15a91f4..62f70f1 100644
+index 15a91f4e6f092a5215af39bf73484c213e50673b..62f70f1a14b14861fabb4358297c20a2847a5947 100644
 --- a/dist/modes/interactive/components/bash-execution.d.ts
 +++ b/dist/modes/interactive/components/bash-execution.d.ts
 @@ -3,6 +3,37 @@
@@ -839,7 +848,7 @@ index 15a91f4..62f70f1 100644
       * Set whether the output is expanded (shows full output) or collapsed (preview only).
       */
 diff --git a/dist/modes/interactive/components/bash-execution.js b/dist/modes/interactive/components/bash-execution.js
-index d9168f3..c121664 100644
+index d9168f3ce067874bcde6743e91fbb2fa2fe9a557..c1216646770e356bf37f67c7d4d3f439ddfe0f8b 100644
 --- a/dist/modes/interactive/components/bash-execution.js
 +++ b/dist/modes/interactive/components/bash-execution.js
 @@ -25,11 +25,20 @@ export class BashExecutionComponent extends Container {
@@ -915,7 +924,7 @@ index d9168f3..c121664 100644
          const previewLogicalLines = availableLines.slice(-PREVIEW_LINES);
          const hiddenLineCount = availableLines.length - previewLogicalLines.length;
 diff --git a/dist/modes/interactive/components/compaction-summary-message.d.ts b/dist/modes/interactive/components/compaction-summary-message.d.ts
-index 6befa12..93db006 100644
+index 6befa12a48256c46cdd9f5ec334f5be73a231ff6..93db00640f74efc5b3aa3b70f37673279178f420 100644
 --- a/dist/modes/interactive/components/compaction-summary-message.d.ts
 +++ b/dist/modes/interactive/components/compaction-summary-message.d.ts
 @@ -1,21 +1,47 @@
@@ -973,7 +982,7 @@ index 6befa12..93db006 100644
  //# sourceMappingURL=compaction-summary-message.d.ts.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/compaction-summary-message.js b/dist/modes/interactive/components/compaction-summary-message.js
-index 3902658..76c3601 100644
+index 3902658984eca3d76a8e7d8d345b21ff12f13b11..76c3601b4128a313bfc3e1ce0894b9f0c3fda786 100644
 --- a/dist/modes/interactive/components/compaction-summary-message.js
 +++ b/dist/modes/interactive/components/compaction-summary-message.js
 @@ -1,56 +1,108 @@
@@ -1147,7 +1156,7 @@ index 3902658..76c3601 100644
  //# sourceMappingURL=compaction-summary-message.js.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/index.d.ts b/dist/modes/interactive/components/index.d.ts
-index a9c22b5..07e45e7 100644
+index a9c22b513c4441226dcea3108dbab513279f4fbb..07e45e7cdd1756c0e1017785d101d3e1b4056cf2 100644
 --- a/dist/modes/interactive/components/index.d.ts
 +++ b/dist/modes/interactive/components/index.d.ts
 @@ -24,7 +24,7 @@ export { ShowImagesSelectorComponent } from "./show-images-selector.ts";
@@ -1160,7 +1169,7 @@ index a9c22b5..07e45e7 100644
  export { TrustSelectorComponent } from "./trust-selector.ts";
  export { UserMessageComponent } from "./user-message.ts";
 diff --git a/dist/modes/interactive/components/index.js b/dist/modes/interactive/components/index.js
-index 1e998a7..77bce69 100644
+index 1e998a7b86b0589f6d5fc8d693f7a7ae567c25f1..77bce69ce5bc0c37fb514104a7cb6f8ae21e2640 100644
 --- a/dist/modes/interactive/components/index.js
 +++ b/dist/modes/interactive/components/index.js
 @@ -25,7 +25,7 @@ export { ShowImagesSelectorComponent } from "./show-images-selector.js";
@@ -1172,8 +1181,23 @@ index 1e998a7..77bce69 100644
  export { TreeSelectorComponent } from "./tree-selector.js";
  export { TrustSelectorComponent } from "./trust-selector.js";
  export { UserMessageComponent } from "./user-message.js";
+diff --git a/dist/modes/interactive/components/markdown-transform.js b/dist/modes/interactive/components/markdown-transform.js
+index d3c2825ae28cc481b6ef9a3122bdb8acc3b4e7aa..133e9ccb7bc1cb7ddf87379122741dff0eaf6243 100644
+--- a/dist/modes/interactive/components/markdown-transform.js
++++ b/dist/modes/interactive/components/markdown-transform.js
+@@ -1,6 +1,9 @@
+ /** Applies extension Markdown transformers. `isStreaming` is read per transform, so a reused component sees a stream end. */
+ export function createMarkdownTransform(messageType, isStreaming, transformers, messageId, timestamp) {
+-    return (markdown, availableWidth) => applyMarkdownTransformers(markdown, { messageType, isStreaming: isStreaming(), availableWidth, messageId, timestamp }, transformers);
++    const transform = (markdown, availableWidth) => applyMarkdownTransformers(markdown, { messageType, isStreaming: isStreaming(), availableWidth, messageId, timestamp }, transformers);
++    // Reading marks (MarkdownTheme.inlineMarks) learn the surface and whether its last block is still streaming.
++    transform.markContext = () => ({ surface: messageType, streaming: isStreaming() });
++    return transform;
+ }
+ function applyMarkdownTransformers(markdown, context, transformers) {
+     let transformedMarkdown = markdown;
 diff --git a/dist/modes/interactive/components/settings-selector.d.ts b/dist/modes/interactive/components/settings-selector.d.ts
-index 5650afe..dff1e6d 100644
+index 5650afe9ec3fa5dd98e3b29ff646bfff26d535de..dff1e6da2927986c23a1b2ed2b5505cbb99a84df 100644
 --- a/dist/modes/interactive/components/settings-selector.d.ts
 +++ b/dist/modes/interactive/components/settings-selector.d.ts
 @@ -1,8 +1,9 @@
@@ -1237,7 +1261,7 @@ index 5650afe..dff1e6d 100644
  //# sourceMappingURL=settings-selector.d.ts.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/settings-selector.js b/dist/modes/interactive/components/settings-selector.js
-index 3f41c8f..282e1ad 100644
+index 3f41c8f6144829683996812ee936ad6a287a2953..282e1ad9e37d4b53bd52dbef22939946a1e81021 100644
 --- a/dist/modes/interactive/components/settings-selector.js
 +++ b/dist/modes/interactive/components/settings-selector.js
 @@ -6,7 +6,7 @@ import { CACHE_WARMING_MODES, } from "../../../core/settings-manager.js";
@@ -1589,7 +1613,7 @@ index 3f41c8f..282e1ad 100644
          this.addChild(new DynamicBorder());
      }
 diff --git a/dist/modes/interactive/components/settings-submenu.d.ts b/dist/modes/interactive/components/settings-submenu.d.ts
-index df6d881..fc02ca2 100644
+index df6d88104ab4c789d6a7c57649f682cc350e4d34..fc02ca24546be514532684a76ec6bcdf1d464b37 100644
 --- a/dist/modes/interactive/components/settings-submenu.d.ts
 +++ b/dist/modes/interactive/components/settings-submenu.d.ts
 @@ -1,4 +1,30 @@
@@ -1671,7 +1695,7 @@ index df6d881..fc02ca2 100644
      render(width: number): readonly string[];
      handleInput(data: string): void;
 diff --git a/dist/modes/interactive/components/settings-submenu.js b/dist/modes/interactive/components/settings-submenu.js
-index 504cc30..8939279 100644
+index 504cc30af9b930606b41522b3fc1ba23fc61c24a..8939279c306489825861307a6e66006006434ff4 100644
 --- a/dist/modes/interactive/components/settings-submenu.js
 +++ b/dist/modes/interactive/components/settings-submenu.js
 @@ -100,6 +100,30 @@ export class SelectSubmenu extends Container {
@@ -1790,7 +1814,7 @@ index 504cc30..8939279 100644
      render(width) {
          return this.activeComponent.render(width);
 diff --git a/dist/modes/interactive/components/thinking-selector.d.ts b/dist/modes/interactive/components/thinking-selector.d.ts
-index b4a3370..7561219 100644
+index b4a337007b2258a1652e5a53ad7617da703e96bc..7561219ed0283b10feda15eed992b4bf1f9f17b5 100644
 --- a/dist/modes/interactive/components/thinking-selector.d.ts
 +++ b/dist/modes/interactive/components/thinking-selector.d.ts
 @@ -1,5 +1,7 @@
@@ -1802,7 +1826,7 @@ index b4a3370..7561219 100644
   * Component that renders a thinking level selector with borders
   */
 diff --git a/dist/modes/interactive/components/thinking-selector.js b/dist/modes/interactive/components/thinking-selector.js
-index b6d2a97..2548555 100644
+index b6d2a97c99c087a23fc9ad1a8838f7953f4a33c2..2548555cc11bf221a7eb651514de3b530d2c06a8 100644
 --- a/dist/modes/interactive/components/thinking-selector.js
 +++ b/dist/modes/interactive/components/thinking-selector.js
 @@ -15,6 +15,10 @@ const LEVEL_DESCRIPTIONS = {
@@ -1817,7 +1841,7 @@ index b6d2a97..2548555 100644
   * Component that renders a thinking level selector with borders
   */
 diff --git a/dist/modes/interactive/components/tool-execution.d.ts b/dist/modes/interactive/components/tool-execution.d.ts
-index 0c69a2e..900ee1c 100644
+index 0c69a2e1287a5a795199b66690f412d2082f9ee4..900ee1cabdb1989a7893bcc639e508b1611ef076 100644
 --- a/dist/modes/interactive/components/tool-execution.d.ts
 +++ b/dist/modes/interactive/components/tool-execution.d.ts
 @@ -1,4 +1,4 @@
@@ -1904,7 +1928,7 @@ index 0c69a2e..900ee1c 100644
  //# sourceMappingURL=tool-execution.d.ts.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/tool-execution.js b/dist/modes/interactive/components/tool-execution.js
-index ec6a2f6..c467569 100644
+index ec6a2f63b7478eb3025314fed81f22d7afee2250..c467569909481a3a6bc9c6c09cef57ced00575fe 100644
 --- a/dist/modes/interactive/components/tool-execution.js
 +++ b/dist/modes/interactive/components/tool-execution.js
 @@ -34,6 +34,12 @@ export class ToolExecutionComponent extends Container {
@@ -2173,7 +2197,7 @@ index ec6a2f6..c467569 100644
  //# sourceMappingURL=tool-execution.js.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/components/user-message.js b/dist/modes/interactive/components/user-message.js
-index 0831174..b06c588 100644
+index 0831174766f22410f526bcc0a570829f94752809..b06c5885abbd02b4614e7c992215dcd70c6c097a 100644
 --- a/dist/modes/interactive/components/user-message.js
 +++ b/dist/modes/interactive/components/user-message.js
 @@ -33,7 +33,7 @@ export class UserMessageComponent extends Container {
@@ -2214,7 +2238,7 @@ index 0831174..b06c588 100644
  //# sourceMappingURL=user-message.js.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/interactive-mode.d.ts b/dist/modes/interactive/interactive-mode.d.ts
-index 179acb7..bdae174 100644
+index 179acb78fa3bde965ef2c8053473efc697c07ee2..bdae174bffc31a049cb83207c47242bca6218c0e 100644
 --- a/dist/modes/interactive/interactive-mode.d.ts
 +++ b/dist/modes/interactive/interactive-mode.d.ts
 @@ -2,14 +2,22 @@
@@ -2439,7 +2463,7 @@ index 179acb7..bdae174 100644
      showPackageUpdateNotification(packages: string[]): void;
      /**
 diff --git a/dist/modes/interactive/interactive-mode.js b/dist/modes/interactive/interactive-mode.js
-index 6d5d2e0..96493d5 100644
+index 6d5d2e04ac777588e2e405dbfaeb4e23ae2474c7..96493d558f495b9cfc8de7b4d8c540f8f04d4c1b 100644
 --- a/dist/modes/interactive/interactive-mode.js
 +++ b/dist/modes/interactive/interactive-mode.js
 @@ -16,6 +16,7 @@ import { parseSkillBlock } from "../../core/agent-session.js";
@@ -3661,8 +3685,51 @@ index 6d5d2e0..96493d5 100644
          this.bashComponent.setExpanded(this.toolOutputExpanded);
          if (isDeferred) {
              // Show in pending area when agent is streaming
+diff --git a/dist/modes/interactive/theme/theme.d.ts b/dist/modes/interactive/theme/theme.d.ts
+index 325c215e4a30c73b24384356a6ae002b1e5cf4fe..133c386a9b76091c96267aaab7d9a8da5513a2e3 100644
+--- a/dist/modes/interactive/theme/theme.d.ts
++++ b/dist/modes/interactive/theme/theme.d.ts
+@@ -158,6 +158,11 @@ export declare class CodeHighlighter {
+  * Get language identifier from file path extension.
+  */
+ export declare function getLanguageFromPath(filePath: string): string | undefined;
++/**
++ * Presentation-only hooks every Markdown theme created after this call carries (such as `inlineMarks` and a
++ * fenced-code `highlightCode`). Hosts set them once, before the first message renders; the hooks read their own state.
++ */
++export declare function setMarkdownThemeHooks(hooks: Pick<MarkdownTheme, "inlineMarks" | "highlightCode">): void;
+ export declare function getMarkdownTheme(): MarkdownTheme;
+ export declare function getSelectListTheme(): SelectListTheme;
+ export declare function getEditorTheme(): EditorTheme;
+diff --git a/dist/modes/interactive/theme/theme.js b/dist/modes/interactive/theme/theme.js
+index a5d8838020b21a1322a62cb7fc42908437cf2dac..9ff78a10d596ce81151a7ac737f26d78960e94ef 100644
+--- a/dist/modes/interactive/theme/theme.js
++++ b/dist/modes/interactive/theme/theme.js
+@@ -872,6 +872,14 @@ export function getLanguageFromPath(filePath) {
+     };
+     return extToLang[ext];
+ }
++let markdownThemeHooks = {};
++/**
++ * Presentation-only hooks every Markdown theme created after this call carries (such as `inlineMarks` and a
++ * fenced-code `highlightCode`). Hosts set them once, before the first message renders; the hooks read their own state.
++ */
++export function setMarkdownThemeHooks(hooks) {
++    markdownThemeHooks = { ...hooks };
++}
+ export function getMarkdownTheme() {
+     return {
+         heading: (text) => theme.fg("mdHeading", text),
+@@ -889,6 +897,7 @@ export function getMarkdownTheme() {
+         underline: (text) => theme.underline(text),
+         strikethrough: (text) => theme.strikethrough(text),
+         highlightCode,
++        ...markdownThemeHooks,
+     };
+ }
+ export function getSelectListTheme() {
 diff --git a/dist/utils/image-process.js b/dist/utils/image-process.js
-index 65b15af..75c1e84 100644
+index 65b15afe6f7532d030e841d3ac163b462e833849..75c1e84ccc88e7e0c4b2798dfada5ee62b769672 100644
 --- a/dist/utils/image-process.js
 +++ b/dist/utils/image-process.js
 @@ -1,3 +1,4 @@
