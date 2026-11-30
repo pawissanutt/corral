@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { BridgeRefusal } from "../bridge/protocol.ts";
@@ -10,6 +9,7 @@ import { BuildCheckoutBusy, buildGitDir, buildWriterLease } from "../host/build-
 import { RemoteChanges } from "../host/remote/changes.ts";
 import { RemoteRegistry } from "../host/remote/registry.ts";
 import { taskWriterLock } from "../host/worktree-writer.ts";
+import { pinAcpChanges } from "./changes.ts";
 import type { AcpHostSpec } from "./spec.ts";
 
 class CheckoutRefused extends Error {}
@@ -75,28 +75,15 @@ export async function prepareAcpCheckout(spec: AcpHostSpec) {
     }
     const writer = lease;
     const pinned = lstatSync(worktree, { bigint: true });
-    const gitDir = buildGitDir(worktree);
-    const pinnedGit = lstatSync(gitDir, { bigint: true });
     const checkDirectory = () => {
       const observed = lstatSync(worktree, { bigint: true });
       if (realpathSync(worktree) !== worktree || observed.dev !== pinned.dev || observed.ino !== pinned.ino) throw invalid();
     };
-    const readRoot = () => {
-      checkLandingEnvironment();
-      checkDirectory();
-      const [root, admin] = execFileSync("git", ["rev-parse", "--show-toplevel", "--absolute-git-dir"], {
-        cwd: worktree, encoding: "utf8", timeout: 3000, maxBuffer: 32 * 1024, stdio: ["ignore", "pipe", "pipe"],
-      }).trimEnd().split("\n");
-      if (root !== worktree || !admin || realpathSync(admin) !== gitDir) throw invalid();
-      const observed = lstatSync(gitDir, { bigint: true });
-      if (observed.dev !== pinnedGit.dev || observed.ino !== pinnedGit.ino) throw invalid();
-      return worktree;
-    };
     // An unborn branch cannot pin a comparison base. Do not let the reader
     // infer one from a commit the provider creates later.
     const changes = (() => {
-      if (!base || !/^[a-f0-9]{40,64}$/.test(base)) return undefined;
-      try { return { root: readRoot(), base, readRoot }; }
+      if (!base || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base)) return undefined;
+      try { return pinAcpChanges(worktree, base, pinned); }
       catch { return undefined; }
     })();
     return {
@@ -107,7 +94,10 @@ export async function prepareAcpCheckout(spec: AcpHostSpec) {
         writer.reserveAcpWriter(sessionId, instanceId);
       },
       releaseUnusedWriter: () => writer.releaseUnusedAcpWriter(),
-      close() { try { writer.close(); } finally { task?.close(); } },
+      close() {
+        try { changes?.close(); }
+        finally { try { writer.close(); } finally { task?.close(); } }
+      },
     };
   } catch (error) {
     try { lease?.close(); } finally { task?.close(); }
@@ -122,22 +112,14 @@ export async function prepareAcpCheckout(spec: AcpHostSpec) {
 type CheckoutChanges = NonNullable<Awaited<ReturnType<typeof prepareAcpCheckout>>["changes"]>;
 const checkoutUnavailable = () => new BridgeRefusal("acp_unavailable", "No verified ACP checkout changes are available");
 
-/** No Pi project or candidate sources. RemoteChanges checks the held root even on
- * its own background samples, not just on requests routed through the bridge. */
+/** No Pi project or candidate sources. Verify the held checkout even on background samples. */
 export function acpCheckoutChanges(captured: CheckoutChanges, changed: () => void) {
   let available = true;
   let version = 0;
+  // The checkout owns the descriptors through host teardown, independently of reader availability.
+  const close = () => { available = false; reader.close(); };
   const reader = new RemoteChanges({
-    get cwd() {
-      if (!available) throw checkoutUnavailable();
-      try { return captured.readRoot(); }
-      catch {
-        available = false;
-        reader.close();
-        changed();
-        throw checkoutUnavailable();
-      }
-    },
+    cwd: captured.root,
     defaultComparison: "session",
     bases: { get: root => root === captured.root ? captured.base : undefined, set: () => {} },
     children: () => [],
@@ -146,7 +128,11 @@ export function acpCheckoutChanges(captured: CheckoutChanges, changed: () => voi
       version = reader.version;
       changed();
     },
-  });
+  }, { ...captured, verify() {
+    if (!available) throw checkoutUnavailable();
+    try { captured.verify(); }
+    catch { close(); changed(); throw checkoutUnavailable(); }
+  } });
   const methods = new RemoteRegistry();
   reader.register(methods);
   return {
@@ -173,7 +159,7 @@ export function acpCheckoutChanges(captured: CheckoutChanges, changed: () => voi
         } });
       }
     },
-    close() { available = false; reader.close(); },
+    close,
   };
 }
 

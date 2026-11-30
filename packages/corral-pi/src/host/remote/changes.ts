@@ -29,6 +29,14 @@ export interface ChangesSource {
   changed(): void;
 }
 
+/** Optional access for the single bound checkout; never used for project/candidate sources. */
+export interface BoundChangesAccess {
+  verify(): void;
+  git(args: readonly string[], signal: AbortSignal): Promise<string>;
+  untrackedStats(files: readonly PanelFile[], signal: AbortSignal): ReturnType<typeof untrackedStats>;
+  readPatch(file: PanelFile, signal: AbortSignal, comparison: Comparison, base?: string): Promise<string>;
+}
+
 /** A full list row carries the path unchanged: the same path keys the patch operation. */
 export function changesPage(read: ChangesRead, after?: string) {
   const meta = { ...read, root: clipText(read.root, 4096), files: [] };
@@ -133,7 +141,7 @@ export class RemoteChanges {
   count: number | undefined;
   private checkingCandidate: { until: number; read: Promise<{ value?: Candidate; error?: string }> } | undefined;
 
-  constructor(private readonly source: ChangesSource) {}
+  constructor(private readonly source: ChangesSource, private readonly bound?: BoundChangesAccess) {}
 
   async captureBase(root: string | undefined): Promise<void> {
     if (!root || this.source.scopeRequired || this.source.bases.get(root)) return;
@@ -200,7 +208,19 @@ export class RemoteChanges {
     return this.checkingCandidate.read;
   }
 
-  private async read(query: ChangeQuery): Promise<ChangesRead> {
+  private async verified<T>(read: () => Promise<T>): Promise<T> {
+    this.bound?.verify();
+    // Even a Git failure may contain data from a different repository; do not
+    // return it unless the identity still holds. Background samples use this too.
+    try { return await read(); }
+    finally { this.bound?.verify(); }
+  }
+
+  private read(query: ChangeQuery): Promise<ChangesRead> {
+    return this.bound ? this.verified(() => this.readChanges(query)) : this.readChanges(query);
+  }
+
+  private async readChanges(query: ChangeQuery): Promise<ChangesRead> {
     const { comparison, scope } = query, signal = this.abort.signal;
     const [configured, candidate] = await Promise.all([this.source.projects?.().catch(() => undefined), this.candidate()]);
     const allowed = projectScopes(this.source.cwd, configured, !this.source.scopeRequired);
@@ -219,7 +239,7 @@ export class RemoteChanges {
       if (comparison === "candidate" && (!candidate.value || candidateReason)) throw new Error(candidateReason ?? "Candidate unavailable");
       const cwd = comparison === "candidate" ? candidate.value!.root : selected.path;
       let root: string;
-      try { root = await repositoryRoot(cwd, signal); }
+      try { root = this.bound ? cwd : await repositoryRoot(cwd, signal); }
       catch (error) {
         for (const item of comparisons) item.unavailable ??= clipText(gitFailure(error), 512);
         throw error;
@@ -228,7 +248,8 @@ export class RemoteChanges {
         throw new Error("The selected scope is not a repository root");
       }
       result.root = root;
-      const rev = async (ref: string) => (await panelGit(root, ["rev-parse", "--verify", ref], signal).catch(() => "")).trim();
+      const git = (args: readonly string[]) => this.bound ? this.bound.git(args, signal) : panelGit(root, args, signal);
+      const rev = async (ref: string) => (await git(["rev-parse", "--verify", ref]).catch(() => "")).trim();
       const head = (comparison === "candidate" ? candidate.value?.head : undefined) ?? (await rev("HEAD") || undefined);
       result.head = head;
       let args: string[];
@@ -240,7 +261,7 @@ export class RemoteChanges {
         let base = this.source.bases.get(root);
         if (!base && head) { this.source.bases.set(root, head); base = head; }
         if (base && base !== head && head) {
-          const fork = (await panelGit(root, ["merge-base", base, head], signal).catch(() => "")).trim();
+          const fork = (await git(["merge-base", base, head]).catch(() => "")).trim();
           if (gitId.test(fork)) base = fork;
           else if (!await rev(base + "^{commit}")) {
             comparisons.find(item => item.id === "session")!.unavailable = "The recorded comparison base no longer exists";
@@ -255,10 +276,10 @@ export class RemoteChanges {
       }
       const untracked = comparison !== "candidate" && comparison !== "staged";
       const [paths, stats, others, status] = await Promise.all([
-        gitRows(panelGit(root, ["diff", ...compare, "--name-status", "-z", ...args], signal)),
-        gitRows(panelGit(root, ["diff", ...compare, "--numstat", "-z", ...args], signal)),
-        untracked ? gitRows(panelGit(root, ["ls-files", "--others", "--exclude-standard", "-z"], signal)) : undefined,
-        comparison !== "candidate" ? gitRows(panelGit(root, ["status", "--porcelain=v1", "-z", "--untracked-files=no"], signal)) : undefined,
+        gitRows(git(["diff", ...compare, "--name-status", "-z", ...args])),
+        gitRows(git(["diff", ...compare, "--numstat", "-z", ...args])),
+        untracked ? gitRows(git(["ls-files", "--others", "--exclude-standard", "-z"])) : undefined,
+        comparison !== "candidate" ? gitRows(git(["status", "--porcelain=v1", "-z", "--untracked-files=no"])) : undefined,
       ]);
       const counts = new Map(parseNumstat(stats.text));
       const changed = changedPaths(paths.text);
@@ -273,7 +294,9 @@ export class RemoteChanges {
         if (rows.size < FILE_LIMIT) rows.set(path, { path, status: "??" });
         all.add(path);
       }
-      for (const [path, stat] of await untrackedStats(root, [...rows.values()], signal)) counts.set(path, stat);
+      const files = [...rows.values()];
+      const untrackedCounts = await (this.bound ? this.bound.untrackedStats(files, signal) : untrackedStats(root, files, signal));
+      for (const [path, stat] of untrackedCounts) counts.set(path, stat);
       const edits = comparison === "candidate" || selected.id === "bound" ? attribute(this.source.children()) : undefined;
       for (const file of rows.values()) {
         const stats = counts.get(file.path), current = edits?.get(file.path), previous = file.originalPath ? edits?.get(file.originalPath) : undefined;
@@ -295,15 +318,21 @@ export class RemoteChanges {
     return result;
   }
 
-  private async readPatch(query: ChangeQuery, path: string): Promise<PatchRead> {
+  private readPatch(query: ChangeQuery, path: string): Promise<PatchRead> {
+    return this.bound ? this.verified(() => this.readFilePatch(query, path)) : this.readFilePatch(query, path);
+  }
+
+  private async readFilePatch(query: ChangeQuery, path: string): Promise<PatchRead> {
     const { root, base, head, files, error } = await this.read(query);
     const file = files.find(row => row.path === path);
     if (!file) throw new BridgeRefusal("patch_unavailable", error ?? "path is not in this comparison");
     const selected = { path, status: file.status, originalPath: file.original_path };
     const signal = this.abort.signal;
-    return boundedPatch(path, () => query.comparison === "candidate"
-      ? readCandidateDiff(root, selected, base, head, signal)
-      : readPanelDiff(root, selected, signal, query.comparison, query.comparison === "session" ? base : query.comparison === "all" ? head : undefined));
+    const baseline = query.comparison === "session" ? base : query.comparison === "all" ? head : undefined;
+    const bound = this.bound;
+    return boundedPatch(path, () => bound ? bound.readPatch(selected, signal, query.comparison, baseline)
+      : query.comparison === "candidate" ? readCandidateDiff(root, selected, base, head, signal)
+      : readPanelDiff(root, selected, signal, query.comparison, baseline));
   }
 }
 
