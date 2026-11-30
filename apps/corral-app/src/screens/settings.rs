@@ -6,6 +6,7 @@
 //! General keeps this device's preferences, and every other section says why it waits and
 //! leads to Connection.
 
+mod appearance;
 mod config;
 mod config_fields;
 mod config_profiles;

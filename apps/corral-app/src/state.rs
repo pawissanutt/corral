@@ -4,6 +4,7 @@
 //! engine operations; `keys` routes the keyboard.
 
 mod address;
+pub mod appearance;
 mod attach;
 mod board;
 mod commands;
@@ -61,6 +62,8 @@ pub struct AppState {
     pub palettes: Signal<crate::model::palette::Palettes>,
     /// How written Markdown reads on this device (`state::reading`).
     pub reading: Signal<crate::model::reading::Reading>,
+    /// Settings' appearance editor: unapplied changes wait here for Apply or Cancel.
+    pub appearance: appearance::Editor,
     /// The transport writes here even while the explicitly selected synthetic feed is shown.
     daemon_feed: Signal<daemon::Feed>,
     /// Invalidates a system picker opened before a data-source change.
@@ -259,6 +262,7 @@ impl AppState {
             ),
             palettes: signal(palette::load()),
             reading: signal(reading::load()),
+            appearance: appearance::Editor::new(),
             sidebar: signal(preference(SIDEBAR_KEY, SidebarPref::from_slug).unwrap_or_default()),
             raw_tools: signal(crate::model::settings::connect::raw_tools(
                 Storage::get_item(RAW_TOOLS_KEY).as_deref(),

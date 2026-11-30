@@ -34,7 +34,7 @@ Usage and Settings are offered. The palette offers **Preview: no projects** for 
 
 One trusted local owner: a paired browser or Windows desktop app, an enrolled Unix app and the owner CLI have the same authority. There are no authority classes, previews or proofs; an enrolled or paired device is the owner. Every engine operation is offered for every task, in its More menu, and the engine decides what is allowed. See [Actions, refusals and confirmation](#actions-refusals-and-confirmation).
 
-Disconnected screens offer **Connect** and **Preview with sample data**; see [Sample preview](#sample-preview). Settings › General › **This device** exposes local preferences even without a connection.
+Disconnected screens offer **Connect** and **Preview with sample data**; see [Sample preview](#sample-preview). Settings › General › **This device** exposes local preferences even without a connection, and its **Appearance** editor previews palettes, Markdown style, review cues and personal phrases on a sample review before **Apply** stores them (**Cancel** restores the prior look).
 
 The app lives in the corral repository as `apps/corral-app/`. It is its own Cargo workspace with its own toolchain, not a member of corral's workspace. The [design handoff](../../docs/app-design/README.md) contains the requirements, architecture proposal and runnable mockup, with their authority and implementation-status caveats.
 

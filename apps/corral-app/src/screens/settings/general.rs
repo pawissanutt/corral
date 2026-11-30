@@ -1,15 +1,13 @@
-//! Settings › General in every data state: this device's own preferences (theme and its
-//! palettes, the sidebar on desktop and terminal, raw tool details, and where its data comes
-//! from), which need no connection. The daemon's
-//! facts live in This daemon.
+//! Settings › General in every data state: this device's own preferences (theme, the sidebar
+//! on desktop and terminal, raw tool details, where its data comes from, and the appearance
+//! editor's palettes and reading choices), which need no connection. The daemon's facts live
+//! in This daemon.
 
 use nsh_core::prelude::*;
 
 use super::parts::{button_row, cell, first_heading, frame};
 use crate::model::Form;
-use crate::model::palette;
 use crate::model::settings::connect;
-use crate::model::theme_catalog::Appearance;
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with, seg};
 use crate::ui::term;
@@ -20,7 +18,11 @@ pub fn page(app: AppState) -> AnyElement {
         app,
         "General",
         12.0,
-        vec![first_heading(app, "This device", None), local(app)],
+        vec![
+            first_heading(app, "This device", None),
+            local(app),
+            super::appearance::editor(app),
+        ],
     )
 }
 
@@ -39,22 +41,6 @@ fn local(app: AppState) -> AnyElement {
         ),
         None,
     )];
-    rows.push(row(
-        app,
-        "Light palette",
-        slot(app, Appearance::Light, "seg-palette-light"),
-        None,
-    ));
-    rows.push(row(
-        app,
-        "Dark palette",
-        slot(app, Appearance::Dark, "seg-palette-dark"),
-        Some(if form == Form::Terminal {
-            connect::PALETTE_TERMINAL
-        } else {
-            connect::PALETTE_NOTE
-        }),
-    ));
     if form != Form::Phone {
         rows.push(row(
             app,
@@ -93,22 +79,6 @@ fn local(app: AppState) -> AnyElement {
         .into_element()
 }
 
-/// The preset an appearance slot draws, the original theme first. An unknown or
-/// wrong-appearance stored ID shows the preset drawn in its place.
-fn slot(app: AppState, appearance: Appearance, test_id: &str) -> AnyElement {
-    seg(
-        app,
-        &palette::choices(appearance),
-        move || {
-            app.palettes.with(|palettes| {
-                palette::drawn(palettes.slot(appearance), appearance).map(|(id, _)| id)
-            })
-        },
-        move |id| app.set_palette(appearance, id),
-        test_id,
-    )
-}
-
 /// Where this device's data comes from, and the switch to the preview or back.
 fn data_source(app: AppState) -> AnyElement {
     dynamic(move || {
@@ -137,7 +107,7 @@ fn data_source(app: AppState) -> AnyElement {
 }
 
 /// A preference: its label beside the control (over it on a phone), with an optional note.
-fn row(
+pub(super) fn row(
     app: AppState,
     label: &'static str,
     control: AnyElement,

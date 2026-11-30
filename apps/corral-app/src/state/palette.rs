@@ -39,12 +39,20 @@ pub(super) fn install(app: AppState) {
     let replaced = stored(false);
     // Only Quiet or Colorful reaches the tokens; a phrase or cue change does not redraw them.
     let markdown = computed(move || app.reading.with(|choice| choice.markdown));
+    // Stored apart from the tokens, so Apply stores without drawing the tokens again.
+    effect(move || {
+        if app.appearance.editing() {
+            return;
+        }
+        app.palettes.with(|palettes| {
+            // Storage refusal only loses the choice for the next launch.
+            let _ = Storage::set_item(LIGHT_KEY, palette::slot_slug(palettes.light.as_deref()));
+            let _ = Storage::set_item(DARK_KEY, palette::slot_slug(palettes.dark.as_deref()));
+        });
+    });
     effect(move || {
         let palettes = app.palettes.get();
         let markdown = markdown.get();
-        // Storage refusal only loses the choice for the next launch.
-        let _ = Storage::set_item(LIGHT_KEY, palette::slot_slug(palettes.light.as_deref()));
-        let _ = Storage::set_item(DARK_KEY, palette::slot_slug(palettes.dark.as_deref()));
         match palette::theme(&palettes, look, markdown) {
             // The embedded theme and catalog are read in tests, so an unreadable result
             // keeps the tokens drawn rather than blanking the app.

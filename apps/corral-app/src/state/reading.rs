@@ -21,9 +21,13 @@ pub(super) fn load() -> Reading {
     }
 }
 
-/// Stores each change. A refused write only loses the choice for the next launch.
+/// Stores each change, except while Settings' appearance editor holds it unapplied. A refused
+/// write only loses the choice for the next launch.
 pub(super) fn install(app: AppState) {
     effect(move || {
+        if app.appearance.editing() {
+            return;
+        }
         let choice = app.reading.get();
         let _ = Storage::set_item(MARKDOWN_KEY, choice.markdown.slug());
         let _ = Storage::set_item(CUES_KEY, reading::cues_slug(choice.cues));

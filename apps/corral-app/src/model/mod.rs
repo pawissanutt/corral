@@ -6,6 +6,8 @@ pub mod act;
 pub mod address;
 /// Every session as a line, where sessions start, and each session's run controls.
 pub mod agents;
+/// Settings' appearance editor: unapplied changes, their prior look and the preview's review.
+pub mod appearance;
 /// The artifact finder over every task's artifacts.
 pub mod artifacts;
 /// Ask and the assistant's chats.

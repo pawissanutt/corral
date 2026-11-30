@@ -12,6 +12,8 @@ use nsh_core::{
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::{Headless, MemoryStorage};
 
+#[path = "shell/appearance.rs"]
+mod appearance;
 #[path = "shell/ask.rs"]
 mod ask;
 #[path = "shell/links.rs"]
