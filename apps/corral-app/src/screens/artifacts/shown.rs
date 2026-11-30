@@ -15,7 +15,6 @@ use crate::model::artifacts::diagram::Graph;
 use crate::model::artifacts::{
     Action, BACK, Body, Content, LOADING_CONTENT, Line, OPEN_FULL, PREVIEW_LABEL, Page, Preview,
 };
-use crate::model::files::mention;
 use crate::screens::markdown::{artifact_markdown, provide_styles};
 use crate::screens::mentions::with_origin;
 use crate::state::AppState;
@@ -238,12 +237,8 @@ fn body_of(
     if drawn {
         super::diagram::diagram(app, graph)
     } else {
-        // An artifact records no source revision: its file mentions say so when opened, in
-        // the project the artifact belongs to.
-        let origin = preview
-            .project
-            .as_deref()
-            .map(|project| mention::Origin::new(project, None));
+        // In the artifact's project, at the commit its submission recorded when there is one.
+        let origin = preview.mentions.clone();
         let origin = computed(move || origin.clone());
         let content_of = preview.content.clone();
         with_origin(origin, move || content(app, &content_of))

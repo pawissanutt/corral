@@ -617,8 +617,9 @@ pub struct Preview {
     /// The same facts on one line: kind, size, task (and run), project, when, the hash's start.
     pub summary: String,
     pub content: Content,
-    /// The project the artifact belongs to, as `project_of` reads it.
-    pub project: Option<String>,
+    /// Where its file mentions resolve: the project the artifact belongs to, at the commit the
+    /// catalog says its submission recorded (a summary, a scanned report), else no version.
+    pub mentions: Option<crate::model::files::mention::Origin>,
     /// The button that opens its task; none for a project's library artifact.
     pub open_task: Option<String>,
     /// What Download saves: the whole artifact's bytes, checked against its catalog row.
@@ -823,7 +824,18 @@ fn preview(feed: &Feed, artifact: &Artifact, form: Form, full: bool, state: &Sta
         facts,
         summary,
         content,
-        project,
+        mentions: project.map(|project| {
+            crate::model::files::mention::Origin::new(
+                &project,
+                artifact
+                    .revision
+                    .as_deref()
+                    .filter(|sha| {
+                        matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+                    .map(|sha| crate::model::files::Version::Commit(sha.to_ascii_lowercase())),
+            )
+        }),
         html: is_html(feed, artifact),
         save: Save {
             reference: artifact.reference(),

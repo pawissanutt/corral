@@ -183,3 +183,46 @@ fn a_description_mention_is_linked_in_place() {
     app.wait_for_gone("id:file-preview", Duration::from_secs(5))
         .unwrap();
 }
+
+const HEAD: &str = "8b32c4a9e1d7f6b5a4c3d2e1f0a9b8c7d6e5f4a3";
+const BASE_SIDE: &str = "id:btn-hunk-base-src/artifacts/title.rs:16-18";
+const CANDIDATE_SIDE: &str = "id:btn-hunk-candidate-src/artifacts/title.rs:16-18";
+const VERDICT: &str = "id:file-mention-src/artifacts/title.rs#L19";
+
+fn url(app: &mut Headless) -> String {
+    app.browser().url().map(str::to_owned).unwrap_or_default()
+}
+
+/// On the phone a review hunk opens its deleted lines at the base commit and its added lines at
+/// the submitted head, whose bytes differ, and Back returns to the same expanded hunk; a
+/// verdict's mention opens the revision the verdict recorded and Back returns to its entry.
+#[test]
+fn a_phone_review_opens_each_side_at_its_commit_and_back_returns_to_the_hunk() {
+    let mut app = web(Idiom::Phone);
+    app.press(VERDICT).unwrap();
+    app.wait_for("text:/untitled/").unwrap();
+    assert!(app.screen().matches("id:file-line-19").unwrap());
+    let at = url(&mut app);
+    assert!(at.contains(HEAD), "{at}");
+    app.browser().back().unwrap();
+    app.wait_for(VERDICT).unwrap();
+
+    app.press("id:tab-task-1").unwrap();
+    app.press("id:btn-expand-src-artifacts-title-rs").unwrap();
+    app.wait_for(BASE_SIDE).unwrap();
+    app.press(BASE_SIDE).unwrap();
+    app.wait_for("text:/return filename;/").unwrap();
+    assert!(app.screen().matches("id:file-line-18").unwrap());
+    assert!(!app.screen().matches("text:/untitled/").unwrap());
+    let at = url(&mut app);
+    assert!(at.contains(LINKED), "{at}");
+    app.browser().back().unwrap();
+    // The same hunk, still expanded, with both of its sides.
+    app.wait_for(CANDIDATE_SIDE).unwrap();
+    app.press(CANDIDATE_SIDE).unwrap();
+    app.wait_for("text:/untitled/").unwrap();
+    let at = url(&mut app);
+    assert!(at.contains(HEAD), "{at}");
+    app.browser().back().unwrap();
+    app.wait_for(BASE_SIDE).unwrap();
+}

@@ -14,6 +14,8 @@ use crate::{
 
 #[cfg(unix)]
 mod acp_worker;
+#[path = "artifact_revision_tests.rs"]
+mod artifact_revision_tests;
 #[cfg(target_os = "linux")]
 #[path = "gate_attempts_tests.rs"]
 mod gate_attempts_tests;

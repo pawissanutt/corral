@@ -171,10 +171,13 @@ pub enum FilesAction {
     Browse { session: Id },
     /// Closes the preview.
     Close { session: Id },
+    /// A file at an exact version and lines, in the shared preview over the page.
+    Preview(crate::model::files::FileTarget),
 }
 
 pub(super) fn act(state: &mut State, action: FilesAction, feed: &Feed) -> Vec<Effect> {
     let (session, reads) = match action {
+        FilesAction::Preview(target) => return vec![Effect::OpenFile(target)],
         FilesAction::Open {
             session,
             path,

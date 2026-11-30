@@ -10,17 +10,19 @@ use crate::model::nav::Form;
 use crate::model::text::span;
 
 use crate::model::board::LineKind;
+use crate::model::files::{FileTarget, Version};
 
 use super::diff::{NumberedLine, parse_patch};
 use super::live::{Shown, file_ref};
 use super::view::{ButtonStyle, DiffView, FileBody, FileView, HunkView, button, hunk_content};
 use super::{Action, Layout, State};
 
-/// The commits a file's patch is read at: the base and head corrald attached to that patch as
-/// its candidate's coordinates (none once landing may have rewritten them), else for added
-/// lines the submission the stored diff was recorded with. The base side reads the file's
-/// path before a rename. None where a side is not recorded.
-struct Sides {
+/// The commits a file's patch is read at, as corrald recorded them with that stored patch: the
+/// submission's head and base (`PatchPage.head`, `PatchPage.base`), or the base it still attaches
+/// as the candidate's coordinates to that same head. The base side reads the file's decoded path
+/// before a rename. A side without a recorded commit still opens, as a version not recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Sides {
     project: Option<String>,
     base: Option<String>,
     head: Option<String>,
@@ -28,33 +30,30 @@ struct Sides {
 }
 
 impl Sides {
-    fn of(shown: &Shown, patch: &corral_protocol::detail::PatchPage, notes: &[String]) -> Sides {
-        // The head the shown patch was stored with; its base only while corrald still attaches
-        // that very submission's coordinates to it.
+    pub(super) fn of(project: Option<String>, patch: &corral_protocol::detail::PatchPage) -> Sides {
         let head = patch.head.clone();
-        let base = patch
-            .candidate
-            .as_ref()
-            .filter(|candidate| head.as_deref() == Some(candidate.head.as_str()))
-            .map(|candidate| candidate.base.clone());
+        let base = patch.base.clone().or_else(|| {
+            patch
+                .candidate
+                .as_ref()
+                .filter(|candidate| head.as_deref() == Some(candidate.head.as_str()))
+                .map(|candidate| candidate.base.clone())
+        });
         Sides {
-            project: shown.task.row.task.project.clone(),
+            project,
             base,
             head,
-            old_path: notes
-                .iter()
-                .find_map(|note| note.strip_prefix("rename from "))
-                .map(str::to_owned),
+            old_path: patch.old_path.clone(),
         }
     }
 
     /// The lines of `kind` a hunk holds, in the file at that side's commit.
-    fn open(
+    pub(super) fn open(
         &self,
         path: &str,
         lines: &[NumberedLine],
         kind: LineKind,
-    ) -> Option<crate::model::files::FileTarget> {
+    ) -> Option<FileTarget> {
         let path = match kind {
             LineKind::Del => self.old_path.as_deref().unwrap_or(path),
             _ => path,
@@ -73,13 +72,17 @@ impl Sides {
             LineKind::Del => self.base.as_ref(),
             _ => self.head.as_ref(),
         }
-        .filter(|sha| matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()))?;
-        Some(crate::model::files::FileTarget::new(
+        .filter(|sha| matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()));
+        let version = sha.map(|sha| Version::Commit(sha.to_ascii_lowercase()));
+        let unrecorded = version.is_none();
+        let target = FileTarget::new(
             self.project.as_deref()?,
-            crate::model::files::Version::Commit(sha.to_ascii_lowercase()),
+            version.unwrap_or(Version::Head),
             path,
             Some((first, last)),
-        ))
+        );
+        // No commit recorded for this side: say so, and offer the current version explicitly.
+        Some(target.asking(unrecorded.then_some(crate::model::files::Ask::Version)))
     }
 }
 
@@ -140,7 +143,7 @@ fn file_view(
         },
         ButtonStyle::Quiet,
     ));
-    let sides = Sides::of(shown, patch, &parsed.notes);
+    let sides = Sides::of(shown.task.row.task.project.clone(), patch);
     let mut notes = parsed.notes;
     if parsed.hunks.is_empty() && notes.is_empty() {
         notes.push("No textual changes are served for this file.".into());
@@ -191,3 +194,7 @@ pub(super) fn diff(
         }),
     }
 }
+
+#[cfg(test)]
+#[path = "live_files_tests.rs"]
+mod tests;

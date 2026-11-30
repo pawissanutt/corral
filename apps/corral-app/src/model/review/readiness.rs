@@ -13,8 +13,8 @@ use super::live::{Shown, actor, sha7, when};
 pub struct ReviewQuote {
     pub by: String,
     pub text: String,
-    /// Where its file mentions resolve: the task's project. A check records no commit of its
-    /// own, so no version is named for it.
+    /// Where its file mentions resolve: the task's project, at the revision its verdict
+    /// recorded, else with no version recorded.
     pub origin: Option<crate::model::files::mention::Origin>,
 }
 
@@ -133,7 +133,7 @@ pub(super) fn recorded(feed: &Feed, check: &Check, quote_gate: bool) -> ReadyLin
         quote: notes.filter(|_| quoted).map(|notes| ReviewQuote {
             by: actor(check.by).to_owned(),
             text: notes.clone(),
-            origin: crate::model::files::mention::task_origin(feed, &check.task),
+            origin: crate::model::files::mention::check_origin(feed, check),
         }),
         hint,
     }

@@ -53,20 +53,29 @@ pub(super) fn submitted_paths(
     Ok(Some((run, paths)))
 }
 
-/// The head of the submission a stored diff belongs to, from the Done event recorded with it.
+/// The submission a stored diff belongs to, from the Done event recorded with it.
+fn diff_submission(
+    engine: &Engine,
+    task: &str,
+    run: &Run,
+    diff: Option<&Artifact>,
+) -> Result<Option<corral_engine::events::SubmittedRevision>> {
+    let Some(diff) = diff else {
+        return Ok(None);
+    };
+    engine
+        .store
+        .diff_submission(task, &run.id, &diff.reference())
+}
+
+/// The head of the submission a stored diff belongs to.
 fn diff_head(
     engine: &Engine,
     task: &str,
     run: &Run,
     diff: Option<&Artifact>,
 ) -> Result<Option<String>> {
-    let Some(diff) = diff else {
-        return Ok(None);
-    };
-    Ok(engine
-        .store
-        .diff_submission(task, &run.id, &diff.reference())?
-        .map(|submitted| submitted.sha))
+    Ok(diff_submission(engine, task, run, diff)?.map(|submitted| submitted.sha))
 }
 
 fn patch(engine: &Engine, diff: &Artifact) -> Result<String> {
@@ -120,8 +129,11 @@ pub(super) fn file(
     let (run, diff) = submission(engine, &task.id)?;
     let run = run.ok_or(NotFound("task has no submitted worker run"))?;
     let diff = diff.ok_or(NotFound("task has no stored review patch"))?;
-    // The submission this stored patch was recorded with, not the run's mutable head.
-    let head = diff_head(engine, &task.id, &run, Some(&diff))?;
+    // The submission this stored patch was recorded with, not the run's mutable head or base.
+    let submitted = diff_submission(engine, &task.id, &run, Some(&diff))?;
+    let (head, base) = submitted.map_or((None, None), |submitted| {
+        (Some(submitted.sha), submitted.base_sha)
+    });
     // Landing can rewrite the run's base and head independently of its stored
     // patch. Do not attach a mutable or retired run's coordinates to that patch.
     let candidate = if task.status == Status::Review && engine.observed_head(&run)? == run.head_sha
@@ -134,7 +146,7 @@ pub(super) fn file(
     } else {
         None
     };
-    let etag = fingerprint(&(&query.target, &diff, &candidate, &head))?;
+    let etag = fingerprint(&(&query.target, &diff, &candidate, &head, &base))?;
     let patch = patch(engine, &diff)?;
     let section = sections(&patch)
         .into_iter()
@@ -155,6 +167,8 @@ pub(super) fn file(
         truncated,
         candidate,
         head,
+        base,
+        old_path: section.old_path,
     };
     reply(query, seq, etag, DetailBody::ReviewFile(body), next)
 }
@@ -162,6 +176,8 @@ pub(super) fn file(
 struct Section {
     file: ReviewFile,
     range: Range<usize>,
+    /// The base side's path when it differs from `file.path` (a rename or copy).
+    old_path: Option<String>,
 }
 
 fn sections(patch: &str) -> Vec<Section> {
@@ -186,6 +202,7 @@ fn sections(patch: &str) -> Vec<Section> {
                     deleted: 0,
                 },
                 range: start..at,
+                old_path: None,
             });
         } else if let Some(current) = &mut section {
             if line.starts_with("@@") {
@@ -196,6 +213,11 @@ fn sections(patch: &str) -> Vec<Section> {
                     Some(b'-') => current.file.deleted = current.file.deleted.saturating_add(1),
                     _ => {}
                 }
+            } else if let Some(path) = line
+                .strip_prefix("rename from ")
+                .or_else(|| line.strip_prefix("copy from "))
+            {
+                current.old_path = Some(decode_path(path));
             } else if let Some(path) = line
                 .strip_prefix("rename to ")
                 .or_else(|| line.strip_prefix("copy to "))
@@ -218,8 +240,18 @@ fn sections(patch: &str) -> Vec<Section> {
         section.range.end = at;
         output.push(section);
     }
+    for section in &mut output {
+        section.old_path = section
+            .old_path
+            .take()
+            .filter(|old| *old != section.file.path);
+    }
     output
 }
+
+#[cfg(test)]
+#[path = "review_tests.rs"]
+mod tests;
 
 fn marker_path(path: &str) -> String {
     // Git adds a trailing tab to unquoted ---/+++ paths containing spaces.

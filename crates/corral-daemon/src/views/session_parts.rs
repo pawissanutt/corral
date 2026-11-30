@@ -239,6 +239,8 @@ pub(super) fn read(
                     truncated,
                     candidate: None,
                     head: None,
+                    base: None,
+                    old_path: None,
                 })
             }
         ),

@@ -374,6 +374,10 @@ pub struct Artifact {
     /// references (a screenshot comparison), not routine proof. Older rows read as not featured.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub featured: bool,
+    /// The commit `done` recorded it with, when attached in the same submission (its summary
+    /// and scanned reports): supplied by the catalog and never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 impl Artifact {

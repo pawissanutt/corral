@@ -101,14 +101,49 @@ pub(super) fn open_file(raw: &super::tool::Raw<'_>, cx: super::replay::Cx<'_>) -
             name => parts.push(name),
         }
     }
-    (!parts.is_empty()).then(|| ToolView {
+    if parts.is_empty() {
+        return None;
+    }
+    let path = parts.join("/");
+    // A task run's worktree opens in the shared preview at the lines the read names; another
+    // session, or a corrald without versioned files, keeps the session Files view.
+    let versioned = cx
+        .feed
+        .capable(corral_protocol::app::VERSIONED_FILES_V1)
+        .then(|| crate::model::files::mention::session_origin(cx.feed, cx.id))
+        .flatten()
+        .and_then(|origin| Some((origin.project, origin.version?)));
+    Some(ToolView {
         label: "View file",
-        action: Action::Files(FilesAction::Open {
-            session: cx.id.clone(),
-            path: parts.join("/"),
-            directory: false,
+        action: Action::Files(match versioned {
+            Some((project, version)) => FilesAction::Preview(crate::model::files::FileTarget::new(
+                &project,
+                version,
+                &path,
+                lines(&args),
+            )),
+            None => FilesAction::Open {
+                session: cx.id.clone(),
+                path,
+                directory: false,
+            },
         }),
     })
+}
+
+/// The lines a read names by its offset and limit, as its row shows them (`range`).
+fn lines(args: &Value) -> Option<(u32, u32)> {
+    let offset = count_of(args, "offset");
+    let limit = count_of(args, "limit");
+    if offset.is_none() && limit.is_none() {
+        return None;
+    }
+    let start = u32::try_from(offset.unwrap_or(1).max(1)).ok()?;
+    let end = match limit {
+        Some(limit) => start.saturating_add(u32::try_from(limit.max(1)).ok()? - 1),
+        None => start,
+    };
+    Some((start, end))
 }
 
 /// A byte count as the file rows say it: `820 B`, `1.2 KB`, `3.4 MB`.

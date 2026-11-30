@@ -78,6 +78,8 @@ pub enum Effect {
     Detail(DetailGet),
     /// Open the artifact finder narrowed to one task's artifacts.
     FindArtifacts(Id),
+    /// Open a project file over the page in view, at its version and lines.
+    OpenFile(crate::model::files::FileTarget),
     /// Open an artifact full size in the finder, at a cited section when there is one.
     OpenArtifact {
         reference: String,

@@ -62,6 +62,49 @@ pub fn session_origin(feed: &crate::model::daemon::Feed, scope: &str) -> Option<
     ))
 }
 
+/// The commit an event recorded with its words: a submission's `sha`, or the `candidate` a
+/// bound review verdict names as the revision it reviewed. Nothing else is read as one.
+pub fn recorded(detail: &serde_json::Value) -> Option<Version> {
+    ["sha", "candidate"].iter().find_map(|key| {
+        let sha = detail.get(*key)?.as_str()?;
+        (matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| Version::Commit(sha.to_ascii_lowercase()))
+    })
+}
+
+/// Where a review check's notes resolve: the task's project, at the revision its verdict event
+/// recorded (the same run and round), when exactly one such verdict names one. A check never
+/// borrows the task's or a later run's head.
+pub fn check_origin(
+    feed: &crate::model::daemon::Feed,
+    check: &corral_types::Check,
+) -> Option<Origin> {
+    let mut origin = task_origin(feed, &check.task)?;
+    let run = check.run.as_deref();
+    let verdicts: Vec<_> = crate::model::work::loaded_task(feed, &check.task)
+        .map(|detail| {
+            detail
+                .events
+                .iter()
+                .filter(|event| {
+                    event.kind == corral_types::EventKind::Verdict
+                        && run.is_some()
+                        && event.run.as_deref() == run
+                        && event
+                            .detail
+                            .get("round")
+                            .and_then(serde_json::Value::as_u64)
+                            == check.round.map(u64::from)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if let [verdict] = verdicts[..] {
+        origin.version = recorded(&verdict.detail);
+    }
+    Some(origin)
+}
+
 /// A file named in prose: its repository-relative path and the lines it points at.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Mention {

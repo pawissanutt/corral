@@ -519,6 +519,10 @@ fn work(feed: &Feed, record: &mut TaskDetail) {
         "T-10" => {
             let mut run = run(feed, record, Role::Worker, "omp-sol", 7 * HOUR);
             finish(feed, &mut run, 40 * MINUTE, Outcome::Done);
+            // Submitted from the commit the review comment links onto today's HEAD, so the
+            // review's two sides of `title.rs` differ.
+            run.base_sha = super::versioned_files::LINKED.into();
+            run.head_sha = Some(super::versioned_files::HEAD.into());
             record.runs.push(run);
             record.artifacts.push(artifact(
                 feed,
@@ -813,6 +817,7 @@ pub(super) fn artifact(
         },
         replaces: None,
         replaced_by: None,
+        revision: None,
         description: None,
         featured: false,
         // corrald states the project when it lists the catalog; the run is the latest one, which

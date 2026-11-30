@@ -100,6 +100,8 @@ fn patch(path: &str, patch: &str, truncated: bool) -> PatchPage {
         truncated,
         candidate: None,
         head: None,
+        base: None,
+        old_path: None,
     }
 }
 

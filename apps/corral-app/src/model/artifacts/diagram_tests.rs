@@ -108,6 +108,7 @@ fn served(feed: &mut Feed, reference: &str, recipe: WorkflowRecipe) {
         run: None,
         replaces: None,
         replaced_by: None,
+        revision: None,
         description: None,
         featured: false,
     };
@@ -415,6 +416,8 @@ fn a_comparison_link_never_shows_a_later_submission_under_its_name() {
                 truncated: false,
                 candidate: None,
                 head: Some("b".repeat(40)),
+                base: None,
+                old_path: None,
             })),
         },
     );

@@ -224,11 +224,11 @@ fn unrecorded(target: &FileTarget) -> Body {
     let named = (target.ask == Some(Ask::VersionThenName)).then_some(Ask::Name);
     Body::Unrecorded {
         words: format!(
-            "{}{} is named in text that records no version of {}. The current version may \
-             differ from what was written.",
+            "No version of {} is recorded for {}{}. The current version may differ from the \
+             one meant.",
+            target.project,
             target.path,
-            target.line_suffix(),
-            target.project
+            target.line_suffix()
         ),
         current: target.at(Version::Head).asking(named),
     }

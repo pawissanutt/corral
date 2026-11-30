@@ -308,6 +308,7 @@ impl AppState {
             && !matches!(
                 &effect,
                 Effect::OpenLive(_)
+                    | Effect::OpenFile(_)
                     | Effect::OpenBeside(_)
                     | Effect::Select(_)
                     | Effect::AskAbout { .. }
@@ -327,6 +328,7 @@ impl AppState {
         }
         match effect {
             Effect::OpenLive(live) => self.open_live(live),
+            Effect::OpenFile(target) => self.open_file(target),
             Effect::OpenBeside(id) => {
                 if !self.try_dock_session(&id) {
                     self.open_started_from_pane(id);

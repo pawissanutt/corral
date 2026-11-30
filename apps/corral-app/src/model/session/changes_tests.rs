@@ -152,6 +152,8 @@ fn a_hunk_capture_is_the_patch_text_of_that_hunk_only() {
             truncated: false,
             candidate: None,
             head: None,
+            base: None,
+            old_path: None,
         }),
     );
     let mut state = State::default();

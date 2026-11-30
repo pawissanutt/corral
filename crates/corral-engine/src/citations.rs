@@ -53,9 +53,11 @@ pub(crate) fn encode_artifact_record(
         #[serde(skip_serializing_if = "Option::is_none")]
         source_format: Option<&'static str>,
     }
-    let artifact = if artifact.replaced_by.is_some() {
+    // Catalog-supplied fields are never stored.
+    let artifact = if artifact.replaced_by.is_some() || artifact.revision.is_some() {
         Cow::Owned(Artifact {
             replaced_by: None,
+            revision: None,
             ..artifact.clone()
         })
     } else {

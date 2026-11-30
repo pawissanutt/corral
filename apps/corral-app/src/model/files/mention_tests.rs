@@ -50,3 +50,77 @@ fn the_origin_decides_what_is_asked_before_a_file_shows() {
     assert_eq!(live.target(&bare).ask, Some(Ask::Name));
     assert_eq!(Mention::from_url(&path.url()), Some(path));
 }
+
+/// A submission's `sha` and a bound verdict's `candidate` are recorded revisions; a review
+/// check's notes resolve at its own verdict's revision (same run and round), never at another.
+#[test]
+fn recorded_revisions_come_from_the_event_that_recorded_them() {
+    use corral_protocol::detail::{DetailBody, DetailRef, TaskDetail};
+    use corral_types::{Actor, Check, CheckKind, CheckResult, Event, EventKind, Task};
+
+    use crate::model::daemon::{DetailCache, Feed, detail_key};
+
+    let reviewed = "a".repeat(40);
+    let verdict = |run: &str, round: u32, candidate: &str| Event {
+        seq: 1,
+        ts: jiff::Timestamp::UNIX_EPOCH,
+        task: Some("T-1".into()),
+        project: Some("corral".into()),
+        run: Some(run.into()),
+        kind: EventKind::Verdict,
+        actor: Actor::Reviewer,
+        detail: serde_json::json!({"round": round, "candidate": candidate, "notes": "ok"}),
+    };
+    assert_eq!(
+        recorded(&verdict("R2", 0, &reviewed).detail),
+        Some(Version::Commit(reviewed.clone()))
+    );
+    assert_eq!(recorded(&serde_json::json!({"head": reviewed})), None);
+
+    let target = DetailRef::Task { id: "T-1".into() };
+    let mut feed = Feed::default();
+    feed.details.insert(
+        detail_key(&target),
+        DetailCache {
+            transcript_seams: Default::default(),
+            target,
+            pages: Vec::new(),
+            loading: false,
+            stale: false,
+            error: None,
+            merged: Some(DetailBody::Task(TaskDetail {
+                pending_review_verdict: None,
+                gate_attempt: None,
+                task: Task {
+                    id: "T-1".into(),
+                    project: Some("corral".into()),
+                    ..Task::default()
+                },
+                runs: Vec::new(),
+                checks: Vec::new(),
+                artifacts: Vec::new(),
+                events: vec![
+                    verdict("R2", 0, &reviewed),
+                    verdict("R3", 1, &"b".repeat(40)),
+                ],
+            })),
+        },
+    );
+    let check = |run: Option<&str>, round: u32| Check {
+        task: "T-1".into(),
+        kind: CheckKind::Review,
+        key: round.to_string(),
+        result: CheckResult::Pass,
+        notes: Some("ok".into()),
+        log: None,
+        by: Actor::Reviewer,
+        at: jiff::Timestamp::UNIX_EPOCH,
+        round: Some(round),
+        run: run.map(str::to_owned),
+    };
+    let at = |check: Check| check_origin(&feed, &check).and_then(|origin| origin.version);
+    assert_eq!(at(check(Some("R2"), 0)), Some(Version::Commit(reviewed)));
+    // Another round of the same run, or an owner's check without a run, records none.
+    assert_eq!(at(check(Some("R2"), 1)), None);
+    assert_eq!(at(check(None, 0)), None);
+}

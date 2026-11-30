@@ -4,6 +4,7 @@
 //! Submit operations through [`Engine::apply`]. The daemon and CLI can build read
 //! models via [`Store`]; neither needs direct SQL access.
 
+mod artifact_revision;
 pub mod artifacts;
 mod binary;
 pub mod board_plan;

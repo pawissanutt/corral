@@ -413,3 +413,61 @@ fn a_split_record_copies_as_partial_after_history_changed_hides_older_pages() {
     seams.suffix = Some(("m3".into(), 1));
     assert_eq!(partial(&feed), [true, true]);
 }
+
+/// A structured read of a task run's file opens the shared preview at the lines it read, in
+/// that run's worktree; a session without that versioned source keeps the session Files view.
+#[test]
+fn a_structured_read_opens_its_lines_in_the_runs_worktree() {
+    use crate::model::daemon::{Task, bare_task, task_row};
+    use crate::model::files::{FileTarget, Version};
+    use crate::model::session::{Action, FilesAction};
+
+    let id = "T-1_R1";
+    let read = super::group_tests::called(
+        "c1",
+        "read",
+        r#"{"path":"src/lib.rs","offset":18,"limit":3}"#,
+        corral_protocol::detail::SessionToolState::Done,
+        "fn main() {}\n",
+    );
+    let mut feed = feed_for(id, vec![read]);
+    let view = |feed: &daemon::Feed| {
+        let target = DetailRef::Session { id: id.into() };
+        let page = transcript(&Id::from(id), &Ui::default(), feed.detail(&target), feed);
+        let [MessageItem::Tool(tool)] = page.messages[0].items.as_slice() else {
+            panic!("one tool row")
+        };
+        tool.view.clone().map(|view| view.action)
+    };
+    feed.agents.insert(
+        Id::from(id),
+        crate::model::agents::source_tests::agent("T-1", "R1", corral_types::Role::Worker),
+    );
+    feed.capabilities
+        .insert(corral_protocol::app::SESSION_FILES_V1.into());
+    // No versioned files here: the session's own Files view, as before.
+    assert!(matches!(
+        view(&feed),
+        Some(Action::Files(FilesAction::Open { path, .. })) if path == "src/lib.rs"
+    ));
+
+    let mut task = bare_task(
+        "T-1",
+        "Read",
+        corral_types::Status::Running,
+        jiff::Timestamp::UNIX_EPOCH,
+    );
+    task.project = Some("corral".into());
+    feed.board_received(1, vec![Task::new(task_row(task))], &[], true);
+    feed.capabilities
+        .insert(corral_protocol::app::VERSIONED_FILES_V1.into());
+    assert_eq!(
+        view(&feed),
+        Some(Action::Files(FilesAction::Preview(FileTarget::new(
+            "corral",
+            Version::Worktree(id.into()),
+            "src/lib.rs",
+            Some((18, 20)),
+        ))))
+    );
+}

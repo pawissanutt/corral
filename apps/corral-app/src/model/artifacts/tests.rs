@@ -20,6 +20,7 @@ fn artifact(task: &str, id: u32, kind: ArtifactKind, title: &str, minute: i64) -
         run: None,
         replaces: None,
         replaced_by: None,
+        revision: None,
         description: None,
         featured: false,
     }
@@ -751,4 +752,23 @@ fn deliverables_lead_with_guides_reports_and_featured_results() {
         titles(&page(&state, &feed, Form::Desktop)),
         ["landing-checks.txt", "gate log", "hero-mobile.png"]
     );
+}
+
+/// A summary or report recorded with a submission resolves its file mentions at that commit in
+/// the artifact's project; without a recorded submission it names no version.
+#[test]
+fn an_artifacts_mentions_resolve_at_the_commit_its_submission_recorded() {
+    use crate::model::files::{Version, mention::Origin};
+    let feed = Feed::default();
+    let mut summary = artifact("T-7", 2, ArtifactKind::Summary, "summary.md", 1);
+    summary.project = Some("corral".into());
+    summary.revision = Some("c".repeat(40));
+    let shown =
+        |artifact: &Artifact| preview(&feed, artifact, Form::Desktop, false, &State::default());
+    assert_eq!(
+        shown(&summary).mentions,
+        Some(Origin::new("corral", Some(Version::Commit("c".repeat(40)))))
+    );
+    summary.revision = None;
+    assert_eq!(shown(&summary).mentions, Some(Origin::new("corral", None)));
 }

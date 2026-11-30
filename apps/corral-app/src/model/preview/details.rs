@@ -265,6 +265,8 @@ pub(super) fn build(feed: &Feed, target: &DetailRef) -> Result<DetailBody, Strin
                 patch: patch(task, path),
                 truncated: false,
                 head: run.head_sha.clone(),
+                base: Some(run.base_sha.clone()),
+                old_path: None,
                 candidate: Some(ReviewCandidate {
                     base: run.base_sha.clone(),
                     head: run.head_sha.clone().unwrap_or_default(),
@@ -468,6 +470,12 @@ pub(super) fn files(task: &str) -> &'static [SampleFile] {
         ],
         "T-10" => &[
             (
+                super::versioned_files::TITLE,
+                2,
+                2,
+                "@@ -16,3 +16,3 @@\n-    let title = artifact.title();\n+    let title = artifact.title().trim().to_owned();\n     if title.is_empty() {\n-        return filename;\n+        return format!(\"{filename} (untitled)\");",
+            ),
+            (
                 "src/model/usage/coverage.rs",
                 14,
                 3,
@@ -514,9 +522,13 @@ pub(super) fn patch(task: &str, path: &str) -> String {
         .iter()
         .find(|(file, ..)| *file == path)
         .map(|(file, added, deleted, hunk)| {
-            format!(
-                "diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n@@ -1,{deleted} +1,{added} @@\n{hunk}\n"
-            )
+            // A hunk that carries its own header keeps its real line numbers.
+            let head = if hunk.starts_with("@@") {
+                String::new()
+            } else {
+                format!("@@ -1,{deleted} +1,{added} @@\n")
+            };
+            format!("diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n{head}{hunk}\n")
         })
         .unwrap_or_default()
 }

@@ -409,14 +409,7 @@ pub fn history(feed: &Feed, id: &str) -> Vec<EventLine> {
                 .project
                 .clone()
                 .or_else(|| task_at(feed, id).and_then(|task| task.row.task.project.clone()));
-            let recorded = event
-                .detail
-                .get("sha")
-                .and_then(|sha| sha.as_str())
-                .filter(|sha| {
-                    matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
-                })
-                .map(|sha| crate::model::files::Version::Commit(sha.to_ascii_lowercase()));
+            let recorded = crate::model::files::mention::recorded(&event.detail);
             EventLine {
                 at: work::when_at(event.ts, feed),
                 text: work::event_text(event),

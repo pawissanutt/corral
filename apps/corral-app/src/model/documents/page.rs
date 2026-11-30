@@ -356,6 +356,7 @@ fn artifact_of(feed: &Feed, reference: &str, title: &str, at: jiff::Timestamp) -
         run: None,
         replaces: None,
         replaced_by: None,
+        revision: None,
         description: None,
         featured: false,
     }

@@ -6,6 +6,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use crate::artifact_revision::revision;
 use anyhow::{Context, Result};
 pub use corral_types::Artifact;
 
@@ -168,11 +169,13 @@ impl Store {
             )
             .context("prepare artifact listing")?;
         let mut replacements = self.artifact_replacements()?;
+        let mut revisions = self.artifact_revisions()?;
         let mut rows = statement.query([owner]).context("query artifact listing")?;
         let mut artifacts = Vec::new();
         while let Some(row) = rows.next().context("read artifact listing")? {
             let mut artifact = decode_artifact(row)?;
             artifact.replaced_by = replaced_by(&mut replacements, &artifact.reference())?;
+            artifact.revision = revision(&mut revisions, &artifact.reference())?;
             artifacts.push(artifact);
         }
         Ok(artifacts)
@@ -223,6 +226,7 @@ impl Store {
             )
             .context("prepare artifact run attribution")?;
         let mut replacements = self.artifact_replacements()?;
+        let mut revisions = self.artifact_revisions()?;
         while selected.len() < limit {
             let Some(row) = rows.next().context("read artifact catalog row")? else {
                 break;
@@ -278,6 +282,7 @@ impl Store {
                 .optional()
                 .context("read artifact run attribution")?
                 .flatten();
+            artifact.revision = revision(&mut revisions, reference)?;
             selected.push(artifact);
         }
         Ok(selected)
@@ -298,6 +303,7 @@ impl Store {
         let mut artifact = decode_artifact(row)?;
         let mut replacements = self.artifact_replacements()?;
         artifact.replaced_by = replaced_by(&mut replacements, &artifact.reference())?;
+        artifact.revision = revision(&mut *self.artifact_revisions()?, &artifact.reference())?;
         Ok(Some(artifact))
     }
 
@@ -694,6 +700,7 @@ impl Engine {
             run: None,
             replaces: target.replaces.map(str::to_owned),
             replaced_by: None,
+            revision: None,
             description: target.note.description.map(str::to_owned),
             featured: target.note.featured,
         };

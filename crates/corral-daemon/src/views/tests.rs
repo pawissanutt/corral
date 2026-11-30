@@ -499,6 +499,7 @@ fn artifact_finder_orders_and_filters_before_stable_paging() {
             run: None,
             replaces: None,
             replaced_by: None,
+            revision: None,
             description: None,
             featured: false,
         };
@@ -673,18 +674,29 @@ fn review_uses_immutable_submitted_patch_and_includes_all_checks() {
     let DetailBody::Review(review) = get(DetailRef::Review { task: id.clone() }) else {
         panic!("expected review");
     };
-    assert_eq!(review.run.unwrap().summary.as_deref(), Some("summary"));
+    let submitted = review.run.unwrap();
+    assert_eq!(submitted.summary.as_deref(), Some("summary"));
     assert_eq!(review.checks, checks);
     assert_eq!(review.files[0].path, "with space.txt");
     assert_eq!(review.files[0].added, 1);
-    let DetailBody::ReviewFile(file) = get(DetailRef::ReviewFile {
-        task: id,
+    let patch = DetailRef::ReviewFile {
+        task: id.clone(),
         path: "with space.txt".into(),
-    }) else {
+    };
+    let DetailBody::ReviewFile(file) = get(patch.clone()) else {
         panic!("expected patch");
     };
     assert!(file.patch.contains("+submitted"));
     assert!(!file.patch.contains("not submitted"));
+    assert_eq!(file.base.as_deref(), Some(submitted.base_sha.as_str()));
+    // Out of Review the run's coordinates are no longer attached; the base the submission
+    // recorded with its patch still is.
+    fixture.apply(Op::Drop { id });
+    let DetailBody::ReviewFile(file) = get(patch) else {
+        panic!("expected patch");
+    };
+    assert!(file.candidate.is_none());
+    assert_eq!(file.base.as_deref(), Some(submitted.base_sha.as_str()));
 }
 
 #[test]

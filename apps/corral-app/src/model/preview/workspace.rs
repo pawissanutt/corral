@@ -368,6 +368,8 @@ fn history(feed: &mut Feed, records: &[TaskDetail]) {
                 // that records none, naming an ambiguous file name and a missing file.
                 log.push((task.updated, None, EventKind::Done, Actor::Agent, json!({"sha": super::versioned_files::LINKED, "summary": "Kept the filename fallback in src/artifacts/title.rs:18."})));
                 log.push((task.updated, None, EventKind::Commented, Actor::Owner, json!({"text": "Also check (src/artifacts/title.rs#L18-L19), `title.rs` and src/missing.rs:3."})));
+                // A bound review verdict records the revision it reviewed as its `candidate`.
+                log.push((task.updated, None, EventKind::Verdict, Actor::Reviewer, json!({"approve": true, "round": 0, "candidate": super::versioned_files::HEAD, "notes": "The fallback now reads src/artifacts/title.rs:19."})));
             }
             "T-17" => log.push((task.updated, None, EventKind::Commented, Actor::Owner, json!({"text": "Keep comments and formatting: the daemon writes the TOML document as typed."}))),
             _ => {}

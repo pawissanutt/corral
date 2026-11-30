@@ -426,6 +426,12 @@
             ],
             "type": "string",
             "x-rust-type": "corral_types::ArtifactKind"
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7628,6 +7634,13 @@
       },
       "PatchPage": {
         "properties": {
+          "base": {
+            "description": "For a task's stored patch: the base commit its submission recorded with it (`done`'s\n`base_sha`), whatever the task's status; absent for submissions made before it was.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "candidate": {
             "anyOf": [
               {
@@ -7642,6 +7655,13 @@
           },
           "head": {
             "description": "For a task's stored patch: the head of the submission it belongs to, whatever the task's\nstatus, so a page can be told from another submission's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "old_path": {
+            "description": "The file's path at the base, decoded, when the patch renames or copies it.",
             "type": [
               "string",
               "null"

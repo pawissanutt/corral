@@ -447,6 +447,13 @@ pub struct PatchPage {
     /// status, so a page can be told from another submission's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
+    /// For a task's stored patch: the base commit its submission recorded with it (`done`'s
+    /// `base_sha`), whatever the task's status; absent for submissions made before it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// The file's path at the base, decoded, when the patch renames or copies it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
 }
 
 #[cfg(test)]

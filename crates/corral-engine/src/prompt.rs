@@ -387,6 +387,7 @@ mod tests {
             run: None,
             replaces: None,
             replaced_by: None,
+            revision: None,
             description: None,
             featured: false,
         };
