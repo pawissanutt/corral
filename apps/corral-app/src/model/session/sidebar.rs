@@ -348,7 +348,13 @@ fn plan_summary(cx: &Cx<'_>) -> (String, Hue) {
                 .state
                 .and_then(|state| state.plan.as_ref())
                 .is_some_and(|brief| brief.stale);
-        let label = format!("{} · r{} · {done}/{total}", plan.title, plan.revision);
+        // A workbench harness plan's revision is Corral's internal update counter, which the
+        // harness ledger deliberately hides; only Pi's own revision is shown.
+        let label = if super::facts::workbench(cx.feed, cx.id.as_str()) {
+            format!("{} · {done}/{total}", plan.title)
+        } else {
+            format!("{} · r{} · {done}/{total}", plan.title, plan.revision)
+        };
         return if stale {
             (format!("{label} · stale"), Hue::Held)
         } else {

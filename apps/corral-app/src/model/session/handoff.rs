@@ -107,16 +107,117 @@ const ATTACHMENT_NOTE: &str = "[Untrusted attachments sent from the owner's devi
 /// What stands in a handoff where an attachment note was.
 const ATTACHMENTS_OMITTED: &str = "[attachments omitted]";
 
-/// The owner's `words` with the attachment note cut off: from its header line, and the blank
-/// lines before it, to the end, marked `[attachments omitted]`. Words without one are as they
-/// are. The note is always last, so its header is the last one that starts the words or
-/// follows a blank line, and is a line of its own.
+/// The rest of `text` after a complete JSON string literal at its start, as
+/// `JSON.stringify` writes one (no raw control characters, only JSON escapes).
+fn after_json_string(text: &str) -> Option<&str> {
+    let mut chars = text.char_indices();
+    if chars.next()?.1 != '"' {
+        return None;
+    }
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '"' => return Some(&text[at + 1..]),
+            '\\' => match chars.next()?.1 {
+                '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => {}
+                'u' => {
+                    for _ in 0..4 {
+                        if !chars.next()?.1.is_ascii_hexdigit() {
+                            return None;
+                        }
+                    }
+                }
+                _ => return None,
+            },
+            c if c < '\u{20}' => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A positive decimal number without a leading zero, as `a1`'s `1` or a byte count.
+fn is_positive(text: &str) -> bool {
+    !text.is_empty() && !text.starts_with('0') && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// `<n> bytes sha256:<64 lowercase hex>` and nothing after it but `tail`'s own shape.
+fn bytes_and_digest(text: &str) -> Option<&str> {
+    let (count, rest) = text.split_once(' ')?;
+    let rest = rest.strip_prefix("bytes sha256:")?;
+    let digest = rest.get(..64)?;
+    let valid = is_positive(count)
+        && digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    valid.then(|| &rest[64..])
+}
+
+/// Whether `line` is exactly one attachment metadata line as corral-pi's
+/// `owner-attachments.ts` writes it.
+fn is_attachment_line(line: &str) -> bool {
+    let Some((id, rest)) = line.split_once(' ') else {
+        return false;
+    };
+    if !id.strip_prefix('a').is_some_and(is_positive) {
+        return false;
+    }
+    if let Some(rest) = rest.strip_prefix("link ") {
+        let Some((url, name)) = rest.split_once(' ') else {
+            return false;
+        };
+        let http = url.starts_with("http://") || url.starts_with("https://");
+        let plain = url.chars().all(|c| !c.is_control());
+        return http && plain && after_json_string(name) == Some("");
+    }
+    if let Some(rest) = rest.strip_prefix("image ") {
+        let Some(rest) = after_json_string(rest).and_then(|rest| rest.strip_prefix(' ')) else {
+            return false;
+        };
+        let Some((media, rest)) = rest.split_once(' ') else {
+            return false;
+        };
+        if !matches!(
+            media,
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        ) {
+            return false;
+        }
+        let Some(rest) = bytes_and_digest(rest) else {
+            return false;
+        };
+        return rest
+            .strip_prefix(" (attached image ")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .is_some_and(is_positive);
+    }
+    if let Some(rest) = rest.strip_prefix("file ") {
+        return after_json_string(rest)
+            .and_then(|rest| rest.strip_prefix(' '))
+            .and_then(bytes_and_digest)
+            == Some("");
+    }
+    false
+}
+
+/// Whether `after` (what follows the header line's text) is a complete generated note body:
+/// a newline, then one or more metadata lines to the end, with at most a final newline.
+fn is_note_body(after: &str) -> bool {
+    let Some(lines) = after.strip_prefix('\n') else {
+        return false;
+    };
+    let lines = lines.strip_suffix('\n').unwrap_or(lines);
+    !lines.is_empty() && lines.split('\n').all(is_attachment_line)
+}
+
+/// The owner's `words` with the generated attachment note cut off: a blank line, the header
+/// line and one or more metadata lines, through the end of the message, replaced by
+/// `[attachments omitted]`. Anything else, including the header quoted in the owner's own
+/// words, is kept as it is.
 fn without_attachments(words: &str) -> Cow<'_, str> {
     let note = words.rmatch_indices(ATTACHMENT_NOTE).find(|(at, _)| {
         let before = &words[..*at];
         let after = &words[at + ATTACHMENT_NOTE.len()..];
-        (before.is_empty() || before.ends_with("\n\n"))
-            && (after.is_empty() || after.starts_with('\n'))
+        (before.is_empty() || before.ends_with("\n\n")) && is_note_body(after)
     });
     let Some((at, _)) = note else {
         return Cow::Borrowed(words);

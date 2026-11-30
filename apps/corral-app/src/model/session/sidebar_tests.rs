@@ -263,6 +263,50 @@ fn harness_observation_is_shown_as_the_harness_s_and_never_as_usage() {
     }
 }
 
+/// The Plan section's summary: a workbench harness plan hides Corral's internal update counter,
+/// a Pi plan still shows its revision.
+#[test]
+fn harness_plan_summary_hides_the_internal_revision_and_pi_keeps_it() {
+    let plan = || {
+        DetailBody::SessionPlan(
+            serde_json::from_value(json!({
+                "plan": {
+                    "title": "auth", "revision": 7,
+                    "steps": [
+                        {"id": "s1", "text": "Split", "state": "done"},
+                        {"id": "s2", "text": "Test", "state": "pending"}
+                    ]
+                },
+                "stale": false, "history": []
+            }))
+            .unwrap(),
+        )
+    };
+    let target = DetailRef::SessionPlan { id: SESSION.into() };
+    let summary = |feed: &Feed| {
+        page_of(feed, &State::default())
+            .details
+            .unwrap()
+            .sections
+            .into_iter()
+            .find(|section| section.section == DetailKind::Plan)
+            .unwrap()
+            .body
+            .summary
+    };
+
+    let mut harness = acp(true, None);
+    hold(&mut harness, target.clone(), plan());
+    let said = summary(&harness);
+    assert!(said.contains("auth") && said.contains("1/2"), "{said}");
+    assert!(!said.contains("· r"), "{said}");
+
+    let mut pi = feed(&["changes", "children", "plan", "context", "board"]);
+    hold(&mut pi, target, plan());
+    let said = summary(&pi);
+    assert!(said.contains("auth · r7 · 1/2"), "{said}");
+}
+
 /// A workbench ACP session's changes are its checkout's and its plan is the harness's,
 /// read-only, with no Pi plan commands; without the workbench neither shows.
 #[test]
