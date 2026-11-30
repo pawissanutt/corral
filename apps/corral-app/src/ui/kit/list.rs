@@ -48,7 +48,7 @@ pub struct Row {
     /// `task-<id>`, `agent-<id>` ([`list::row_id`]).
     pub test_id: String,
     /// What a screen reader hears for the row.
-    pub spoken: String,
+    pub spoken: Memo<String>,
     pub cells: Vec<AnyElement>,
     /// The record whose More menu the row carries as its context menu.
     pub menu: Option<crate::model::work::Record>,
@@ -64,14 +64,15 @@ pub type SectionAccessory = Rc<dyn Fn(&Section) -> Option<AnyElement>>;
 #[derive(Clone, PartialEq)]
 enum Item {
     Head(Section),
-    Row(Id),
+    /// A row's key under the key of its section.
+    Row(String, Id),
 }
 
 /// What keeps a line's nodes from one update to the next.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum ItemKey {
     Head(String),
-    Row(Id),
+    Row(String, Id),
 }
 
 /// What a list page gives the scaffold.
@@ -181,8 +182,10 @@ pub fn list_page_with_sections(
             list::fitted_among(&columns, &chosen, room, gap, terminal)
         })
     };
-    // Heads and rows are keyed, so a row that moves to another section (a status change)
-    // keeps its nodes, and only rows that come or go are built.
+    // Heads and rows are keyed, so a status change builds only the row that moved: the rest
+    // keep their nodes. A row is keyed under its section, so the moved one is built afresh
+    // (its spoken words and its reveal as the selection follow it), and the same id in two
+    // sections (an open task still in a cached closed page) stays two rows.
     let rows = {
         let columns = Rc::clone(&columns);
         let keeps_rows = accessory.is_some();
@@ -197,7 +200,12 @@ pub fn list_page_with_sections(
                         head.rows = Vec::new();
                     }
                     items.push(Item::Head(head));
-                    items.extend(section.rows.iter().cloned().map(Item::Row));
+                    items.extend(
+                        section
+                            .rows
+                            .iter()
+                            .map(|id| Item::Row(section.key.clone(), id.clone())),
+                    );
                 }
                 items
             })
@@ -206,7 +214,7 @@ pub fn list_page_with_sections(
             items,
             |item| match item {
                 Item::Head(section) => ItemKey::Head(section.key.clone()),
-                Item::Row(id) => ItemKey::Row(id.clone()),
+                Item::Row(section, id) => ItemKey::Row(section.clone(), id.clone()),
             },
             move |item, _| match item.get_untracked() {
                 Item::Head(_) => {
@@ -215,6 +223,11 @@ pub fn list_page_with_sections(
                         let Item::Head(section) = item.get() else {
                             return None;
                         };
+                        // An accessory may read more than its own section, so it is built
+                        // again whenever the sections change, as every head once was.
+                        if accessory.is_some() {
+                            sections.with(|_| ());
+                        }
                         let (on_fold, accessory) = (Rc::clone(&on_fold), accessory.clone());
                         Some(untracked(move || {
                             let control = accessory.as_ref().and_then(|build| build(&section));
@@ -222,12 +235,13 @@ pub fn list_page_with_sections(
                         }))
                     })
                 }
-                Item::Row(id) => table_row(
+                Item::Row(_, id) => table_row(
                     app,
                     &columns,
                     shown,
                     row(&id),
                     id,
+                    sections,
                     selected,
                     beside,
                     Rc::clone(&on_key),
@@ -589,6 +603,7 @@ fn table_row(
     shown: Memo<Vec<bool>>,
     row: Row,
     id: Id,
+    sections: Memo<Vec<Section>>,
     selected: Memo<Option<Id>>,
     beside: Memo<bool>,
     on_key: Rc<dyn Fn(ListKey)>,
@@ -603,8 +618,11 @@ fn table_row(
     let me = id.clone();
     let is_selected = computed(move || selected.with(|selected| selected.as_ref() == Some(&me)));
     let handle = element_ref();
+    // The selected row stays in view as the rows around it come, go or fold, not only when it
+    // becomes selected.
     effect(move || {
         if is_selected.get() {
+            sections.with(|_| ());
             after_answer(move || {
                 handle.reveal(RevealOptions::default().vertical(ScrollAlignment::Nearest));
             });
@@ -621,7 +639,7 @@ fn table_row(
         .flex_shrink_0()
         .cursor_pointer()
         .role(AccessibilityRole::Button)
-        .label(spoken)
+        .label(move || SharedString::from(spoken.get()))
         .accessibility_state(move || AccessibilityState {
             selected: is_selected.get(),
             ..AccessibilityState::default()

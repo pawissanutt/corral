@@ -105,14 +105,15 @@ fn row(app: AppState, id: &Id) -> Row {
     let key = id.clone();
     watch_run(app, id.clone());
     let line = computed(move || app.feed.with(|feed| home::row(feed, &key)));
-    let (test_id, spoken, record) = app.feed.with_untracked(|feed| {
+    let (test_id, record) = app.feed.with_untracked(|feed| {
         (
             list::row_id(&home::live_of(feed, id)),
-            home::row(feed, id)
-                .map(|row| row.spoken())
-                .unwrap_or_default(),
             home::record_of(feed, id),
         )
+    });
+    let spoken = computed(move || {
+        line.with(|line| line.as_ref().map(|row| row.spoken()))
+            .unwrap_or_default()
     });
     let shown = id.to_string();
     let title = move || line.with(|line| line.as_ref().map(|line| line.title.clone()));

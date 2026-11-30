@@ -325,9 +325,10 @@ fn row(app: AppState, key: &Id, columns: &[list::Column]) -> Row {
         let id = id.clone();
         computed(move || app.feed.with(|feed| tasks::line(feed, id.as_str())))
     };
-    let spoken = line
-        .with_untracked(|line| line.as_ref().map(tasks::TaskLine::spoken))
-        .unwrap_or_default();
+    let spoken = computed(move || {
+        line.with(|line| line.as_ref().map(tasks::TaskLine::spoken))
+            .unwrap_or_default()
+    });
     let record = Record::Task(id.clone());
     let cells = if form == Form::Phone {
         let shown = id.to_string();

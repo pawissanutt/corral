@@ -5,7 +5,12 @@ use nsh_core::{
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
+
+/// How many rows the fixture's list has built.
+static BUILT: AtomicUsize = AtomicUsize::new(0);
 
 fn section(key: &str, rows: &[&str]) -> Section {
     Section {
@@ -47,11 +52,15 @@ fn MoveFixture() -> impl IntoElement {
             chosen: None,
             sections: computed(move || groups.get()),
             selected: computed(|| None),
-            row: Rc::new(move |id: &Id| Row {
-                test_id: format!("row-{id}"),
-                spoken: id.to_string(),
-                cells: vec![cell_mono(app, id.to_string(), false)],
-                menu: None,
+            row: Rc::new(move |id: &Id| {
+                BUILT.fetch_add(1, Ordering::SeqCst);
+                let words = id.to_string();
+                Row {
+                    test_id: format!("row-{id}"),
+                    spoken: computed(move || words.clone()),
+                    cells: vec![cell_mono(app, id.to_string(), false)],
+                    menu: None,
+                }
             }),
             inspector: None,
             on_key: Rc::new(|_| {}),
@@ -72,24 +81,26 @@ fn node(headless: &Headless, id: &str) -> Option<String> {
         .map(|node| format!("{:?}", node.id))
 }
 
-/// A row moving to another section kept nothing before: every row was built again, which on a
-/// board of 500 tasks took about a second for one status change.
+/// A row moving to another section built every row again, which on a board of 500 tasks took
+/// about a second for one status change. Only the moved row is built now, afresh.
 #[test]
-fn a_row_moving_to_another_section_keeps_every_rows_nodes() {
+fn a_row_moving_to_another_section_builds_only_that_row() {
     let mut config = EngineConfig::new(nsh_testing::root::windowed_root::<MoveFixture>());
     config.viewport = Size::new(px(900.0), px(600.0));
     config.environment.os = Os::Linux;
     config.environment.idiom = Idiom::Desktop;
     let mut headless = Headless::start(config).unwrap();
     headless.wait_for("id:row-c").unwrap();
-    let before: Vec<_> = ["row-a", "row-b", "row-c"]
+    assert_eq!(BUILT.load(Ordering::SeqCst), 3);
+    let before: Vec<_> = ["row-a", "row-c"]
         .iter()
         .map(|id| node(&headless, id))
         .collect();
     assert!(before.iter().all(Option::is_some));
     headless.press("id:move").unwrap();
     headless.settle();
-    let after: Vec<_> = ["row-a", "row-b", "row-c"]
+    assert_eq!(BUILT.load(Ordering::SeqCst), 4, "only the moved row is built");
+    let after: Vec<_> = ["row-a", "row-c"]
         .iter()
         .map(|id| node(&headless, id))
         .collect();

@@ -192,9 +192,10 @@ fn facts(app: AppState, id: &Id) -> Memo<Option<sessions::SessionRow>> {
 fn row(app: AppState, id: &Id, columns: &[list::Column]) -> Row {
     let form = app.form;
     let line = facts(app, id);
-    let spoken = line
-        .with_untracked(|line| line.as_ref().map(sessions::SessionRow::spoken))
-        .unwrap_or_default();
+    let spoken = computed(move || {
+        line.with(|line| line.as_ref().map(sessions::SessionRow::spoken))
+            .unwrap_or_default()
+    });
     let record = Record::Session(id.clone());
     let cells = if form == Form::Phone {
         let shown = id.to_string();
