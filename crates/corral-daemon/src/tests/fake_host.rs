@@ -1,20 +1,29 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
+    io::{BufRead, BufReader, ErrorKind, Write},
+    os::{
+        fd::{AsFd, BorrowedFd},
+        unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        },
     },
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex},
     thread::{self, JoinHandle},
+    time::Duration,
 };
 
 use corral_engine::{LaunchSpec, Runner, testing::FakeRunner};
 use corral_types::{Origin, SessionRef, SessionStatus};
 use serde_json::{Value, json};
+
+use crate::{
+    conn::IO_TIMEOUT,
+    wake::{self, Waker},
+};
 
 pub(super) const PID: u32 = 1234;
 pub(super) const AT: &str = "2026-11-18T12:00:00Z";
@@ -225,7 +234,20 @@ pub(super) struct Host {
     pub socket: PathBuf,
     pub state: Arc<Mutex<HostState>>,
     pub transcript: PathBuf,
+    shutdown: Arc<Waker>,
     handle: Option<JoinHandle<()>>,
+}
+
+fn host_ready(fd: BorrowedFd<'_>, shutdown: &Waker) -> bool {
+    loop {
+        match wake::wait(fd, Some(shutdown), Duration::from_secs(60)) {
+            Ok(ready) if ready.woken => return false,
+            Ok(ready) if ready.input => return true,
+            Ok(_) => (),
+            Err(error) if error.kind() == ErrorKind::Interrupted => (),
+            Err(error) => panic!("poll fake host socket: {error}"),
+        }
+    }
 }
 
 impl Host {
@@ -257,6 +279,7 @@ impl Host {
         let hello = json!({"protocol": 2, "role": role, "session_id": id, "session_file": transcript, "pid": PID});
         replies.insert("hello", Box::new(move |_, _, _| Ok(hello.clone())));
         let listener = UnixListener::bind(&socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
         let state = Arc::new(Mutex::new(HostState {
             requests: Vec::new(),
@@ -273,12 +296,47 @@ impl Host {
             events: Vec::new(),
         }));
         let worker = Arc::clone(&state);
+        let shutdown = Arc::new(Waker::new().unwrap());
+        let stop = Arc::clone(&shutdown);
         let file = transcript.clone();
         let handle = thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
+            while host_ready(listener.as_fd(), &stop) {
+                let mut stream = match listener.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::WouldBlock
+                                | ErrorKind::Interrupted
+                                | ErrorKind::ConnectionAborted
+                        ) =>
+                    {
+                        continue;
+                    }
+                    Err(error) => panic!("accept fake host connection: {error}"),
+                };
+                if !host_ready(stream.as_fd(), &stop) {
+                    break;
+                }
+                stream.set_nonblocking(false).unwrap();
+                // A stalled partial request cannot pin teardown indefinitely.
+                stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+                stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
                 let mut line = String::new();
-                BufReader::new(&stream).read_line(&mut line).unwrap();
+                match BufReader::new(&stream).read_line(&mut line) {
+                    Ok(_) => (),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::WouldBlock
+                                | ErrorKind::TimedOut
+                                | ErrorKind::ConnectionReset
+                        ) =>
+                    {
+                        continue;
+                    }
+                    Err(error) => panic!("read fake host request: {error}"),
+                }
                 let mut state = worker.lock().unwrap();
                 if state.stopped {
                     break;
@@ -318,6 +376,7 @@ impl Host {
             socket,
             state,
             transcript,
+            shutdown,
             handle: Some(handle),
         }
     }
@@ -325,17 +384,46 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
+        // The fixture may have unlinked the pathname before its last runner is dropped.
+        self.shutdown.wake();
+        let joined = self.handle.take().unwrap().join();
         self.state
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .stopped = true;
-        let _ = UnixStream::connect(&self.socket);
-        let joined = self.handle.take().unwrap().join();
-        fs::remove_file(&self.socket).unwrap();
+        match fs::remove_file(&self.socket) {
+            Ok(()) => (),
+            Err(error) if error.kind() == ErrorKind::NotFound => (),
+            Err(error) => panic!("remove fake host socket: {error}"),
+        }
         if !thread::panicking() {
             joined.unwrap();
         }
     }
+}
+
+#[test]
+fn fake_host_teardown_does_not_need_its_socket_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("host.sock");
+    let host = Host::start(
+        socket.clone(),
+        "A-1".into(),
+        "assistant",
+        dir.path(),
+        Script::default(),
+    );
+    // Fixture can remove the socket before the server drops its last runner reference.
+    fs::remove_file(socket).unwrap();
+    let (done, finished) = std::sync::mpsc::channel();
+    let cleanup = thread::spawn(move || {
+        drop(host);
+        done.send(()).unwrap();
+    });
+    finished
+        .recv_timeout(IO_TIMEOUT)
+        .expect("fake host teardown must finish without its socket path");
+    cleanup.join().unwrap();
 }
 
 type Launch = dyn Fn(Command, &Path) -> Option<Host> + Send + Sync;
@@ -434,7 +522,6 @@ fn oversized_chat_status_preserves_location_without_inventing_lifecycle() {
     let SessionRef::Pi { socket, .. } = chat_session(&dir, PID, Some(&root)).unwrap() else {
         unreachable!();
     };
-    // Drop the socket host before the temp directory so it can wake its listener to join.
     let host = Host::start(
         socket,
         "A-1".into(),
