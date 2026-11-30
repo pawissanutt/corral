@@ -60,6 +60,20 @@ pub type RowBuilder = Rc<dyn Fn(&Id) -> Row>;
 pub type InspectorBuilder = Rc<dyn Fn(&Id) -> AnyElement>;
 pub type SectionAccessory = Rc<dyn Fn(&Section) -> Option<AnyElement>>;
 
+/// One line of the scrolling list: a section's head or a row.
+#[derive(Clone, PartialEq)]
+enum Item {
+    Head(Section),
+    Row(Id),
+}
+
+/// What keeps a line's nodes from one update to the next.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum ItemKey {
+    Head(String),
+    Row(Id),
+}
+
 /// What a list page gives the scaffold.
 pub struct ListPage {
     /// `tasks`: the list's test id is `list-<key>`.
@@ -167,34 +181,60 @@ pub fn list_page_with_sections(
             list::fitted_among(&columns, &chosen, room, gap, terminal)
         })
     };
+    // Heads and rows are keyed, so a row that moves to another section (a status change)
+    // keeps its nodes, and only rows that come or go are built.
     let rows = {
         let columns = Rc::clone(&columns);
-        dynamic(move || {
-            let sections = sections.get();
-            let (row, on_key, on_fold) = (Rc::clone(&row), Rc::clone(&on_key), Rc::clone(&on_fold));
-            let columns = Rc::clone(&columns);
-            let accessory = accessory.clone();
-            untracked(move || {
-                let mut out = Vec::new();
-                for section in &sections {
-                    let control = accessory.as_ref().and_then(|build| build(section));
-                    out.push(section_head(app, section, Rc::clone(&on_fold), control));
-                    for id in &section.rows {
-                        out.push(table_row(
-                            app,
-                            &columns,
-                            shown,
-                            row(id),
-                            id.clone(),
-                            selected,
-                            beside,
-                            Rc::clone(&on_key),
-                        ));
+        let keeps_rows = accessory.is_some();
+        let items = computed(move || {
+            sections.with(|sections| {
+                let mut items = Vec::new();
+                for section in sections {
+                    // The head follows its own words; without an accessory its rows are not
+                    // part of it, so a row coming or going leaves the head as it is.
+                    let mut head = section.clone();
+                    if !keeps_rows {
+                        head.rows = Vec::new();
                     }
+                    items.push(Item::Head(head));
+                    items.extend(section.rows.iter().cloned().map(Item::Row));
                 }
-                view().children(out).into_element()
+                items
             })
-        })
+        });
+        let built = each(
+            items,
+            |item| match item {
+                Item::Head(section) => ItemKey::Head(section.key.clone()),
+                Item::Row(id) => ItemKey::Row(id.clone()),
+            },
+            move |item, _| match item.get_untracked() {
+                Item::Head(_) => {
+                    let (on_fold, accessory) = (Rc::clone(&on_fold), accessory.clone());
+                    dynamic(move || {
+                        let Item::Head(section) = item.get() else {
+                            return None;
+                        };
+                        let (on_fold, accessory) = (Rc::clone(&on_fold), accessory.clone());
+                        Some(untracked(move || {
+                            let control = accessory.as_ref().and_then(|build| build(&section));
+                            section_head(app, &section, on_fold, control)
+                        }))
+                    })
+                }
+                Item::Row(id) => table_row(
+                    app,
+                    &columns,
+                    shown,
+                    row(&id),
+                    id,
+                    selected,
+                    beside,
+                    Rc::clone(&on_key),
+                ),
+            },
+        );
+        view().child(built).into_element()
     };
     let empty = dynamic(move || {
         notice.get().map(|words| {
@@ -833,3 +873,7 @@ pub fn phone_lines(app: AppState, id: String, title: String, sub: String) -> Any
         })
         .into_element()
 }
+
+#[cfg(test)]
+#[path = "list_tests.rs"]
+mod list_tests;
