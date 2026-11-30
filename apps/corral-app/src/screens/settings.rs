@@ -27,7 +27,7 @@ use crate::model::{DataState, Destination, Form, SettingsSection};
 use crate::screens::PhonePage;
 use crate::state::AppState;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::kit::page::{body, pane};
+use crate::ui::kit::page::{body, body_kept, pane};
 use crate::ui::kit::rows::list_row;
 use crate::ui::tokens::{FONT_TEXT, Token, color};
 
@@ -52,7 +52,12 @@ pub fn screen(app: AppState) -> AnyElement {
                 if section == SettingsSection::Config && data != DataState::Disconnected {
                     return config::screen(app);
                 }
-                body(app, "settings-body", page(app, section, data))
+                let content = page(app, section, data);
+                if section == SettingsSection::General {
+                    let kept = app.appearance;
+                    return body_kept(app, "settings-body", content, kept.offset, kept.restore);
+                }
+                body(app, "settings-body", content)
             })
         }))
         .into_element()

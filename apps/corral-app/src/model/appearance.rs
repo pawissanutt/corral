@@ -24,7 +24,7 @@ pub fn defaults() -> Prior {
 /// A short review as the app shows one: a heading, a review cue, a link, a file name, a
 /// table and a code fence, so every reading choice has something to draw.
 pub const SAMPLE_REVIEW: &str = "\
-### Review of T-12: Keep drafts across reconnects
+### Review: keep drafts across reconnects
 
 Decision: approve once the retry test passes.
 

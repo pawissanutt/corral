@@ -138,6 +138,7 @@ pub fn button_with(
         .children(words)
         .children(cap_after);
     let handle = options.focus.unwrap_or_else(element_ref);
+    super::refocus::watch(&test_id, handle);
     let target = press_target()
         .disabled(options.disabled)
         .on_press(move |_: &()| on_press())
@@ -435,6 +436,7 @@ fn seg_option(
             t.font_family(FONT_TEXT).text_size(px(size))
         });
     let handle = element_ref();
+    super::refocus::watch(&test_id, handle);
     toggle()
         .element_ref(&handle)
         .pressed(on)

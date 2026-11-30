@@ -486,6 +486,37 @@ pub fn pane(app: AppState, test_id: &str, content: AnyElement) -> AnyElement {
 /// A scrolling page body with the mockup's paddings: desktop 18 24 30 (`.set .pane`), phone the
 /// same as [`pane`] (its sections carry their own 18 pt sides), terminal a Cell each side.
 pub fn body(app: AppState, test_id: &str, content: AnyElement) -> AnyElement {
+    body_scroll(app, test_id, content).into_element()
+}
+
+/// [`body`] that writes its offset to `offset` as it scrolls and, when built with `restore`
+/// holding one, scrolls back there once its content is laid out: a section the shell builds
+/// again in new tokens keeps the owner's place.
+pub fn body_kept(
+    app: AppState,
+    test_id: &str,
+    content: AnyElement,
+    offset: Signal<f32>,
+    restore: Signal<Option<f32>>,
+) -> AnyElement {
+    let scroller = element_ref();
+    let back = untracked(|| restore.get());
+    if back.is_some() {
+        restore.set(None);
+    }
+    let pending = stored(back);
+    body_scroll(app, test_id, content)
+        .element_ref(&scroller)
+        .on_scroll(move |event: &ScrollEvent| offset.set(event.offset.y.0))
+        .on_layout(move |_: &Bounds<Points>| {
+            if let Some(y) = pending.replace(None) {
+                scroller.scroll_to(Point::new(px(0.0), px(y)), false);
+            }
+        })
+        .into_element()
+}
+
+fn body_scroll(app: AppState, test_id: &str, content: AnyElement) -> Scroll {
     let inner = view().child(content);
     let inner = match app.form {
         Form::Desktop => inner.px(px(24.0)).pt(px(18.0)).pb(px(30.0)),
@@ -497,7 +528,6 @@ pub fn body(app: AppState, test_id: &str, content: AnyElement) -> AnyElement {
         .flex_1()
         .min_h(px(0.0))
         .child(inner)
-        .into_element()
 }
 
 /// The context column (`.side-col`): a scrolling pane on the sunken ground, padding 16 18 24.

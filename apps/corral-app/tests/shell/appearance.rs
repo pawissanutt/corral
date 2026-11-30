@@ -34,8 +34,7 @@ fn appearance_cancel_restores_and_apply_survives_a_restart() {
         })
     };
     // The editor sits under This device's rows, below the fold of a desktop window.
-    app.scroll("id:appearance-editor", nsh_core::Points(300.0))
-        .unwrap();
+    app.scroll("id:appearance-editor", Points(300.0)).unwrap();
     let original = fill(app.screen());
     assert!(original.iter().all(Option::is_some), "{original:?}");
     let edit = |app: &mut Headless| {
@@ -125,4 +124,31 @@ fn a_palette_picked_on_the_phone_keeps_its_page_open() {
     .unwrap();
     app.wait(Duration::from_millis(500)).unwrap();
     app.wait_for("id:seg-palette-dark-0").unwrap();
+}
+
+/// A palette builds the shell again in its tokens; the keyboard must stay on the chosen
+/// option, so the arrow keys go on choosing from the same row.
+#[test]
+fn a_palette_change_keeps_the_keyboard_on_its_option() {
+    let storage = MemoryStorage::new([
+        ("corral.destination".to_owned(), "settings".to_owned()),
+        ("corral.settings".to_owned(), "general".to_owned()),
+        ("corral.theme".to_owned(), "dark".to_owned()),
+    ]);
+    let mut config = desktop();
+    config.storage = Some(storage.clone());
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:seg-palette-dark-0").unwrap();
+    app.scroll("id:appearance-editor", Points(300.0)).unwrap();
+    app.press("text:Dracula Dark").unwrap();
+    app.wait_for("id:btn-appearance-apply").unwrap();
+    // The option takes the focus once the rebuilt shell has answered.
+    app.wait(Duration::from_millis(300)).unwrap();
+    app.press_key("left").unwrap();
+    app.press_key("space").unwrap();
+    app.press("id:btn-appearance-apply").unwrap();
+    app.wait_until("the option left of Dracula", Duration::from_secs(5), |_| {
+        stored(&storage, "corral.palette.dark").as_deref() == Some("catppuccin-mocha")
+    })
+    .unwrap();
 }

@@ -20,6 +20,7 @@ use crate::ui::composer::copyable_input;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with, seg};
 use crate::ui::kit::entry;
 use crate::ui::kit::marks::hue_ink;
+use crate::ui::kit::refocus;
 use crate::ui::kit::text::h3;
 use crate::ui::term;
 use crate::ui::tokens::{Token, color};
@@ -28,8 +29,19 @@ use crate::ui::tokens::{Token, color};
 const BESIDE: f32 = 880.0;
 /// The same in a terminal's page Cells.
 const BESIDE_CELLS: f32 = 120.0;
+const RESET: &str = "btn-appearance-reset";
 
 pub fn editor(app: AppState) -> AnyElement {
+    refocus::scope(app.appearance.refocus, move || built(app))
+}
+
+/// Asks for the control `test_id` names to take the focus once it is built again (a palette or
+/// Markdown change builds the shell again; Apply and Cancel take themselves away).
+fn focus_next(app: AppState, test_id: String) {
+    app.appearance.refocus.set(Some(test_id));
+}
+
+fn built(app: AppState) -> AnyElement {
     let room = signal(None::<f32>);
     let beside = computed(move || match app.form {
         Form::Terminal => term::page_columns(app) >= BESIDE_CELLS,
@@ -37,8 +49,8 @@ pub fn editor(app: AppState) -> AnyElement {
         Form::Phone => false,
     });
     let gap = gap(app.form);
-    // Styled rather than built again when the width crosses BESIDE, so a press landing as
-    // the first layout settles still reaches its control.
+    // Styled rather than built again when the width crosses BESIDE, so controls keep their
+    // focus and the field its words.
     let half = move || beside.get();
     let body = view()
         .min_w(px(0.0))
@@ -108,7 +120,12 @@ fn controls(app: AppState) -> AnyElement {
                 app,
                 &MARKDOWN,
                 move || app.reading.with(|choice| choice.markdown),
-                move |style| app.edit_markdown(style),
+                move |style| {
+                    if let Some(at) = MARKDOWN.iter().position(|(item, _)| *item == style) {
+                        focus_next(app, format!("seg-markdown-{at}"));
+                    }
+                    app.edit_markdown(style)
+                },
                 "seg-markdown",
             ),
             None,
@@ -132,6 +149,7 @@ fn controls(app: AppState) -> AnyElement {
 /// The preset an appearance slot draws, the original theme first. An unknown or
 /// wrong-appearance stored ID shows the preset drawn in its place.
 fn slot(app: AppState, appearance: Appearance, test_id: &str) -> AnyElement {
+    let prefix = test_id.to_owned();
     seg(
         app,
         &palette::choices(appearance),
@@ -140,7 +158,15 @@ fn slot(app: AppState, appearance: Appearance, test_id: &str) -> AnyElement {
                 palette::drawn(palettes.slot(appearance), appearance).map(|(id, _)| id)
             })
         },
-        move |id| app.edit_palette(appearance, id),
+        move |id| {
+            let at = palette::choices(appearance)
+                .iter()
+                .position(|(choice, _)| *choice == id);
+            if let Some(at) = at {
+                focus_next(app, format!("{prefix}-{at}"));
+            }
+            app.edit_palette(appearance, id)
+        },
         test_id,
     )
 }
@@ -168,7 +194,19 @@ fn phrases(app: AppState) -> AnyElement {
                             ..ButtonOptions::default()
                         },
                         format!("btn-phrase-remove-{at}"),
-                        move || app.edit_remove_phrase(at),
+                        move || {
+                            // The next phrase's Remove takes this one's place, else Add.
+                            let left = app.reading.with_untracked(|r| r.phrases.len());
+                            focus_next(
+                                app,
+                                if at + 1 < left {
+                                    format!("btn-phrase-remove-{at}")
+                                } else {
+                                    "btn-phrase-add".to_owned()
+                                },
+                            );
+                            app.edit_remove_phrase(at)
+                        },
                     );
                     view()
                         .flex_row()
@@ -200,6 +238,9 @@ fn phrases(app: AppState) -> AnyElement {
         .test_id("field-phrase")
         .label("Add a personal phrase")
         .placeholder("Word or phrase to mark")
+        // A phrase is matched literally, as typed.
+        .auto_capitalize(AutoCapitalize::None)
+        .auto_correct(false)
         .submit_behavior(SubmitBehavior::Submit)
         .on_change(move |value: &str| {
             editor.entry.set(value.to_owned());
@@ -223,6 +264,7 @@ fn phrases(app: AppState) -> AnyElement {
         editor.problem.get().map(|line| {
             view()
                 .test_id("phrase-problem")
+                .accessibility_live_region(|| LiveRegion::Polite)
                 .child(cell(app, line, Token::Ink, false).text_color(hue_ink(Hue::Held)))
         })
     });
@@ -247,22 +289,31 @@ fn actions(app: AppState) -> AnyElement {
                     "Apply",
                     ButtonKind::Primary,
                     "btn-appearance-apply",
-                    move || app.apply_appearance(),
+                    move || {
+                        focus_next(app, RESET.to_owned());
+                        app.apply_appearance()
+                    },
                 ));
                 buttons.push(button(
                     app,
                     "Cancel",
                     ButtonKind::Ghost,
                     "btn-appearance-cancel",
-                    move || app.cancel_appearance(),
+                    move || {
+                        focus_next(app, RESET.to_owned());
+                        app.cancel_appearance()
+                    },
                 ));
             }
             buttons.push(button(
                 app,
                 "Reset to defaults",
                 ButtonKind::Quiet,
-                "btn-appearance-reset",
-                move || app.reset_appearance(),
+                RESET,
+                move || {
+                    focus_next(app, RESET.to_owned());
+                    app.reset_appearance()
+                },
             ));
             view()
                 .min_w(px(0.0))
@@ -293,7 +344,7 @@ fn preview(app: AppState) -> AnyElement {
         .test_id("preview-selected")
         .child(cell(
             app,
-            "Selected row · T-12 Keep drafts across reconnects",
+            "Selected row · Keep drafts across reconnects",
             Token::Ink,
             false,
         ));

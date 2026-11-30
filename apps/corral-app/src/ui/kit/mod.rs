@@ -21,6 +21,7 @@ pub mod notice;
 pub mod overlay;
 pub mod page;
 pub mod page_phone;
+pub mod refocus;
 pub mod route;
 pub mod rows;
 pub mod scope;

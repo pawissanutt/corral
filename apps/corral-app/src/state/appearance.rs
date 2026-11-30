@@ -21,6 +21,12 @@ pub struct Editor {
     pub entry: Signal<String>,
     /// Why the typed phrase was refused.
     pub problem: Signal<Option<&'static str>>,
+    /// Where Settings › General's body is scrolled on desktop and in a terminal.
+    pub offset: Signal<f32>,
+    /// The offset to return to once the shell is built again in a palette's new tokens.
+    pub restore: Signal<Option<f32>>,
+    /// The control to focus once the editor is built again (`ui::kit::refocus`).
+    pub refocus: Signal<Option<String>>,
 }
 
 impl Editor {
@@ -29,6 +35,9 @@ impl Editor {
             prior: signal(None),
             entry: signal(String::new()),
             problem: signal(None),
+            offset: signal(0.0),
+            restore: signal(None),
+            refocus: signal(None),
         }
     }
 
@@ -39,58 +48,78 @@ impl Editor {
 }
 
 impl AppState {
-    /// Remembers what shows now, before the first unapplied change.
-    fn begin_edit(&self) {
-        if self.appearance.prior.with_untracked(Option::is_none) {
-            self.appearance.prior.set(Some(Prior {
-                palettes: self.palettes.get_untracked(),
-                reading: self.reading.get_untracked(),
-            }));
+    /// What shows now.
+    fn look(&self) -> Prior {
+        Prior {
+            palettes: self.palettes.get_untracked(),
+            reading: self.reading.get_untracked(),
         }
     }
 
+    /// Keeps General's scroll offset for the body a palette or Markdown change builds again.
+    fn keep_place(&self) {
+        self.appearance
+            .restore
+            .set(Some(self.appearance.offset.get_untracked()));
+    }
+
+    /// Shows `change` applied to what shows now. A change that changes nothing starts no
+    /// unapplied edit, so the palette's commands keep storing at once.
+    fn edit(&self, change: impl FnOnce(&mut Prior)) {
+        let now = self.look();
+        let mut next = now.clone();
+        change(&mut next);
+        if next == now {
+            return;
+        }
+        if next.palettes != now.palettes || next.reading.markdown != now.reading.markdown {
+            self.keep_place();
+        }
+        if self.appearance.prior.with_untracked(Option::is_none) {
+            self.appearance.prior.set(Some(now));
+        }
+        batch(|| self.show(next));
+    }
+
     pub fn edit_palette(&self, slot: Appearance, id: Option<&str>) {
-        self.begin_edit();
-        self.set_palette(slot, id);
+        self.edit(|look| look.palettes.set(slot, id.map(str::to_owned)));
     }
 
     pub fn edit_markdown(&self, style: MarkdownStyle) {
-        self.begin_edit();
-        self.set_markdown_style(style);
+        self.edit(|look| look.reading.markdown = style);
     }
 
     pub fn edit_cues(&self, on: bool) {
-        self.begin_edit();
-        self.set_review_cues(on);
+        self.edit(|look| look.reading.cues = on);
     }
 
     /// Adds the typed phrase, clearing the field, or says why it cannot be added.
     pub fn edit_add_phrase(&self) {
         let typed = self.appearance.entry.get_untracked();
-        let refused = self
+        let added = self
             .reading
-            .with_untracked(|choice| reading::add_phrase(&choice.phrases, &typed).err());
-        if let Some(problem) = refused {
-            self.appearance.problem.set(Some(problem.sentence()));
-            return;
-        }
-        self.begin_edit();
-        if self.add_phrase(&typed).is_ok() {
-            self.appearance.entry.set(String::new());
-            self.appearance.problem.set(None);
+            .with_untracked(|choice| reading::add_phrase(&choice.phrases, &typed));
+        match added {
+            Ok(phrases) => {
+                self.edit(|look| look.reading.phrases = phrases);
+                self.appearance.entry.set(String::new());
+                self.appearance.problem.set(None);
+            }
+            Err(problem) => self.appearance.problem.set(Some(problem.sentence())),
         }
     }
 
     pub fn edit_remove_phrase(&self, at: usize) {
-        self.begin_edit();
-        self.remove_phrase(at);
+        self.edit(|look| {
+            if at < look.reading.phrases.len() {
+                look.reading.phrases.remove(at);
+            }
+        });
     }
 
     /// Proposes the defaults; like any edit, they are stored only by Apply.
     pub fn reset_appearance(&self) {
-        self.begin_edit();
-        let defaults = appearance::defaults();
-        batch(|| self.show(defaults));
+        self.edit(|look| *look = appearance::defaults());
     }
 
     /// Stores what shows now.
@@ -98,14 +127,16 @@ impl AppState {
         self.appearance.prior.set(None);
     }
 
-    /// Puts back what showed before the first unapplied change.
+    /// Puts back what showed before the first unapplied change, and drops a phrase being typed.
     pub fn cancel_appearance(&self) {
         let Some(prior) = self.appearance.prior.get_untracked() else {
             return;
         };
+        self.keep_place();
         batch(|| {
             self.show(prior);
             self.appearance.prior.set(None);
+            self.appearance.entry.set(String::new());
             self.appearance.problem.set(None);
         });
     }
