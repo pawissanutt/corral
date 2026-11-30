@@ -296,7 +296,10 @@ fn reminders_require_an_idle_worker_without_unconsumed_input_or_owner_questions(
             "/activity/inputs",
             json!({"board-other": {"state": "pending", "quiet_ms": 0}}),
         ),
-        ("/owner_questions", json!([{"question": "Which option?"}])),
+        (
+            "/owner_questions",
+            json!([{"question": "Which option?", "approval": false}]),
+        ),
     ] {
         let mut state = settled(1, json!({}));
         *state.pointer_mut(pointer).unwrap() = value;
