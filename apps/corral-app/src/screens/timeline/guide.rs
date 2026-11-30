@@ -51,14 +51,13 @@ struct Guide {
     hovered: bool,
 }
 
+/// Whether the latest input over the chart was a finger (a tap then reads without opening),
+/// and the plot's handle, which a click gives the keys.
+pub(super) type Input = (Signal<bool>, ElementRef);
+
 /// What the frame reads: the page's content, the layout drawn, how often the page scrolled and
-/// whether the latest input over the chart was a finger.
-pub(super) type Sources = (
-    Memo<Shown>,
-    Memo<Option<Rc<Layout>>>,
-    Signal<u32>,
-    Signal<bool>,
-);
+/// the chart's input.
+pub(super) type Sources = (Memo<Shown>, Memo<Option<Rc<Layout>>>, Signal<u32>, Input);
 
 /// Drops the pointer's reading whenever `moved` reads a new value after its first: the plot
 /// moved under a pointer that stayed put, so its last place there no longer shows that instant.
@@ -80,7 +79,7 @@ fn drop_when<T: PartialEq + 'static>(
 /// keys, with the readout line over it and the guide over the lanes.
 pub(super) fn frame(
     app: AppState,
-    (data, laid, scrolled, touch): Sources,
+    (data, laid, scrolled, (touch, handle)): Sources,
     chart: AnyElement,
 ) -> AnyElement {
     let hover: Signal<Option<(f32, f32)>> = signal(None);
@@ -108,7 +107,6 @@ pub(super) fn frame(
     ]
     .into_iter()
     .filter_map(|key| Keystroke::parse_with(key, false).ok());
-    let handle = element_ref();
     let plot = view()
         .element_ref(&handle)
         .test_id("timeline-plot")
