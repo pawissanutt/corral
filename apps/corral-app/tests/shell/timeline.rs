@@ -96,6 +96,14 @@ fn timeline_filters_zoom_and_the_hover_guide_stay_aligned_then_reset() {
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:btn-guide-unpin", Duration::from_secs(5))
         .unwrap();
+    // A press on the plot away from every lane's boxes pins the instant it lands on.
+    let width = bounds_of(&app, "timeline-plot").size.width.0;
+    app.press_at("id:timeline-plot", point(px(width * 0.9), px(5.0)))
+        .unwrap();
+    app.wait_for("id:btn-guide-unpin").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:btn-guide-unpin", Duration::from_secs(5))
+        .unwrap();
     // A reflow moves the plot under a still pointer: its reading goes until it moves.
     app.hover("id:timeline-plot").unwrap();
     app.wait_for("id:timeline-annotation").unwrap();

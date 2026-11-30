@@ -84,9 +84,13 @@ pub(super) fn frame(
 ) -> AnyElement {
     let hover: Signal<Option<(f32, f32)>> = signal(None);
     // Scrolling and reflow (a resize, the sidebar folding) move the plot under the pointer.
+    // So does whatever redraws the lanes or the controls over them at the same width (filters,
+    // zoom, a selection, the clock's minute): the reading goes until the pointer moves again.
     drop_when(hover, move || scrolled.get());
+    drop_when(hover, move || laid.get());
     drop_when(hover, move || {
-        laid.with(|laid| laid.as_ref().map(|laid| laid.width.to_bits()))
+        app.timeline
+            .with(|state| (state.search.clone(), state.phases.clone(), state.zoom))
     });
     let guide = computed(move || read_guide(app, data, laid.get()?, hover.get()));
     // Pins what the pointer reads, so the key or control acting next keeps it in view.
@@ -149,8 +153,8 @@ pub(super) fn frame(
         })
         // A click on the plot pins the instant pointed at, for the zoom controls to keep, and
         // gives the plot the keys.
-        .on_press(move || {
-            hold();
+        .on_press(move |event: &PressEvent| {
+            press(app, (data, laid), event, touch.get_untracked());
             handle.focus();
         })
         .focusable(true)
@@ -197,6 +201,32 @@ fn pointed(layout: &Layout, phone: bool, (x, y): (f32, f32)) -> Option<(i64, Opt
         .filter(|&(_, off)| off <= DOT / 2.0 && (top..=top + BAR).contains(&y))
         .min_by(|a, b| a.1.total_cmp(&b.1));
     Some((mark.map_or(at, |(at, _)| at), Some(lane.id.clone())))
+}
+
+/// A press on the plot outside a lane's boxes, read where it lands (the keyboard's has no place
+/// and pins nothing): it pins that instant on the lane there, and a finger's also selects it
+/// without opening it, so a tap reads a gap as it reads a span.
+fn press(
+    app: AppState,
+    (data, laid): (Memo<Shown>, Memo<Option<Rc<Layout>>>),
+    event: &PressEvent,
+    touch: bool,
+) {
+    let phone = app.form == Form::Phone;
+    let at = (event.position.x.0, event.position.y.0);
+    let read = untracked(|| laid.get())
+        .filter(|_| event.clicks > 0)
+        .and_then(|layout| pointed(&layout, phone, at));
+    let bounds = untracked(|| data.with(|shown| Some(shown.lens.as_ref()?.bounds)));
+    let (Some((at, lane)), Some(bounds)) = (read, bounds) else {
+        return;
+    };
+    app.act(app.timeline, move |state, _| {
+        if (touch || phone) && lane.is_some() {
+            state.selected.clone_from(&lane);
+        }
+        state.pin_on(bounds, at, lane)
+    });
 }
 
 /// What the guide reads: the pointer's instant on the lane under it, else the pinned instant
@@ -300,6 +330,9 @@ fn readout(app: AppState, guide: Memo<Option<Guide>>) -> AnyElement {
             .text_size(px(if phone { 12.5 } else { 12.0 }))
             .line_height(px(16.0))
             .tabular_nums()
+            // Two lines at most where a pointer reads, so the readout never moves the plot
+            // under it.
+            .when(!phone, |words| words.number_of_lines(2u32))
             .flex_1()
             .min_w(px(0.0))
             .text_color(color(if read { Token::Ink } else { Token::Ink3 }))
@@ -327,7 +360,8 @@ fn readout(app: AppState, guide: Memo<Option<Guide>>) -> AnyElement {
         .flex_row()
         .items_center()
         .gap(px(8.0))
-        .min_h(px(32.0))
+        .when(phone, |row| row.min_h(px(32.0)))
+        .when(!phone, |row| row.h(px(32.0)))
         .child(words)
         .child(unpin)
         .into_element()
