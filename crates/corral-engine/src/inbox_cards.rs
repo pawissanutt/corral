@@ -66,6 +66,7 @@ fn settled(resolution: InboxResolution) -> InboxOutcome {
         by: Actor::Auto,
         seq: None,
         note: None,
+        placement: None,
     }
 }
 
@@ -277,6 +278,7 @@ impl Store {
                 id: card.to_owned(),
                 approval: true,
             }),
+            placement: None,
         };
         self.insert_inbox(&mut item, None)?;
         Ok(Some(item))
@@ -424,6 +426,7 @@ impl Engine {
                 by: self.actor,
                 seq: None,
                 note: answer_note(&item, choices, text),
+                placement: None,
             });
             store.write_inbox(&item)?;
             self.end_card_block(store, &item)?;
@@ -524,6 +527,7 @@ impl Engine {
                         by: attempt.by,
                         seq: None,
                         note: attempt.note,
+                        placement: None,
                     });
                 }
                 AttemptEnd::NotStarted => {}
@@ -591,6 +595,7 @@ impl Engine {
                         id: card.card.clone(),
                         approval: card.approval,
                     }),
+                    placement: None,
                 };
                 store.insert_inbox(&mut item, None)?;
             }

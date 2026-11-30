@@ -67,6 +67,9 @@ impl AppState {
     /// press that made it was not already its confirmation.
     pub fn dispatch(&self, act: Act) {
         if !untracked(|| self.daemon()) {
+            if matches!(act.op, corral_types::Op::InboxDecidePlacement { .. }) {
+                self.inbox_settled(&act.key, false);
+            }
             self.toast(NO_SOURCE);
             return;
         }
@@ -93,6 +96,7 @@ impl AppState {
             self.simulate(&act);
             return;
         }
+        let placement = matches!(act.op, corral_types::Op::InboxDecidePlacement { .. });
         let sent = requests::submit(
             key.to_string(),
             OpSubmit {
@@ -102,6 +106,9 @@ impl AppState {
         );
         if !sent {
             self.watching.update(|watching| _ = watching.remove(&key));
+            if placement {
+                self.inbox_settled(&key, false);
+            }
             self.toast(format!(
                 "{} · Not sent: the connection task is not running.",
                 act.title
@@ -378,6 +385,9 @@ impl AppState {
                     }
                 });
                 for act in orphaned {
+                    if matches!(act.op, corral_types::Op::InboxDecidePlacement { .. }) {
+                        self.inbox_settled(&act.key, false);
+                    }
                     self.toast(format!(
                         "{} · outcome unknown: corrald changed before it answered",
                         act.title
@@ -440,6 +450,9 @@ impl AppState {
                     });
                 });
                 for (act, status) in settled {
+                    if matches!(act.op, corral_types::Op::InboxDecidePlacement { .. }) {
+                        self.inbox_settled(&act.key, matches!(status, ActStatus::Done));
+                    }
                     match status {
                         ActStatus::Refused(refusal) => self.refusal.set(Some(RefusalSheet {
                             title: act.title,

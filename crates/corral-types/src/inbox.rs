@@ -4,6 +4,7 @@
 //! An item is a thin index over a canonical source, never a copy of it:
 //! - a **handoff** is created explicitly (`corral inbox handoff`) and names its project, an
 //!   optional task and canonical artifact references (`T-12:3`); the owner acknowledges it;
+//! - a **document placement** proposes an exact artifact and destination without publishing;
 //! - a **question** is the engine's own required action: a task's `blocked` event. Its
 //!   source is that event's sequence number (`blocked:<seq>`), the same block Needs Me
 //!   shows. It is answered only through the task's existing operations (Reply, Retry, …);
@@ -13,7 +14,10 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::Actor;
+use crate::{
+    Actor,
+    placement::{PlacementResult, PlacementTarget},
+};
 
 /// At most this many bytes of a title (cut on a character boundary).
 pub const INBOX_TITLE_MAX: usize = 200;
@@ -31,6 +35,8 @@ pub enum InboxKind {
     Handoff,
     /// A required owner action (a task's block); answered through the task.
     Question,
+    /// An explicit, nonblocking suggestion for Insight › Documents.
+    DocumentPlacement,
     #[serde(other)]
     Other,
 }
@@ -40,6 +46,7 @@ impl InboxKind {
         match self {
             Self::Handoff => "handoff",
             Self::Question => "question",
+            Self::DocumentPlacement => "document_placement",
             Self::Other => "other",
         }
     }
@@ -62,6 +69,9 @@ pub enum InboxResolution {
     Cleared,
     /// A newer block replaced this one; the newer item carries the open action.
     Superseded,
+    Accepted,
+    Redirected,
+    Dismissed,
     #[serde(other)]
     Other,
 }
@@ -77,6 +87,9 @@ impl InboxResolution {
             Self::Dropped => "dropped",
             Self::Cleared => "cleared",
             Self::Superseded => "superseded",
+            Self::Accepted => "accepted",
+            Self::Redirected => "redirected",
+            Self::Dismissed => "dismissed",
             Self::Other => "other",
         }
     }
@@ -94,6 +107,9 @@ pub struct InboxOutcome {
     /// arguments or approval payloads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The destination actually accepted, not the proposed one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<PlacementResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,7 +118,7 @@ pub struct InboxItem {
     pub id: String,
     pub kind: InboxKind,
     /// The canonical source action: `blocked:<event seq>` for a question,
-    /// `handoff:<key>` for a handoff.
+    /// `handoff:<key>` for a handoff, or `proposal:<digest>` for a placement.
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
@@ -132,6 +148,9 @@ pub struct InboxItem {
     /// leaves without such a failure, which makes it the outcome.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<InboxAttempt>,
+    /// The proposed destination as it was seen at submission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<PlacementTarget>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

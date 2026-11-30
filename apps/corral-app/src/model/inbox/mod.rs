@@ -6,7 +6,8 @@
 //! Reading is not resolving: selecting an unread item sends `InboxRead` once, and Mark unread
 //! sends it back. A handoff in To review is acknowledged (`InboxAcknowledge`); a question never
 //! is: it is answered through its task's own operations, the decision band the Tasks inspector
-//! shows. History is read-only.
+//! shows. A document placement is nonblocking: Accept, Redirect or Dismiss (`placement`).
+//! History is read-only.
 
 use corral_protocol::detail::{DetailBody, DetailRef};
 use corral_types::Op;
@@ -18,6 +19,8 @@ use crate::model::id::IdSupply;
 use crate::model::projects::Scope;
 use crate::model::work::{age, when_at};
 use crate::model::{Effect, Hue};
+
+pub mod placement;
 
 pub const TITLE: &str = "Inbox";
 pub const TO_REVIEW: &str = "To review";
@@ -53,6 +56,12 @@ pub struct State {
     pub query: String,
     pub selected: Option<String>,
     pub ids: IdSupply,
+    /// A placement's Redirect, open for one item.
+    pub redirect: Option<placement::Redirect>,
+    /// A placement decision on its way.
+    pub sent: Option<placement::Sent>,
+    /// The item whose last decision corrald refused: it stays open, to decide again.
+    pub refused: Option<String>,
 }
 
 impl State {
@@ -68,6 +77,7 @@ impl State {
         if self.history != history {
             self.history = history;
             self.selected = None;
+            self.redirect = None;
         }
     }
 
@@ -92,6 +102,13 @@ impl State {
     /// it is already on its way (`pending`). A read that failed is sent again next time.
     pub fn select(&mut self, feed: &Feed, scope: &Scope, id: &str, pending: bool) -> Vec<Effect> {
         self.selected = Some(id.to_owned());
+        if self
+            .redirect
+            .as_ref()
+            .is_some_and(|redirect| redirect.item != id)
+        {
+            self.redirect = None;
+        }
         let unread = items(feed, &self.target(scope))
             .iter()
             .any(|item| item.id == id && item.read.is_none());
@@ -179,6 +196,8 @@ pub enum Answer {
     /// A question a session host holds as a live card: answered only on that card, where Needs
     /// Me answers it too, never by acknowledging or an ordinary reply.
     OnCard { session: String, card: String },
+    /// A document placement in To review: Accept, Redirect or Dismiss; never required.
+    Placement,
     /// History, or a question without a task: nothing to do here.
     None,
 }
@@ -197,6 +216,7 @@ pub struct Inspector {
     pub outcome: Option<String>,
     pub note: Option<String>,
     pub answer: Answer,
+    pub placement: Option<placement::Proposal>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +232,7 @@ pub fn kind_word(kind: InboxKind) -> &'static str {
     match kind {
         InboxKind::Handoff => "Handoff",
         InboxKind::Question => "Question",
+        InboxKind::DocumentPlacement => placement::KIND,
         InboxKind::Other => "Item",
     }
 }
@@ -219,7 +240,7 @@ pub fn kind_word(kind: InboxKind) -> &'static str {
 fn kind_hue(kind: InboxKind) -> Hue {
     match kind {
         InboxKind::Question => Hue::You,
-        InboxKind::Handoff => Hue::Worker,
+        InboxKind::Handoff | InboxKind::DocumentPlacement => Hue::Worker,
         InboxKind::Other => Hue::Neutral,
     }
 }
@@ -234,6 +255,9 @@ pub fn resolution_word(resolution: InboxResolution) -> &'static str {
         InboxResolution::Dropped => "Dropped",
         InboxResolution::Cleared => "Cleared",
         InboxResolution::Superseded => "Superseded by a newer block",
+        InboxResolution::Accepted => "Accepted",
+        InboxResolution::Redirected => "Redirected",
+        InboxResolution::Dismissed => "Dismissed",
         InboxResolution::Other => "Resolved",
     }
 }
@@ -309,6 +333,7 @@ pub fn answer(item: &InboxItem) -> Answer {
     match (item.kind, &item.task) {
         (InboxKind::Question, Some(task)) => Answer::ThroughTask(task.clone()),
         (InboxKind::Question, None) => Answer::None,
+        (InboxKind::DocumentPlacement, _) => Answer::Placement,
         (InboxKind::Handoff | InboxKind::Other, _) => Answer::Acknowledge,
     }
 }
@@ -352,6 +377,7 @@ fn inspect(item: &InboxItem, feed: &Feed) -> Inspector {
             .as_ref()
             .and_then(|outcome| outcome.note.clone()),
         answer: answer(item),
+        placement: placement::proposal(item),
     }
 }
 
@@ -360,11 +386,11 @@ fn empty(history: bool, filtered: bool, scoped: bool) -> Status {
         (_, true) => ("Nothing matches", "No item matches every word typed."),
         (false, false) => (
             "Nothing to review",
-            "Handoffs and questions brought to you show here until they are resolved.",
+            "Handoffs, questions and document proposals brought to you show here until they are resolved.",
         ),
         (true, false) => (
             "No history yet",
-            "Acknowledged handoffs and answered questions are kept here.",
+            "Acknowledged handoffs, answered questions and decided proposals are kept here.",
         ),
     };
     let words = if scoped {

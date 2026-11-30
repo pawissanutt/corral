@@ -221,6 +221,8 @@ fn op_verb(op: &Op) -> Option<Verb> {
         | Op::InboxHandoff { .. }
         | Op::InboxRead { .. }
         | Op::InboxAcknowledge { .. }
+        | Op::InboxProposePlacement { .. }
+        | Op::InboxDecidePlacement { .. }
         | Op::Sync => return None,
     })
 }

@@ -17,6 +17,7 @@ mod gate_attempt;
 pub mod inbox;
 pub mod lenses;
 mod op;
+pub mod placement;
 pub mod pricing;
 mod references;
 mod system;

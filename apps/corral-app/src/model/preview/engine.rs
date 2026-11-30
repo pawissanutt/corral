@@ -115,7 +115,11 @@ fn apply(feed: &mut Feed, op: &Op, force: bool) -> Applied {
                 "Preview usage comes from its sample runs; nothing was recorded".into(),
             ));
         }
-        Op::InboxHandoff { .. } | Op::InboxRead { .. } | Op::InboxAcknowledge { .. } => {
+        Op::InboxHandoff { .. }
+        | Op::InboxRead { .. }
+        | Op::InboxAcknowledge { .. }
+        | Op::InboxProposePlacement { .. }
+        | Op::InboxDecidePlacement { .. } => {
             return inbox::apply(feed, op).unwrap_or(Ok(None));
         }
         _ => crate::model::act::target(op).unwrap_or_default().to_owned(),
@@ -179,7 +183,9 @@ fn apply(feed: &mut Feed, op: &Op, force: bool) -> Applied {
         | Op::UsageAdd { .. }
         | Op::InboxHandoff { .. }
         | Op::InboxRead { .. }
-        | Op::InboxAcknowledge { .. } => {}
+        | Op::InboxAcknowledge { .. }
+        | Op::InboxProposePlacement { .. }
+        | Op::InboxDecidePlacement { .. } => {}
     }
     Ok(Some(id))
 }

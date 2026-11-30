@@ -15,6 +15,9 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::{Engine, config::reserved_project_name, error::refuse, store::Store};
 
+#[path = "project_placement.rs"]
+mod placement;
+
 pub(crate) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS document_folders(
         n INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL,
@@ -48,14 +51,19 @@ impl Engine {
     pub fn apply_document(&self, op: DocumentOp) -> Result<String> {
         if self.actor != Actor::Owner {
             return Err(refuse(
-                "only the owner curates Insight › Documents; attach the artifact and tell the owner instead",
+                "only the owner curates Insight › Documents; use corral inbox propose to suggest a placement",
                 vec![],
             ));
         }
         self.require_document_project(op.project())?;
+        self.store
+            .transaction(|store| self.apply_document_in(store, op))
+    }
+
+    fn apply_document_in(&self, store: &Store, op: DocumentOp) -> Result<String> {
         let at = Timestamp::now().to_string();
         let actor = self.actor;
-        self.store.transaction(|store| match op {
+        match op {
             DocumentOp::FolderCreate {
                 project,
                 parent,
@@ -114,11 +122,9 @@ impl Engine {
                 }
                 let name: String = store
                     .connection
-                    .query_row(
-                        "SELECT name FROM document_folders WHERE n=?1",
-                        [n],
-                        |row| row.get(0),
-                    )
+                    .query_row("SELECT name FROM document_folders WHERE n=?1", [n], |row| {
+                        row.get(0)
+                    })
                     .context("read document folder name")?;
                 store.refuse_sibling(&project, parent, &name, Some(n))?;
                 store
@@ -198,13 +204,24 @@ impl Engine {
                 let artifact = self.require_project_artifact(store, &project, &artifact)?;
                 if current.1 == artifact {
                     return Err(refuse(
-                        format!("{document} revision {} already publishes {artifact}", current.0),
+                        format!(
+                            "{document} revision {} already publishes {artifact}",
+                            current.0
+                        ),
                         vec![],
                     ));
                 }
                 let note = optional_text("revision note", note, NOTE_CHARS)?;
                 let links = self.validated_links(store, &project, links)?;
-                store.insert_revision(n, current.0 + 1, &artifact, note.as_deref(), &at, actor, &links)?;
+                store.insert_revision(
+                    n,
+                    current.0 + 1,
+                    &artifact,
+                    note.as_deref(),
+                    &at,
+                    actor,
+                    &links,
+                )?;
                 store.touch_document(n, &at)?;
                 Ok(document_id(n))
             }
@@ -219,7 +236,10 @@ impl Engine {
                     .transpose()?;
                 store
                     .connection
-                    .execute("UPDATE documents SET folder=?1 WHERE n=?2", params![folder, n])
+                    .execute(
+                        "UPDATE documents SET folder=?1 WHERE n=?2",
+                        params![folder, n],
+                    )
                     .context("move document")?;
                 store.touch_document(n, &at)?;
                 Ok(document_id(n))
@@ -242,7 +262,10 @@ impl Engine {
                     let title = text("document title", &title, TITLE_CHARS)?;
                     store
                         .connection
-                        .execute("UPDATE documents SET title=?1 WHERE n=?2", params![title, n])
+                        .execute(
+                            "UPDATE documents SET title=?1 WHERE n=?2",
+                            params![title, n],
+                        )
                         .context("rename document")?;
                 }
                 if let Some(doc_type) = doc_type {
@@ -270,7 +293,7 @@ impl Engine {
                 store.touch_document(n, &at)?;
                 Ok(document_id(n))
             }
-        })
+        }
     }
 
     /// A configured project's whole tree; empty until the owner curates it.
@@ -331,35 +354,11 @@ impl Engine {
         if !store.has_documents()? {
             return Ok(None);
         }
-        let Some(document) = store
-            .connection
-            .query_row(
-                &format!("SELECT {DOCUMENT_COLUMNS} WHERE d.n=?1 AND d.project=?2"),
-                params![n, project],
-                document_row,
-            )
-            .optional()
-            .context("read document")?
-            .transpose()?
-        else {
+        let Some(document) = store.document_head(project, n)? else {
             return Ok(None);
         };
         let document = self.withhold_source(store, document)?;
-        let mut path = Vec::new();
-        let mut folder = document.folder.as_deref().and_then(|id| parse_id(id, 'F'));
-        while let Some(current) = folder {
-            let row = store
-                .connection
-                .query_row(
-                    "SELECT n, project, parent, name, created FROM document_folders WHERE n=?1",
-                    [current],
-                    folder_row,
-                )
-                .context("read document folder path")??;
-            folder = row.parent.as_deref().and_then(|id| parse_id(id, 'F'));
-            path.push(row);
-        }
-        path.reverse();
+        let path = store.document_folder_path(project, document.folder.as_deref())?;
         let mut statement = store
             .connection
             .prepare(
@@ -568,6 +567,40 @@ impl Store {
                 |row| row.get(0),
             )
             .context("check for document tables")
+    }
+
+    fn document_head(&self, project: &str, n: i64) -> Result<Option<Document>> {
+        self.connection
+            .query_row(
+                &format!("SELECT {DOCUMENT_COLUMNS} WHERE d.n=?1 AND d.project=?2"),
+                params![n, project],
+                document_row,
+            )
+            .optional()
+            .context("read document")?
+            .transpose()
+    }
+
+    fn document_folder_path(
+        &self,
+        project: &str,
+        folder: Option<&str>,
+    ) -> Result<Vec<DocumentFolder>> {
+        let mut path = Vec::new();
+        let mut folder = folder
+            .map(|id| self.require_folder(project, id))
+            .transpose()?;
+        while let Some(current) = folder {
+            let row = self.connection.query_row(
+                "SELECT n, project, parent, name, created FROM document_folders WHERE n=?1 AND project=?2",
+                params![current, project],
+                folder_row,
+            ).context("read document folder path")??;
+            folder = row.parent.as_deref().and_then(|id| parse_id(id, 'F'));
+            path.push(row);
+        }
+        path.reverse();
+        Ok(path)
     }
 
     fn require_folder(&self, project: &str, id: &str) -> Result<i64> {

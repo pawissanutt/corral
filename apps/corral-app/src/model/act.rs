@@ -220,6 +220,8 @@ pub fn target(op: &Op) -> Option<&str> {
         | Op::InboxHandoff { .. }
         | Op::InboxRead { .. }
         | Op::InboxAcknowledge { .. }
+        | Op::InboxProposePlacement { .. }
+        | Op::InboxDecidePlacement { .. }
         | Op::Sync => None,
     }
 }
@@ -281,6 +283,10 @@ pub fn label(op: &Op, force: bool) -> String {
         Op::InboxRead { read: true, .. } => "Mark read".into(),
         Op::InboxRead { .. } => "Mark unread".into(),
         Op::InboxAcknowledge { .. } => "Acknowledge".into(),
+        Op::InboxProposePlacement { .. } => "Propose a placement".into(),
+        Op::InboxDecidePlacement { decision, .. } => {
+            crate::model::inbox::placement::decision_label(decision).into()
+        }
         Op::Sync => "Sync".into(),
     }
 }

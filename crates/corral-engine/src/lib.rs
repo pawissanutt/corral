@@ -213,6 +213,12 @@ impl Engine {
             Op::InboxHandoff { handoff } => inbox_applied(self.inbox_handoff(handoff)?),
             Op::InboxRead { id, read } => inbox_applied(self.inbox_read(&id, read)?),
             Op::InboxAcknowledge { id } => inbox_applied(self.inbox_acknowledge(&id)?),
+            Op::InboxProposePlacement { proposal } => {
+                inbox_applied(self.inbox_propose_placement(proposal)?)
+            }
+            Op::InboxDecidePlacement { id, decision } => {
+                inbox_applied(self.inbox_decide_placement(&id, decision)?)
+            }
             Op::Sync => {
                 self.sync()?;
                 Applied::default()

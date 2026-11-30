@@ -7,6 +7,9 @@
 use corral_protocol::detail::{DetailBody, DetailRef, InboxPage};
 use corral_protocol::rows::InboxCount;
 use corral_types::inbox::{InboxItem, InboxKind, InboxOutcome, InboxResolution};
+use corral_types::placement::{
+    PlacementDestination, PlacementPage, PlacementResult, PlacementTarget,
+};
 use corral_types::{Actor, EventKind, Status};
 
 use super::sample::{DAY, HOUR, MINUTE};
@@ -54,6 +57,7 @@ fn artifact(feed: &Feed, task: &str, title: &str) -> Option<String> {
 
 fn handoff(feed: &Feed, id: &str, task: &str, title: &str, summary: &str, at: u64) -> InboxItem {
     InboxItem {
+        placement: None,
         id: id.into(),
         kind: InboxKind::Handoff,
         source: format!("handoff:{}-{id}", task.to_lowercase()),
@@ -85,6 +89,7 @@ pub(super) fn populate(feed: &mut Feed) {
     done.artifacts.extend(artifact(feed, "T-1", "plan.md"));
     done.read = Some(ago(feed, 2 * DAY - HOUR));
     done.outcome = Some(InboxOutcome {
+        placement: None,
         resolution: InboxResolution::Acknowledged,
         at: ago(feed, 2 * DAY - HOUR),
         by: Actor::Owner,
@@ -107,9 +112,120 @@ pub(super) fn populate(feed: &mut Feed) {
     let rows = [Some(done), answered, Some(open)]
         .into_iter()
         .flatten()
+        .chain(placements(feed))
         .collect();
     keep(feed, rows);
     settle(feed);
+}
+
+/// The sample's document placements in `T-2`'s project, proposed from its library as the
+/// sample seeds it: a new document in a new folder under `F-1` (`I-4`); a revision of `D-1`
+/// proposed when it was at revision 1, so accepting it is refused until it is redirected to
+/// `D-1` as it is now (`I-5`); and an accepted one in History that went to `D-1` revision 2
+/// (`I-6`).
+fn placements(feed: &Feed) -> Vec<InboxItem> {
+    let Some(project) = record(feed, "T-2").and_then(|record| record.task.project) else {
+        return Vec::new();
+    };
+    let Some(library) = crate::model::documents::served_tree(feed, &project).cloned() else {
+        return Vec::new();
+    };
+    let (Some(brief), Some(report)) = (
+        artifact(feed, "T-2", "actions-menu-brief.md"),
+        artifact(feed, "T-2", "actions-menu-report.md"),
+    ) else {
+        return Vec::new();
+    };
+    let Some(findings) = library.documents.iter().find(|held| held.id == "D-1") else {
+        return Vec::new();
+    };
+    let routing: Vec<_> = library
+        .folders
+        .iter()
+        .filter(|folder| folder.id == "F-1")
+        .cloned()
+        .collect();
+    let proposal = |id: &str, title: &str, reason: &str, source: &str, at: u64| InboxItem {
+        id: id.into(),
+        kind: InboxKind::DocumentPlacement,
+        source: format!("proposal:{}", id.to_lowercase()),
+        project: Some(project.clone()),
+        task: Some("T-2".into()),
+        run: None,
+        title: title.into(),
+        summary: Some(reason.into()),
+        artifacts: vec![source.to_owned()],
+        from: Actor::Agent,
+        attempt: None,
+        created: ago(feed, at),
+        read: None,
+        card: None,
+        outcome: None,
+        placement: None,
+    };
+    let mut create = proposal(
+        "I-4",
+        "Session actions brief",
+        "Every later actions task follows this brief; keep it beside the rollout findings, in a folder of its own.",
+        &brief,
+        40 * MINUTE,
+    );
+    create.placement = PlacementTarget::from_tree(
+        &library,
+        PlacementDestination::Create {
+            folder: Some("F-1".into()),
+            new_folder: Some("Briefs".into()),
+        },
+    );
+    let page = PlacementPage {
+        title: findings.title.clone(),
+        updated: findings.updated,
+    };
+    let mut stale = proposal(
+        "I-5",
+        "Rollout findings",
+        "The findings should carry the brief they answer as their newest revision.",
+        &brief,
+        3 * HOUR,
+    );
+    stale.placement = Some(PlacementTarget {
+        destination: PlacementDestination::Update {
+            document: "D-1".into(),
+            revision: findings.revision.saturating_sub(1).max(1),
+        },
+        path: routing.clone(),
+        document: Some(page.clone()),
+    });
+    let mut accepted = proposal(
+        "I-6",
+        "Rollout findings",
+        "The final report supersedes the draft the findings were published from.",
+        &report,
+        2 * HOUR + 30 * MINUTE,
+    );
+    accepted.read = Some(ago(feed, 2 * HOUR + 10 * MINUTE));
+    accepted.placement = Some(PlacementTarget {
+        destination: PlacementDestination::Update {
+            document: "D-1".into(),
+            revision: 1,
+        },
+        path: routing.clone(),
+        document: Some(page),
+    });
+    accepted.outcome = Some(InboxOutcome {
+        resolution: InboxResolution::Accepted,
+        at: ago(feed, 2 * HOUR),
+        by: Actor::Owner,
+        seq: None,
+        note: None,
+        placement: Some(PlacementResult {
+            document: "D-1".into(),
+            revision: findings.revision,
+            title: findings.title.clone(),
+            path: routing,
+        }),
+    });
+    vec![create, stale, accepted]
 }
 
 /// A question on a task that is no longer Blocked, answered by the owner a day ago.
@@ -122,6 +238,7 @@ fn answered_question(feed: &Feed) -> Option<InboxItem> {
         .find(|event| event.task.as_deref() == Some(task))?
         .seq;
     Some(InboxItem {
+        placement: None,
         id: "I-2".into(),
         kind: InboxKind::Question,
         source: format!("blocked:{seq}"),
@@ -137,6 +254,7 @@ fn answered_question(feed: &Feed) -> Option<InboxItem> {
         read: Some(ago(feed, DAY + 2 * HOUR)),
         card: None,
         outcome: Some(InboxOutcome {
+            placement: None,
             resolution: InboxResolution::Answered,
             at: ago(feed, DAY + 2 * HOUR - 20 * MINUTE),
             by: Actor::Owner,
@@ -198,6 +316,7 @@ pub(super) fn settle(feed: &mut Feed) {
             item.open() && item.kind == InboxKind::Question && item.task.as_deref() == Some(id)
         }) {
             item.outcome = Some(InboxOutcome {
+                placement: None,
                 resolution: InboxResolution::Superseded,
                 at: event.ts,
                 by: event.actor,
@@ -206,6 +325,7 @@ pub(super) fn settle(feed: &mut Feed) {
             });
         }
         let item = InboxItem {
+            placement: None,
             id: next_id(&rows),
             kind: InboxKind::Question,
             source,
@@ -250,6 +370,7 @@ fn close(feed: &Feed, rows: &mut [InboxItem], task: &str) {
             });
         item.outcome = Some(match settled {
             Some((event, resolution)) => InboxOutcome {
+                placement: None,
                 resolution,
                 at: event.ts,
                 by: event.actor,
@@ -260,6 +381,7 @@ fn close(feed: &Feed, rows: &mut [InboxItem], task: &str) {
                     .filter(|text| !text.trim().is_empty()),
             },
             None => InboxOutcome {
+                placement: None,
                 resolution: InboxResolution::Cleared,
                 at: ago(feed, 0),
                 by: Actor::Auto,

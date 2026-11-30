@@ -89,7 +89,7 @@ impl Store {
             .context("check for inbox table")
     }
 
-    fn insert_inbox(&self, item: &mut InboxItem, hash: Option<&str>) -> Result<()> {
+    pub(crate) fn insert_inbox(&self, item: &mut InboxItem, hash: Option<&str>) -> Result<()> {
         self.connection
             .execute(
                 "INSERT INTO inbox(source,kind,project,task,open,unread,hash,card_session,card,document)
@@ -109,7 +109,7 @@ impl Store {
         self.write_inbox(item)
     }
 
-    fn write_inbox(&self, item: &InboxItem) -> Result<()> {
+    pub(crate) fn write_inbox(&self, item: &InboxItem) -> Result<()> {
         let seq = seq_of(&item.id)?;
         self.connection
             .execute(
@@ -173,7 +173,7 @@ impl Store {
         self.require_inbox(&format!("I-{seq}")).map(Some)
     }
 
-    fn require_inbox(&self, id: &str) -> Result<InboxItem> {
+    pub(crate) fn require_inbox(&self, id: &str) -> Result<InboxItem> {
         self.inbox_item(id)?.ok_or_else(|| {
             refuse(
                 format!("inbox item {id} does not exist; use corral inbox list"),
@@ -307,6 +307,7 @@ impl Store {
             read: None,
             outcome: None,
             card,
+            placement: None,
         };
         self.insert_inbox(&mut item, None)
     }
@@ -329,6 +330,7 @@ impl Store {
                 note: note
                     .map(|note| bounded(note, INBOX_SUMMARY_MAX))
                     .filter(|note| !note.is_empty()),
+                placement: None,
             });
             self.write_inbox(&item)?;
         }
@@ -564,6 +566,7 @@ impl Engine {
                 read: None,
                 outcome: None,
                 card: None,
+                placement: None,
             };
             store.insert_inbox(&mut item, Some(&hash))?;
             Ok(item)
@@ -588,6 +591,12 @@ impl Engine {
         self.require_owner("acknowledging a handoff")?;
         self.store.transaction(|store| {
             let mut item = store.require_inbox(id)?;
+            if item.kind == InboxKind::DocumentPlacement {
+                return Err(refuse(
+                    format!("{id} is a document placement: accept, redirect or dismiss it in the Inbox"),
+                    vec![],
+                ));
+            }
             if item.kind != InboxKind::Handoff {
                 let next: Vec<Next> = item
                     .task
@@ -610,6 +619,7 @@ impl Engine {
                     by: self.actor,
                     seq: None,
                     note: None,
+                    placement: None,
                 });
                 store.write_inbox(&item)?;
             }
@@ -617,8 +627,8 @@ impl Engine {
         })
     }
 
-    /// The owner's Inbox is the owner's to read and acknowledge; agents only hand off.
-    fn require_owner(&self, action: &str) -> Result<()> {
+    /// Only the owner may read or resolve Inbox items; agents can bring them to the Inbox.
+    pub(crate) fn require_owner(&self, action: &str) -> Result<()> {
         if self.actor != Actor::Owner {
             return Err(refuse(format!("{action} is the owner's"), vec![]));
         }
@@ -641,10 +651,32 @@ fn search_text(item: &InboxItem) -> String {
         item.summary.as_deref(),
         outcome.map(|outcome| outcome.resolution.as_str()),
         outcome.and_then(|outcome| outcome.note.as_deref()),
+        outcome
+            .and_then(|outcome| outcome.placement.as_ref())
+            .map(|result| result.document.as_str()),
+        outcome
+            .and_then(|outcome| outcome.placement.as_ref())
+            .map(|result| result.title.as_str()),
     ]
     .into_iter()
     .flatten()
     .chain(item.artifacts.iter().map(String::as_str))
+    .chain(
+        item.placement
+            .iter()
+            .flat_map(|target| target.search_words()),
+    )
+    .chain(
+        outcome
+            .and_then(|outcome| outcome.placement.as_ref())
+            .into_iter()
+            .flat_map(|result| {
+                result
+                    .path
+                    .iter()
+                    .flat_map(|folder| [folder.id.as_str(), folder.name.as_str()])
+            }),
+    )
     .collect::<Vec<_>>()
     .join("\n")
     .to_lowercase()

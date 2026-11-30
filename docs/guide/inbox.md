@@ -9,10 +9,12 @@ Artifacts stores what work produced; Documents (T-2176) organizes what is worth 
 | Kind | Created by | Source action (`source`) | Leaves To review when |
 |---|---|---|---|
 | `handoff` | `corral inbox handoff` (agent or owner) | `handoff:<key>` | the owner acknowledges it |
+| document placement proposal | `corral inbox propose` (agent or owner) | `proposal:<key>` | the owner accepts, redirects, or dismisses it |
 | `question` | the engine, in the same transaction as a task's `blocked` event | `blocked:<event seq>` | the task leaves Blocked, or its card is answered |
 | `question` | corrald, when a chat or build shows a question card (Needs Me's chat and build blockers) | `card:<session>/<card id>` | its card is answered, or the session moves on without it |
 
 Nothing else creates items: completions, artifact attachments, logs and other events do not.
+A placement proposal links an existing artifact; it does not itself change Documents.
 
 A question is the same required action Needs Me shows. Reading an item never changes its
 outcome, and acknowledging a question is refused with the task's next steps: dismissal cannot
@@ -76,8 +78,8 @@ which may be an approval's command.
 ## Shared conventions (with Documents)
 
 - **Project**: a configured project ID. Every handoff has one (given, or its task's).
-- **Source action**: `<kind>:<id>` as above; a later document proposal uses
-  `proposal:<key>` with the same idempotency rule.
+- **Source action**: `<kind>:<id>` as above. Proposal keys are derived automatically from
+  canonical proposal content; handoffs may supply their own key.
 - **Artifact references**: canonical `T-12:3` (or `<project>:<n>`), validated on creation and
   linked, never copied.
 - **Item IDs**: `I-<n>`, stable for the item's life.
@@ -87,6 +89,10 @@ which may be an approval's command.
 ```bash
 corral inbox handoff "Routing audit ready" -p corral --task T-12 \
   --summary "Report and rollout findings" --artifact T-12:3 --key audit-1
+corral inbox propose "Refresh routing guide" -p corral --artifact T-12:3 \
+  --reason "Includes the new routing findings" --document D-4 --revision 2
+corral inbox propose "Routing audit" -p corral --artifact T-12:3 \
+  --reason "Keep the audit available" --folder F-2 --new-folder Audits
 corral inbox list [--history] [-p PROJECT] [WORDS...]
 corral inbox read I-4 [--unread]
 corral inbox ack I-4
@@ -94,13 +100,31 @@ corral inbox ack I-4
 
 A retried handoff with the same `--key` and content returns the first item; the same key
 with different content is refused.
-Agents may only hand off: reading and acknowledging are the owner's, and acknowledging leaves
-the read state as it was. Search matches every word, case-insensitively, against the item's
-shown text, its outcome and the owner's note.
+Agents may hand off and propose placements; reading, acknowledging, and proposal decisions are
+the owner's. Acknowledging leaves the read state as it was. Search matches every word,
+case-insensitively, against the item's shown text, its outcome and the owner's note.
+
+Use `corral doc list PROJECT` to find folders, document IDs and their current revisions.
+Prefer proposing an update to an existing document over making a new page when the existing
+page is the right home. Give both `--document D-N` and its current `--revision N`; the title
+is the suggestion's title, not a rename of the page. Otherwise propose a new page: omit
+`--folder` for the project root, or provide `--folder F-N` for an existing folder. New folders
+are explicit: `--new-folder NAME` proposes one under that folder, or under the root if no
+folder is given. A page created from a proposal starts with type `document`. In Activity › Inbox,
+the owner can open the exact source, accept the proposal, redirect it, or dismiss it. History
+records the outcome and, if accepted or redirected, links to the resulting document revision.
+
+While the source still belongs to the project, retries with the same canonical proposal input
+return the same item automatically; no `--key` is needed. An identical decision retry returns
+the recorded result without publishing again.
+If acceptance fails because the target is stale, the proposal stays open. Review the current
+destination in Redirect and make a new decision (which can choose the same page at its new
+revision), or dismiss the proposal.
 
 ## Wire
 
 `inbox.v1`: `detail.get` with `{"kind":"inbox","history":false,"project":"corral","filter":"audit"}`
 serves `InboxPage { rows }` (at most 200, paged). Project rows carry
 `inbox: { open, unread }`, so any Inbox change moves the Projects topic. Changes go through
-`op.submit` with `inbox_handoff`, `inbox_read` and `inbox_acknowledge`.
+`op.submit` with `inbox_handoff`, `inbox_read`, `inbox_acknowledge`,
+`inbox_propose_placement` and `inbox_decide_placement`.

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ArtifactKind, DocumentOp, NewTask, Priority, Status, TaskEdit, Usage, UsageToken,
     inbox::NewHandoff,
+    placement::{NewPlacement, PlacementDecision, PlacementDestination},
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,6 +123,15 @@ pub enum Op {
     /// Acknowledge a handoff. A question is answered through its task instead.
     InboxAcknowledge {
         id: String,
+    },
+    /// Suggest a placement without mutating Documents.
+    InboxProposePlacement {
+        proposal: NewPlacement,
+    },
+    /// An owner decision on one exact placement, as reviewed.
+    InboxDecidePlacement {
+        id: String,
+        decision: PlacementDecision,
     },
     Sync,
 }
@@ -340,6 +350,24 @@ impl Next {
                 invocation(f, "inbox read", &[id], |f| flag(f, " --unread", !*read))
             }
             Op::InboxAcknowledge { id } => plain(f, "inbox ack", &[id]),
+            Op::InboxProposePlacement { proposal } => {
+                invocation(f, "inbox propose", &[&proposal.title], |f| {
+                    option(f, "-p", &proposal.project)?;
+                    option(f, "--artifact", &proposal.artifact)?;
+                    option(f, "--reason", &proposal.reason)?;
+                    match &proposal.destination {
+                        PlacementDestination::Create { folder, new_folder } => {
+                            optional(f, "--folder", folder.as_deref())?;
+                            optional(f, "--new-folder", new_folder.as_deref())
+                        }
+                        PlacementDestination::Update { document, revision } => {
+                            option(f, "--document", document)?;
+                            write!(f, " --revision {revision}")
+                        }
+                    }
+                })
+            }
+            Op::InboxDecidePlacement { id, .. } => write!(f, "(Activity › Inbox: decide {id})"),
             Op::Sync => f.write_str("sync"),
         }
     }

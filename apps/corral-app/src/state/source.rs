@@ -105,8 +105,15 @@ impl<S: Clone + 'static> StateSource<S> {
     }
 
     pub fn update(&self, update: impl FnOnce(&mut S)) {
-        self.selected(self.pinned.unwrap_or_else(|| self.data.get_untracked()))
-            .update(update);
+        self.update_for(
+            self.pinned.unwrap_or_else(|| self.data.get_untracked()),
+            update,
+        );
+    }
+
+    /// Settle a source-owned operation even if the user has switched away from its feed.
+    pub(super) fn update_for(&self, source: DataState, update: impl FnOnce(&mut S)) {
+        self.selected(source).update(update);
     }
 }
 

@@ -2,6 +2,9 @@ use corral_types::{Actor, DocumentLinks, DocumentOp};
 
 use crate::{ArtifactKind, Engine, as_refusal, config::Project};
 
+#[path = "project_placement_tests.rs"]
+mod placement;
+
 fn engine() -> (tempfile::TempDir, Engine) {
     let root = crate::tests::tempdir();
     let mut engine = Engine::init(root.path(), None).unwrap();

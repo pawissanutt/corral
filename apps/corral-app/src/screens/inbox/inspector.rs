@@ -2,7 +2,8 @@
 //! finder at it), its task, its outcome with the owner's note; then what can be done. A
 //! handoff in To review is acknowledged; a question in To review shows its task's decision
 //! band, the same Reply, Retry and other steps the Tasks inspector offers, and the task page,
-//! never an acknowledge; History is read-only.
+//! never an acknowledge; a document placement shows its proposal and is accepted, redirected
+//! or dismissed (`placement.rs`); History is read-only.
 
 use nsh_core::prelude::*;
 
@@ -125,6 +126,12 @@ fn actions(app: AppState, shown: &Inspector, history: bool) -> Vec<AnyElement> {
             ));
             below.push(quiet(app, inbox::CARD_NOTE).into_element());
         }
+        Answer::Placement => {
+            let (buttons, under) =
+                super::placement::actions(app, &shown.id, shown.placement.as_ref());
+            row.extend(buttons);
+            below.extend(under);
+        }
         Answer::None => {}
     }
     if history {
@@ -174,7 +181,10 @@ pub(super) fn inspected(app: AppState, shown: Inspector, history: bool) -> AnyEl
         parts.push(h3(app, inbox::SUMMARY, None));
         parts.push(plain(app, summary).into_element());
     }
-    parts.extend(artifacts(app, &shown.artifacts));
+    match &shown.placement {
+        Some(proposal) => parts.extend(super::placement::proposal(app, proposal)),
+        None => parts.extend(artifacts(app, &shown.artifacts)),
+    }
     if let Some(outcome) = shown.outcome.clone() {
         parts.push(h3(app, inbox::OUTCOME, None));
         parts.push(plain(app, outcome).into_element());
