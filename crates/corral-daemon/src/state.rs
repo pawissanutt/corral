@@ -36,10 +36,8 @@ pub(crate) struct Shared {
     pub(crate) build_ops: Mutex<()>,
     /// The cards the last Inbox pass over chats and builds saw (`inbox_cards`).
     pub(crate) inbox_cards: Mutex<Option<u64>>,
-    /// Non-zero while answer attempts may wait for their host's word, so every Inbox pass
-    /// asks: it starts non-zero, since attempts kept before a restart are in the store, and a
-    /// pass clears it only if no attempt was recorded since it read it.
-    pub(crate) inbox_attempts: std::sync::atomic::AtomicU64,
+    /// Whether answer attempts may wait for their host's word, so every Inbox pass asks.
+    pub(crate) inbox_attempts: crate::inbox_cards::AttemptHint,
     /// What the in-flight ACP sends of each retained image copy know (`sessions::acp` images).
     pub(crate) acp_sidecars: Mutex<std::collections::HashMap<PathBuf, AcpSidecar>>,
     #[cfg(test)]
@@ -108,7 +106,7 @@ impl Shared {
             chat: Default::default(),
             build_ops: Mutex::default(),
             inbox_cards: Mutex::default(),
-            inbox_attempts: std::sync::atomic::AtomicU64::new(1),
+            inbox_attempts: Default::default(),
             acp_sidecars: Mutex::default(),
             #[cfg(test)]
             acp_host_override: Default::default(),

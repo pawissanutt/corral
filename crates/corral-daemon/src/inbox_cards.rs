@@ -4,7 +4,7 @@
 //! question is the task's block, bound to its card by the engine's sync.
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use anyhow::Result;
@@ -31,6 +31,44 @@ pub(crate) struct PendingCard {
 pub(crate) struct HeldCards {
     pub cards: Vec<PendingCard>,
     pub complete: bool,
+}
+
+/// Whether answer attempts may wait for their host's word, safe for overlapping passes: every
+/// recorded attempt takes a new generation that is never reused, and a pass that found none
+/// open marks only the generation it read as checked. A stale pass can never hide a newer
+/// attempt, and a new daemon starts with one unchecked generation, since attempts kept before
+/// a restart are in the store.
+#[derive(Debug)]
+pub(crate) struct AttemptHint {
+    recorded: AtomicU64,
+    checked: AtomicU64,
+}
+
+impl Default for AttemptHint {
+    fn default() -> Self {
+        Self {
+            recorded: AtomicU64::new(1),
+            checked: AtomicU64::new(0),
+        }
+    }
+}
+
+impl AttemptHint {
+    /// The generation a pass should check, if any is unchecked; read before the store.
+    pub(crate) fn pending(&self) -> Option<u64> {
+        let recorded = self.recorded.load(Ordering::Acquire);
+        (recorded > self.checked.load(Ordering::Acquire)).then_some(recorded)
+    }
+
+    /// An attempt was just persisted.
+    pub(crate) fn record(&self) {
+        self.recorded.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// A pass that read `generation` found no attempt open.
+    pub(crate) fn checked_through(&self, generation: u64) {
+        self.checked.fetch_max(generation, Ordering::AcqRel);
+    }
 }
 
 /// How long a closed, idle review may say nothing of an attempt before it counts as not
@@ -88,8 +126,8 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, HeldCards)]) -> 
             .lock()
             .unwrap_or_else(|error| error.into_inner())
     };
-    let attempts = shared.inbox_attempts.load(Ordering::Acquire);
-    if attempts == 0 && *last() == Some(fingerprint) {
+    let attempts = shared.inbox_attempts.pending();
+    if attempts.is_none() && *last() == Some(fingerprint) {
         return Ok(());
     }
     // Not held across the engine: a pass waiting on the store must not stall another reader's
@@ -97,13 +135,13 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, HeldCards)]) -> 
     let engine = shared.engine()?;
     engine.inbox_session_cards(&sessions, &cards)?;
     *last() = Some(fingerprint);
-    if attempts != 0 {
+    if let Some(generation) = attempts {
         let ended: Vec<&str> = sessions
             .iter()
             .filter(|seen| seen.ended)
             .map(|seen| seen.session.as_str())
             .collect();
-        settle_attempts(shared, &engine, &ended, attempts)?;
+        settle_attempts(shared, &engine, &ended, generation)?;
     }
     Ok(())
 }
@@ -149,12 +187,9 @@ fn settle_attempts(
                 .unwrap_or_else(|error| error.into_inner()) = None;
         }
     }
-    // An attempt recorded since `seen` was read moved the counter: it stays for the next pass.
+    // An attempt recorded since `seen` was read took a later generation: it stays unchecked.
     if open.is_empty() || engine.store.inbox_open_attempts()?.is_empty() {
-        let _ =
-            shared
-                .inbox_attempts
-                .compare_exchange(seen, 0, Ordering::AcqRel, Ordering::Acquire);
+        shared.inbox_attempts.checked_through(seen);
     }
     Ok(())
 }
@@ -206,10 +241,36 @@ pub(crate) fn answered(
                 .inbox_card_attempt(session, card, host, epoch, &choices, text, &scope)?
                 .is_some()
             {
-                shared.inbox_attempts.fetch_add(1, Ordering::AcqRel);
+                shared.inbox_attempts.record();
             }
         }
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AttemptHint;
+
+    /// Two overlapping passes both read the same generation and find nothing open; one marks
+    /// it checked, an attempt is then recorded, and the other, stale, marks its generation
+    /// checked too. The new attempt must stay pending.
+    #[test]
+    fn a_stale_pass_never_hides_a_newer_attempt() {
+        let hint = AttemptHint::default();
+        let first = hint.pending().expect("a new daemon checks the store once");
+        let second = hint.pending().unwrap();
+        hint.checked_through(first);
+        assert_eq!(hint.pending(), None);
+        hint.record();
+        hint.checked_through(second);
+        assert!(
+            hint.pending().is_some(),
+            "the attempt recorded meanwhile is not hidden"
+        );
+        let third = hint.pending().unwrap();
+        hint.checked_through(third);
+        assert_eq!(hint.pending(), None);
+    }
 }
