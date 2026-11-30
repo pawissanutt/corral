@@ -20,14 +20,18 @@ fn pressed(cx: Cx<'_>, key: &str, suffix: &str) -> bool {
 }
 
 /// Whether an opened row would have anything to show, without building it.
-pub(super) fn has_body(expanded: &[Section], raw: &Raw<'_>) -> bool {
+pub(super) fn has_body(expanded: &[Section], raw: &Raw<'_>, cx: Cx<'_>) -> bool {
     !expanded.is_empty()
         || !raw.output.trim().is_empty()
         || raw.diff.is_some()
         || raw.content.is_some()
-        || !raw.arguments.trim().is_empty()
-        || raw.call.is_some()
-        || raw.result.is_some()
+        || (cx.ui.raw_tools && recorded(raw))
+        || input(raw.arguments).is_some()
+}
+
+/// Whether the call has a raw record to show.
+fn recorded(raw: &Raw<'_>) -> bool {
+    !raw.arguments.trim().is_empty() || raw.call.is_some() || raw.result.is_some()
 }
 
 /// The opened row: its readable sections, Show more output when they were bounded, and Show
@@ -40,7 +44,8 @@ pub(super) fn opened(
     cx: Cx<'_>,
 ) -> (Vec<Section>, Option<Disclosure>, Option<Disclosure>) {
     let mut body = expanded;
-    if body.is_empty() {
+    let presented = !body.is_empty();
+    if !presented {
         body.extend(input(raw.arguments));
         body.extend(raw.diff.and_then(|patch| diff("diff", patch)));
         body.extend(raw.content.and_then(|content| written("content", content)));
@@ -48,7 +53,13 @@ pub(super) fn opened(
     let shows_output = body
         .iter()
         .any(|section| matches!(section, Section::Text { label, .. } if label == "output"));
-    if !shows_output {
+    // A presenter that drew its own view of a JSON result (diagnostics, locations, a corral
+    // read's fields) leaves that JSON to the raw record.
+    let json = matches!(
+        raw.output.trim_start().as_bytes().first(),
+        Some(b'{' | b'[')
+    );
+    if !shows_output && !(presented && json) {
         body.extend(text("output", raw.output));
     }
     let whole = pressed(cx, key, MORE_OUTPUT);
@@ -72,8 +83,7 @@ pub(super) fn opened(
 
 /// Show raw details, on a device that allows it; the record is formatted only once shown.
 fn raw_details(raw: &Raw<'_>, key: &str, cx: Cx<'_>) -> Option<Disclosure> {
-    let recorded = !raw.arguments.trim().is_empty() || raw.call.is_some() || raw.result.is_some();
-    if !cx.ui.raw_tools || !recorded {
+    if !cx.ui.raw_tools || !recorded(raw) {
         return None;
     }
     let open = pressed(cx, key, RAW_DETAILS);
@@ -106,14 +116,15 @@ fn raw_details(raw: &Raw<'_>, key: &str, cx: Cx<'_>) -> Option<Disclosure> {
 }
 
 /// A call's arguments in words, one `name: value` per field (a string as written, anything
-/// else as compact JSON), when no presenter said them: none when one single-line field is all
-/// there is, which the row's summary already says.
+/// else as compact JSON), when no presenter said them: none when one single-line string or
+/// plain value is all there is, which the row's summary already says.
 pub(super) fn input(arguments: &str) -> Option<Section> {
     let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(arguments) else {
         return None;
     };
     let single = |value: &Value| match value {
         Value::String(words) => !words.contains('\n'),
+        Value::Object(_) | Value::Array(_) => false,
         _ => true,
     };
     if fields.len() <= 1 && fields.values().all(single) {
@@ -145,8 +156,10 @@ fn clip(body: &mut [Section]) -> usize {
                 }
             }
             Section::Diff { hunks, .. } => {
+                // A hunk's header is drawn as a row too.
                 let mut left = PREVIEW_LINES;
                 for hunk in hunks.iter_mut() {
+                    left = left.saturating_sub(usize::from(!hunk.header.is_empty()));
                     let kept = hunk.lines.len().min(left);
                     hidden += hunk.lines.len() - kept;
                     hunk.lines.truncate(kept);

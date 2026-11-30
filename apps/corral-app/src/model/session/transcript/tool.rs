@@ -619,7 +619,7 @@ pub(super) struct Raw<'a> {
 /// The row `row` as drawn: opened or folded by its key, with what it hides and how to open it.
 pub(super) fn finish(row: Row, key: &str, raw: Raw<'_>, rest: Rest<'_>, cx: Cx<'_>) -> Tool {
     let open = cx.open(key);
-    let has_body = tool_open::has_body(&row.expanded, &raw);
+    let has_body = tool_open::has_body(&row.expanded, &raw, cx);
     // A folded row builds nothing it would not show.
     let (body, more_output, raw_details) = if open {
         tool_open::opened(row.expanded, &raw, rest, key, cx)

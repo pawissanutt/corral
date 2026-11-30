@@ -6,9 +6,7 @@
 use serde_json::Value;
 
 use super::replay::first_line;
-use super::tool::{
-    Call, CallState, Row, count_of, diff, list_of, plural, pretty, rows_of, str_of, text,
-};
+use super::tool::{Call, CallState, Row, count_of, diff, list_of, plural, rows_of, str_of, text};
 
 pub(super) fn present(call: &Call<'_>) -> Option<Row> {
     let suffix = call.name.strip_prefix("acp_")?;
@@ -44,11 +42,8 @@ pub(super) fn present(call: &Call<'_>) -> Option<Row> {
         .map(|(path, line)| place(path, *line))
         .collect();
     row.expanded.extend(text("files", &files.join("\n")));
+    // The recorded input and output JSON stay in the raw record (Show raw details).
     row.expanded.extend(text("output", call.text));
-    row.expanded
-        .extend(json_field(call, "input").and_then(|json| text("input", &json)));
-    row.expanded
-        .extend(json_field(call, "output").and_then(|json| text("raw output", &json)));
     Some(row)
 }
 
@@ -65,14 +60,6 @@ fn verb(kind: &str) -> &'static str {
         "switch_mode" => "switch mode",
         _ => "tool",
     }
-}
-
-/// A field of the result's details, else of the call's arguments.
-fn field<'a>(call: &'a Call<'_>, key: &str) -> Option<&'a Value> {
-    [&call.details, &call.args]
-        .into_iter()
-        .filter_map(|source| source.get(key))
-        .find(|value| !value.is_null())
 }
 
 fn field_str<'a>(call: &'a Call<'_>, key: &str) -> Option<&'a str> {
@@ -110,10 +97,4 @@ fn target(call: &Call<'_>, title: Option<&str>, places: &[(String, Option<u64>)]
         .first()
         .map(|(path, line)| place(&call.path(path), *line))
         .unwrap_or_default()
-}
-
-/// A recorded JSON field, pretty-printed, unless absent.
-fn json_field(call: &Call<'_>, key: &str) -> Option<String> {
-    let value = field(call, key)?;
-    serde_json::to_string(value).ok().map(|json| pretty(&json))
 }

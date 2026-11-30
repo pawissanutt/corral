@@ -201,3 +201,28 @@ fn an_unknown_tool_shows_its_arguments_in_words() {
     );
     assert_eq!(labels(&opened.body), ["input", "output"]);
 }
+
+#[test]
+fn an_acp_row_leaves_its_recorded_json_to_raw_details() {
+    let call = SessionItem::ToolCall {
+        call_id: "c1".into(),
+        name: "acp_execute".into(),
+        arguments: r#"{"kind":"execute","title":"ls"}"#.into(),
+        summary: String::new(),
+        state: SessionToolState::Done,
+        paired: true,
+        call: None,
+        output: Some("a\nb".into()),
+        result: Some(
+            serde_json::json!({"details": {"kind": "execute", "input": {"command": "ls"},
+                "output": {"exit": 0}}})
+            .to_string(),
+        ),
+        elapsed_ms: None,
+        diff: None,
+        content: None,
+    };
+    let feed = feed_with(vec![said("assistant", "2026-11-15T10:00:00Z", vec![call])]);
+    let opened = row(&feed, &ui(false, &[KEY]));
+    assert_eq!(labels(&opened.body), ["output"]);
+}
