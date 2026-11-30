@@ -108,7 +108,8 @@ jobs:
           mkdir dist
           archive="corral-next-$TARGET.tar.gz"
           tar -czf "dist/$archive" LICENSE README.md \
-            -C "target/$TARGET/release" corral-next corrald-next corral-pi
+            -C "$GITHUB_WORKSPACE/target/$TARGET/release" corral-next corrald-next corral-pi \
+            -C "$GITHUB_WORKSPACE/packages/corral-pi/assets/themes" THEME-NOTICES.txt
           (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
       - uses: actions/upload-artifact@v4
         with:
@@ -159,6 +160,7 @@ jobs:
             "$RUNNER_TEMP/nsh/bin/nsh" package --target web --out "$RUNNER_TEMP/site" </dev/null
           )
           test -f "$RUNNER_TEMP/site/Corral/index.html"
+          cp "$src/packages/corral-pi/assets/themes/THEME-NOTICES.txt" "$RUNNER_TEMP/site/Corral/"
           mkdir dist
           tar -czf dist/corral-app-web.tar.gz -C "$RUNNER_TEMP/site/Corral" .
           (cd dist && sha256sum corral-app-web.tar.gz > corral-app-web.tar.gz.sha256)

@@ -104,6 +104,8 @@ class GateTests(unittest.TestCase):
         (self.repo / "src").mkdir()
         for name in ("gate.sh", "cargo.sh", "cargo_cache.py", "cargo_cache_targets.py", "cargo_config.py", "gate_select.py", "gate_lanes.py", "gate_pi.py", "gate_timer.py", "gate_case.py", "gate_ratchet.py", "gate_repair.py", "gate_quarantine.py", "test_cost.py", "check-candidate.py"):
             _ = shutil.copy2(SCRIPTS / name, self.repo / "scripts" / name)
+        # Exercise gate plumbing without creating the optional Pi tree in this fixture.
+        self.write("scripts/check_theme_catalog.py", "raise SystemExit(0)\n")
         (self.repo / ".config").mkdir()
         for file in ("gate.toml", "nextest.toml"):
             _ = shutil.copy2(SCRIPTS.parent / ".config" / file, self.repo / ".config" / file)

@@ -23,6 +23,7 @@ WizardStyle=modern
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; DestName: "Corral.exe"; Flags: ignoreversion
 Source: "{#LicensePath}"; DestDir: "{app}"; DestName: "LICENSE"; Flags: ignoreversion
+Source: "..\..\..\packages\corral-pi\assets\themes\THEME-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\*"; DestDir: "{app}\assets\@nsh-app-corral"; Flags: ignoreversion recursesubdirs
 
 [Icons]

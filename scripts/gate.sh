@@ -88,6 +88,7 @@ python3 scripts/gate_timer.py init "$CORRAL_TEST_BUDGET_STATE" "$tier"
 now_us
 gate_started=$now
 pi_tests=()
+python3 scripts/check_theme_catalog.py
 python3 scripts/test_cost.py count
 
 finish() {

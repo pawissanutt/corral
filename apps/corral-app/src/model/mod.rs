@@ -79,6 +79,8 @@ pub mod system;
 pub mod tasks;
 /// Styled model text.
 pub mod text;
+/// The shared, packaged appearance catalog.
+pub mod theme_catalog;
 /// Timeline ranges and events.
 pub mod timeline;
 /// Usage totals and illustrative charts.
