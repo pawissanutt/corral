@@ -510,6 +510,11 @@ fn answered(ui: &mut Ui, card: String, kind: Option<CardKind>, status: String, n
         "answered" => {
             ui.dock.answered.insert(card.clone(), status);
         }
+        "dismissed" if super::acp::question_id(&card) => ui.notices.push(
+            Hue::Neutral,
+            "Question declined; the harness was told no answer is coming",
+            now,
+        ),
         _ => {}
     }
     // A plan review's answer is taken before it is carried out: an execute that fails afterwards

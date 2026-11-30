@@ -254,8 +254,10 @@ fn offered(cx: &Cx<'_>) -> Vec<Section> {
     if task_bound {
         sections.push(Section::Proof);
     }
+    let hidden = super::facts::acp_without_workbench(cx);
     sections
         .into_iter()
+        .filter(|section| !(hidden && matches!(section, Section::Changes | Section::Plan)))
         .filter(|section| match section.capability().map(|id| cx.can(id)) {
             None | Some(Can::Yes | Can::Unavailable(_)) => true,
             Some(Can::Unknown) => *section == Section::Agents,
@@ -404,7 +406,14 @@ fn summary(cx: &Cx<'_>, section: Section, acp: Option<&super::AcpOptions>) -> (S
         Section::Changes => (files::summary(cx, &changes::target(cx)), Hue::Neutral),
         Section::Agents => at_work(cx),
         Section::Plan => plan_summary(cx),
-        Section::Usage => (usage::details_summary(cx), Hue::Neutral),
+        // The harness's own figures sit beside the unreported usage, never in its place.
+        Section::Usage => match super::facts::observed(cx).and_then(|seen| seen.usage_words()) {
+            Some(harness) => (
+                format!("{} · {harness}", usage::details_summary(cx)),
+                Hue::Neutral,
+            ),
+            None => (usage::details_summary(cx), Hue::Neutral),
+        },
         Section::Context => context_summary(cx),
         Section::Board => board::summary(cx),
         Section::Proof => (proof::summary(cx), Hue::Neutral),
@@ -500,6 +509,16 @@ fn dock_brief(sections: &[DetailSection]) -> String {
         .join(" · ")
 }
 
+/// A section's name: a workbench ACP session's changes are its checkout's, not attributed to
+/// the agent, and its plan is the harness's.
+fn label(cx: &Cx<'_>, section: Section) -> &'static str {
+    match section {
+        Section::Changes if super::facts::workbench(cx.feed, cx.id.as_str()) => "Checkout changes",
+        Section::Plan if super::facts::workbench(cx.feed, cx.id.as_str()) => "Harness plan",
+        section => section.label(),
+    }
+}
+
 /// The Details panel of the session `cx` reads, as `panel` stands; none for a child's
 /// conversation and a log, which have no parts.
 pub fn details(cx: &Cx<'_>, panel: &Panel) -> Option<Details> {
@@ -517,7 +536,7 @@ pub fn details(cx: &Cx<'_>, panel: &Panel) -> Option<Details> {
             DetailSection {
                 section,
                 id: format!("details-{}", section.slug()),
-                label: section.label(),
+                label: label(cx, section),
                 body: part(cx, target(cx, section), section.capability(), words, hue),
                 foldable,
                 folded,
@@ -547,7 +566,7 @@ pub fn brief(cx: &Cx<'_>) -> Vec<(String, String)> {
         .into_iter()
         .map(|section| {
             (
-                section.label().to_owned(),
+                label(cx, section).to_owned(),
                 summary(cx, section, acp.as_ref()).0,
             )
         })

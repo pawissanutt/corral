@@ -67,6 +67,9 @@ pub struct AnswerCard {
     /// None until the card's body is read.
     pub send: Option<SendAnswers>,
     pub close: Action,
+    /// `Decline` (`btn-answer-decline`): a harness question's one decline; none for any other
+    /// card, and while the question cannot be answered.
+    pub decline: Option<Action>,
     /// This device's answer is on its way: the card takes no other.
     pub sending: bool,
     /// Why the card cannot be answered from here now.
@@ -308,7 +311,15 @@ pub(super) fn answer_card(
     card: Option<&SessionCard>,
     inert: Option<String>,
 ) -> AnswerCard {
-    match card {
+    let inert = inert.or_else(|| dock::acp::unavailable(cx, &brief.id));
+    let decline = (inert.is_none() && dock::acp::governed(cx.feed, cx.id.as_str(), &brief.id))
+        .then(|| {
+            Action::Dock(DockAction::Dismiss {
+                session: cx.id.clone(),
+                card: brief.id.clone(),
+            })
+        });
+    let mut shown = match card {
         Some(card) => read_card(cx, brief, card, inert),
         None => waiting_card(
             cx,
@@ -317,7 +328,9 @@ pub(super) fn answer_card(
             dock::card_read(cx),
             inert,
         ),
-    }
+    };
+    shown.decline = decline;
+    shown
 }
 
 /// The answer card of a question whose body is not here: its title, and where its read stands.
@@ -341,6 +354,7 @@ pub(super) fn waiting_card(
         review: None,
         send: None,
         close: Action::Dock(DockAction::Close(cx.id.clone())),
+        decline: None,
         inert,
         read: Some(read),
     }
@@ -402,6 +416,9 @@ fn read_card(
         unanswered: open.len(),
     });
     let left = open.len();
+    // A harness takes at most 1 KiB of typed answer; a longer one is never cut short silently.
+    let too_long = dock::acp::governed(cx.feed, cx.id.as_str(), &card.id)
+        && draft.text(0).trim().len() > dock::acp::MAX_TEXT;
     AnswerCard {
         id: format!("dock-{}", card.id),
         card: card.id.clone(),
@@ -419,14 +436,19 @@ fn read_card(
             } else {
                 format!("Go to the first unanswered · {left} left")
             },
-            note: (left > 0).then(|| format!("{left} unanswered, not sent")),
-            ready: left == 0 && enabled,
+            note: if too_long {
+                Some("Longer than 1 KiB; shorten it to send".into())
+            } else {
+                (left > 0).then(|| format!("{left} unanswered, not sent"))
+            },
+            ready: left == 0 && enabled && !too_long,
             action: Action::Dock(DockAction::Submit {
                 session: cx.id.clone(),
                 card: card.id.clone(),
             }),
         }),
         close: Action::Dock(DockAction::Close(cx.id.clone())),
+        decline: None,
         sending,
         inert,
         read: None,
@@ -450,10 +472,14 @@ pub(super) fn dock(cx: &Cx<'_>, cards: &[CardBrief]) -> Option<QuestionDock> {
         .iter()
         .take(3)
         .map(|brief| {
-            let note = match (brief.kind, cx.ui.dock.answered.get(&brief.id)) {
-                (CardKind::Other, _) => Some("this app cannot answer this kind of card".to_owned()),
-                (_, Some(_)) => Some("answer recorded; delivery pending".to_owned()),
-                (_, None) => None,
+            let refused = dock::acp::refused(cx, &brief.id);
+            let note = match (brief.kind, cx.ui.dock.answered.get(&brief.id), &refused) {
+                (CardKind::Other, _, _) => {
+                    Some("this app cannot answer this kind of card".to_owned())
+                }
+                (_, Some(_), _) => Some("answer recorded; delivery pending".to_owned()),
+                (_, None, Some(why)) => Some(why.clone()),
+                (_, None, None) => None,
             };
             QuestionLine {
                 id: format!("dock-{}", brief.id),
@@ -461,7 +487,7 @@ pub(super) fn dock(cx: &Cx<'_>, cards: &[CardBrief]) -> Option<QuestionDock> {
                 label: brief.title.clone(),
                 note,
                 hue: Hue::You,
-                action: (brief.kind == CardKind::Question).then(|| {
+                action: (brief.kind == CardKind::Question && refused.is_none()).then(|| {
                     Action::Dock(DockAction::Bring {
                         session: cx.id.clone(),
                         card: brief.id.clone(),

@@ -34,6 +34,7 @@ use super::questions::{self, AnswerCard, QuestionDock};
 use super::queue::{self, QueueDock};
 use super::{Action, Cx, Focus, Host, State, Ui, exit};
 
+pub(super) mod acp;
 mod fold;
 #[cfg(test)]
 mod fold_tests;
@@ -250,6 +251,7 @@ pub struct DockUi {
     /// The host's status of this device's answer to a card that still waits (`answered`: the
     /// answer is recorded and its delivery pending).
     pub answered: BTreeMap<String, String>,
+    /// ACP cards (permission requests and harness questions) this device answered: never again.
     pub permission_settled: BTreeSet<String>,
     /// Hold setters after an ACK while the live catalog still shows its old value.
     pub acp_option_wait: Option<(String, String, Option<u32>)>,
@@ -658,6 +660,7 @@ pub(super) fn compose_send(
 /// Handles a dock action. Every answer goes out as an effect; nothing is simulated here.
 pub(super) fn act(state: &mut State, action: DockAction, feed: &Feed) -> Vec<Effect> {
     match action {
+        action if acp::routes(&action, feed) => acp::route(state, &action, feed),
         DockAction::Bring { session, card } => {
             fold::bring(state, &session, card, feed);
             Vec::new()

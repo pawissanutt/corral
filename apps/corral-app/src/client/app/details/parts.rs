@@ -139,6 +139,50 @@ mod tests {
         );
     }
 
+    /// An ACP host announces its harness commands, plan and checkout changes by the same part
+    /// names as a Pi host; each one read is read again, and nothing unread is fetched.
+    #[test]
+    fn acp_workbench_part_announcements_reread_the_parts_held() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let feed = signal(Feed::default());
+        let mut app = AppState::new();
+        app.ready = true;
+        let id = || "B-acp".to_owned();
+        let held = [
+            DetailRef::SessionCommands { id: id() },
+            DetailRef::SessionPlan { id: id() },
+            DetailRef::SessionChanges {
+                id: id(),
+                comparison: corral_protocol::detail::ChangesComparison::Session,
+                scope: None,
+            },
+        ];
+        for (n, target) in held.iter().enumerate() {
+            let read = app.detail_request(
+                feed,
+                format!("read-{n}"),
+                DetailGet {
+                    target: target.clone(),
+                    etag: None,
+                    page: None,
+                },
+            );
+            assert_eq!(read.len(), 1);
+        }
+        for (part, target) in ["commands", "plan", "changes"].into_iter().zip(&held) {
+            assert!(PART_NAMES.contains(&part));
+            let parts = BTreeSet::from([part.to_owned()]);
+            let again = app.session_parts(feed, "B-acp", &parts);
+            assert_eq!(again.len(), 1, "{part} is read again");
+            let (_, params, _) = &again[0];
+            let asked: DetailGet = serde_json::from_value(params.clone()).unwrap();
+            assert_eq!(&asked.target, target);
+        }
+        let unread = BTreeSet::from(["usage".to_owned()]);
+        assert!(app.session_parts(feed, "B-acp", &unread).is_empty());
+    }
+
     fn models_page(favorite: bool) -> Value {
         value(DetailReply {
             etag: format!("v-{favorite}"),

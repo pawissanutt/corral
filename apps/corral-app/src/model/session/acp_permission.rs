@@ -62,6 +62,11 @@ fn offered(card: &SessionCard, choice: AcpPermissionChoice) -> bool {
 }
 
 pub(super) fn unavailable(cx: &Cx<'_>, card: &str) -> Option<String> {
+    // Permission and question cards are told apart by kind and id together, never by title: a
+    // harness question never takes a permission answer.
+    if dock::acp::question_id(card) {
+        return Some("This card is a harness question, not a permission request".into());
+    }
     if cx.feed.link != Link::Up || cx.host != Host::Running {
         return Some("The live host cannot take an answer".into());
     }

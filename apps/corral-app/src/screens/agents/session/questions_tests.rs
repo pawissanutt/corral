@@ -205,6 +205,7 @@ fn long_card(sending: bool, place: usize) -> AnswerCard {
             action: none(),
         }),
         close: none(),
+        decline: None,
         sending,
         inert: None,
         read: None,

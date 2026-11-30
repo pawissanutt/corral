@@ -177,7 +177,9 @@ pub fn items(cx: &Cx<'_>) -> Vec<TabItem> {
             .map_or(tabs.len(), |at| at + 1);
         tabs.insert(at, Tab::Files);
     }
+    let hidden_changes = super::facts::acp_without_workbench(cx);
     tabs.into_iter()
+        .filter(|tab| !(hidden_changes && *tab == Tab::Changes))
         .filter_map(|tab| {
             let unavailable = match capability(tab).map(|id| cx.can(id)) {
                 Some(Can::Absent) => return None,
@@ -186,10 +188,16 @@ pub fn items(cx: &Cx<'_>) -> Vec<TabItem> {
                 _ => None,
             };
             let selected = cx.ui.tab == tab;
+            // A workbench ACP session's Changes are its checkout's, not attributed to the agent.
+            let label = if tab == Tab::Changes && super::facts::workbench(cx.feed, cx.id.as_str()) {
+                "Checkout changes".to_owned()
+            } else {
+                label(tab, cx.ui.sub.as_ref().filter(|_| selected))
+            };
             Some(TabItem {
                 tab,
                 id: format!("tab-{}", tab.slug()),
-                label: label(tab, cx.ui.sub.as_ref().filter(|_| selected)),
+                label,
                 selected,
                 unavailable,
                 action: Action::Tab {

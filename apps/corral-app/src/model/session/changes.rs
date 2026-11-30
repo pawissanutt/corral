@@ -326,12 +326,21 @@ fn served<'a>(cx: &Cx<'a>, target: &DetailRef) -> Option<&'a SessionChanges> {
 
 /// `12 files changed`, `no changes yet`; not read while the host has not counted them.
 pub fn summary(cx: &Cx<'_>) -> String {
+    let checkout = checkout(cx);
     match cx.state.and_then(|state| state.changes) {
+        Some(0) if checkout => "checkout clean".into(),
+        Some(n) if checkout => format!("{} changed in the checkout", plural(n)),
         Some(0) => "no changes yet".into(),
         Some(1) => "1 file changed".into(),
         Some(n) => format!("{n} files changed"),
         None => "changed files not counted yet".into(),
     }
+}
+
+/// A workbench ACP session's changes are its held checkout's, verified by git: not attributed to
+/// the agent, and not available without a known base.
+fn checkout(cx: &Cx<'_>) -> bool {
+    super::facts::workbench(cx.feed, cx.id.as_str())
 }
 
 fn plural(n: u32) -> String {
@@ -589,8 +598,13 @@ pub fn changes_tab(cx: &Cx<'_>) -> ChangesTab {
     let ui = &cx.ui.changes;
     let target = shown_target(cx);
     let served = served(cx, &target);
+    let checkout = checkout(cx);
     let summary = match served {
+        Some(served) if served.error.is_some() && checkout => {
+            "Checkout changes are unavailable".to_owned()
+        }
         Some(served) if served.error.is_some() => "Changes cannot be read".to_owned(),
+        Some(served) if served.total == 0 && checkout => "checkout clean".to_owned(),
         Some(served) if served.total == 0 => "no changes yet".to_owned(),
         Some(served) => format!(
             "{} changed · +{} \u{2212}{}",
@@ -657,7 +671,9 @@ pub fn changes_tab(cx: &Cx<'_>) -> ChangesTab {
     let empty = served
         .filter(|served| served.error.is_none())
         .and_then(|served| {
-            if served.files.is_empty() {
+            if served.files.is_empty() && checkout {
+                Some("The checkout is clean in this comparison.".to_owned())
+            } else if served.files.is_empty() {
                 Some("Nothing changed in this comparison.".to_owned())
             } else if files.is_empty() && !ui.filter.trim().is_empty() {
                 Some(format!(
@@ -673,14 +689,31 @@ pub fn changes_tab(cx: &Cx<'_>) -> ChangesTab {
     ChangesTab {
         session: cx.id.clone(),
         part,
-        comparison: served.map(line),
+        comparison: served.map(line).map(|mut line| {
+            if checkout && !line.label.starts_with("Checkout changes") {
+                line.label = format!("Checkout changes · {}", line.label);
+            }
+            line
+        }),
         comparisons: comparisons(cx, served),
         scopes: served.map(|served| scopes(cx, served)).unwrap_or_default(),
-        authors: authors(cx, all),
+        authors: if checkout {
+            Vec::new()
+        } else {
+            authors(cx, all)
+        },
         filter: ui.filter.clone(),
         files,
         bound,
-        error: served.and_then(|served| served.error.clone()),
+        error: served
+            .and_then(|served| served.error.as_ref())
+            .map(|error| {
+                if checkout {
+                    format!("Checkout changes are unavailable: {error}")
+                } else {
+                    error.clone()
+                }
+            }),
         empty,
         more: ui.more,
         narrowed: narrowed(ui),

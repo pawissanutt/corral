@@ -81,9 +81,20 @@ fn meta(cx: &Cx<'_>) -> Vec<Meta> {
         .and_then(|build| build.branch.clone())
         .or_else(|| cx.run.map(|run| run.run.branch.clone()))
         .filter(|branch| !branch.is_empty());
-    let mut meta: Vec<Meta> = project
-        .map(|project| fact("project", project, false))
+    // The harness's own title is subordinate to the owner's name: first in the muted line,
+    // quoted as the harness's words.
+    let harness_title = super::facts::observed(cx)
+        .and_then(|observed| observed.title)
+        .map(|title| {
+            fact(
+                "harness title",
+                super::acp_permission::literal(&title),
+                false,
+            )
+        });
+    let mut meta: Vec<Meta> = harness_title
         .into_iter()
+        .chain(project.map(|project| fact("project", project, false)))
         .chain(branch.map(|branch| fact("branch", branch, true)))
         .collect();
     if let Some(task) = cx.task.filter(|_| cx.role.task_bound()) {

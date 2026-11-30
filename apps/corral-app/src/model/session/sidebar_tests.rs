@@ -1,8 +1,13 @@
-use corral_protocol::session_state::{Capability, SessionState};
+use corral_protocol::app::ACP_WORKBENCH_V1;
+use corral_protocol::detail::{
+    ChangesComparison, DetailBody, DetailRef, DetailReply, SessionChanges,
+};
+use corral_protocol::session_state::{AcpObservation, Capability, SessionState, UsageBrief};
+use serde_json::json;
 
 use super::{Action, Cx, DetailKind, Facts, SessionRole, SidebarAction, State, Ui, details};
 use crate::model::Id;
-use crate::model::daemon::Feed;
+use crate::model::daemon::{DetailCache, Feed, detail_key};
 use crate::model::health::daemon_env;
 use crate::model::nav::Form;
 use crate::model::session::transcript::LiveSession;
@@ -143,4 +148,207 @@ fn details_sections_start_folded_and_only_foldable_sections_toggle() {
             .find(|s| s.section == DetailKind::Context)
             .is_some_and(|s| s.folded)
     );
+}
+
+/// An attended ACP build whose host declares the workbench parts and reports `observation`,
+/// on a connection with or without `acp.workbench.v1`.
+fn acp(workbench: bool, observation: Option<AcpObservation>) -> Feed {
+    let mut feed = feed(&["acp_option", "changes", "plan", "questions"]);
+    let live = feed.live.get_mut(SESSION).unwrap();
+    let mut state = live.state.clone().unwrap();
+    state.acp_observation = observation;
+    state.usage = UsageBrief {
+        reported: Some(false),
+        ..UsageBrief::default()
+    };
+    live.replace_state(Some(Box::new(state)));
+    feed.link = crate::model::daemon::Link::Up;
+    if workbench {
+        feed.capabilities.insert(ACP_WORKBENCH_V1.into());
+    }
+    feed
+}
+
+fn observation() -> AcpObservation {
+    AcpObservation {
+        title: Some("Fix the flaky login test".into()),
+        context_used: Some(80),
+        context_size: Some(100),
+        cost_amount: Some(0.12),
+        cost_currency: Some("USD".into()),
+    }
+}
+
+fn page_of(feed: &Feed, state: &State) -> super::SessionPage {
+    let env = daemon_env(feed, Form::Desktop);
+    super::page(feed, state, &Id::from(SESSION), env)
+}
+
+fn hold(feed: &mut Feed, target: DetailRef, body: DetailBody) {
+    feed.details.insert(
+        detail_key(&target),
+        DetailCache {
+            transcript_seams: Default::default(),
+            target,
+            pages: vec![DetailReply {
+                etag: "e1".into(),
+                as_of: "2026-11-19T12:00:00Z".into(),
+                seq: 1,
+                next: None,
+                body: Some(body.clone()),
+            }],
+            loading: false,
+            stale: false,
+            error: None,
+            merged: Some(body),
+        },
+    );
+}
+
+/// The harness's title, context and cost show as the harness's, beside the owner's name and the
+/// unreported usage, never as billable usage; absent or invalid fields, and a connection without
+/// the workbench, show none of them.
+#[test]
+fn harness_observation_is_shown_as_the_harness_s_and_never_as_usage() {
+    let state = State::default();
+    let page = page_of(&acp(true, Some(observation())), &state);
+    let titled = page
+        .header
+        .meta
+        .iter()
+        .find(|meta| meta.label == Some("harness title"))
+        .expect("the harness title is in the meta line");
+    assert!(titled.value.contains("Fix the flaky login test"));
+    assert_ne!(page.header.name, titled.value);
+    assert!(page.status.meter.full.contains("80 / 100"));
+    assert!(page.status.meter.full.contains("harness"));
+    assert_eq!(page.status.cost.text, "$–");
+    let usage = page
+        .details
+        .unwrap()
+        .sections
+        .into_iter()
+        .find(|section| section.section == DetailKind::Usage)
+        .unwrap();
+    assert!(usage.body.summary.contains("cost 0.12 USD"));
+    assert!(usage.body.summary.contains("harness-reported"));
+
+    let invalid = AcpObservation {
+        title: Some("bad\u{7}".into()),
+        context_used: Some(80),
+        context_size: None,
+        cost_amount: Some(0.12),
+        cost_currency: None,
+    };
+    for feed in [
+        acp(true, None),
+        acp(true, Some(invalid)),
+        acp(false, Some(observation())),
+    ] {
+        let page = page_of(&feed, &state);
+        assert!(
+            page.header
+                .meta
+                .iter()
+                .all(|meta| meta.label != Some("harness title"))
+        );
+        assert_eq!(page.status.meter.full, "ctx –");
+        let details = page.details.unwrap();
+        let usage = details
+            .sections
+            .iter()
+            .find(|section| section.section == DetailKind::Usage)
+            .unwrap();
+        assert!(!usage.body.summary.contains("harness"));
+    }
+}
+
+/// A workbench ACP session's changes are its checkout's and its plan is the harness's,
+/// read-only, with no Pi plan commands; without the workbench neither shows.
+#[test]
+fn acp_checkout_changes_and_harness_plan_are_labelled_and_need_the_workbench() {
+    let mut feed = acp(true, None);
+    let mut state = State::default();
+    let page = page_of(&feed, &state);
+    let labels: Vec<&str> = page
+        .details
+        .as_ref()
+        .unwrap()
+        .sections
+        .iter()
+        .map(|section| section.label)
+        .collect();
+    assert!(labels.contains(&"Checkout changes"));
+    assert!(labels.contains(&"Harness plan"));
+    assert!(page.tabs.iter().any(|tab| tab.label == "Checkout changes"));
+
+    let changes = DetailRef::SessionChanges {
+        id: SESSION.into(),
+        comparison: ChangesComparison::Session,
+        scope: None,
+    };
+    let clean: SessionChanges = serde_json::from_value(json!({
+        "comparison": "session", "root": "/repo", "base": "aece0a19", "head": "aece0a19",
+        "total": 0, "added": 0, "removed": 0, "truncated": false
+    }))
+    .unwrap();
+    hold(
+        &mut feed,
+        changes.clone(),
+        DetailBody::SessionChanges(clean),
+    );
+    let id = Id::from(SESSION);
+    let facts = Facts {
+        role: SessionRole::Build,
+        task: None,
+    };
+    let ui = Ui::default();
+    let cx = Cx::new(&feed, &ui, &id, daemon_env(&feed, Form::Desktop), &facts);
+    let tab = super::changes_tab(&cx);
+    assert!(
+        tab.comparison
+            .unwrap()
+            .label
+            .starts_with("Checkout changes")
+    );
+    assert!(tab.empty.unwrap().contains("clean"));
+    let unknown: SessionChanges = serde_json::from_value(json!({
+        "comparison": "session", "root": "/repo", "total": 0, "added": 0, "removed": 0,
+        "truncated": false, "error": "The recorded comparison base no longer exists"
+    }))
+    .unwrap();
+    hold(&mut feed, changes, DetailBody::SessionChanges(unknown));
+    let cx = Cx::new(&feed, &ui, &id, daemon_env(&feed, Form::Desktop), &facts);
+    let tab = super::changes_tab(&cx);
+    assert!(tab.error.unwrap().contains("unavailable"));
+    assert!(tab.empty.is_none());
+
+    state.act(
+        Action::Sidebar(SidebarAction::Plan(super::plan::PlanAction::Open {
+            session: id.clone(),
+            step: None,
+        })),
+        &feed,
+    );
+    let cx = Cx::new(
+        &feed,
+        state.ui(SESSION),
+        &id,
+        daemon_env(&feed, Form::Desktop),
+        &facts,
+    );
+    let ledger = super::plan::ledger(&cx).unwrap();
+    assert_eq!(ledger.title, "Harness plan");
+    assert!(ledger.history.is_empty() && ledger.history_empty.is_none());
+    let rows = super::plan::actions(&cx).unwrap().rows;
+    assert!(rows.iter().all(|row| row.command.is_none()));
+
+    let old = acp(false, None);
+    let page = page_of(&old, &State::default());
+    let kinds: Vec<DetailKind> = page
+        .details
+        .map(|details| details.sections.iter().map(|s| s.section).collect())
+        .unwrap_or_default();
+    assert!(!kinds.contains(&DetailKind::Changes) && !kinds.contains(&DetailKind::Plan));
+    assert!(page.tabs.iter().all(|tab| tab.tab != super::Tab::Changes));
 }

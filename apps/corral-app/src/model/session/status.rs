@@ -193,6 +193,26 @@ fn meter_of(id: &Id, percent: Option<f32>, window: Option<(u64, u64)>) -> Contex
     }
 }
 
+/// The context meter of a workbench ACP session whose host reports no usage of its own, from
+/// what the harness reported (`ctx ▰▰▰▱… 80% · 80 / 100 · harness-reported`). It never feeds
+/// the cost, which stays unreported.
+fn harness_meter(cx: &Cx<'_>) -> Option<ContextMeter> {
+    if cx
+        .state
+        .is_some_and(|state| state.usage.is_reported() && state.usage.context_window > 0)
+    {
+        return None;
+    }
+    let (used, size) = super::facts::observed(cx)?.context?;
+    let mut meter = meter_of(
+        cx.id,
+        Some(used as f32 * 100.0 / size as f32),
+        Some((used, size)),
+    );
+    meter.full.push_str(" · harness-reported");
+    Some(meter)
+}
+
 /// The status bar of the session `cx` reads. Without a host state, the row's recorded cost.
 pub fn status(cx: &Cx<'_>) -> StatusBar {
     let usage = cx.state.map(|state| &state.usage);
@@ -234,7 +254,7 @@ pub fn status(cx: &Cx<'_>) -> StatusBar {
             role_pill(cx.role),
             cost,
             partial,
-            meter(cx.id, usage),
+            harness_meter(cx).unwrap_or_else(|| meter(cx.id, usage)),
             cx.model().map(|model| with_effort(model, cx.effort())),
         ),
     };

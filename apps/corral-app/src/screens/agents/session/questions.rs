@@ -21,7 +21,8 @@
 //! terminal scrolls to what takes the focus, past a long question's opening.
 //! test ids `answer-body`, `seg-answer-<n>`, `seg-answer-review`, `opt-<card>-<n>`,
 //! `field-answer-<card>-<n>`, `field-answer-<card>-<n>-note`, `review-<n>`, `btn-send-answers`,
-//! `btn-answer-close`, `card-read`, `btn-cards-retry`.
+//! `btn-answer-close`, `card-read`, `btn-cards-retry`, and a harness question's
+//! `btn-answer-decline` beside Send.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -199,12 +200,17 @@ fn answer_card(app: AppState, card: Memo<Option<AnswerCard>>) -> AnyElement {
     });
     let foot = computed(move || {
         card.with(|c| {
-            c.as_ref()
-                .and_then(|c| Some((c.send.clone()?, c.sending || c.inert.is_some())))
+            c.as_ref().and_then(|c| {
+                Some((
+                    c.send.clone()?,
+                    c.sending || c.inert.is_some(),
+                    c.decline.clone(),
+                ))
+            })
         })
     });
     let foot = dynamic(move || {
-        let (send, held) = foot.get()?;
+        let (send, held, decline) = foot.get()?;
         Some(untracked(|| {
             let note = send
                 .note
@@ -226,7 +232,22 @@ fn answer_card(app: AppState, card: Memo<Option<AnswerCard>>) -> AnyElement {
                 send.id,
                 move || run(app, action.clone()),
             );
-            foot_row(app, note, vec![pressed])
+            // A harness question's Decline tells the harness no answer is coming.
+            let declined = decline.map(|action| {
+                button_with(
+                    app,
+                    "Decline",
+                    ButtonKind::Quiet,
+                    ButtonOptions {
+                        disabled: held,
+                        wide: form == Form::Phone,
+                        ..ButtonOptions::default()
+                    },
+                    "btn-answer-decline",
+                    move || run(app, action.clone()),
+                )
+            });
+            foot_row(app, note, declined.into_iter().chain([pressed]).collect())
         }))
     });
     let filled = computed(move || {

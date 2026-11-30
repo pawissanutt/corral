@@ -314,8 +314,15 @@ pub fn plan_tab(cx: &Cx<'_>) -> PlanTab {
         }
         _ => None,
     };
+    let harness = harness(cx);
     PlanTab {
-        heading: plan.map(|plan| format!("Plan {} · r{}", plan.title, plan.revision)),
+        heading: plan.map(|plan| {
+            if harness {
+                plan.title.clone()
+            } else {
+                format!("Plan {} · r{}", plan.title, plan.revision)
+            }
+        }),
         progress,
         ratio,
         stale: stale.then(|| stale_words(plan.is_some())),
@@ -323,10 +330,23 @@ pub fn plan_tab(cx: &Cx<'_>) -> PlanTab {
         steps: rows,
         continued: served_plan
             .and_then(|served| served.continued.as_deref())
+            .filter(|_| !harness)
             .map(continued_words),
-        empty: (served_plan.is_some() && plan.is_none() && !stale).then(|| "no plan yet".into()),
+        empty: (served_plan.is_some() && plan.is_none() && !stale).then(|| {
+            if harness {
+                "the harness reported no plan".into()
+            } else {
+                "no plan yet".into()
+            }
+        }),
         open: open(cx, None),
     }
+}
+
+/// A workbench ACP session's plan is the harness's own, shown read-only: no revision, no
+/// auto-continue record, no earlier plans and no Pi commands.
+fn harness(cx: &Cx<'_>) -> bool {
+    super::facts::workbench(cx.feed, cx.id.as_str())
 }
 
 /// Why the host cannot serve the plan now.
@@ -411,10 +431,12 @@ pub fn ledger(cx: &Cx<'_>) -> Option<Ledger> {
                 .collect()
         })
         .unwrap_or_default();
+    let harness = harness(cx);
     let empty = match (served_plan, plan) {
         (_, Some(plan)) if plan.steps.is_empty() => Some("This plan has no steps yet.".into()),
         (_, Some(_)) => None,
         (Some(_), None) if stale => None,
+        (Some(_), None) if harness => Some("The harness has not reported a plan.".into()),
         (Some(_), None) => Some("No plan yet: the agent has not written one.".into()),
         (None, None) => Some(read.words()),
     };
@@ -432,11 +454,20 @@ pub fn ledger(cx: &Cx<'_>) -> Option<Ledger> {
                 .collect()
         })
         .unwrap_or_default();
+    let (history, history_empty) = if harness {
+        (Vec::new(), None)
+    } else {
+        let empty = (served_plan.is_some() && history.is_empty())
+            .then(|| "No earlier plans kept by the host.".into());
+        (history, empty)
+    };
     Some(Ledger {
-        title: plan.map_or_else(
-            || "Plan ledger".into(),
-            |plan| format!("Plan {} · revision {}", plan.title, plan.revision),
-        ),
+        title: match plan {
+            Some(plan) if harness => plan.title.clone(),
+            Some(plan) => format!("Plan {} · revision {}", plan.title, plan.revision),
+            None if harness => "Harness plan".into(),
+            None => "Plan ledger".into(),
+        },
         sub: match plan {
             Some(plan) => format!("{} · {}", counts(&plan.steps), read.words()),
             None => read.words(),
@@ -444,14 +475,20 @@ pub fn ledger(cx: &Cx<'_>) -> Option<Ledger> {
         stale: stale.then(|| stale_words(plan.is_some())),
         steps,
         empty,
-        continued: served_plan
-            .and_then(|served| served.continued.as_deref())
-            .map_or_else(
-                || (Hue::Neutral, "Auto-continue: none recorded".into()),
-                continued_words,
-            ),
-        history_empty: (served_plan.is_some() && history.is_empty())
-            .then(|| "No earlier plans kept by the host.".into()),
+        continued: if harness {
+            (
+                Hue::Neutral,
+                "Reported by the harness; read-only here.".into(),
+            )
+        } else {
+            served_plan
+                .and_then(|served| served.continued.as_deref())
+                .map_or_else(
+                    || (Hue::Neutral, "Auto-continue: none recorded".into()),
+                    continued_words,
+                )
+        },
+        history_empty,
         history,
         reread: (unavailable.is_none() && !cache.is_some_and(|cache| cache.loading))
             .then_some(Action::Refresh(target)),
@@ -542,16 +579,29 @@ pub fn actions(cx: &Cx<'_>) -> Option<ActionGroup> {
     if matches!(cx.can("plan"), Can::Absent) || cx.log_only() || *cx.role == SessionRole::Child {
         return None;
     }
+    // A harness plan needs its declared part and the workbench; its `/` names are the
+    // harness's own commands, so Pi's are not offered.
+    let harness = harness(cx);
+    if (harness && matches!(cx.can("plan"), Can::Unknown))
+        || super::facts::acp_without_workbench(cx)
+    {
+        return None;
+    }
     let why = unavailable(cx);
-    let mut ledger = row("plan-ledger", "Plan ledger", None, open(cx, None));
-    ledger.command = Some("/todo");
+    let (ledger_words, reread_words) = if harness {
+        ("Harness plan", "Reread harness plan")
+    } else {
+        ("Plan ledger", "Reread plan")
+    };
+    let mut ledger = row("plan-ledger", ledger_words, None, open(cx, None));
+    ledger.command = (!harness).then_some("/todo");
     let mut reread = row(
         "reread-plan",
-        "Reread plan",
+        reread_words,
         None,
         Action::Refresh(target(cx)),
     );
-    reread.command = Some("/todo refresh");
+    reread.command = (!harness).then_some("/todo refresh");
     reread.unavailable = why;
     Some(ActionGroup {
         title: "Inspect",
