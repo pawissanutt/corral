@@ -35,6 +35,8 @@ impl AppState {
             Action::OpenFile => self.open_file_finder(),
             Action::Theme(theme) => self.set_theme(theme),
             Action::Palette(appearance, id) => self.set_palette(appearance, id),
+            Action::Markdown(style) => self.set_markdown_style(style),
+            Action::Cues(on) => self.set_review_cues(on),
             Action::Data(data) => self.set_data(data),
             Action::Hotkey => self.hotkey.set(true),
             Action::Share => {

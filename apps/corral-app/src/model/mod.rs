@@ -65,6 +65,8 @@ pub mod preview;
 pub mod projects;
 /// Human names for recorded actors and devices.
 pub mod provenance;
+/// How written Markdown reads: Quiet or Colorful, review cues, personal phrase marks, code roles.
+pub mod reading;
 /// Independent review and candidate evidence.
 pub mod review;
 /// The one session page every role opens in: header, tabs, transcript, dock, composer.

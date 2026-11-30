@@ -8,6 +8,7 @@
 
 use serde_json::{Map, Value};
 
+use crate::model::reading::MarkdownStyle;
 use crate::model::theme_catalog::{self, Appearance, Preset};
 
 /// The app's original theme, which every palette is laid over.
@@ -100,6 +101,48 @@ const ROLES: &[(&str, &str)] = &[
     ("diff-line-add", "diff_added_background"),
     ("diff-line-del", "diff_removed_background"),
     ("fail-wash", "error"),
+    // Written Markdown as Quiet draws it: the body's ink and rules, links in the focus colour,
+    // inline code on the key fill. Colorful replaces these with `COLORFUL`.
+    ("md-heading", "text"),
+    ("md-link", "focus"),
+    ("md-quote", "text"),
+    ("md-quote-rule", "border_strong"),
+    ("md-bullet", "secondary_text"),
+    ("md-rule", "border"),
+    ("md-code-ink", "text"),
+    ("md-code-bg", "surface_key"),
+    // A fenced code block's surface, its plain code and its syntax roles.
+    ("code-bg", "code_background"),
+    ("code-ink", "code_text"),
+    ("syn-comment", "syntax_comment"),
+    ("syn-keyword", "syntax_keyword"),
+    ("syn-function", "syntax_function"),
+    ("syn-variable", "syntax_variable"),
+    ("syn-string", "syntax_string"),
+    ("syn-number", "syntax_number"),
+    ("syn-type", "syntax_type"),
+    ("syn-operator", "syntax_operator"),
+    ("syn-punctuation", "syntax_punctuation"),
+    // Review cue labels' ink and the personal phrase mark's pair.
+    ("cue-decision", "review_decision"),
+    ("cue-warning", "review_warning"),
+    ("cue-blocker", "review_blocker"),
+    ("cue-next-step", "review_next_step"),
+    ("mark-bg", "personal_mark_background"),
+    ("mark-ink", "personal_mark_text"),
+];
+
+/// Written Markdown as Colorful draws it: the catalog's Markdown accents in place of the
+/// body's ink.
+const COLORFUL: &[(&str, &str)] = &[
+    ("md-heading", "markdown_heading"),
+    ("md-link", "markdown_link"),
+    ("md-quote", "markdown_quote"),
+    ("md-quote-rule", "markdown_quote"),
+    ("md-bullet", "markdown_bullet"),
+    ("md-rule", "markdown_rule"),
+    ("md-code-ink", "markdown_inline_code_text"),
+    ("md-code-bg", "markdown_inline_code_background"),
 ];
 
 /// A literal, fully transparent colour in place of a role.
@@ -139,6 +182,9 @@ const FILLS: &[&str] = &[
     "diff-line-add",
     "diff-line-del",
     "fail-wash",
+    "md-code-bg",
+    "code-bg",
+    "mark-bg",
 ];
 
 /// The quiet inks and rules: a fade of the terminal's own foreground under its default colours.
@@ -153,6 +199,10 @@ const QUIET: &[&str] = &[
     "rule-2",
     "ink-3",
     "ink-4",
+    "md-quote-rule",
+    "md-bullet",
+    "md-rule",
+    "syn-comment",
 ];
 
 /// How a named palette is drawn on this form.
@@ -238,13 +288,16 @@ pub fn choices(appearance: Appearance) -> Vec<(Option<&'static str>, &'static st
         .collect()
 }
 
-/// The theme file for `palettes`: `None` when both slots draw the original theme (the app
-/// keeps the tokens it launched with), else `theme.json` with each named slot's colours, as
-/// `look` draws them, in place of that appearance's.
-pub fn theme(palettes: &Palettes, look: Look) -> Option<String> {
+/// The theme file for `palettes` and `markdown`: `None` when both slots draw the original
+/// theme with Quiet Markdown (the app keeps the tokens it launched with), else `theme.json`
+/// with each named slot's colours, as `look` draws them, in place of that appearance's. A slot
+/// left original under Colorful Markdown takes only the Markdown accents of the catalog's
+/// default preset for its appearance (Corral's own), the rest of it untouched.
+pub fn theme(palettes: &Palettes, look: Look, markdown: MarkdownStyle) -> Option<String> {
     let light = drawn(palettes.light.as_deref(), Appearance::Light);
     let dark = drawn(palettes.dark.as_deref(), Appearance::Dark);
-    if light.is_none() && dark.is_none() {
+    let colorful = markdown == MarkdownStyle::Colorful;
+    if light.is_none() && dark.is_none() && !colorful {
         return None;
     }
     let mut base: Value = serde_json::from_str(BASE_THEME).ok()?;
@@ -253,18 +306,33 @@ pub fn theme(palettes: &Palettes, look: Look) -> Option<String> {
         ("light", Appearance::Light, light),
         ("dark", Appearance::Dark, dark),
     ] {
-        if let (Some((_, preset)), Some(Value::Object(colors))) = (preset, vars.get_mut(slot)) {
-            match look {
-                Look::Catalog => overlay(colors, preset),
-                Look::TerminalDefault => terminal_default(colors, appearance),
+        let Some(Value::Object(colors)) = vars.get_mut(slot) else {
+            continue;
+        };
+        match (preset, look) {
+            (Some((_, preset)), Look::Catalog) => {
+                overlay(colors, preset, ROLES);
+                if colorful {
+                    overlay(colors, preset, COLORFUL);
+                }
             }
+            (Some(_), Look::TerminalDefault) => terminal_default(colors, appearance),
+            (None, _) if colorful => {
+                if let Some((_, preset)) = theme_catalog::catalog()
+                    .ok()
+                    .and_then(|catalog| catalog.resolve(None, appearance))
+                {
+                    overlay(colors, preset, COLORFUL);
+                }
+            }
+            (None, _) => {}
         }
     }
     serde_json::to_string(&base).ok()
 }
 
-fn overlay(colors: &mut Map<String, Value>, preset: &Preset) {
-    for (token, role) in ROLES {
+fn overlay(colors: &mut Map<String, Value>, preset: &Preset, roles: &[(&str, &str)]) {
+    for (token, role) in roles {
         let value = if role.starts_with('#') {
             Some((*role).to_owned())
         } else {

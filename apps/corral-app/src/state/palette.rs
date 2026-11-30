@@ -1,6 +1,6 @@
 //! Named palettes on this device: the stored slots, and the app's tokens replaced while it runs
-//! whenever a slot changes, so an open view redraws in the new colours without a restart or
-//! a reconnect.
+//! whenever a slot or Quiet/Colorful Markdown changes, so an open view redraws in the new
+//! colours without a restart or a reconnect.
 
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
@@ -37,12 +37,15 @@ pub(super) fn install(app: AppState) {
     // What the app launched with: the original theme as this build's root supplies it.
     let launched = untracked(tokens);
     let replaced = stored(false);
+    // Only Quiet or Colorful reaches the tokens; a phrase or cue change does not redraw them.
+    let markdown = computed(move || app.reading.with(|choice| choice.markdown));
     effect(move || {
         let palettes = app.palettes.get();
+        let markdown = markdown.get();
         // Storage refusal only loses the choice for the next launch.
         let _ = Storage::set_item(LIGHT_KEY, palette::slot_slug(palettes.light.as_deref()));
         let _ = Storage::set_item(DARK_KEY, palette::slot_slug(palettes.dark.as_deref()));
-        match palette::theme(&palettes, look) {
+        match palette::theme(&palettes, look, markdown) {
             // The embedded theme and catalog are read in tests, so an unreadable result
             // keeps the tokens drawn rather than blanking the app.
             Some(json) => {

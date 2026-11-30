@@ -1,0 +1,136 @@
+use super::*;
+
+const EXAMPLES: &str = include_str!("../../../../docs/contracts/reading-marks-v1/examples.json");
+
+/// A mark read back: its block, start, end and kind.
+type Found = (usize, usize, usize, String);
+
+/// A marked document read back as the contract's blocks and marks: the projected text of each
+/// block, and each run of adjacent pieces of one kind as one mark.
+fn read_back(document: &mut Document) -> (Vec<String>, Vec<Found>) {
+    let mut blocks = Vec::new();
+    let mut marks = Vec::new();
+    visit(&mut document.blocks, &mut |content, _| {
+        let block = blocks.len();
+        let mut text = String::new();
+        let mut at = 0;
+        collect(content, block, &mut text, &mut at, &mut marks);
+        blocks.push(text);
+    });
+    (blocks, marks)
+}
+
+fn collect(
+    content: &[Inline],
+    block: usize,
+    text: &mut String,
+    at: &mut usize,
+    marks: &mut Vec<Found>,
+) {
+    for inline in content {
+        match inline {
+            Inline::Custom(node) if node.name == MARK => {
+                let kind = node.attributes["kind"].clone();
+                let len = node.text.chars().count();
+                match marks.last_mut() {
+                    Some(last) if last.0 == block && last.2 == *at && last.3 == kind => {
+                        last.2 += len;
+                    }
+                    _ => marks.push((block, *at, *at + len, kind)),
+                }
+                text.push_str(&node.text);
+                *at += len;
+            }
+            other => match container(other) {
+                Some(children) => collect(children, block, text, at, marks),
+                None => {
+                    let scalars = project(std::slice::from_ref(other));
+                    *at += scalars.len();
+                    text.extend(scalars.iter().map(|s| s.c));
+                }
+            },
+        }
+    }
+}
+
+/// The shared span examples: the same Markdown has the same projected blocks and marks here as
+/// in Corral Pi. Command, log and diff cases never reach a Markdown view, so they bypass it.
+#[test]
+fn the_shared_span_examples_mark_as_the_contract_says() {
+    let examples: serde_json::Value = serde_json::from_str(EXAMPLES).unwrap();
+    let mut ran = 0;
+    for case in examples["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap();
+        if case["kind"] != "markdown" {
+            continue;
+        }
+        let phrases: Vec<String> = case["phrases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|phrase| phrase.as_str().unwrap().to_owned())
+            .collect();
+        let marking = Marking::new(case["cues"].as_bool().unwrap(), &phrases);
+        let mut document = super::super::parse(case["source"].as_str().unwrap(), false);
+        let provisional = case.get("openBlock").is_some();
+        apply(&mut document, &marking, provisional);
+        // Soft breaks are spaces again in the drawn document; the contract's projection keeps
+        // them as line feeds, which only the matcher saw.
+        let (blocks, marks) = read_back(&mut document);
+        let expected: Vec<String> = case["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|block| block.as_str().unwrap().replace('\n', " "))
+            .collect();
+        assert_eq!(blocks, expected, "{id}");
+        if provisional {
+            assert_eq!(
+                case["openBlock"],
+                blocks.len() - 1,
+                "{id}: the tail is open"
+            );
+        }
+        let expected: Vec<Found> = case["marks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|mark| {
+                (
+                    mark[0].as_u64().unwrap() as usize,
+                    mark[1].as_u64().unwrap() as usize,
+                    mark[2].as_u64().unwrap() as usize,
+                    mark[3].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(marks, expected, "{id}");
+        ran += 1;
+    }
+    assert!(ran >= 10, "the fixture's Markdown cases ran");
+}
+
+/// Marks must never change the words: with marks on, the document's text (what a selection
+/// copies) is the text with marks off.
+#[test]
+fn marking_keeps_the_documents_text() {
+    let source = "**Warning:** review the *dry run*\nnow, then `review` [review](https://x.test).\n\n| a | review |\n|---|---|\n| b | c |";
+    let mut plain = super::super::parse(source, false);
+    apply(&mut plain, &Marking::default(), false);
+    let mut marked = super::super::parse(source, false);
+    apply(
+        &mut marked,
+        &Marking::new(true, &["review".to_owned(), "dry run now".to_owned()]),
+        false,
+    );
+    assert_eq!(marked.plain_text(), plain.plain_text());
+    assert!(
+        serde_json::to_string(&marked.blocks)
+            .unwrap()
+            .contains(MARK)
+    );
+    assert!(
+        plain.plain_text().contains("dry run now"),
+        "a soft break reads as a space again"
+    );
+}

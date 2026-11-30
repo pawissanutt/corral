@@ -71,6 +71,37 @@ pub enum Token {
     /// The hue of a band washed in failure (the terminal bar while disconnected), drawn at a
     /// fraction of its strength.
     FailWash,
+    /// Written Markdown (`model::reading::MarkdownStyle`): headings, links, quotes and their
+    /// rule, list markers, thematic breaks and inline code's ink and fill.
+    MdHeading,
+    MdLink,
+    MdQuote,
+    MdQuoteRule,
+    MdBullet,
+    MdRule,
+    MdCodeInk,
+    MdCodeBg,
+    /// A fenced code block's fill and plain code.
+    CodeBg,
+    CodeInk,
+    /// A fenced code block's syntax roles (`model::reading::syntax`).
+    SynComment,
+    SynKeyword,
+    SynFunction,
+    SynVariable,
+    SynString,
+    SynNumber,
+    SynType,
+    SynOperator,
+    SynPunctuation,
+    /// Review cue labels (`model::reading::marks`).
+    CueDecision,
+    CueWarning,
+    CueBlocker,
+    CueNextStep,
+    /// A personal phrase mark: its fill and the ink on it.
+    MarkBg,
+    MarkInk,
 }
 
 impl Token {
@@ -131,6 +162,31 @@ impl Token {
             Token::DiffLineAdd => "diff-line-add",
             Token::DiffLineDel => "diff-line-del",
             Token::FailWash => "fail-wash",
+            Token::MdHeading => "md-heading",
+            Token::MdLink => "md-link",
+            Token::MdQuote => "md-quote",
+            Token::MdQuoteRule => "md-quote-rule",
+            Token::MdBullet => "md-bullet",
+            Token::MdRule => "md-rule",
+            Token::MdCodeInk => "md-code-ink",
+            Token::MdCodeBg => "md-code-bg",
+            Token::CodeBg => "code-bg",
+            Token::CodeInk => "code-ink",
+            Token::SynComment => "syn-comment",
+            Token::SynKeyword => "syn-keyword",
+            Token::SynFunction => "syn-function",
+            Token::SynVariable => "syn-variable",
+            Token::SynString => "syn-string",
+            Token::SynNumber => "syn-number",
+            Token::SynType => "syn-type",
+            Token::SynOperator => "syn-operator",
+            Token::SynPunctuation => "syn-punctuation",
+            Token::CueDecision => "cue-decision",
+            Token::CueWarning => "cue-warning",
+            Token::CueBlocker => "cue-blocker",
+            Token::CueNextStep => "cue-next-step",
+            Token::MarkBg => "mark-bg",
+            Token::MarkInk => "mark-ink",
         }
     }
 }

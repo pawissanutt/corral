@@ -34,6 +34,10 @@ unicode-width = "0.2"
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 # The sample engine cuts a cited section by the headings corrald's Markdown parser sees.
 pulldown-cmark = { version = "0.13", default-features = false }
+# Reading marks (docs/contracts/reading-marks-v1): word characters by general category and
+# Unicode simple case folding, both without locale.
+unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
+regex-syntax = { version = "0.8", default-features = false, features = ["unicode-case"] }
 
 [dev-dependencies]
 nsh-engine = "0.7.2"

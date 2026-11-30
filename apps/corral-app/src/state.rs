@@ -20,6 +20,7 @@ mod palette;
 mod pane;
 mod preview;
 mod projects;
+mod reading;
 mod selection;
 mod sidebar;
 pub(crate) mod skills;
@@ -58,6 +59,8 @@ pub struct AppState {
     pub theme: Signal<ThemeChoice>,
     /// The named palette of each appearance slot on this device (`state::palette`).
     pub palettes: Signal<crate::model::palette::Palettes>,
+    /// How written Markdown reads on this device (`state::reading`).
+    pub reading: Signal<crate::model::reading::Reading>,
     /// The transport writes here even while the explicitly selected synthetic feed is shown.
     daemon_feed: Signal<daemon::Feed>,
     /// Invalidates a system picker opened before a data-source change.
@@ -255,6 +258,7 @@ impl AppState {
                 preference(THEME_KEY, ThemeChoice::from_slug).unwrap_or(ThemeChoice::System),
             ),
             palettes: signal(palette::load()),
+            reading: signal(reading::load()),
             sidebar: signal(preference(SIDEBAR_KEY, SidebarPref::from_slug).unwrap_or_default()),
             raw_tools: signal(crate::model::settings::connect::raw_tools(
                 Storage::get_item(RAW_TOOLS_KEY).as_deref(),
@@ -858,6 +862,7 @@ impl AppState {
             );
             untracked(|| session.update_each(|state| state.set_raw_tools(allowed)));
         });
+        reading::install(self);
         palette::install(self);
     }
 }

@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use nsh_base::text_view::document::TableCell;
 use nsh_base::text_view::{
-    Block, CodeBlock, CustomNode, Document, Inline, MarkdownOptions, Parser, Table,
-    TextViewElement, TextViewLinkPressEvent, TextViewPart as Part, TextViewParts, text_view,
+    Block, CodeBlock, CustomNode, Document, Inline, MarkdownOptions, MarkdownPlugins, Parser,
+    Table, TextViewElement, TextViewLinkPressEvent, TextViewPart as Part, TextViewParts, text_view,
 };
 use nsh_core::prelude::*;
 
@@ -19,6 +19,8 @@ use crate::model::Form;
 use crate::model::artifacts::mermaid;
 use crate::model::cite;
 use crate::model::files::mention::{self, Mention, Origin};
+use crate::model::reading::marks::Marking;
+use crate::model::reading::syntax::{self, Role};
 use crate::screens::cites::{keep_cited, link_blocks};
 use crate::screens::markdown_fence as fence;
 use crate::screens::markdown_links::{
@@ -36,6 +38,8 @@ use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color, text_size};
 
 #[path = "markdown_grid.rs"]
 mod grid;
+#[path = "markdown_marks.rs"]
+mod marks;
 #[path = "markdown_tables.rs"]
 mod tables;
 use tables::Measure;
@@ -44,8 +48,10 @@ use tables::Measure;
 const TABLE_CELLS: f32 = 54.0;
 
 /// The app's type for every text view drawn under the calling view: body text in ink at the
-/// form's size, semibold headings a step or two larger, inline code in mono on a quiet fill,
-/// links in the focus colour, quotes behind a rule. A terminal keeps its own type.
+/// form's size, semibold headings a step or two larger, inline code in mono on its fill, links,
+/// quotes behind a rule and list markers, each in its Markdown token (the body's ink under
+/// Quiet Markdown, the palette's accents under Colorful). A terminal keeps its own type. Every
+/// form paints reading marks (`markdown_marks.rs`).
 pub(crate) fn provide_styles(app: AppState) {
     provide_styles_with(app, 3.0, 1.5, 0.5);
 }
@@ -57,6 +63,9 @@ pub(crate) fn provide_embedded_styles(app: AppState) {
 }
 
 fn provide_styles_with(app: AppState, h1_add: f32, h2_add: f32, h3_add: f32) {
+    provide_context(MarkdownPlugins::new().with(marks::Painter {
+        terminal: app.form == Form::Terminal,
+    }));
     if app.form == Form::Terminal {
         return;
     }
@@ -71,7 +80,7 @@ fn provide_styles_with(app: AppState, h1_add: f32, h2_add: f32, h3_add: f32) {
             })
             .part(Part::Heading, |s| {
                 s.font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color(Token::Ink))
+                    .text_color(color(Token::MdHeading))
             })
             .part(Part::Heading1, move |s| s.text_size(px(size + h1_add)))
             .part(Part::Heading2, move |s| s.text_size(px(size + h2_add)))
@@ -80,17 +89,19 @@ fn provide_styles_with(app: AppState, h1_add: f32, h2_add: f32, h3_add: f32) {
             .part(Part::Code, move |s| {
                 s.font_family(FONT_MONO)
                     .text_size(px(size * 0.93))
-                    .bg(color(Token::Surface2))
+                    .text_color(color(Token::MdCodeInk))
+                    .bg(color(Token::MdCodeBg))
                     .rounded(px(3.0))
             })
-            .part(Part::Link, |s| s.text_color(color(Token::Focus)))
+            .part(Part::Link, |s| s.text_color(color(Token::MdLink)))
             .part(Part::Blockquote, |s| {
                 s.border_l(px(2.0))
-                    .border_l_color(color(Token::Rule2))
+                    .border_l_color(color(Token::MdQuoteRule))
                     .pl(px(10.0))
-                    .text_color(color(Token::Ink2))
+                    .text_color(color(Token::MdQuote))
             })
-            .part(Part::ListMarker, |s| s.text_color(color(Token::Ink3))),
+            .part(Part::ListMarker, |s| s.text_color(color(Token::MdBullet)))
+            .part(Part::Rule, |s| s.border_color(color(Token::MdRule))),
     );
 }
 
@@ -264,26 +275,27 @@ fn record_row(head: &[TableCell], row: &[TableCell]) -> Vec<Block> {
 }
 
 /// A fenced code block without its fences: the language muted on its own row, then the code in
-/// mono, scrolling sideways on a sunk fill; a terminal indents the code two Cells.
+/// mono, scrolling sideways on the code fill; a terminal indents the code two Cells. Every
+/// Markdown view (a chat message, an artifact, a note) draws its fences with this one block.
 fn code_block(app: AppState, code: &CodeBlock) -> AnyElement {
     plain_code(app, code.language.as_deref(), &code.code)
 }
 
-/// [`code_block`] from its language and code.
+/// [`code_block`] from its language and code: a language with a lexer here
+/// (`model::reading::syntax`) in its syntax roles, any other in the plain code ink.
 pub(crate) fn plain_code(app: AppState, language: Option<&str>, code: &str) -> AnyElement {
     let language = language
         .map(str::trim)
         .filter(|language| !language.is_empty())
         .map(str::to_owned);
+    let body = highlighted(language.as_deref(), code);
     if app.form == Form::Terminal {
         return view()
             .children(language.map(term::quiet))
             .child(
-                view().pl(term::cells(2.0)).child(
-                    text(code.to_owned())
-                        .select_text()
-                        .text_color(color(Token::Ink)),
-                ),
+                view()
+                    .pl(term::cells(2.0))
+                    .child(body.select_text().text_color(color(Token::CodeInk))),
             )
             .into_element();
     }
@@ -292,7 +304,7 @@ pub(crate) fn plain_code(app: AppState, language: Option<&str>, code: &str) -> A
         .rounded(px(6.0))
         .border_1()
         .border_color(color(Token::Rule))
-        .bg(color(Token::BgSunk))
+        .bg(color(Token::CodeBg))
         .overflow_hidden()
         .children(language.map(|language| {
             view().px(px(10.0)).pt(px(6.0)).child(
@@ -305,17 +317,58 @@ pub(crate) fn plain_code(app: AppState, language: Option<&str>, code: &str) -> A
         .child(
             scroll().horizontal().child(
                 view().flex_shrink_0().px(px(10.0)).py(px(8.0)).child(
-                    text(code.to_owned())
-                        .select_text()
+                    body.select_text()
                         .flex_shrink_0()
                         .font_family(FONT_MONO)
                         .text_size(px(11.5))
                         .line_height(px(17.0))
-                        .text_color(color(Token::Ink)),
+                        .text_color(color(Token::CodeInk)),
                 ),
             ),
         )
         .into_element()
+}
+
+/// `code` in its language's syntax roles, each a span in its role's ink: the code's own text,
+/// so a selection copies it unchanged.
+fn highlighted(language: Option<&str>, code: &str) -> Text {
+    let Some(spans) = syntax::spans(language, code) else {
+        return text(code.to_owned());
+    };
+    let mut pieces = Vec::with_capacity(spans.len() * 2 + 1);
+    let mut at = 0;
+    for (range, role) in spans {
+        if range.start > at {
+            pieces.push(text(code[at..range.start].to_owned()).into_element());
+        }
+        pieces.push(
+            text(code[range.clone()].to_owned())
+                .text_color(color(role_token(role)))
+                .when(role == Role::Comment, |comment| comment.italic())
+                .into_element(),
+        );
+        at = range.end;
+    }
+    if at < code.len() {
+        pieces.push(text(code[at..].to_owned()).into_element());
+    }
+    text("").children(pieces)
+}
+
+fn role_token(role: Role) -> Token {
+    match role {
+        Role::Comment => Token::SynComment,
+        Role::Keyword => Token::SynKeyword,
+        Role::Function => Token::SynFunction,
+        Role::Variable => Token::SynVariable,
+        Role::String => Token::SynString,
+        Role::Number => Token::SynNumber,
+        Role::Type => Token::SynType,
+        Role::Operator => Token::SynOperator,
+        Role::Punctuation => Token::SynPunctuation,
+        Role::Inserted => Token::DiffAddInk,
+        Role::Deleted => Token::DiffDelInk,
+    }
 }
 
 /// `markdown` laid out; while `streaming`, syntax its end leaves open reads as closed. Text
@@ -344,13 +397,13 @@ pub(crate) fn markdown_without_images(app: AppState, markdown: &str) -> AnyEleme
 
 /// A saved artifact's Markdown: laid out as `markdown` is, with each Mermaid fence drawn as
 /// its diagram where the form can draw one and read as its source otherwise, and every other
-/// fence as the text view's own code block, syntax-highlighted by its language tag.
+/// fence as the app's code block a chat message draws, in its language's syntax roles.
 pub(crate) fn artifact_markdown(app: AppState, markdown: &str) -> AnyElement {
     cited(app, markdown, false, true, true)
 }
 
-/// Laid out with every citation that resolves as a link to what it cites, drawn again when
-/// one starts or stops resolving.
+/// Laid out with every citation that resolves as a link to what it cites and this device's
+/// reading marks, drawn again when a citation starts or stops resolving or the marks change.
 fn cited(
     app: AppState,
     markdown: &str,
@@ -360,17 +413,50 @@ fn cited(
 ) -> AnyElement {
     let origin = mentions::scope();
     let cites = cite::cites(markdown);
-    if cites.is_empty() {
-        return laid_out(app, markdown, streaming, images, diagrams, &[], origin);
+    if !cites.is_empty() {
+        keep_cited(app, &cites);
     }
-    keep_cited(app, &cites);
-    let open = computed(move || app.feed.with(|feed| cite::opening(feed, &cites)));
+    let open = computed(move || {
+        if cites.is_empty() {
+            Vec::new()
+        } else {
+            app.feed.with(|feed| cite::opening(feed, &cites))
+        }
+    });
+    let marking = marking(app);
     let markdown = markdown.to_owned();
     dynamic(move || {
         let open = open.get();
-        untracked(|| laid_out(app, &markdown, streaming, images, diagrams, &open, origin))
+        let marking = marking.get();
+        untracked(|| {
+            let shape = Shape {
+                streaming,
+                images,
+                diagrams,
+            };
+            laid_out(app, &markdown, shape, &open, &marking, origin)
+        })
     })
     .into_element()
+}
+
+/// What this device marks in prose, followed as its reading choices change.
+fn marking(app: AppState) -> Memo<Marking> {
+    computed(move || {
+        app.reading
+            .with(|choice| Marking::new(choice.cues, &choice.phrases))
+    })
+}
+
+/// How a Markdown view lays its words out.
+#[derive(Clone, Copy)]
+struct Shape {
+    /// Syntax the end leaves open reads as closed, and the last block stays unmarked.
+    streaming: bool,
+    /// Images are drawn rather than their alt text.
+    images: bool,
+    /// Mermaid fences are drawn as diagrams and a desktop's tables as the app's grid.
+    diagrams: bool,
 }
 
 /// Chat words still being written, in a view that stays while they grow: the text view keeps
@@ -405,6 +491,7 @@ pub(crate) fn chat_markdown_streaming(
         None::<AnyElement>
     });
     let parsed = computed(move || markdown.with(|source| parse(source, streaming.get())));
+    let marking = marking(app);
     let terminal = app.form == Form::Terminal;
     let minimums = computed(move || {
         if terminal {
@@ -429,6 +516,7 @@ pub(crate) fn chat_markdown_streaming(
             if linking {
                 mentions::link_document(&mut document);
             }
+            marking.with(|marking| marks::apply(&mut document, marking, streaming.get()));
             diagram_nodes(&mut document.blocks);
             for note in &mut document.footnotes {
                 diagram_nodes(&mut note.children);
@@ -456,17 +544,19 @@ pub(crate) fn chat_markdown_streaming(
 fn laid_out(
     app: AppState,
     markdown: &str,
-    streaming: bool,
-    images: bool,
-    diagrams: bool,
+    shape: Shape,
     open: &[String],
+    marking: &Marking,
     origin: Option<Memo<Option<Origin>>>,
 ) -> AnyElement {
-    let mut document = document(app, markdown, streaming, images, open);
+    let mut document = document(markdown, shape.streaming, shape.images, open);
     if origin.is_some() {
         mentions::link_document(&mut document);
     }
-    if !diagrams {
+    // Marks read the tables' own cells, before a narrow form makes them records.
+    marks::apply(&mut document, marking, shape.streaming);
+    as_records(app, &mut document);
+    if !shape.diagrams {
         return shown(app, text_view().document(document), None, origin);
     }
     diagram_nodes(&mut document.blocks);
@@ -491,18 +581,16 @@ fn parse(markdown: &str, streaming: bool) -> Document {
         streaming,
         ..MarkdownOptions::default()
     };
-    Parser::new().options(options).markdown(markdown)
+    // Soft line breaks stay line breaks until `marks::apply` has read them as barriers.
+    Parser::new()
+        .options(options)
+        .plugin(marks::SoftBreaks)
+        .markdown(markdown)
 }
 
 /// `markdown` read as the app shows it: images as their alt text unless `images`, the
-/// citations among `open` as links, tables as records where they would not fit.
-fn document(
-    app: AppState,
-    markdown: &str,
-    streaming: bool,
-    images: bool,
-    open: &[String],
-) -> Document {
+/// citations among `open` as links.
+fn document(markdown: &str, streaming: bool, images: bool, open: &[String]) -> Document {
     let mut document = parse(markdown, streaming);
     if !images {
         without_images(&mut document);
@@ -510,6 +598,12 @@ fn document(
     if !open.is_empty() {
         link_blocks(&mut document.blocks, open);
     }
+    document
+}
+
+/// `document`'s tables as records where they would not fit: on a phone, and in a narrow
+/// terminal.
+fn as_records(app: AppState, document: &mut Document) {
     if app.form == Form::Phone
         || (app.form == Form::Terminal && term::page_columns(app) < TABLE_CELLS)
     {
@@ -518,14 +612,13 @@ fn document(
             note.children = records(std::mem::take(&mut note.children));
         }
     }
-    document
 }
 
 /// The name of the node a Mermaid fence becomes in an artifact's or a chat message's document.
 const DIAGRAM: &str = "corral-mermaid";
 
 /// Every Mermaid fence among `blocks`, at any depth, as a [`DIAGRAM`] node holding its source,
-/// so the app draws it while every other fence keeps the text view's highlighted code block.
+/// so the app draws it while every other fence stays the app's code block.
 pub(crate) fn diagram_nodes(blocks: &mut [Block]) {
     for block in blocks {
         match block {
@@ -570,9 +663,9 @@ fn diagram_or_code(
 
 /// A text view of the app's: its words select and copy with the platform's own gestures and
 /// commands (a drag selects without following a link; a press on one still opens it), its
-/// links open what they cite, its code blocks are the app's (for an artifact, with its lifted
-/// `tables`, a Mermaid fence is its diagram, other fences keep the text view's highlighted code
-/// blocks, and each lifted table is the app's grid).
+/// links open what they cite, its code blocks are the app's in their syntax roles (for an
+/// artifact, with its lifted `tables`, each lifted table is the app's grid), a Mermaid fence is
+/// its diagram, and its reading marks are painted by the `marks::Painter` its styles provide.
 fn shown(
     app: AppState,
     words: TextViewElement,
@@ -616,6 +709,7 @@ fn shown(
         });
     let rendered = if let Some(tables) = artifact {
         words
+            .render_code_block(move |code: &CodeBlock| code_block(app, code))
             .render_custom(move |node: &CustomNode| {
                 if node.name == grid::TABLE
                     && let Some(table) = grid::table(&tables, node, |document, classes| {
@@ -643,122 +737,5 @@ fn shown(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nsh_engine::EngineConfig;
-    use nsh_testing::Headless;
-
-    #[component]
-    fn LinkFixture() -> impl IntoElement {
-        let app = AppState::install(Form::Desktop);
-        provide_styles(app);
-        view().child(markdown(
-            app,
-            "[External](https://www.w3.org/TR/scxml/?a=1#x) [Unsafe](javascript:alert(1))",
-            false,
-        ))
-    }
-
-    #[test]
-    fn rendered_external_link_opens_once_and_unsafe_link_does_not() {
-        let mut app = Headless::start(EngineConfig::new(nsh_testing::root::windowed_root::<
-            LinkFixture,
-        >()))
-        .unwrap();
-        app.wait_for("text:External").unwrap();
-        app.press("text:External").unwrap();
-        assert_eq!(
-            app.screen().opened_urls(),
-            ["https://www.w3.org/TR/scxml/?a=1#x"]
-        );
-        app.press("text:Unsafe").unwrap();
-        assert_eq!(
-            app.screen().opened_urls(),
-            ["https://www.w3.org/TR/scxml/?a=1#x"]
-        );
-    }
-
-    #[test]
-    fn selection_gesture_is_exact_and_clears_before_later_activation() {
-        // The pointermove sample retains this collapse even if selectionchange is coalesced.
-        let (collapsed, changed) = selection_change_state(Some(&1), None, false, false);
-        assert!(collapsed && !changed);
-        assert!(!selection_changed_now(Some(&1), None, collapsed));
-        assert!(selection_changed_now(Some(&1), Some(&1), collapsed));
-        let (_, restored) = selection_change_state(Some(&1), Some(&1), collapsed, changed);
-        assert!(restored, "A -> collapsed -> A remains a selection gesture");
-
-        let (_, selected) = selection_change_state(None, Some(&1), false, false);
-        assert!(selected);
-        let (_, moved_selection) = selection_change_state(Some(&1), Some(&2), false, false);
-        assert!(moved_selection);
-        assert!(!selection_changed_now(Some(&1), Some(&1), false));
-        assert!(pointer_moved(0, 0, 1, 0));
-
-        let stale = std::cell::Cell::new(true);
-        clear_selection_gesture(&stale);
-        assert!(!take_selection_gesture(&stale));
-    }
-
-    #[test]
-    fn link_activation_routes_external_and_internal_separately() {
-        use std::cell::RefCell;
-        let actions = RefCell::new(Vec::new());
-        for url in [
-            "https://www.w3.org/TR/scxml/?a=1#x",
-            "http://example.org/",
-            "cite:T-12",
-            "javascript:alert(1)",
-            "mailto:a@example.org",
-            "//example.org",
-        ] {
-            activate_link(
-                url,
-                |s| actions.borrow_mut().push(("cite", s.to_owned())),
-                |s| actions.borrow_mut().push(("external", s.to_owned())),
-            );
-        }
-        assert_eq!(
-            *actions.borrow(),
-            vec![
-                ("external", "https://www.w3.org/TR/scxml/?a=1#x".into()),
-                ("external", "http://example.org/".into()),
-                ("cite", "T-12".into())
-            ]
-        );
-    }
-
-    #[test]
-    fn record_image_cells_remain_standalone() {
-        let document = Parser::new()
-            .markdown("| Picture | Caption |\n| --- | --- |\n| ![shot](image.png) | example |\n");
-        let blocks = records(document.blocks);
-        assert!(blocks.iter().any(|block| matches!(block, Block::Paragraph { content } if matches!(content.as_slice(), [Inline::Image(_)]))));
-        assert!(serde_json::to_string(&blocks).unwrap().contains("example"));
-    }
-
-    #[test]
-    fn a_mixed_image_cell_does_not_choose_a_grid_on_alt_text_width() {
-        let document = parse(
-            "| Label | Attachment |\n| --- | --- |\n| Wide | See **![x](image.png)** |",
-            false,
-        );
-        assert_eq!(tables::minimums(&document), [f32::INFINITY]);
-    }
-
-    /// A stored note must not fetch a URL when shown: an image anywhere, a footnote's
-    /// included, is drawn as its alt text.
-    #[test]
-    fn a_note_without_images_keeps_no_image_url_in_its_body_or_footnotes() {
-        let mut document = Parser::new().markdown(
-            "**See ![shot](https://example.invalid/a.png)** and note[^1].\n\n\
-             - > ![quoted](https://example.invalid/b.png)\n\n\
-             [^1]: ![pixel](https://example.invalid/c.png)\n",
-        );
-        assert_eq!(document.footnotes.len(), 1, "the footnote is parsed apart");
-        without_images(&mut document);
-        let json = serde_json::to_string(&document).unwrap();
-        assert!(!json.contains("example.invalid"), "{json}");
-        assert!(json.contains("pixel") && json.contains("shot"), "{json}");
-    }
-}
+#[path = "markdown_tests.rs"]
+mod tests;

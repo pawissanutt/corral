@@ -129,6 +129,10 @@ pub enum Action {
         crate::model::theme_catalog::Appearance,
         Option<&'static str>,
     ),
+    /// Draw written Markdown Quiet or Colorful.
+    Markdown(crate::model::reading::MarkdownStyle),
+    /// Mark review cue labels in written Markdown, or not.
+    Cues(bool),
     /// Select live transport, explicit preview, or disconnected data.
     Data(DataState),
     /// Show the global hotkey demo window.
@@ -343,6 +347,31 @@ pub fn commands(
                 }),
         );
     }
+    rows.extend(
+        [
+            crate::model::reading::MarkdownStyle::Quiet,
+            crate::model::reading::MarkdownStyle::Colorful,
+        ]
+        .into_iter()
+        .map(|style| {
+            row(
+                format!("markdown:{}", style.slug()),
+                "Appearance",
+                format!("Markdown: {}", style.label()),
+                None,
+                Action::Markdown(style),
+            )
+        }),
+    );
+    rows.extend([true, false].into_iter().map(|on| {
+        row(
+            format!("cues:{}", crate::model::reading::cues_slug(on)),
+            "Appearance",
+            format!("Review cues: {}", if on { "On" } else { "Off" }),
+            None,
+            Action::Cues(on),
+        )
+    }));
     rows.extend(
         [
             DataState::Fixture,

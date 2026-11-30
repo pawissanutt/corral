@@ -7,7 +7,10 @@ fn vars(json: &str, slot: &str) -> Map<String, Value> {
 
 #[test]
 fn an_owner_who_never_picked_a_palette_keeps_the_original_theme() {
-    assert_eq!(theme(&Palettes::default(), Look::Catalog), None);
+    assert_eq!(
+        theme(&Palettes::default(), Look::Catalog, MarkdownStyle::Quiet),
+        None
+    );
     assert_eq!(parse_slot(None), None);
     assert_eq!(parse_slot(Some(ORIGINAL)), None);
 }
@@ -37,7 +40,7 @@ fn a_named_slot_replaces_only_its_appearance() {
         light: None,
         dark: Some("dracula-dark".to_owned()),
     };
-    let json = theme(&palettes, Look::Catalog).unwrap();
+    let json = theme(&palettes, Look::Catalog, MarkdownStyle::Quiet).unwrap();
     let dracula = drawn(Some("dracula-dark"), Appearance::Dark).unwrap().1;
     assert_eq!(
         vars(&json, "dark")["background"],
@@ -94,7 +97,7 @@ fn a_terminal_draws_a_named_slot_in_its_own_default_colours() {
         light: None,
         dark: Some("dracula-dark".to_owned()),
     };
-    let json = theme(&palettes, Look::TerminalDefault).unwrap();
+    let json = theme(&palettes, Look::TerminalDefault, MarkdownStyle::Quiet).unwrap();
     let dark = vars(&json, "dark");
     let [ink, quiet, ground] = terminal_default_colours(Appearance::Dark);
     for key in [
@@ -133,4 +136,45 @@ fn the_diagram_viewer_is_told_only_a_named_slots_roles() {
     let nord = drawn(Some("nord-dark"), Appearance::Dark).unwrap().1;
     assert_eq!(dark["dark"], true);
     assert_eq!(dark["roles"]["accent"], nord.roles["accent"]);
+}
+
+/// Colorful Markdown alone draws Corral's Markdown accents over the original theme and nothing
+/// else; Quiet draws the original theme's own ink, so switching back restores it exactly.
+#[test]
+fn colorful_markdown_changes_only_the_markdown_tokens() {
+    let json = theme(&Palettes::default(), Look::Catalog, MarkdownStyle::Colorful).unwrap();
+    for (slot, appearance) in [("light", Appearance::Light), ("dark", Appearance::Dark)] {
+        let base = vars(BASE_THEME, slot);
+        let drawn = vars(&json, slot);
+        let corral = theme_catalog::catalog()
+            .unwrap()
+            .resolve(None, appearance)
+            .unwrap()
+            .1;
+        assert_eq!(drawn["md-heading"], corral.roles["markdown_heading"]);
+        for (key, value) in &base {
+            if !COLORFUL.iter().any(|(token, _)| token == key) {
+                assert_eq!(&drawn[key], value, "{slot} {key}");
+            }
+        }
+        assert_eq!(
+            base["md-heading"], base["foreground"],
+            "Quiet keeps the body ink"
+        );
+        assert_eq!(
+            base["code-bg"], base["bg-sunk"],
+            "Original keeps its code fill"
+        );
+    }
+    let named = Palettes {
+        light: None,
+        dark: Some("nord-dark".to_owned()),
+    };
+    let quiet = vars(
+        &theme(&named, Look::Catalog, MarkdownStyle::Quiet).unwrap(),
+        "dark",
+    );
+    let nord = drawn(Some("nord-dark"), Appearance::Dark).unwrap().1;
+    assert_eq!(quiet["md-heading"], nord.roles["text"]);
+    assert_eq!(quiet["syn-keyword"], nord.roles["syntax_keyword"]);
 }

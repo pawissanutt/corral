@@ -404,6 +404,7 @@ fn commands(app: AppState, query: &str) -> Vec<CommandItem> {
     let data = app.data.get();
     let record = palette_record(app);
     let catalog = session_catalog(app);
+    let reading = app.reading.get();
     let rows = app.feed.with(|feed| {
         palette_model::filtered(
             query,
@@ -422,6 +423,8 @@ fn commands(app: AppState, query: &str) -> Vec<CommandItem> {
                 Action::Settings(item) => here == Destination::Settings && item == section,
                 Action::Theme(item) => item == theme,
                 Action::Data(item) => item == data,
+                Action::Markdown(item) => reading.markdown == item,
+                Action::Cues(on) => reading.cues == on,
                 _ => false,
             };
             // Keep group matches and always-Ask rows through Command's second, label-only filter.
