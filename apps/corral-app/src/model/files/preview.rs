@@ -41,7 +41,13 @@ pub fn read_target(target: &FileTarget) -> Option<VersionedFileTarget> {
 /// The exact version an unresolved target resolved to, once corrald has answered.
 pub fn resolved(feed: &Feed, target: &FileTarget) -> Option<Version> {
     target.version.selection()?;
-    match feed.detail(&read(target))?.body()? {
+    let cache = feed.detail(&read(target))?;
+    // Only an answer that came back on the open connection: a disconnect keeps the last body
+    // marked stale, which is no resolution of this visit.
+    if cache.loading || cache.stale || cache.error.is_some() {
+        return None;
+    }
+    match cache.body()? {
         DetailBody::VersionedFile(VersionedFileDetail::Resolved { project, source })
             if *project == target.project =>
         {
@@ -167,6 +173,32 @@ pub fn preview(feed: &Feed, target: &FileTarget) -> Preview {
 }
 
 fn body(feed: &Feed, target: &FileTarget, read: &DetailRef) -> Body {
+    let body = served(feed, target, read);
+    let retained = target.version.mutable()
+        && feed
+            .detail(read)
+            .is_some_and(|cache| cache.stale && !cache.loading);
+    if !retained {
+        return body;
+    }
+    match body {
+        // A selection read before the connection dropped is not resolved for this visit.
+        Body::Reading => Body::Unavailable {
+            words: "The connection dropped before this version was resolved.".into(),
+            offer: Some(Offer::Retry(read.clone())),
+        },
+        Body::Lines { lines, note } => {
+            let stale = "Read before the connection dropped: the worktree may have changed since.";
+            Body::Lines {
+                lines,
+                note: Some(note.map_or_else(|| stale.to_owned(), |note| format!("{stale} {note}"))),
+            }
+        }
+        body => body,
+    }
+}
+
+fn served(feed: &Feed, target: &FileTarget, read: &DetailRef) -> Body {
     if !feed.capable(VERSIONED_FILES_V1) {
         return Body::Unavailable {
             words: "This corrald cannot open project files by version (files.versioned.v1 is \

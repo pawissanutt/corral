@@ -357,7 +357,7 @@ pub struct EventLine {
     /// the task is blocked.
     pub cites: Vec<crate::model::cite::Cite>,
     /// The project files its free text links (`/file/…`), each opened in place.
-    pub files: Vec<crate::model::files::FileTarget>,
+    pub files: Vec<crate::model::files::FileLink>,
 }
 
 /// The free-text fields of an event's detail a citation can stand in.

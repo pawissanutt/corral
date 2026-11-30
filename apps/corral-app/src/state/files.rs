@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 
 use super::AppState;
 use crate::model::Route;
-use crate::model::files::{FileTarget, Version};
+use crate::model::files::{self, FileTarget, Version};
 
 impl AppState {
     /// Opens `target` over the page in view; the page stays as it is under it. Ask over the
@@ -20,12 +20,19 @@ impl AppState {
         self.change(|nav| nav.open_file(target));
     }
 
+    /// The web page's origin, which a file link must name to open in place.
+    pub fn page_origin(&self) -> Option<String> {
+        super::address::page_origin()
+    }
+
     /// Closes the file open over the page in view; whether one was.
     pub fn close_file(&self) -> bool {
         if self.nav.with_untracked(|nav| nav.file().is_none()) {
             return false;
         }
-        self.back();
+        if !super::address::dismiss_file() {
+            self.back();
+        }
         true
     }
 
@@ -57,19 +64,12 @@ impl AppState {
             return;
         }
         spawn(async move {
-            let page = app_url().await;
-            let link = page
-                .as_deref()
-                .and_then(origin)
-                .map_or_else(|| path.clone(), |origin| format!("{origin}{path}"));
+            let origin = match super::address::page_origin() {
+                Some(origin) => Some(origin),
+                None => app_url().await.as_deref().and_then(files::origin),
+            };
+            let link = origin.map_or_else(|| path.clone(), |origin| format!("{origin}{path}"));
             copy(link);
         });
     }
-}
-
-/// A URL's scheme and host (`https://host:port`).
-fn origin(url: &str) -> Option<String> {
-    let (scheme, rest) = url.split_once("://")?;
-    let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-    (!host.is_empty()).then(|| format!("{scheme}://{host}"))
 }

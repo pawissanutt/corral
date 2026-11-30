@@ -66,7 +66,7 @@ fn a_file_link_round_trips_to_its_exact_version_and_refuses_escapes() {
         let place = Place::parse(&format!("/{path}"));
         assert_eq!(place, Some(Place::File(target.clone())), "{path}");
         let url = format!("https://corral.test/{path}#x");
-        assert_eq!(link(&url), Some(target));
+        assert_eq!(link(&url).map(|link| link.target), Some(target));
     }
     for path in [
         format!("file/corral/commit/{SHA}/src/%2E%2E/secret"),
@@ -78,7 +78,64 @@ fn a_file_link_round_trips_to_its_exact_version_and_refuses_escapes() {
     let text = format!("see (/file/corral/commit/{SHA}/a%2Ers?lines=3), and /file/corral/head/b.");
     let found = links_in(&text);
     assert_eq!(found.len(), 2);
-    assert_eq!(found[0].lines, Some((3, 3)));
+    assert_eq!(found[0].target.lines, Some((3, 3)));
+}
+
+/// An absolute link names its host's project: opened against this daemon it could show another
+/// project of the same name. Only rooted links and this page's own origin open in place.
+#[test]
+fn only_rooted_and_same_origin_links_open_in_place() {
+    let path = pinned(None).path();
+    let here = Some("https://Corral.test:8790");
+    let same = link(&format!("https://corral.test:8790/{path}")).expect("a file link");
+    let other = link(&format!("https://other.test/{path}")).expect("a file link");
+    let rooted = link(&format!("/{path}")).expect("a file link");
+    assert!(same.opens_here(here) && rooted.opens_here(here) && rooted.opens_here(None));
+    assert!(!other.opens_here(here) && !same.opens_here(None));
+}
+
+/// A disconnect keeps the last body, marked stale and no longer loading: a selection must not
+/// pin to the HEAD of before, and a live worktree's retained bytes must not read as current.
+#[test]
+fn bytes_kept_across_a_disconnect_are_neither_pinned_nor_shown_as_current() {
+    let head = pinned(None).at(Version::Head);
+    let mut feed = served(
+        &head,
+        VersionedFileDetail::Resolved {
+            project: head.project.clone(),
+            source: FileSource::Commit { sha: SHA.into() },
+        },
+    );
+    feed.mark_stale();
+    assert_eq!(preview::resolved(&feed, &head), None);
+    assert!(matches!(
+        preview::preview(&feed, &head).body,
+        Body::Unavailable {
+            offer: Some(Offer::Retry(_)),
+            ..
+        }
+    ));
+
+    let live = pinned(None).at(Version::Live {
+        session: "T-10_R1".into(),
+        identity: "wt".into(),
+    });
+    let mut feed = served(
+        &live,
+        VersionedFileDetail::Preview {
+            target: preview::read_target(&live).expect("pinned"),
+            preview: TextFilePreview {
+                text: "old bytes\n".into(),
+                lines: Some(FileLineRange { start: 1, end: 1 }),
+                total_lines: 1,
+            },
+        },
+    );
+    feed.mark_stale();
+    let Body::Lines { note, .. } = preview::preview(&feed, &live).body else {
+        panic!("retained lines");
+    };
+    assert!(note.is_some_and(|note| note.contains("connection dropped")));
 }
 
 /// Leaving a file must return to the page it was opened over as that page was, on every form,

@@ -276,34 +276,61 @@ fn parse_lines(text: &str) -> Option<(u32, u32)> {
     (start >= 1 && end >= start).then_some((start, end))
 }
 
-/// The app's file links in `text`: a rooted address (`/file/…`), or a URL naming one, as Copy
-/// link writes it on any host the app is served from. Each once, in order.
-pub fn links_in(text: &str) -> Vec<FileTarget> {
-    let mut found: Vec<FileTarget> = Vec::new();
+/// A file link as written: the file it names and, for an absolute URL, the origin it is on.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FileLink {
+    pub target: FileTarget,
+    /// `https://host:port`, lower-case; none for a rooted address (`/file/…`).
+    pub origin: Option<String>,
+}
+
+impl FileLink {
+    /// Whether it opens in place here: a rooted address, or a URL on this page's own origin.
+    /// A link to another Corral keeps its destination: its project names that host's project.
+    pub fn opens_here(&self, here: Option<&str>) -> bool {
+        match &self.origin {
+            None => true,
+            Some(origin) => here.and_then(self::origin).as_ref() == Some(origin),
+        }
+    }
+}
+
+/// A URL's scheme and authority (`https://host:port`), lower-case.
+pub fn origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    (!scheme.is_empty() && !host.is_empty())
+        .then(|| format!("{scheme}://{host}").to_ascii_lowercase())
+}
+
+/// The app's file links in `text`: rooted addresses (`/file/…`) and http(s) URLs naming one.
+/// Each once, in order.
+pub fn links_in(text: &str) -> Vec<FileLink> {
+    let mut found: Vec<FileLink> = Vec::new();
     let words = text.split(|c: char| {
         c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '[' | ']' | '"' | '\'' | '`')
     });
     for word in words {
         let word = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
-        if let Some(target) = link(word)
-            && !found.contains(&target)
+        if let Some(found_link) = link(word)
+            && !found.contains(&found_link)
         {
-            found.push(target);
+            found.push(found_link);
         }
     }
     found
 }
 
 /// The file an app link names: a rooted `/file/…` address, or an http(s) URL whose path is one.
-pub fn link(url: &str) -> Option<FileTarget> {
-    let path = if url.starts_with('/') && !url.starts_with("//") {
-        url
+pub fn link(url: &str) -> Option<FileLink> {
+    let (path, origin) = if url.starts_with('/') && !url.starts_with("//") {
+        (url, None)
     } else {
         let (scheme, rest) = url.split_once("://")?;
         if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
             return None;
         }
-        &rest[rest.find('/')?..]
+        (&rest[rest.find('/')?..], Some(self::origin(url)?))
     };
     let path = path.split_once('#').map_or(path, |(path, _)| path);
     let (path, query) = path.split_once('?').unwrap_or((path, ""));
@@ -311,7 +338,8 @@ pub fn link(url: &str) -> Option<FileTarget> {
         .strip_prefix('/')?
         .strip_prefix(FILE)?
         .strip_prefix('/')?;
-    FileTarget::parse(rest, query)
+    let target = FileTarget::parse(rest, query)?;
+    Some(FileLink { target, origin })
 }
 
 #[cfg(test)]

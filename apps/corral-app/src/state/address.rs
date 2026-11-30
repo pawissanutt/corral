@@ -11,6 +11,7 @@ use nsh_core::url_scheme::HistoryBehavior;
 
 use super::AppState;
 use crate::model::address::{Place, Shown, url_path};
+use crate::model::files;
 use crate::model::{Destination, Form, Live, TaskTab};
 
 /// The place the page was opened at, read before the first screen is built so a reload never
@@ -27,6 +28,41 @@ pub(super) fn launched() -> Option<Place> {
     }
 }
 
+thread_local! {
+    /// The address's entry for the open file was pushed over the entry of the page under it,
+    /// so the browser's own Back is how the file closes.
+    static FILE_OVER_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The open file is being dismissed (Close, Escape): the page under it is not a new step.
+    static DISMISSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The web page's origin (`https://host`), once known.
+    static ORIGIN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The web page's origin (`https://host:port`); none elsewhere or before it is known.
+pub(crate) fn page_origin() -> Option<String> {
+    ORIGIN.with(|origin| origin.borrow().clone())
+}
+
+/// Closes the open file by the browser's own Back when its entry was pushed over the page
+/// under it, so Forward opens it again and no entry repeats the page; whether it did. Otherwise
+/// the caller goes back itself, and the page under the file takes the file's entry.
+pub(super) fn dismiss_file() -> bool {
+    DISMISSING.with(|dismissing| dismissing.set(true));
+    if !FILE_OVER_SOURCE.with(std::cell::Cell::get) {
+        return false;
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let history = web_sys::window().and_then(|window| window.history().ok());
+        if history.is_some_and(|history| history.back().is_ok()) {
+            DISMISSING.with(|dismissing| dismissing.set(false));
+            FILE_OVER_SOURCE.with(|over| over.set(false));
+            return true;
+        }
+    }
+    false
+}
+
 fn href(place: &Place) -> String {
     format!("/{}", place.path())
 }
@@ -39,6 +75,10 @@ impl AppState {
             return;
         }
         let form = self.form;
+        spawn(async move {
+            let origin = app_url().await.as_deref().and_then(files::origin);
+            ORIGIN.with(|known| *known.borrow_mut() = origin);
+        });
         let place = computed(move || self.nav.with(|nav| self.place_of(nav)));
         // The place the address already names: what the page was opened at, the last one
         // written, or the one the browser moved to.
@@ -46,11 +86,22 @@ impl AppState {
         effect(move || {
             let now = place.get();
             let was = named.replace(Some(now.clone()));
+            let dismissed = DISMISSING.with(|dismissing| dismissing.replace(false));
             let history = match &was {
                 Some(was) if *was == now => return,
+                // Closing a file shows the page it was over: that page takes the file's entry.
+                Some(Place::File(_)) if dismissed => HistoryBehavior::Replace,
                 Some(was) if form == Form::Desktop && !was.same_page(&now) => HistoryBehavior::Push,
                 _ => HistoryBehavior::Replace,
             };
+            let over = match (&was, &now) {
+                (Some(Place::File(_)), Place::File(_)) => {
+                    FILE_OVER_SOURCE.with(std::cell::Cell::get)
+                }
+                (_, Place::File(_)) => matches!(history, HistoryBehavior::Push),
+                _ => false,
+            };
+            FILE_OVER_SOURCE.with(|cell| cell.set(over));
             // A refused address only loses the place for the next reload.
             let _ = set_app_url_with(href(&now), history);
         });
@@ -71,8 +122,13 @@ impl AppState {
             if url_path(&url) != href(&target) {
                 let _ = set_app_url(href(&target));
             }
-            // The entry has this address already: arriving there must not write another.
-            named.replace(Some(target.clone()));
+            // The entry has this address already: arriving there must not write another. Forward
+            // from a page onto its file's entry has that page's entry under it again.
+            let was = named.replace(Some(target.clone()));
+            let over = form == Form::Desktop
+                && matches!(target, Place::File(_))
+                && was.is_some_and(|was| !matches!(was, Place::File(_)));
+            FILE_OVER_SOURCE.with(|cell| cell.set(over));
             if place.get_untracked() == target {
                 return;
             }

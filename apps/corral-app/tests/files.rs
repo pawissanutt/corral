@@ -88,6 +88,27 @@ fn a_pinned_line_opens_beside_the_review_and_back_returns_to_it() {
         .unwrap();
 }
 
+/// Close is not a new step: after it, Back leaves the page the file was over rather than
+/// opening the file again.
+#[test]
+fn back_after_closing_a_file_does_not_reopen_it() {
+    let mut app = web(Idiom::Desktop);
+    let entries = app.browser().entries().len();
+    app.press(LINK).unwrap();
+    app.wait_for("id:file-preview").unwrap();
+    app.press("id:btn-file-close").unwrap();
+    app.wait_for_gone("id:file-preview", Duration::from_secs(5))
+        .unwrap();
+    assert!(
+        app.browser()
+            .url()
+            .is_some_and(|url| url.ends_with("/task/T-10/history"))
+    );
+    assert_eq!(app.browser().entries().len(), entries + 1);
+    app.browser().back().unwrap();
+    assert!(!app.screen().matches("id:file-preview").unwrap());
+}
+
 /// On the phone the file is a page of its own; Back returns to the History tab it was opened
 /// from.
 #[test]

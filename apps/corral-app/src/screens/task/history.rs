@@ -41,10 +41,17 @@ pub(crate) fn history(app: AppState, id: Id) -> AnyElement {
                     view()
                         .child(event(app, line))
                         .children((!line.cites.is_empty()).then(|| rows(app, line.cites.clone())))
-                        .children(
-                            (!line.files.is_empty())
-                                .then(|| crate::screens::files::links(app, line.files.clone())),
-                        )
+                        .children({
+                            // Links to another Corral's files are not this daemon's to open.
+                            let here = app.page_origin();
+                            let files: Vec<_> = line
+                                .files
+                                .iter()
+                                .filter(|link| link.opens_here(here.as_deref()))
+                                .map(|link| link.target.clone())
+                                .collect();
+                            (!files.is_empty()).then(|| crate::screens::files::links(app, files))
+                        })
                         .into_element()
                 })
                 .collect()
