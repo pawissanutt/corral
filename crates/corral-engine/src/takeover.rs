@@ -174,7 +174,13 @@ impl Engine {
         {
             return Ok(None);
         }
-        self.checkout_repo_writer(repo, id).map(Some)
+        // Ordinary engine writers share the assistant-exclusion lease. A landing
+        // into a *different* task's checkout must exclude those writers too.
+        let path = repo_lock_path(repo, id)?;
+        let guard =
+            try_checkout_guard(&path, File::try_lock)?.ok_or_else(|| refuse(RESERVED, vec![]))?;
+        self.require_acp_writer_released(id)?;
+        Ok(Some(guard))
     }
 
     #[cfg(unix)]
@@ -447,8 +453,15 @@ fn open_checkout_lock(path: &Path, create: bool) -> Result<File> {
 }
 
 fn try_writer(path: &Path) -> Result<Option<CheckoutGuard>> {
+    try_checkout_guard(path, File::try_lock_shared)
+}
+
+fn try_checkout_guard(
+    path: &Path,
+    lock: impl FnOnce(&File) -> Result<(), TryLockError>,
+) -> Result<Option<CheckoutGuard>> {
     let file = open_checkout_lock(path, true)?;
-    if !try_lock(file.try_lock_shared())? {
+    if !try_lock(lock(&file))? {
         return Ok(None);
     }
     require_visible_lock(path, &file)?;

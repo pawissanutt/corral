@@ -178,6 +178,28 @@ fn exact_landing_never_switches_to_an_unguarded_checkout() {
 }
 
 #[test]
+fn exact_landing_refuses_a_branch_reserved_by_a_detached_rebase() {
+    let (tmp, repo) = init();
+    let source = wt(&tmp, &repo, "source");
+    let linked = wt(&tmp, &repo, "target");
+    let before = rev_sha(&linked, "HEAD").unwrap();
+    let candidate = advance(&source);
+    sh(&linked, &["checkout", "--detach"]);
+    let admin = git(&linked, &["rev-parse", "--absolute-git-dir"]).unwrap();
+    let rebase = Path::new(admin.trim_end()).join("rebase-merge");
+    fs::create_dir(&rebase).unwrap();
+    fs::write(rebase.join("head-name"), "refs/heads/target\n").unwrap();
+
+    let _lock = landing_lock(&repo).unwrap();
+    assert!(fast_forward_exact_guarded(&repo, "target", &before, &candidate, |_| Ok(())).is_err());
+    assert_eq!(rev_sha(&repo, "refs/heads/target").unwrap(), before);
+    fs::remove_dir_all(rebase).unwrap();
+    fast_forward_exact_guarded(&repo, "target", &before, &candidate, |_| Ok(())).unwrap();
+    assert_eq!(rev_sha(&repo, "refs/heads/target").unwrap(), candidate);
+    assert_eq!(rev_sha(&linked, "HEAD").unwrap(), before);
+}
+
+#[test]
 fn exact_landing_rejects_a_non_fast_forward_and_symbolic_target() {
     let (tmp, repo) = init();
     let source = wt(&tmp, &repo, "source");

@@ -177,18 +177,21 @@ fn takeover_reserves_a_task_checkout_against_landing_from_another_board() {
 
     let reservation = target_board.engine.takeover_probe(&target).unwrap();
     let host = File::open(&reservation.lock).unwrap();
-    host.lock().unwrap();
     let engine = &source_board.engine;
     assert!(engine.store.get_task(&target).unwrap().is_none());
-    let error = engine
-        .approve(&source, Some(&target_run.branch), true)
-        .unwrap_err();
-    assert!(crate::takeover::is_checkout_reserved(&error));
-    assert_eq!(
-        fs::read_to_string(target_run.worktree.join("file.txt")).unwrap(),
-        "base\n"
-    );
-    host.unlock().unwrap();
+    for lock in [File::lock, File::lock_shared] {
+        // Test both an assistant reservation and a different board's engine writer.
+        lock(&host).unwrap();
+        let error = engine
+            .approve(&source, Some(&target_run.branch), true)
+            .unwrap_err();
+        assert!(crate::takeover::is_checkout_reserved(&error));
+        assert_eq!(
+            fs::read_to_string(target_run.worktree.join("file.txt")).unwrap(),
+            "base\n"
+        );
+        host.unlock().unwrap();
+    }
     engine
         .approve(&source, Some(&target_run.branch), true)
         .unwrap();

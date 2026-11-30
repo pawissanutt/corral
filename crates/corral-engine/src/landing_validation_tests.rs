@@ -60,6 +60,9 @@ fn independent_landing_invalidates_waiting_gate() {
     cx.engine.pipeline = PipelineMode::Off;
     let root = &cx.engine.root;
     let a = submit_change(&cx, "candidate A", "a.txt");
+    let submitted = a.head_sha.as_deref().unwrap();
+    git(&cx.repo, &["config", "rebase.updateRefs", "true"]);
+    git(&cx.repo, &["branch", "untouched", submitted]);
     let base = advance_main(&cx, "base before either approval");
     let b = submit_change(&cx, "candidate B", "b.txt");
     let b_sha = b.head_sha.as_deref().unwrap();
@@ -74,6 +77,9 @@ fn independent_landing_invalidates_waiting_gate() {
         git(&cx.repo, &["rev-parse", &format!("{}^", paused.sha)]),
         base
     );
+
+    // Rebase may not rewrite any branch other than the leased source.
+    assert_eq!(git(&cx.repo, &["rev-parse", "untouched"]), submitted);
 
     // B must finish before A's barrier is released, without rerunning B's gate.
     Runner::start(root, &b.task, "waiting", false).wait_success();

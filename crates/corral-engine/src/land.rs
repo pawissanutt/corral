@@ -155,6 +155,13 @@ impl Engine {
                 "pid":std::process::id(),
             }))?;
             if !checkout.path.is_dir() {
+                // Serialize the transition from an unchecked branch to a checkout.
+                // Finalization on another board must not miss the new registration.
+                let lock = corral_git::landing_lock(&checkout.repo)
+                    .context("acquire repository lock to restore landing worktree")?;
+                #[cfg(target_os = "linux")]
+                crate::gate_fences::require_held_closed(&lock)?;
+                let _lock = corral_git::CommandLease::hold(lock);
                 effects_started = true;
                 corral_git::worktree_add(
                     &checkout.repo,
@@ -265,9 +272,8 @@ impl Engine {
                 actor,
             )?;
             wait_ms = waited;
-            // Release as soon as the ref and its checkout are updated, not after
-            // stopping sessions or deleting the landed task's worktree.
-            let mut lock = Some(lock);
+            // Keep other boards out until the retired source ref is deleted;
+            // otherwise one could land onto it while it becomes unchecked.
             self.store.transaction(|store| {
                 let mut task = store.require_task(id)?;
                 check_queued_repair(store, id, onto, force, &mut skipped)?;
@@ -294,7 +300,6 @@ impl Engine {
                     require_landing_target(&checkout, target, &target_sha)?;
                     return Err(error).context("fast-forward landing target");
                 }
-                drop(lock.take());
                 self.stop_landing_sessions(store, id, &worker.id, actor)?;
                 corral_git::worktree_remove(&checkout.repo, &checkout.path, true)
                     .context("remove landed task worktree")?;

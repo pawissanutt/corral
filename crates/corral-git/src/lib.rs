@@ -588,7 +588,19 @@ pub fn rebase(worktree: &Path, onto: &str) -> Result<RebaseOutcome> {
 
 /// Replay only commits after `from` onto `onto`, without taking over the old base's history.
 pub fn rebase_onto(worktree: &Path, from: &str, onto: &str) -> Result<RebaseOutcome> {
-    rebase_args(worktree, &["rebase", "--onto", onto, from])
+    // Landing preparation owns only its source checkout. Do not let a repo's
+    // rebase.updateRefs setting rewrite other branches outside their leases.
+    rebase_args(
+        worktree,
+        &[
+            "-c",
+            "rebase.updateRefs=false",
+            "rebase",
+            "--onto",
+            onto,
+            from,
+        ],
+    )
 }
 
 fn rebase_args(worktree: &Path, args: &[&str]) -> Result<RebaseOutcome> {

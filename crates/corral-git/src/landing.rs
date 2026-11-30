@@ -9,8 +9,8 @@ use std::thread;
 use anyhow::{Context, Result, ensure};
 
 use crate::{
-    check_target_markers, cmdline, fail, git, git_command, git_raw, history::is_full_oid,
-    inherit_command_leases, symbolic_branch, work,
+    check_target_markers, cmdline, fail, git, git_command, git_raw, git_raw_configured,
+    history::is_full_oid, inherit_command_leases, symbolic_branch, work,
 };
 
 /// Fast-forward a local base, letting Git protect any checked-out files.
@@ -158,15 +158,30 @@ pub fn fast_forward_exact_guarded<G>(
                 .context("update landing checkout from the expected tree")?;
             }
         } else {
-            // The porcelain listing can report detached HEAD during rebase/bisect.
-            // Like fetch, refuse a branch reserved by such an operation elsewhere.
-            ensure!(
-                git(
-                    path,
-                    &["for-each-ref", "--format=%(worktreepath)", &target_ref]
-                )? == "\n",
-                "landing target is in use by a worktree"
-            );
+            // A detached checkout can still own the branch during rebase,
+            // bisect or sequencer operations. Ask Git's fetch preflight (which
+            // also checks those reservations) without writing a ref or FETCH_HEAD.
+            let refspec = format!("{candidate}:{target_ref}");
+            let args = [
+                "fetch",
+                "--dry-run",
+                "--no-write-fetch-head",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-auto-maintenance",
+                "--refmap=",
+                ".",
+                &refspec,
+            ];
+            let out = git_raw_configured(path, &args, |command| {
+                command
+                    .env("GIT_ALLOW_PROTOCOL", "file")
+                    .env("GIT_TERMINAL_PROMPT", "0");
+            })?;
+            if !out.status.success() {
+                return Err(fail(path, &args, &out))
+                    .context("verify the target branch is not in use");
+            }
         }
         Ok(())
     })
