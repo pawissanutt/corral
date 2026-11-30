@@ -32,6 +32,8 @@ interface HarnessOptions {
   readonly capacity?: number;
   readonly submit?: (input: SessionInput) => Promise<SubmitResult>;
   readonly state?: () => Record<string, unknown>;
+  readonly handoverWork?: () => readonly string[];
+  readonly shutdown?: (handover: boolean) => void;
   readonly inputReplyMs?: number;
   readonly queueState?: BridgeHandlers["queueState"];
   readonly queueWithdraw?: BridgeHandlers["queueWithdraw"];
@@ -57,7 +59,8 @@ async function bridge(options: HarnessOptions = {}): Promise<Harness> {
       return options.submit ? options.submit(input) : { disposition: "started", turn: submitted.length };
     },
     cancel: async (turn) => ({ cancelled: false, reason: "idle", ...(turn ? { turn } : {}) }),
-    shutdown: () => undefined,
+    handoverWork: options.handoverWork,
+    shutdown: options.shutdown ?? (() => undefined),
   }), options.liveEvents, options.remote);
   servers.push(server);
   return { path: server.path, events, submitted };
@@ -78,6 +81,32 @@ test("a v2 request needs no secret and the socket and directory are private", as
   expect(reply.generation).toBeUndefined();
   expect(reply.result).toEqual({ streaming: false });
   client.close();
+});
+
+test("terminal handover rechecks work before stopping and fences new app input once accepted", async () => {
+  const stopped = Promise.withResolvers<boolean>();
+  let open = false;
+  const { path, submitted } = await bridge({ state: () => ({ mode: "headless" }),
+    submit: async () => { open = true; return { disposition: "started", turn: 1 }; },
+    handoverWork: () => open ? ["a turn in progress"] : [], shutdown: stopped.resolve });
+  const terminal = await connect(path), app = await connect(path);
+  try {
+    const hello = await terminal.request(frame("hello"));
+    const args = { instance: hello.result?.handover_instance };
+    await terminal.request(frame("get_state"));
+    expect((await app.request(frame("submit_input", { text: "start work", origin: "owner" }))).ok).toBe(true);
+    // The terminal previously saw idle, but the app has since started a turn.
+    const busy = await terminal.request(frame("handover", args));
+    expect(busy.result?.work).toHaveLength(1);
+    open = false;
+    const [handover, late] = await terminal.batch([
+      frame("handover", args), frame("submit_input", { text: "too late", origin: "owner" }),
+    ]);
+    expect(handover?.result?.shutting_down).toBe(true);
+    expect(late?.error?.code).toBe("shutting_down");
+    expect(submitted.map(input => input.text)).toEqual(["start work"]);
+    expect(await stopped.promise).toBe(true);
+  } finally { terminal.close(); app.close(); }
 });
 
 test("retired commands and oversize frames are refused", async () => {

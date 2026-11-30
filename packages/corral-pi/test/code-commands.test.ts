@@ -28,6 +28,7 @@ function setup(dataRoot: string) {
   const ui = {
     select: async (_title: string, choices: string[]) => { menus.push(choices); return pick(choices); },
     confirm: async () => false,
+    onTerminalInput: () => () => {},
     notify: (text: string) => { notices.push(text); },
   };
   const command = createCodeCommands({ dataRoot, current, manager: () => manager, ui: () => ui,
@@ -118,7 +119,7 @@ test("managed session shortcuts retain Pi's native actions", () => {
   expect(keys.native).toEqual(["new", "resume", "fork", "tree", "fork"]);
 });
 
-test("resume picker lists stopped Code only; Esc cancels and explicit id bypasses picker", async () => fixture(async f => {
+test("resume picker skips unavailable sessions; Esc cancels and explicit id bypasses picker", async () => fixture(async f => {
   f.save("B-current");
   f.save("B-stopped");
   f.save("B-build", { trustedCode: undefined });
@@ -135,7 +136,7 @@ test("resume picker lists stopped Code only; Esc cancels and explicit id bypasse
   f.command("/resume B-build");
   await flush();
   expect(f.requests).toHaveLength(1);
-  expect(f.notices.at(-1)).toContain("not an available stopped Code session");
+  expect(f.notices.at(-1)).toContain("not an available Code session");
 }));
 
 test("busy and overlapping actions are refused; picker rechecks busy and live target", async () => fixture(async f => {
@@ -153,8 +154,9 @@ test("busy and overlapping actions are refused; picker rechecks busy and live ta
   f.setPick(async choices => { f.save("B-stopped", { pid: process.pid }); return choices[0]; });
   f.command("/resume");
   await flush();
-  expect(f.requests).toEqual([]);
-  expect(f.notices.at(-1)).toContain("not an available stopped Code session");
+  expect(f.requests).toMatchObject([{ kind: "resume", id: "B-stopped" }]);
+  const target = f.requests[0];
+  expect(target?.kind === "resume" && typeof target.takeover?.decide === "function").toBe(true);
 }));
 
 test("clone and fork use new-record handoff; cancelled import leaves it alone", async () => fixture(async f => {

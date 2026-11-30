@@ -6,7 +6,7 @@ import { bindBuildResume, buildDataRoot, parseBuildFlags, parsePruneFlags, type 
 import { createSession, loadSession, saveSession, sessionDir } from "../build/session-store.ts";
 import { prepareCodeCheckout, prepareWorktree } from "../build/worktree.ts";
 import type { BuildContext, BuildLaunchOptions, BuildRoute, BuildSessionRecord } from "../build/types.ts";
-import { RemovedModelOption, sessionSocket, workspaceSettings, type HostConfig } from "./config.ts";
+import { RemovedModelOption, workspaceSettings, type HostConfig } from "./config.ts";
 import { runHost } from "./main.ts";
 import { sendCodeLaunch, serializeCodeSeed, type CodeBootstrap, type CodeHandoffRequest, type CodeLaunch } from "./code-handoff.ts";
 import { headlessEnabled } from "./headless.ts";
@@ -14,6 +14,8 @@ import { readSessionRecord } from "./session-record.ts";
 import { resolveStartupModel, StartupModelRequired } from "./startup-model.ts";
 import { taskWriterLock } from "./worktree-writer.ts";
 import { buildWriterLease } from "./build-writer.ts";
+import { BridgeSocketLive } from "../bridge/server.ts";
+import { buildSocket, takeOverFromTerminal, takeOverHeadlessHost, TakeoverRefused } from "./takeover.ts";
 
 /** A refused launch or resume: the error's message keeps the code and detail; `what` and `fix` are what the owner reads. */
 class LaunchRefused extends Error {
@@ -105,7 +107,7 @@ export function buildHostConfig(launch: BuildLaunchOptions, record: BuildSession
     pane: "", cwd: record.worktree, root: record.workspaceRoot ?? record.repoRoot, corral: launch.corral ?? "", assets,
     sessionDir: join(dir, "sessions"), runtimeDir: join(dir, "runtime"), ui: "rich",
     ...settings, capabilities,
-    local: { dir, id: record.id, socket: local.socket ?? sessionSocket(dir, process.env), headless: local.headless },
+    local: { dir, id: record.id, socket: local.socket ?? buildSocket(launch.dataRoot, record), headless: local.headless },
     provider: route.provider, model: route.model,
     effort: route.effort, fallback,
     ...(noFallback ? { noFallback: true } : {}),
@@ -116,7 +118,9 @@ export function buildHostConfig(launch: BuildLaunchOptions, record: BuildSession
 
 /** The two lines a stopped launch prints: what happened, then the command or action that fixes it. */
 function refusalLines(error: unknown, resume: string | undefined, verb: BuildCommand): readonly [string, string] {
-  if (error instanceof LaunchRefused) return [error.what, error.fix];
+  if (error instanceof LaunchRefused || error instanceof TakeoverRefused) return [error.what, error.fix];
+  if (resume && error instanceof BridgeSocketLive) return [`Session ${resume} was opened elsewhere before this resume could bind its socket.`,
+    "Continue in the app or the other terminal, or stop it there and try again."];
   if (error instanceof StartupModelRequired) return [`corral-pi ${verb} stopped: ${error.message}`,
     "Set a startup model in Settings or pass an explicit --model."];
   const message = error instanceof Error ? error.message : String(error);
@@ -174,7 +178,8 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
     }
     const parsed = parseBuildFlags(argv, assets, process.env, process.cwd(), command, bootstrap?.workspaceRoot);
     let { launch } = parsed;
-    const { local, startupModel } = parsed;
+    let { local } = parsed;
+    const { startupModel } = parsed;
     resume = launch.resume;
     if (!resume && launch.provider === "llama.cpp") {
       throw new LaunchRefused("Local inference is unavailable in a build session", "Local inference (llama.cpp) is unavailable in a build session.",
@@ -195,7 +200,26 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
         const message = `Session ${id} is a ${record.trustedCode ? "trusted Code" : "Build"} session.`;
         throw new LaunchRefused(message, message, `Resume it with ${resumeCommand(id, savedCommand, launch.dataRoot)}.`);
       }
-      if (await buildIsRunning(launch.dataRoot, record)) throw new Error(`Build ${id} is already running`);
+      if (await buildIsRunning(launch.dataRoot, record)) {
+        if (local.headless || !process.stdout.isTTY) throw new Error(`Build ${id} is already running`);
+        if (bootstrap?.resumeStopped) throw new LaunchRefused("session reopened during handoff",
+          `Code ${id} reopened before this terminal could resume it.`, "Continue where it is running, or resume it again to try a new takeover.");
+        const socket = buildSocket(launch.dataRoot, record);
+        if (local.socket && local.socket !== socket) {
+          throw new LaunchRefused("handover socket differs", `Session ${id} must hand over on its existing socket.`,
+            `Omit --socket and run ${resumeCommand(id, command, launch.dataRoot)}.`);
+        }
+        if (!await takeOverFromTerminal(launch.dataRoot, record)) {
+          process.stdout.write(`Session ${id} was left running.\n`);
+          return;
+        }
+        try { record = loadSession(launch.dataRoot, id); }
+        catch (error) {
+          throw new LaunchRefused(errorMessage(error), `Session ${id} stopped, but its record is missing or unreadable (${errorMessage(error)}).`,
+            `Check the session in the app, or start a new one with \`corral-pi ${command}\`.`);
+        }
+        local = { ...local, socket };
+      }
       if (record.cleaned) throw new Error(`Build ${id} no longer has a worktree; its conversation is retained`);
       validateBuildResume(record);
       if (!record.sessionFile) {
@@ -249,27 +273,41 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
     writerLock ??= await taskWriterLock(record.worktree, launch.corral, record.workspaceRoot);
     if (record.repository !== false) checkoutLock = buildWriterLease(record.worktree);
     record = { ...record, socket: config.local.socket, pid: process.pid };
-    // Keep historical billing metadata until the host has migrated the transcript's provider
-    // alias. A failed resume must not erase the information needed by the next attempt.
-    const previousRoute = resume ? readSessionRecord(dir).route as (BuildRoute & { connection?: unknown }) | undefined : undefined;
-    const legacyRoute = previousRoute?.provider === "anthropic" && previousRoute.connection === "anthropic-api" ? previousRoute : undefined;
-    saveSession(launch.dataRoot, legacyRoute ? { ...record, route: legacyRoute } : record, !resume);
+    // Even a failed new launch may have prepared a checkout that needs a record for recovery.
+    if (!resume) saveSession(launch.dataRoot, record, true);
+    const publishResume = resume ? () => {
+      // Keep historical billing metadata until the host has migrated the transcript's provider
+      // alias. A failed resume must not erase the information needed by the next attempt.
+      const previousRoute = readSessionRecord(dir).route as (BuildRoute & { connection?: unknown }) | undefined;
+      const legacyRoute = previousRoute?.provider === "anthropic" && previousRoute.connection === "anthropic-api" ? previousRoute : undefined;
+      saveSession(launch.dataRoot, legacyRoute ? { ...record, route: legacyRoute } : record);
+    } : undefined;
     const build: BuildContext = { session: record, settings: launch.settings, dir, corral: launch.corral ?? "", writerFd: writerLock?.fd };
     const prepareHandoff = bootstrap && record.trustedCode && !local.headless && !headlessEnabled(config.capabilities)
-      ? async (request: CodeHandoffRequest, activeModel: string, effort: string): Promise<CodeLaunch> => {
+      ? async (request: CodeHandoffRequest, activeModel: string, effort: string): Promise<CodeLaunch | undefined> => {
         const args = ["--data-dir", launch.dataRoot];
         if (request.kind === "resume") {
-          const target = loadSession(launch.dataRoot, request.id);
-          if (target.harness === "acp" || !target.trustedCode || target.cleaned || !target.sessionFile || !existsSync(target.sessionFile)) {
-            throw new Error("Choose a trusted Code session with a recorded conversation.");
+          const checkTarget = () => {
+            const target = loadSession(launch.dataRoot, request.id);
+            if (target.id === record.id || target.harness === "acp" || !target.trustedCode || target.cleaned ||
+                !target.sessionFile || !existsSync(target.sessionFile)) throw new Error("Choose another trusted Code session with a recorded conversation.");
+            validateBuildResume(target);
+            // Check the ACP fence before giving up the current Code session. New host
+            // admission still takes its own lifetime lease after the supervisor handoff.
+            if (target.repository !== false) buildWriterLease(target.worktree).close();
+            return target;
+          };
+          let target = checkTarget();
+          if (await buildIsRunning(launch.dataRoot, target)) {
+            if (!request.takeover) throw new Error("That Code session just reopened. Pick it again to resume it here.");
+            if (!await takeOverHeadlessHost(launch.dataRoot, target, request.takeover)) {
+              request.takeover.say(`Code ${target.id} was left running.`);
+              return;
+            }
+            target = checkTarget();
           }
-          if (target.id === record.id || await buildIsRunning(launch.dataRoot, target)) throw new Error("That Code session is already running.");
-          validateBuildResume(target);
-          // Check the ACP fence before giving up the current Code session. New host
-          // admission still takes its own lifetime lease after the supervisor handoff.
-          if (target.repository !== false) buildWriterLease(target.worktree).close();
           args.push("--resume", target.id);
-          return { cwd: target.worktree, args };
+          return { cwd: target.worktree, args, resumeStopped: true };
         }
         if (config.corral && config.corral !== "corral-next") args.push("--corral", config.corral);
         if (config.noFallback) args.push("--no-fallback");
@@ -294,10 +332,10 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
       } finally { closeWriters(); }
     });
     cleanupOwnsLock = true;
-    await runHost(config, { build, codeBootstrap: bootstrap, prepareHandoff, commitHandoff: async next => {
+    await runHost(config, { build, publishResume, codeBootstrap: bootstrap, prepareHandoff, commitHandoff: async next => {
       await sendCodeLaunch(next);
       handingOff = true;
-    } });
+    }, onHandover: () => { handingOff = true; } });
   } catch (error) {
     if (error instanceof RemovedModelOption) throw error;
     process.stderr.write(`${refusalLines(error, resume, command).join("\n")}\n`);

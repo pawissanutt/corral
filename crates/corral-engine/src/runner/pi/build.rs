@@ -14,6 +14,7 @@ pub struct BuildLaunch<'a> {
     pub cwd: &'a Path,
     pub data_root: &'a Path,
     pub socket_root: Option<&'a Path>,
+    pub recorded_socket: Option<&'a Path>,
     pub id: &'a str,
     pub resume: bool,
     pub project: Option<&'a str>,
@@ -74,7 +75,7 @@ impl PiRunner<'_> {
         let dir = launch.data_root.join("build").join(launch.id);
         private_dir(&dir, true)?;
         let dir = dir.canonicalize().context("resolve Pi build directory")?;
-        let socket = derived_socket(launch.socket_root, &dir)?;
+        let socket = build_socket(&dir, launch.recorded_socket, launch.socket_root)?.into_owned();
         let client = Client::new(&socket);
         ensure!(
             client.hello_if_available()?.is_none(),

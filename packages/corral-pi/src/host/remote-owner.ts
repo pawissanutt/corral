@@ -59,6 +59,10 @@ export class RemoteOwner {
       this.transitionCount === 0 && this.reminderQueueClear ? this.transitionEpoch : undefined);
   }
 
+  handoverWork(stopBusy: boolean): readonly string[] {
+    return this.host.handoverWork(this.transitionCount > 0 || this.drainingDeferred, stopBusy);
+  }
+
   /** Try the order now instead of queuing an admission beyond the engine's writer-lock window. */
   remindWorker(reminder: WorkerReminder): ReminderAdmission {
     const refused = this.host.workerReminderRefusal(reminder, this.paused);

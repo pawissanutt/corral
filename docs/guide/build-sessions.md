@@ -6,7 +6,7 @@ for ACP Build or Code; ACP has different controls and checkout recovery rules. F
 outside Corral, see the [opt-in Corral skill and CLI workflow](native-agent-skill.md).
 
 The rest of this guide is for Pi. You can watch and drive a terminal-started Pi build
-from the app, or resume a stopped app-started Pi build from the terminal.
+from the app, or take over an app-started Pi build in the terminal.
 
 ## Start
 
@@ -227,6 +227,20 @@ Stopping a session stops its host; resume it in the app or with
 a separate build worktree no longer has its recorded branch or belongs to another
 repository. It rereads the current delegation policy from the recorded workspace or
 standalone root, not the caller's directory. A stopped build is read-only until resumed.
+
+An interactive terminal resume can take over a live app-started, headless Pi Build.
+An idle host hands over without a prompt. If a turn, child agent or background job
+is active, choose whether to wait for it to finish, stop it now, or leave it running;
+Ctrl-C or end of input leaves it running. Takeover does not interrupt a Build exit
+or its checks; let them finish first. A host already attached to a terminal is
+never stopped: continue there or quit it there first. Older running hosts that cannot
+promise a safe handover refuse takeover. An ordinary stop of an older host can remove
+an empty Build. Headless or non-TTY resume still refuses a running session.
+
+The terminal keeps the recorded socket so the app can reconnect to the new host.
+There is no cross-launch exclusion after shutdown: if another launch races the terminal,
+the first to bind wins and the other reports the conflict. Retry after deciding which
+host to keep.
 
 To remove a finished build, choose **Remove** from its Agents row, or use:
 

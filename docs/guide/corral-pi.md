@@ -114,12 +114,21 @@ exit, landing and removal do not apply to Code.
 Code keeps Build's editor, child agents, background jobs, questions, Todo and
 optional plan mode. It does not require a commit, gate, review or landing choice:
 quit normally and your edits stay in place. Resume with `corral-pi code --resume <id>`.
+An interactive resume can take over a live headless app-started Code host; an idle host
+hands over immediately. For a running turn, child or background job, choose wait, stop
+now, or leave running. Ctrl-C and end of input leave it running. A host already in a
+terminal is never stopped; continue or quit there first. Older running hosts that cannot
+promise safe handover refuse takeover: stop them normally before resuming. Headless and
+non-TTY resume still refuse a running host. After shutdown, another launch can race the
+terminal: the first to bind wins and the loser reports the conflict; there is no
+cross-launch exclusion.
+
 From an interactive Code terminal you can change conversations without leaving the terminal:
 
 | Command | Result |
 |---|---|
 | `/new` | Start a fresh Code session in the current directory. |
-| `/resume` or `/resume <id>` | Pick a stopped Code session or reopen it by ID. Managed Builds are not destinations. |
+| `/resume` or `/resume <id>` | Pick a stopped or app-running Code session, or reopen one by ID. Live headless sessions use the same takeover; managed Builds are not destinations. |
 | `/fork` | Choose an earlier user message and start a separate Code session from just before it. |
 | `/clone` | Start a separate Code session with a copy of the current conversation branch. |
 | `/import <path>` | Copy a Pi JSONL conversation into a new Code session. The source file and its working directory are not adopted. |

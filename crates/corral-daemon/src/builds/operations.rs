@@ -97,6 +97,7 @@ fn start_host(shared: &Shared, request: BuildStart, code: bool) -> Result<Assist
         cwd: &cwd,
         data_root: &data_root,
         socket_root: socket_root.as_deref(),
+        recorded_socket: None,
         id: &id,
         resume: false,
         project: request.project.as_deref(),
@@ -333,6 +334,9 @@ fn restart_host(shared: &Shared, id: &str, code: bool) -> Result<SessionRelaunch
             cwd,
             data_root: &data_root,
             socket_root: socket_root.as_deref(),
+            // Compete on the same endpoint as a terminal resume, even if the daemon's
+            // runtime directory changed since the session started.
+            recorded_socket: build.record.socket.as_deref(),
             id,
             resume: true,
             project: None,

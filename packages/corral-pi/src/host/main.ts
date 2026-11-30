@@ -43,8 +43,11 @@ import { writeCodeSeed, type CodeBootstrap, type CodeHandoff, type CodeHandoffRe
 interface HostOverrides {
   automation?: import("./automation-policy.ts").AutomationPolicy;
   codeBootstrap?: CodeBootstrap;
-  prepareHandoff?: (request: CodeHandoffRequest, model: string, effort: string) => Promise<CodeLaunch>;
+  prepareHandoff?: (request: CodeHandoffRequest, model: string, effort: string) => Promise<CodeLaunch | undefined>;
   commitHandoff?: (next: CodeLaunch) => Promise<void>;
+  /** Only the resume that reserves the bridge may replace the record's PID and socket. */
+  publishResume?: () => void;
+  onHandover?: () => void;
   build?: BuildContext;
 }
 
@@ -67,6 +70,7 @@ export async function runHost(config: HostConfig, overrides: HostOverrides = {})
   const bridge = await startBridge({ path: config.local.socket, sessionId: id || config.identity.role,
     sessionDir: config.local.dir, events });
   try {
+    overrides.publishResume?.();
     const record = openRecord(bridge.path);
     if (existing && !record.transcript) throw new SessionResumeRefused(existing, "the recorded Chat changed during launch; try again");
     await runSession(config, overrides, events, bridge, record);
@@ -210,14 +214,14 @@ async function runSession(config: HostConfig, overrides: HostOverrides, events: 
       if (handoffPending || !terminal || !host) throw new Error("Code handoff is not available right now.");
       handoffPending = true;
       const active = host.session.model;
-      let next: CodeLaunch;
+      let next: CodeLaunch | undefined;
       try {
         next = await overrides.prepareHandoff!(request, active ? `${active.provider}/${active.id}` : `${provider}/${model}`,
           host.session.thinkingLevel);
-      } catch (error) {
-        handoffPending = false;
-        throw error;
+      } finally {
+        if (!next) handoffPending = false;
       }
+      if (!next) return;
       try {
         await terminalDrain();
         terminal.stop();
@@ -318,7 +322,9 @@ async function runSession(config: HostConfig, overrides: HostOverrides, events: 
       rewind: input => owner.rewind(input),
       queueState: limit => owner.queueState(limit),
       queueWithdraw: key => owner.withdraw(key),
-      shutdown() {
+      ...(overrides.onHandover ? { handoverWork: stopBusy => owner.handoverWork(stopBusy) } : {}),
+      shutdown(handover) {
+        if (handover) overrides.onHandover?.();
         events.emit("shutdown");
         terminal?.stop();
         void close().then(() => process.exit(0), error => {

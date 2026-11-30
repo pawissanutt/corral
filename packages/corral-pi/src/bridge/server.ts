@@ -26,7 +26,9 @@ export interface BridgeHandlers {
   resume(): Promise<Record<string, unknown>>;
   cancel(turn: number | undefined): Promise<Record<string, unknown>>;
   rewind(input: RewindInput): Promise<Record<string, unknown>>;
-  shutdown(): void;
+  /** Opt in to preserving the session when the owner moves a headless host to a terminal. */
+  handoverWork?(stopBusy: boolean): readonly string[];
+  shutdown(handover: boolean): void;
   queueState(limit: number): Record<string, unknown>;
   queueWithdraw(key: string): Record<string, unknown>;
   setModel(args: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -127,8 +129,10 @@ async function prepareSocket(path: string, liveError: Error, refuseExisting = fa
   unlinkSync(path);
 }
 
+export class BridgeSocketLive extends Error {}
+
 export async function startBridge(options: BridgeServerOptions): Promise<BridgeServer> {
-  const liveError = new Error(`session already live; corral stop ${options.sessionId}`);
+  const liveError = new BridgeSocketLive(`session already live; corral stop ${options.sessionId}`);
   await prepareSocket(options.path, liveError, options.refuseExistingSocket);
   let handlers = options.handlers;
   let liveEvents = options.liveEvents;
@@ -136,7 +140,9 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
   const resolveCommand = (name: string): Command | RemoteHandler | undefined =>
     isBuiltinCommand(name) ? name : remote?.get(name);
   const sockets = new Set<Socket>();
+  let handoverInstance = crypto.randomUUID();
   let shuttingDown = false;
+  let handingOver = false;
 
   const reply = (socket: Socket, id: string | null, body: Record<string, unknown>) => {
     if (socket.destroyed) return;
@@ -203,8 +209,12 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
   const run = async (frame: RequestFrame<Command | RemoteHandler>): Promise<object> => {
     const host = handlers;
     if (!host) throw new BridgeRefusal("starting", "the session is starting");
+    if (handingOver && frame.command !== "hello" && frame.command !== "get_state" && frame.command !== "shutdown"
+        && frame.command !== "events_since" && frame.command !== "live_since" && frame.command !== "queue_state") {
+      throw new BridgeRefusal("shutting_down", "the session is moving to a terminal");
+    }
     switch (frame.command) {
-      case "hello": return host.hello();
+      case "hello": return { ...host.hello(), ...(host.handoverWork ? { handover_instance: handoverInstance } : {}) };
       case "get_state": return host.state();
       case "submit_input": return submit(host, frame);
       case "submit_input_manifest": return submit(host, frame, "manifest");
@@ -243,10 +253,31 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
         if (!liveEvents) throw new BridgeRefusal("live_unavailable", "the session has no live event stream");
         return { ...liveEvents.since(seq, EVENT_PAGE_BYTES) };
       }
-      case "shutdown":
-        shuttingDown = true;
-        setImmediate(() => host.shutdown());
+      case "handover":
+      case "shutdown": {
+        // A distinct command fails safely even if an older host rebound the socket since hello.
+        const handover = frame.command === "handover";
+        if (handover) {
+          if (!host.handoverWork || frame.args.instance !== handoverInstance) {
+            throw new BridgeRefusal("handover_changed", "the host changed or does not support terminal handover");
+          }
+          if (host.state().mode !== "headless") {
+            throw new BridgeRefusal("handover_mode", "only a headless host can move to a terminal");
+          }
+          if (shuttingDown) throw new BridgeRefusal("shutting_down", "the host is already stopping");
+          // Check and close admission in the same synchronous dispatch. In particular,
+          // the app may have started a turn after the terminal last read get_state.
+          const stopBusy = frame.args.stop_busy === true;
+          const work = host.handoverWork(stopBusy);
+          if (work.length && !stopBusy) return { work };
+          handingOver = true;
+        }
+        if (!shuttingDown) {
+          shuttingDown = true;
+          setImmediate(() => host.shutdown(handover));
+        }
         return { shutting_down: true };
+      }
       default: return frame.command(frame.args);
     }
   };
@@ -310,7 +341,12 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
   let closed: Promise<void> | undefined;
   return {
     path: options.path,
-    attach(next, live, registry) { handlers = next; liveEvents = live; remote = registry; },
+    attach(next, live, registry) {
+      handoverInstance = crypto.randomUUID();
+      handlers = next;
+      liveEvents = live;
+      remote = registry;
+    },
     close() {
       if (closed) return closed;
       const { promise, resolve } = Promise.withResolvers<void>();

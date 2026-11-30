@@ -713,6 +713,7 @@ fn build_launch_passes_id_socket_data_dir_and_model() {
             cwd: &cwd,
             data_root: &data_root,
             socket_root: Some(workspace),
+            recorded_socket: None,
             id: "B-012",
             resume: false,
             project: Some("demo"),

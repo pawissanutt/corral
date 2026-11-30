@@ -3,8 +3,10 @@ import { constants } from "node:os";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { TakeoverUI } from "./takeover.ts";
 
-export type CodeHandoffRequest = { kind: "new"; seed?: readonly SessionEntry[]; draft?: string } | { kind: "resume"; id: string };
+export type CodeHandoffRequest = { kind: "new"; seed?: readonly SessionEntry[]; draft?: string }
+  | { kind: "resume"; id: string; takeover?: TakeoverUI };
 export type CodeHandoff = (request: CodeHandoffRequest) => Promise<void>;
 
 export interface CodeBootstrap {
@@ -12,6 +14,8 @@ export interface CodeBootstrap {
   draft?: string;
   /** Fresh handoffs inherit workspace identity; null preserves a standalone session. */
   workspaceRoot?: string | null;
+  /** A resume handoff already prepared the destination; never take over a host that wins the bind race. */
+  resumeStopped?: boolean;
 }
 // The private parent/child IPC channel carries this data, never argv, env or terminal input.
 export interface CodeLaunch extends CodeBootstrap {
@@ -95,7 +99,8 @@ export async function superviseCode(command: readonly string[], first: CodeLaunc
     child.on("message", (message: { type?: string; next?: CodeLaunch }) => {
       if (message?.type === "ready" && !receivedReady) {
         receivedReady = true;
-        child.send({ seed: current.seed, draft: current.draft, workspaceRoot: current.workspaceRoot }, () => {});
+        child.send({ seed: current.seed, draft: current.draft, workspaceRoot: current.workspaceRoot,
+          resumeStopped: current.resumeStopped }, () => {});
       } else if (message?.type === "handoff") {
         const accepted = !stopping && receivedReady && !next && message.next;
         if (accepted) next = accepted;

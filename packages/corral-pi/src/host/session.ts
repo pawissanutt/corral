@@ -2809,6 +2809,23 @@ export class HostSession {
       || this.activityWaiting(paused)) return "busy";
   }
 
+  /** Read at the bridge's handover admission point, not from an earlier client snapshot. */
+  handoverWork(inputPending: boolean, stopBusy: boolean): string[] {
+    const buildExit = this.remoteBuild.exitWorkInProgress();
+    // Landing (and preparation of its candidate) can hold Git checkout resources outside the parent turn.
+    if (buildExit && stopBusy) throw new BridgeRefusal("build_exit_busy", "finish the Build exit or its checks in the app before moving the session");
+    this.readRemoteFleet();
+    const children = this.liveEvents.childCounts.live;
+    const jobs = this.commands?.inspection().filter(job => job.state === "running").length ?? 0;
+    const work: string[] = [];
+    if (buildExit) work.push("a Build exit or its checks");
+    if (this.open || this.session.isStreaming) work.push("a turn in progress");
+    else if (inputPending || this.activityBusy() || this.remoteShellRunning) work.push("a session action in progress");
+    if (children) work.push(`${children} child agent${children === 1 ? "" : "s"}`);
+    if (jobs) work.push(`${jobs} background job${jobs === 1 ? "" : "s"}`);
+    return work;
+  }
+
   /** Protocol v2 status: bounded independently of transcript and diagnostic history. */
   controlState(paused: boolean, reminderRevision?: number) {
     const session = this.session;

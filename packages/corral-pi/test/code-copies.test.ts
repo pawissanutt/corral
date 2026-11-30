@@ -116,7 +116,7 @@ test("confirmed malformed import reports an error without handing off the curren
       dataRoot: tmpdir(), manager: () => manager, busy: () => false,
       current: { id: "B-current", name: "current", version: 1, created: stamp, updated: stamp,
         repoRoot: tmpdir(), worktree: tmpdir(), branch: null, base: null, here: true, trustedCode: true },
-      ui: () => ({ select: async () => undefined, confirm: async () => true,
+      ui: () => ({ select: async () => undefined, confirm: async () => true, onTerminalInput: () => () => {},
         notify: (text, level) => notice.resolve({ text, level }) }),
       handoff: async () => { handoffs++; notice.resolve({ text: "unexpected handoff", level: undefined }); },
     });

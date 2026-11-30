@@ -71,6 +71,10 @@ export class RemoteBuild {
     this.host.changed();
   }
 
+  exitWorkInProgress(): boolean {
+    return this.exitOpening || this.exitChoosing || this.build?.exit.busy() === true;
+  }
+
   exitState(): ExitState | undefined {
     const state = this.build?.exit.state();
     return this.exitFailure === undefined ? state : { phase: "failed", detail: this.exitFailure, record: state?.record };
