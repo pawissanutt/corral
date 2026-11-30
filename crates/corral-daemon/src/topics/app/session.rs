@@ -77,9 +77,14 @@ pub(crate) fn start_session_live(shared: &Arc<Shared>) -> Result<()> {
     Ok(())
 }
 
+impl SessionLive {
+    pub(crate) fn take_thread(&self) -> Option<JoinHandle<()>> {
+        lock(&self.thread).take()
+    }
+}
+
 pub(crate) fn join_session_live(shared: &Shared) {
-    let thread = lock(&shared.session_live.thread).take();
-    if let Some(thread) = thread
+    if let Some(thread) = shared.session_live.take_thread()
         && thread.join().is_err()
     {
         eprintln!("corrald session live worker failed");

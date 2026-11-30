@@ -19,21 +19,34 @@ fn watch(path: &Path, id: &str) -> Client {
 }
 
 fn live_page(subscriber: &mut Client) -> SubDelta {
-    let frame = read_frame(&mut subscriber.0).unwrap().unwrap();
+    live_page_before(subscriber, Instant::now() + REPLY_TIMEOUT, "session page")
+}
+
+fn live_page_before(subscriber: &mut Client, deadline: Instant, expected: &str) -> SubDelta {
+    let frame = read_frame_until(&mut subscriber.0, deadline)
+        .unwrap_or_else(|error| panic!("waiting for {expected}: {error}"))
+        .unwrap_or_else(|| panic!("disconnected while waiting for {expected}"));
     let notification: rpc::Notification<SubDelta> = serde_json::from_slice(&frame.payload).unwrap();
     let SubDelta::Session { scope, cursor, .. } = &notification.params else {
         panic!("expected session page");
     };
-    subscriber.ok::<()>(
-        wire::SUB_ACK,
-        json!({"topic":"session", "scope":scope, "cursor":cursor}),
-    );
+    let ack = subscriber
+        .call_before(
+            wire::SUB_ACK,
+            json!({"topic":"session", "scope":scope, "cursor":cursor}),
+            deadline,
+        )
+        .unwrap_or_else(|error| panic!("acknowledging {scope} session page: {error:?}"));
+    serde_json::from_value::<()>(ack).expect("expected an empty session page acknowledgement");
     notification.params
 }
 
 fn text(subscriber: &mut Client, expected: &str) {
+    let deadline = Instant::now() + REPLY_TIMEOUT;
+    let waiting_for = format!("live Pi text {expected:?}");
     loop {
-        let SubDelta::Session { events, .. } = live_page(subscriber) else {
+        let SubDelta::Session { events, .. } = live_page_before(subscriber, deadline, &waiting_for)
+        else {
             panic!("expected session page");
         };
         if events.iter().any(|event| matches!(&event.kind, wire::subscription::SessionLiveKind::LiveText { text, .. } if text == expected)) {
@@ -49,13 +62,15 @@ fn mirrors(path: &Path, id: &str) {
     let mut mirror = Client::connect_with(path, vec![wire::app::SESSION_TRANSCRIPT_V1.into()]);
     mirror.ok::<()>(wire::SUB_OPEN, json!({"topic":"session", "scope":id}));
     let mut ops = Vec::new();
+    let deadline = Instant::now() + REPLY_TIMEOUT;
+    let waiting_for = format!("worker live transcript append for {id}");
     while !ops
         .iter()
         .any(|op| matches!(op, TranscriptOp::Append { text, .. } if text == "worker live text"))
     {
         let SubDelta::Session {
             events, transcript, ..
-        } = live_page(&mut mirror)
+        } = live_page_before(&mut mirror, deadline, &waiting_for)
         else {
             panic!("expected session page");
         };

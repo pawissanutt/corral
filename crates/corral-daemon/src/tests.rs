@@ -3,15 +3,17 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
-    time::Duration,
+    sync::{Arc, mpsc},
+    thread,
+    time::{Duration, Instant},
 };
 
+use anyhow::Context;
 use corral_engine::{Engine, testing::FakeRunner};
 use corral_protocol::{
     self as wire,
     config::ConfigDocument,
-    frame::{Frame, FrameKind, read_frame, write_frame},
+    frame::{Frame, FrameKind, read_frame, read_frame_until, write_frame, write_frame_until},
     op::{OpReply, OpSubmit},
     rpc,
     subscription::{SubAck, SubDelta, SubOpen, Topic},
@@ -35,9 +37,12 @@ mod pi_chat_start;
 mod project_registration;
 mod system;
 
+const FIXTURE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+
 pub(super) struct Fixture {
     dir: tempfile::TempDir,
     shared: Arc<Shared>,
+    shutdown_timeout: Duration,
 }
 
 impl Fixture {
@@ -54,7 +59,11 @@ impl Fixture {
             .unwrap();
         Engine::init(dir.path(), None).unwrap();
         let shared = Arc::new(Shared::new(dir.path().to_path_buf(), Some(runner)).unwrap());
-        Self { dir, shared }
+        Self {
+            dir,
+            shared,
+            shutdown_timeout: FIXTURE_SHUTDOWN_TIMEOUT,
+        }
     }
 
     pub(super) fn root(&self) -> &Path {
@@ -95,18 +104,106 @@ impl Fixture {
 
     pub(super) fn unix_server(&self) -> PathBuf {
         let path = crate::socket_path(self.root());
-        server::start(UnixListener::bind(&path).unwrap(), Arc::clone(&self.shared)).unwrap();
+        let listener = UnixListener::bind(&path)
+            .unwrap_or_else(|error| panic!("binding daemon fixture socket {path:?}: {error}"));
+        server::start(listener, Arc::clone(&self.shared))
+            .expect("starting daemon fixture listener");
         path
+    }
+
+    fn join_session_live(&self) -> anyhow::Result<()> {
+        let Some(worker) = self.shared.session_live.take_thread() else {
+            return Ok(());
+        };
+        // A blocked live read must not pin the test thread in JoinHandle::join. The worker
+        // has already been asked to stop; the joiner can reap it when the read returns.
+        let (done, joined) = mpsc::channel();
+        thread::Builder::new()
+            .name("corral-fixture-join".into())
+            .spawn(move || {
+                let _ = done.send(worker.join().is_ok());
+            })
+            .context("starting daemon fixture session-live joiner")?;
+        match joined.recv_timeout(self.shutdown_timeout) {
+            Ok(true) => Ok(()),
+            Ok(false) => anyhow::bail!("joining daemon session-live worker: worker panicked"),
+            Err(error) => anyhow::bail!("joining daemon session-live worker: {error}"),
+        }
+    }
+
+    fn wait_drained(
+        &self,
+        phase: &str,
+        active: impl Fn(&crate::state::State) -> usize,
+    ) -> anyhow::Result<()> {
+        let (state, _) = self
+            .shared
+            .changed
+            .wait_timeout_while(self.shared.lock(), self.shutdown_timeout, |state| {
+                active(state) != 0
+            })
+            .unwrap_or_else(|error| error.into_inner());
+        let remaining = active(&state);
+        anyhow::ensure!(remaining == 0, "{phase}: {remaining} still active");
+        Ok(())
     }
 }
 
 impl Drop for Fixture {
     fn drop(&mut self) {
         self.shared.close();
-        crate::topics::join_session_live(&self.shared);
-        self.shared.wait_ops();
-        self.shared.wait_workers(Duration::from_secs(3));
+        let live = self.join_session_live();
+        let ops = self.wait_drained("draining daemon operations", |state| state.op_workers);
+        let clients = self.wait_drained("draining daemon connections", |state| state.workers);
+        // Report the earliest failed phase, without masking a test body panic on unwind.
+        if let Err(error) = live.and(ops).and(clients) {
+            let message = format!("daemon fixture teardown at {:?}: {error}", self.root());
+            if thread::panicking() {
+                eprintln!("{message}");
+            } else {
+                panic!("{message}");
+            }
+        }
     }
+}
+
+#[test]
+fn fixture_teardown_reports_a_held_operation_and_removes_its_root() {
+    let mut fixture = Fixture::new();
+    // A synthetic worker holds the same permit that a daemon operation would hold. The
+    // deadline expires while the permit is held, regardless of which thread is scheduled.
+    fixture.shutdown_timeout = Duration::ZERO;
+    let root = fixture.root().to_path_buf();
+    let shared = Arc::clone(fixture.shared());
+    shared.lock().op_workers = 1;
+    let (done, outcome) = mpsc::channel();
+    let teardown = thread::spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(fixture)));
+        let _ = done.send(result);
+    });
+    let result = outcome.recv_timeout(crate::conn::IO_TIMEOUT);
+    // Release before asserting so even the old, unbounded teardown can exit on the red path.
+    shared.lock().op_workers = 0;
+    shared.changed.notify_all();
+    if result.is_err() {
+        drop(
+            outcome
+                .recv_timeout(crate::conn::IO_TIMEOUT)
+                .expect("fixture teardown did not finish after releasing the held operation"),
+        );
+    }
+    teardown.join().unwrap();
+
+    let panic = result
+        .expect("fixture teardown did not return while the operation was held")
+        .expect_err("fixture silently left an operation running");
+    let message = panic.downcast_ref::<String>().unwrap();
+    assert!(
+        message.contains("draining daemon operations: 1 still active"),
+        "{message}"
+    );
+    assert!(shared.lock().closed);
+    assert!(!root.exists(), "fixture root still exists: {root:?}");
 }
 
 fn git(repo: &Path, args: &[&str]) {
@@ -124,6 +221,9 @@ fn git(repo: &Path, args: &[&str]) {
     );
 }
 
+const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+
 struct Client(UnixStream);
 impl Client {
     fn connect(path: &Path) -> Self {
@@ -131,13 +231,10 @@ impl Client {
     }
 
     fn connect_with(path: &Path, caps: Vec<String>) -> Self {
-        let stream = UnixStream::connect(path).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(8)))
-            .unwrap();
-        stream
-            .set_write_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
+        let stream = UnixStream::connect(path)
+            .unwrap_or_else(|error| panic!("connecting to daemon fixture {path:?}: {error}"));
+        stream.set_read_timeout(Some(REPLY_TIMEOUT)).unwrap();
+        stream.set_write_timeout(Some(WRITE_TIMEOUT)).unwrap();
         let mut client = Self(stream);
         let _: wire::Welcome = client.ok(
             wire::HELLO,
@@ -157,6 +254,19 @@ impl Client {
     }
 
     fn call(&mut self, method: &str, params: impl Serialize) -> Result<Value, rpc::Error> {
+        self.call_before(
+            method,
+            params,
+            Instant::now() + WRITE_TIMEOUT + REPLY_TIMEOUT,
+        )
+    }
+
+    fn call_before(
+        &mut self,
+        method: &str,
+        params: impl Serialize,
+        deadline: Instant,
+    ) -> Result<Value, rpc::Error> {
         let payload = serde_json::to_vec(&rpc::Request {
             jsonrpc: rpc::JSONRPC.into(),
             id: json!(1),
@@ -164,16 +274,19 @@ impl Client {
             params,
         })
         .unwrap();
-        write_frame(
+        write_frame_until(
             &mut self.0,
             &Frame {
                 kind: FrameKind::Control,
                 stream: 0,
                 payload,
             },
+            deadline.min(Instant::now() + WRITE_TIMEOUT),
         )
-        .unwrap();
-        let frame = read_frame(&mut self.0).unwrap().unwrap();
+        .unwrap_or_else(|error| panic!("sending daemon fixture {method} request: {error}"));
+        let frame = read_frame_until(&mut self.0, deadline.min(Instant::now() + REPLY_TIMEOUT))
+            .unwrap_or_else(|error| panic!("waiting for daemon fixture {method} reply: {error}"))
+            .unwrap_or_else(|| panic!("daemon fixture disconnected before {method} reply"));
         let reply: rpc::Response = serde_json::from_slice(&frame.payload).unwrap();
         assert_eq!(reply.id, json!(1));
         match reply.outcome {
