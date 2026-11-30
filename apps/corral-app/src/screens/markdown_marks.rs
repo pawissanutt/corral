@@ -156,13 +156,7 @@ pub(super) fn settled(source: &str, parsed: &Document) -> Vec<bool> {
         .zip(&settled)
         .filter_map(|(leaf, settled)| leaf.row.filter(|_| !settled))
         .collect();
-    // A row is written until its line ends, even when the probe only adds a cell the table
-    // drops (`| a | b |`): while the last line is unterminated and could be a row, the last
-    // cell's row is open. At worst this keeps a settled row unmarked a little longer.
-    let last_line = source.rsplit('\n').next().unwrap_or_default();
-    if last_line.contains('|')
-        && let Some(row) = before.last().and_then(|leaf| leaf.row)
-    {
+    if let Some(row) = unterminated_row(source) {
         open_rows.push(row);
     }
     for (leaf, settled) in before.iter().zip(&mut settled) {
@@ -171,6 +165,30 @@ pub(super) fn settled(source: &str, parsed: &Document) -> Vec<bool> {
         }
     }
     settled
+}
+
+/// The body's table row the source is still writing, if its last line is one: a row is
+/// written until its line ends, even when the probe only adds a cell the table drops
+/// (`| a | b |`). A further line at the same indent and quote depth then joins that table as a
+/// row of its own, which no table ended by a blank line or a later block (a fence holding `|`)
+/// takes; the row before it is the open one.
+fn unterminated_row(source: &str) -> Option<usize> {
+    let line = source.rsplit('\n').next().unwrap_or_default();
+    if !line.contains('|') {
+        return None;
+    }
+    let prefix: String = line
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t' || *c == '>')
+        .collect();
+    let probe = format!("{source}\n{prefix}{}", PROBE);
+    leaves(&mut super::parse(&probe, true))
+        .into_iter()
+        .find(|leaf| {
+            leaf.place.0.is_none() && leaf.text.iter().map(|scalar| scalar.c).eq(PROBE.chars())
+        })
+        .and_then(|leaf| leaf.row)
+        .map(|row| row.saturating_sub(1))
 }
 
 /// Where a text block is, the same in a source and its probe: the footnote it is in (by label;

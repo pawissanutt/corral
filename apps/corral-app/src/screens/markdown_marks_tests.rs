@@ -238,6 +238,23 @@ fn a_streaming_tables_last_row_stays_unmarked() {
     let row = "| a | b |\n| - | - |\n| review | review |";
     assert_eq!(streamed(row, &["review"]), []);
     assert_eq!(streamed(&format!("{row}\n"), &["review"]).len(), 2);
+    // A settled table keeps its marks while a later fence receives pipes.
+    let fenced = format!("{row}\n\n```rust\nlet f = |");
+    assert_eq!(streamed(&fenced, &["review"]).len(), 2);
+    assert_eq!(streamed(&format!("{fenced}x|"), &["review"]).len(), 2);
+    // A row with its closing pipe inside a list or a quote is open until its line ends too.
+    for open in [
+        "- x\n\n  | a | b |\n  | - | - |\n  | review | review |",
+        "> | a | b |\n> | - | - |\n> | review | review |",
+    ] {
+        let found = streamed(open, &["review"]);
+        assert!(found.is_empty(), "{open:?}: {found:?}");
+        assert_eq!(
+            streamed(&format!("{open}\n"), &["review"]).len(),
+            2,
+            "{open:?}"
+        );
+    }
 }
 
 /// A raw HTML block shows its literal text but is no block of prose: the paragraph after it is
