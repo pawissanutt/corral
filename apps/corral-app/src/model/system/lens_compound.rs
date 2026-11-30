@@ -26,9 +26,9 @@ const CAPTION: f32 = 20.0;
 struct Route {
     edge: usize,
     points: Vec<(f32, f32)>,
-    /// For a link with an end in a group at that level: the group of each end (none for a box
-    /// placed there itself) and its lane; only the route's bends are kept.
-    bridged: Option<(Option<usize>, Option<usize>, usize)>,
+    /// For a link with an end in a group at that level, its lane: only the route's bends are
+    /// kept.
+    bridged: Option<usize>,
 }
 
 /// What one level holds, placed from its own top left.
@@ -187,24 +187,14 @@ fn place(diagram: &Diagram, room: f32, measure: Measure, across: bool) -> LensLa
                 continue;
             };
             let count = pairs.get(&(a.min(b), a.max(b))).copied().unwrap_or(1);
-            let frame = |g: Option<usize>| {
-                let g = g?;
-                out.groups.iter().find(|(i, _)| *i == g).map(|(_, r)| *r)
-            };
-            let points = if let Some((ga, gb, lane)) = *bridged {
+            let points = if let Some(lane) = *bridged {
                 let others: Vec<Rect> = rects
                     .iter()
                     .enumerate()
                     .filter(|(n, _)| *n != a && *n != b)
                     .map(|(_, r)| *r)
                     .collect();
-                let ends = Ends {
-                    a: *ra,
-                    b: *rb,
-                    fa: frame(ga),
-                    fb: frame(gb),
-                };
-                bridge(route, &ends, lane, &others, across)
+                bridge(route, (*ra, *rb), lane, &others, across)
             } else if across {
                 // Lanes spread across the flow: sideways links spread up and down.
                 let turn = |p: &(f32, f32)| (p.1, p.0);
@@ -420,106 +410,97 @@ fn level(
                 }
             })
             .collect();
-        let group = |at: usize| match items.get(at) {
-            Some(Item::Group(g)) => Some(*g),
-            _ => None,
-        };
         out.routes.push(Route {
             edge,
             points: bends,
-            bridged: Some((group(link.a), group(link.b), k)),
+            bridged: Some(k),
         });
     }
     out
 }
 
-/// A bridged link's boxes and the frames of the groups that hold them at the level it parts.
-struct Ends {
-    a: Rect,
-    b: Rect,
-    fa: Option<Rect>,
-    fb: Option<Rect>,
-}
+/// Bends added at most to steer one link around the boxes in its way.
+const DETOURS: usize = 8;
 
 /// A link between boxes in different groups: from the side of its box facing its first bend
 /// (else the other box), through its bends, to the side of the other box facing its last.
-/// Where that would run over another box (a member below it in its own group), it leaves its
-/// group's frame sideways instead and runs outside it, in its lane, and enters the other
-/// group's frame the same way, so it never reads as a link from a box it passes.
+/// Where that would run over another box (a member below it in its own group), it bends past
+/// that box on the nearer side, in its lane, so it never reads as a link from a box it passes.
 fn bridge(
     bends: &[(f32, f32)],
-    ends: &Ends,
+    (a, b): (Rect, Rect),
     lane: usize,
     others: &[Rect],
     across: bool,
 ) -> Vec<(f32, f32)> {
     let centre = |r: Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
-    let (a, b) = (ends.a, ends.b);
-    let mut direct = Vec::with_capacity(bends.len() + 2);
-    direct.push(side(a, bends.first().copied().unwrap_or(centre(b)), across));
-    direct.extend_from_slice(bends);
-    direct.push(side(b, bends.last().copied().unwrap_or(centre(a)), across));
-    if !crosses(&direct, others) {
-        return direct;
-    }
-    // Worked out top-down; a left-to-right drawing turns into it and back.
-    let p = |p: (f32, f32)| if across { (p.1, p.0) } else { p };
-    let r = |r: Rect| {
-        if across {
-            Rect {
-                x: r.y,
-                y: r.x,
-                w: r.h,
-                h: r.w,
-            }
+    let mut points = Vec::with_capacity(bends.len() + 2 + DETOURS);
+    points.push(side(a, bends.first().copied().unwrap_or(centre(b)), across));
+    points.extend_from_slice(bends);
+    points.push(side(b, bends.last().copied().unwrap_or(centre(a)), across));
+    let gap = 10.0 + 6.0 * lane as f32;
+    for _ in 0..DETOURS {
+        let Some((at, r, (x, y))) = first_crossing(&points, others, across) else {
+            break;
+        };
+        // Past the box on the side nearer to where the link crossed it, across the flow.
+        let bend = if across {
+            let above = y - r.y < r.y + r.h - y;
+            (
+                r.x + r.w / 2.0,
+                if above { r.y - gap } else { r.y + r.h + gap },
+            )
         } else {
-            r
-        }
-    };
-    let (a, b) = (r(a), r(b));
-    let gap = 8.0 + 6.0 * lane as f32;
-    let down = b.y + b.h / 2.0 >= a.y + a.h / 2.0;
-    let mut out = Vec::with_capacity(bends.len() + 6);
-    match ends.fa.map(r) {
-        Some(f) => {
-            let x = f.x + f.w + gap;
-            out.push((a.x + a.w, a.y + a.h / 2.0));
-            out.push((x, a.y + a.h / 2.0));
-            out.push((x, if down { f.y + f.h + gap } else { f.y - gap }));
-        }
-        None => out.push(side(a, centre(b), false)),
+            let left = x - r.x < r.x + r.w - x;
+            (
+                if left { r.x - gap } else { r.x + r.w + gap },
+                r.y + r.h / 2.0,
+            )
+        };
+        points.insert(at + 1, bend);
     }
-    out.extend(bends.iter().map(|q| p(*q)));
-    match ends.fb.map(r) {
-        Some(f) => {
-            let x = f.x - gap;
-            out.push((x, if down { f.y - gap } else { f.y + f.h + gap }));
-            out.push((x, b.y + b.h / 2.0));
-            out.push((b.x, b.y + b.h / 2.0));
-        }
-        None => {
-            let from = out.last().copied().unwrap_or(centre(a));
-            out.push(side(b, from, false));
-        }
-    }
-    out.into_iter().map(p).collect()
+    points
 }
 
-/// Whether the polyline through `points` runs over any of `boxes`.
-fn crosses(points: &[(f32, f32)], boxes: &[Rect]) -> bool {
-    let inside = |(x, y): (f32, f32)| {
-        boxes
-            .iter()
-            .any(|r| x > r.x + 2.0 && x < r.x + r.w - 2.0 && y > r.y + 2.0 && y < r.y + r.h - 2.0)
-    };
-    points.windows(2).any(|pair| {
+/// The first step of the link through `points`, drawn as the canvas draws it (straight where
+/// level or upright, else an S-curve along the flow), that runs over one of `boxes`: its index,
+/// that box and where it enters it.
+fn first_crossing(
+    points: &[(f32, f32)],
+    boxes: &[Rect],
+    across: bool,
+) -> Option<(usize, Rect, (f32, f32))> {
+    points.windows(2).enumerate().find_map(|(at, pair)| {
         let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
-        let steps = ((x1 - x0).abs().max((y1 - y0).abs()) / 6.0).ceil().max(1.0) as usize;
-        (0..=steps).any(|i| {
+        let straight = (x1 - x0).abs() < 0.6 || (y1 - y0).abs() < 0.6;
+        let (c0, c1) = if across {
+            let mx = (x0 + x1) / 2.0;
+            ((mx, y0), (mx, y1))
+        } else {
+            let my = (y0 + y1) / 2.0;
+            ((x0, my), (x1, my))
+        };
+        let steps = ((x1 - x0).abs() + (y1 - y0).abs()) / 4.0;
+        let steps = steps.ceil().max(1.0) as usize;
+        (0..=steps).find_map(|i| {
             let t = i as f32 / steps as f32;
-            inside((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))
+            let p = if straight {
+                (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+            } else {
+                let u = 1.0 - t;
+                let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                (
+                    a * x0 + b * c0.0 + c * c1.0 + d * x1,
+                    a * y0 + b * c0.1 + c * c1.1 + d * y1,
+                )
+            };
+            boxes.iter().find(|r| over(r, p)).map(|r| (at, *r, p))
         })
     })
+}
+
+fn over(r: &Rect, (x, y): (f32, f32)) -> bool {
+    x > r.x + 2.0 && x < r.x + r.w - 2.0 && y > r.y + 2.0 && y < r.y + r.h - 2.0
 }
 
 /// The middle of the side of `r` that faces `toward`, along the flow's axis.

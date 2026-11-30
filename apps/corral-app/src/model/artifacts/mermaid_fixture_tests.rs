@@ -233,11 +233,16 @@ fn a_link_leaving_a_group_runs_clear_of_its_other_members() {
     let points = &placed.arrows.iter().find(|a| a.edge == out).unwrap().points;
     for member in ["B", "C"] {
         let r = placed.nodes[node(&d, member)].rect;
+        // As the canvas draws a top-down step: an S-curve, its handles halfway down.
         let over = points.windows(2).any(|pair| {
             let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
-            (0..=20).any(|i| {
-                let t = i as f32 / 20.0;
-                let (x, y) = (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+            let my = (y0 + y1) / 2.0;
+            (0..=40).any(|i| {
+                let t = i as f32 / 40.0;
+                let u = 1.0 - t;
+                let (a, b, c, e) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                let x = (a + b) * x0 + (c + e) * x1;
+                let y = a * y0 + (b + c) * my + e * y1;
                 x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h
             })
         });
