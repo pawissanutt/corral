@@ -6,6 +6,8 @@
 //! A mark node holds exactly the characters it replaces, so the document's text, what a
 //! selection copies and the source are the same with marks on or off.
 
+use std::collections::HashMap;
+
 use nsh_base::text_view::document::TableCell;
 use nsh_base::text_view::{
     Block, CustomNode, Document, Inline, MarkdownPlugin, ParseContext, mdast,
@@ -24,8 +26,9 @@ pub(super) const LITERAL: &str = "corral-literal";
 /// block at all (it takes no place in the blocks marks count).
 const HTML_BLOCK: &str = "corral-html-block";
 
-/// What a streaming source is probed with: it lengthens whatever text block is still open.
-const PROBE: &str = " \u{e000}";
+/// What a streaming source is probed with: it lengthens whatever text block is still open, and
+/// only lengthens a trailing link definition's destination (a space after it would void it).
+const PROBE: &str = "\u{e000}";
 
 /// Read while parsing, so the matcher sees what the contract projects: a text with a soft line
 /// break keeps its line break, which the parser would make a space, so no phrase matches across
@@ -123,38 +126,77 @@ pub(super) fn apply(document: &mut Document, marking: &Marking, settled: Option<
 }
 
 /// Which text blocks of `parsed` (the streaming parse of `source`, in [`walk`]'s order) are
-/// settled. A block is open when more text would change it: `source` is parsed again with
-/// [`PROBE`] after it, so the paragraph or heading being written (also one a parser closes only
-/// for now, or one inside a quote or list) changes and every block an actual boundary ended,
-/// or that a fence or definition followed, does not. A table row is written whole, so every
-/// cell of a row with an open cell is open.
+/// settled. A block is open when more text would change it, or when the streaming parser
+/// repaired it: `source` is parsed again with [`PROBE`] after it and as written, so the
+/// paragraph or heading being written (also one a parser closes only for now, or one inside a
+/// quote or list) differs, and every block an actual boundary ended, or that a fence or
+/// definition followed, does not. A table row is written whole, so every cell of a row with an
+/// open cell is open.
 pub(super) fn settled(source: &str, parsed: &Document) -> Vec<bool> {
     let before = leaves(&mut parsed.clone());
-    let after = leaves(&mut super::parse(&format!("{source}{PROBE}"), true));
+    let read = |source: &str, streaming| -> HashMap<Place, Vec<Scalar>> {
+        leaves(&mut super::parse(source, streaming))
+            .into_iter()
+            .map(|leaf| (leaf.place, leaf.text))
+            .collect()
+    };
+    let probed = read(&format!("{source}{PROBE}"), true);
+    // The streaming parser repairs only an open tail (an unfinished link, emphasis or tag), and
+    // a repair can swallow the probe too; read as it was written, such a block differs.
+    let written = read(source, false);
     let mut settled: Vec<bool> = before
         .iter()
-        .enumerate()
-        .map(|(at, (text, _))| after.get(at).is_some_and(|(probed, _)| probed == text))
+        .map(|leaf| {
+            probed.get(&leaf.place) == Some(&leaf.text)
+                && written.get(&leaf.place) == Some(&leaf.text)
+        })
         .collect();
     let open_rows: Vec<usize> = before
         .iter()
         .zip(&settled)
-        .filter_map(|((_, row), settled)| row.filter(|_| !settled))
+        .filter_map(|(leaf, settled)| leaf.row.filter(|_| !settled))
         .collect();
-    for ((_, row), settled) in before.iter().zip(&mut settled) {
-        if row.is_some_and(|row| open_rows.contains(&row)) {
+    for (leaf, settled) in before.iter().zip(&mut settled) {
+        if leaf.row.is_some_and(|row| open_rows.contains(&row)) {
             *settled = false;
         }
     }
     settled
 }
 
-/// Each text block's projection and table row, in [`walk`]'s order.
-fn leaves(document: &mut Document) -> Vec<(Vec<Scalar>, Option<usize>)> {
+/// Where a text block is, the same in a source and its probe: the footnote it is in (by label;
+/// none in the body, which the probe may lengthen before the notes) and its order there.
+type Place = (Option<String>, usize);
+
+struct Found {
+    place: Place,
+    text: Vec<Scalar>,
+    row: Option<usize>,
+}
+
+/// Each text block's place, projection and table row, in [`walk`]'s order.
+fn leaves(document: &mut Document) -> Vec<Found> {
     let mut out = Vec::new();
-    walk(document, &mut |content, leaf| {
-        out.push((project(content), leaf.row))
-    });
+    let mut rows = 0;
+    let mut group = |blocks: &mut [Block], note: Option<String>, out: &mut Vec<Found>| {
+        let mut at = 0;
+        visit_rows(
+            blocks,
+            &mut |content, leaf| {
+                out.push(Found {
+                    place: (note.clone(), at),
+                    text: project(content),
+                    row: leaf.row,
+                });
+                at += 1;
+            },
+            &mut rows,
+        );
+    };
+    group(&mut document.blocks, None, &mut out);
+    for note in &mut document.footnotes {
+        group(&mut note.children, Some(note.label.clone()), &mut out);
+    }
     out
 }
 

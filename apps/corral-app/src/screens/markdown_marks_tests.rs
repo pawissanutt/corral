@@ -195,6 +195,7 @@ fn a_streaming_message_withholds_only_the_block_being_written() {
         "- Warning: review\n\n  ```text\n  x",
         "Warning: review\n\n[ref]: /x",
         "Warning: review\n\n",
+        "Warning: review [it][r]\n\n[r]: /target",
     ] {
         assert_eq!(streamed(source, &["review"]), cue(0), "{source:?}");
     }
@@ -202,9 +203,22 @@ fn a_streaming_message_withholds_only_the_block_being_written() {
         "Warning: review",
         "Warning: review\n",
         "Warning: review\n\u{a0}\n",
+        "Warning: review [x](https://example.test",
+        "Warning: review\n-",
     ] {
         assert_eq!(streamed(source, &["review"]), [], "{source:?}");
     }
+    // A settled footnote stays marked though the probe adds a body block before the notes.
+    let note = "Use[^x]\n\n[^x]: Warning: review\n\n";
+    let mut document = super::super::parse(note, true);
+    let settled = settled(note, &document);
+    assert_eq!(settled, [true, true]);
+    apply(&mut document, &Marking::new(true, &[]), Some(&settled));
+    assert!(
+        serde_json::to_string(&document.footnotes)
+            .unwrap()
+            .contains(MARK)
+    );
     let heading = vec![(0, 2, 8, "personal".to_owned())];
     assert_eq!(streamed("# A review\n", &["review"]), heading);
     assert_eq!(streamed("# A review", &["review"]), []);
