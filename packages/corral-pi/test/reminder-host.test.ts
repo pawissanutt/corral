@@ -12,12 +12,12 @@ import { nextEvent, within } from "./support/wait.ts";
 test("a worker reminder reserves immediately only at the sampled unoccupied turn", async () => {
   const preflight = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const startup = Promise.withResolvers<void>();
-  const releaseStartup = Promise.withResolvers<void>();
-  let ownerPreflights = 0;
+  let startup = Promise.withResolvers<void>();
+  let releaseStartup = Promise.withResolvers<void>();
+  let competingPreflights = 0;
   const fx = await codeHost("worker", { enabled: [], extend: pi => {
     pi.on("input", async event => {
-      if (event.text === "owner steer") ownerPreflights++;
+      if (event.text.startsWith("competing input ")) competingPreflights++;
       if (event.text === "competing preflight") { preflight.resolve(); await release.promise; }
     });
     pi.on("before_agent_start", async event => {
@@ -129,50 +129,80 @@ test("a worker reminder reserves immediately only at the sampled unoccupied turn
         && entry.message.role === "user" && "corralInputId" in entry.message && entry.message.corralInputId === "board-reminder-accepted");
       expect(recorded).toBeDefined();
 
-      const vetoed = nextEvent(events, ev => ev.kind === "input_settled" && ev.request_id === "startup-steer", 2_000);
-      void vetoed.catch(() => {});
-      expect(await call("startup-steer", "remind_worker", remind("startup-steer", {
-        text: "wait in startup", turn: sampled.turn + 1,
-      }))).toMatchObject({ disposition: "pending" });
-      await within(startup.promise, 2_000, "reminder's SDK startup");
-      // Native Pi reports streaming but that reminder can still be vetoed. Send
-      // once with distinct frame/input IDs, and park in the host rather than Pi.
-      expect(await within(call("owner-steer", "submit_input", {
-        input_id: "board-owner-steer", text: "owner steer", origin: "owner", busy_policy: "steer",
-      }), 1_000, "owner steer during reminder startup")).toMatchObject({
-        request_id: "owner-steer", input: "board-owner-steer", disposition: "queued",
-      });
-      expect(await call("queue", "queue_state")).toMatchObject({
-        items: [{ item: "board-owner-steer", text: "owner steer", origin: "owner", mode: "steer" }],
-      });
-      expect(host.session.hasQueuedInput).toBeFalse();
-      expect(ownerPreflights).toBe(0);
-      fx.transport.script([{ text: "owner response" }]);
-      const ownerEnded = nextEvent(events, ev => ev.kind === "turn_ended" && ev.turn === sampled.turn + 2, 2_000);
-      void ownerEnded.catch(() => {});
-      releaseStartup.resolve();
-      expect(await vetoed).toMatchObject({ disposition: "rejected" });
-      await ownerEnded;
-      await host.drained();
-      expect(host.session.hasQueuedInput).toBeFalse();
-      expect(await call("drained-queue", "queue_state")).toMatchObject({ items: [] });
-      expect(ownerPreflights).toBe(1);
-      expect(await activity()).toMatchObject({ inputs: {
-        "board-reminder-startup-steer": { state: "failed" }, "board-owner-steer": { state: "applied", turn: sampled.turn + 2 },
-      } });
-      const userMessages = host.session.sessionManager.getEntries().flatMap(entry => entry.type === "message"
-        && entry.message.role === "user" && "corralInputId" in entry.message ? [entry.message] : []);
-      expect(userMessages.filter(message => message.corralInputId === "board-reminder-startup-steer")).toEqual([]);
-      const steers = userMessages.filter(message => message.corralInputId === "board-owner-steer");
-      expect(steers).toHaveLength(1);
-      expect(steers[0]).toMatchObject({
-        content: [{ type: "text", text: "owner steer" }], corralRequestId: "board-owner-steer", corralInput: { origin: "owner" },
-      });
+      const normalBusy = fx.holds.get("normal-busy");
+      const normalTurn = fx.turn([
+        { toolCalls: [{ callId: "hold-busy", name: "fixture_hold", arguments: { name: "normal-busy" } }] }, { text: "settled" },
+      ]);
+      void normalTurn.catch(() => {});
+      try {
+        await within(normalBusy.started, 2_000, "ordinary turn running");
+        expect(await call("owner-busy", "submit_input", {
+          text: "busy prompt", origin: "owner", busy_policy: "prompt",
+        })).toMatchObject({ disposition: "rejected", reason: "busy" });
+        expect(await call("busy-queue", "queue_state")).toMatchObject({ items: [] });
+      } finally {
+        normalBusy.release("continue");
+        await normalTurn;
+      }
+
+      for (const [key, origin, policy] of [
+        ["owner-steer", "owner", "steer"],
+        ["owner-prompt", "owner", "prompt"],
+        ["automatic-feedback", "auto", "steer"],
+      ] as const) {
+        startup = Promise.withResolvers<void>();
+        releaseStartup = Promise.withResolvers<void>();
+        competingPreflights = 0;
+        const { turn } = await activity();
+        const request = `startup-${key}`;
+        const reminderId = `board-reminder-${request}`;
+        const inputId = `board-${key}`;
+        const text = `competing input ${key}`;
+        const vetoed = nextEvent(events, ev => ev.kind === "input_settled" && ev.request_id === request, 2_000);
+        void vetoed.catch(() => {});
+        expect(await call(request, "remind_worker", remind(request, { text: "wait in startup", turn })))
+          .toMatchObject({ disposition: "pending" });
+        await within(startup.promise, 2_000, "reminder's SDK startup");
+        // Pi reports streaming but this reminder can still be vetoed. Keep one
+        // copy under the original input ID in the host queue, never in Pi's queue.
+        expect(await within(call(key, "submit_input", {
+          input_id: inputId, text, origin, busy_policy: policy,
+        }), 1_000, `${key} during reminder startup`)).toMatchObject({
+          request_id: key, input: inputId, disposition: "queued",
+        });
+        expect(await call("queue", "queue_state")).toMatchObject({
+          items: [{ item: inputId, text, origin, mode: policy }],
+        });
+        expect(host.session.hasQueuedInput).toBeFalse();
+        expect(competingPreflights).toBe(0);
+        expect(await activity()).toMatchObject({ inputs: { [inputId]: { state: "pending" } } });
+        fx.transport.script([{ text: "response" }]);
+        const ended = nextEvent(events, ev => ev.kind === "turn_ended" && ev.turn === turn + 1, 2_000);
+        void ended.catch(() => {});
+        releaseStartup.resolve();
+        expect(await vetoed).toMatchObject({ disposition: "rejected" });
+        await ended;
+        await host.drained();
+        expect(host.session.hasQueuedInput).toBeFalse();
+        expect(await call("drained-queue", "queue_state")).toMatchObject({ items: [] });
+        expect(competingPreflights).toBe(1);
+        expect(await activity()).toMatchObject({ inputs: {
+          [reminderId]: { state: "failed" }, [inputId]: { state: "applied", turn: turn + 1 },
+        } });
+        const userMessages = host.session.sessionManager.getEntries().flatMap(entry => entry.type === "message"
+          && entry.message.role === "user" && "corralInputId" in entry.message ? [entry.message] : []);
+        expect(userMessages.filter(message => message.corralInputId === reminderId)).toEqual([]);
+        const competing = userMessages.filter(message => message.corralInputId === inputId);
+        expect(competing).toHaveLength(1);
+        expect(competing[0]).toMatchObject({
+          content: [{ type: "text", text }], corralRequestId: inputId, corralInput: { origin },
+        });
+      }
 
       const queued = nextEvent(events, ev => ev.kind === "input_settled" && ev.request_id === "startup-queue", 2_000);
       void queued.catch(() => {});
       expect(await call("startup-queue", "remind_worker", remind("startup-queue", {
-        text: "queue during startup", turn: sampled.turn + 2,
+        text: "queue during startup", turn: (await activity()).turn,
       }))).toMatchObject({ disposition: "pending" });
       expect(await queued).toMatchObject({ disposition: "rejected" });
       expect(host.session.hasQueuedInput).toBeTrue();

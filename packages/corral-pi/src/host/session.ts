@@ -2326,7 +2326,7 @@ export class HostSession {
     permit?: string;
     /** Whether this ordinary owner message can defer, or has already been acknowledged as queued. */
     compaction?: "defer" | "queued";
-    /** Park an owner request outside Pi until a vetoable reminder startup releases the SDK. */
+    /** Park a competing owner or board request until a vetoable reminder releases the SDK. */
     deferReminder?: () => SubmitResult;
     /** Told once whether this very input reached the transcript. */
     delivered?: (delivered: boolean) => void;

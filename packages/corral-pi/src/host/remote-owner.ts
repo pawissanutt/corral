@@ -120,7 +120,9 @@ export class RemoteOwner {
     const compaction = input.inputId !== undefined && input.origin === "owner" && !pane && !images?.length
       && (input.to === undefined || input.to === "parent") && !input.text.trimStart().startsWith("/")
       ? { key: input.inputId, arrival } : undefined;
-    const reminder = input.origin === "owner" && input.busyPolicy !== "prompt"
+    // A reminder is lower priority than owner input and tagged board feedback.
+    // The host uses this deferral only during vetoable reminder startup.
+    const reminder = input.origin === "owner" || isBoardInputId(input.inputId)
       ? { key: inputId ?? `q-${crypto.randomUUID()}`, arrival } : undefined;
     const parkNow = compaction && this.host.liveEvents.compacting && !this.paused && !this.record.held.length
       && !this.host.pendingOwnerQuestions().length;
@@ -251,7 +253,7 @@ export class RemoteOwner {
     const later = this.deferred.findIndex(item => item.arrival > input.arrival);
     const index = later < 0 ? this.deferred.length : later;
     this.deferred.splice(index, 0, input);
-    this.host.noteDeferredInput(input.text);
+    if (input.origin === "owner") this.host.noteDeferredInput(input.text);
     const policy = input.busyPolicy;
     this.host.liveEvents.input({ input: input.queueKey, state: "queued", policy,
       position: this.host.queue.count(policy) + this.deferred.slice(0, index).filter(item => item.busyPolicy === policy).length + 1 });
