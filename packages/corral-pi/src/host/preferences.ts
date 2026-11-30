@@ -96,6 +96,51 @@ export function readPersonalPreferences(env = process.env): PersonalPreferences 
   return saved;
 }
 
+/** A preference file's exact state before a write: absent, or its bytes as stored (including values this build ignores). */
+export type PreferenceFileState = { readonly kind: "absent" } | { readonly kind: "file"; readonly bytes: Buffer };
+const STATE_LIMIT = 64 * 1024;
+
+/**
+ * The exact state of `key`'s file, so a failed multi-file save can put it back. Rejects (before anything is written)
+ * when the path is not a bounded regular file, since that state could not be restored.
+ */
+export function personalPreferenceState(key: Preference, env = process.env): PreferenceFileState {
+  const path = join(preferencesDir(env), `${key}.json`);
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "absent" };
+    throw new Error(`The ${key} preference is not a regular file`, { cause: error });
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > STATE_LIMIT) throw new Error(`The ${key} preference is not a small regular file`);
+    const bytes = Buffer.alloc(stat.size);
+    let count = 0;
+    while (count < bytes.length) {
+      const n = readSync(fd, bytes, count, bytes.length - count, null);
+      if (n === 0) break;
+      count += n;
+    }
+    return { kind: "file", bytes: bytes.subarray(0, count) };
+  } finally { closeSync(fd); }
+}
+
+/** Put `key`'s file back to `state` exactly: the same bytes (atomically), or no file. */
+export function restorePersonalPreferenceState(key: Preference, state: PreferenceFileState, env = process.env): void {
+  const dir = preferencesDir(env), path = join(dir, `${key}.json`);
+  if (state.kind === "absent") { rmSync(path, { force: true }); return; }
+  const temporary = join(dir, `.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temporary, state.bytes, { mode: 0o600, flag: "wx" });
+    renameSync(temporary, path);
+  } catch (error) {
+    try { rmSync(temporary, { force: true }); } catch { /* preserve the original error */ }
+    throw error;
+  }
+}
+
 /** Independent atomic files avoid losing changes to unrelated keys made by another Pi host. */
 export function savePersonalPreference<K extends Preference>(key: K, value: PersonalPreferences[K], env = process.env): void {
   if (!keys.includes(key) || !valid(key, value)) throw new Error("Invalid Corral Pi preference");

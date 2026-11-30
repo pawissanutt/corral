@@ -126,7 +126,7 @@ export class AppearanceEditor {
     };
     const confirm = piKey("tui.select.confirm") ?? "enter", cancel = piKey("tui.select.cancel") ?? "escape";
     const mode = this.mode.kind;
-    if (this.previewOnly) return [...hint("tab", "controls"), ...hint("down", "scroll", "↑↓")];
+    if (this.previewOnly) return [...hint("tab", "controls"), ...hint("down", "scroll", "↑↓"), ...hint("pageDown", "page", "PgUp/PgDn")];
     if (mode === "input") return [...hint(confirm, "add"), ...hint(cancel, "back")];
     if (mode === "palette") return [...hint(confirm, "keep"), ...hint(cancel, "back"), ...hint("down", "preview", "↑↓")];
     if (mode === "phrases") {
@@ -148,9 +148,9 @@ export class AppearanceEditor {
     if (this.previewOnly && (keys.matches(data, "tui.select.cancel") || matchesKey(data, "escape"))) { this.previewOnly = false; return; }
     if (this.previewOnly && (keys.matches(data, "tui.select.up") || matchesKey(data, "up"))) { this.scroll = Math.max(0, this.scroll - 1); return; }
     if (this.previewOnly && (keys.matches(data, "tui.select.down") || matchesKey(data, "down"))) { this.scroll += 1; return; }
-    if (this.previewOnly) return;
     if (is("tui.select.pageDown", "pageDown")) { this.scroll += 5; return; }
     if (is("tui.select.pageUp", "pageUp")) { this.scroll = Math.max(0, this.scroll - 5); return; }
+    if (this.previewOnly) return;
     const cancel = is("tui.select.cancel", "escape"), confirm = is("tui.select.confirm", "enter") || data === "\r" || data === "\n";
     const up = is("tui.select.up", "up"), down = is("tui.select.down", "down");
     const mode = this.mode;
@@ -369,26 +369,32 @@ export class AppearanceEditor {
       list = list.slice(first, first + listRoom);
     }
     // The outcome first, then what this terminal cannot show, then where Apply saves.
-    const extras: string[] = [];
+    const extras: string[] = [], limits = this.limits();
     if (this.status) extras.push(...wrap(TONE[this.status.tone]() + this.status.text + PANEL_TEXT, controlsWidth));
-    for (const note of this.limits()) extras.push(...wrap(muted(note), controlsWidth));
+    for (const note of limits) extras.push(...wrap(muted(note), controlsWidth));
     extras.push(...wrap(muted("Saved on this device only; never in a workspace or the daemon."), controlsWidth));
     const fitsPreview = wide || budget - list.length - extras.length - 2 >= 2;
-    const tab = fitsPreview ? [] : [muted(truncateToWidth("Tab shows the preview.", controlsWidth, "…"))];
+    // A pane too short for the preview and the notes says where both are: Tab shows them, scrolling, in its place.
+    const tabText = limits.length ? "Tab: preview and terminal limits." : "Tab shows the preview.";
+    const tab = fitsPreview ? [] : [muted(truncateToWidth(tabText, controlsWidth, "…"))];
     const controls = [...list, ...tab, ...(fitsPreview ? extras : extras.slice(0, Math.max(0, budget - list.length - tab.length)))];
     const previewWidth = wide && !this.previewOnly ? Math.max(1, w - controlsWidth - 3) : w;
     const head = rule("PREVIEW · sample review", previewWidth);
-    const drawn = (this.options.preview ?? defaultPreview)(SAMPLE_REVIEW, previewWidth);
+    const sample = (this.options.preview ?? defaultPreview)(SAMPLE_REVIEW, previewWidth);
+    // Preview only: this terminal's limits come first, so the pane's one view shows everything the editor says.
+    const drawn = this.previewOnly && limits.length
+      ? [...limits.flatMap(note => wrap(muted(note), w)), "", rule("SAMPLE REVIEW", w), ...sample] : sample;
     const room = this.previewOnly ? budget - 1 : wide ? budget - 1 : budget - controls.length - 2;
     let preview = drawn;
     if (Number.isFinite(room) && drawn.length > room) {
       const show = Math.max(1, room - 1);
       this.scroll = Math.min(this.scroll, Math.max(0, drawn.length - show));
-      preview = [...drawn.slice(this.scroll, this.scroll + show), muted(`PgUp/PgDn · rows ${this.scroll + 1}–${Math.min(drawn.length, this.scroll + show)} of ${drawn.length}`)];
+      const keys = this.previewOnly ? "↑↓ PgUp/PgDn" : "PgUp/PgDn";
+      preview = [...drawn.slice(this.scroll, this.scroll + show), muted(`${keys} · rows ${this.scroll + 1}–${Math.min(drawn.length, this.scroll + show)} of ${drawn.length}`)];
     } else this.scroll = 0;
     const lines: string[] = [];
     if (this.previewOnly) {
-      const only = rule("PREVIEW · sample review · Tab returns", w);
+      const only = rule(limits.length ? "THIS TERMINAL & PREVIEW · Tab returns" : "PREVIEW · sample review · Tab returns", w);
       return [only, ...preview].map(line => truncateToWidth(line, w, "…"));
     }
     if (wide) {

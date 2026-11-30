@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
@@ -153,17 +153,61 @@ test("Tab shows the preview alone in a short pane; a pasted line break is refuse
   for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(36);
 });
 
-test("a failed Apply puts back the files it already wrote", async () => {
+test("a failed Apply puts back each file exactly as stored, even a value this build reads as a fallback", async () => {
   const home = mkdtempSync(join(tmpdir(), "pi-look-"));
-  const env = { HOME: home };
+  const env = { HOME: home }, dir = join(home, ".local/share/corral/corral-pi/preferences");
   try {
-    savePersonalPreference("appearance", "dark", env);
-    mkdirSync(join(home, ".local/share/corral/corral-pi/preferences/phrases.json"));
-    const control = terminalSettings("worker", undefined, "", { env });
-    const saved: Look = { appearance: "dark", reading: DEFAULT_READING };
-    await expect(control.setLook({ appearance: "nord-dark", reading: { ...DEFAULT_READING, phrases: ["flaky"] } }, saved)).rejects.toThrow();
-    expect(readPersonalPreferences(env).appearance).toBe("dark");
+    savePersonalPreference("density", "compact", env);
+    // A newer client's palette: read here as System, and no markdown file at all.
+    writeFileSync(join(dir, "appearance.json"), '"future-palette"\n');
+    const before = readFileSync(join(dir, "appearance.json"));
+    // Appearance and markdown really are written; the phrases write fails after them.
+    const control = terminalSettings("worker", undefined, "", { env, save: (key, value, at) => {
+      if (key === "phrases") throw new Error("disk full");
+      savePersonalPreference(key, value, at);
+    } });
+    const snapshot = await control.read();
+    const saved: Look = { appearance: snapshot.personal.appearance, reading: snapshot.reading };
+    expect(saved.appearance).toBe("system");
+    await expect(control.setLook({ appearance: "nord-dark", reading: { ...DEFAULT_READING, markdown: "quiet", phrases: ["flaky"] } }, saved))
+      .rejects.toThrow("disk full");
+    expect(readFileSync(join(dir, "appearance.json"))).toEqual(before);
+    expect(existsSync(join(dir, "markdown.json"))).toBeFalse();
+    expect(readdirSync(dir).sort()).toEqual(["appearance.json", "density.json"]);
+
+    // A path whose state could not be put back is refused before anything is written.
+    mkdirSync(join(dir, "phrases.json"));
+    await expect(terminalSettings("worker", undefined, "", { env }).setLook({ appearance: "nord-dark",
+      reading: { ...DEFAULT_READING, phrases: ["flaky"] } }, saved)).rejects.toThrow();
+    expect(readFileSync(join(dir, "appearance.json"))).toEqual(before);
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("a short narrow pane reaches this terminal's limits and pages the preview with the keys it shows", async () => {
+  const { page } = editor({ colors: "terminal-default", appearance: "dark" });
+  await flush();
+  page.handleInput(ENTER);
+  page.handleInput("\x1b[D"); page.handleInput("\x1b[D"); // Corral Light → Corral Dark → System
+  const controls = plain(page.render(36, 10, "Chat"));
+  expect(controls).toContain("System");
+  expect(controls).not.toContain("No truecolor here");
+  expect(controls).toContain("Tab: preview and terminal limits");
+  page.handleInput("\t");
+  let lines = page.render(36, 10, "Chat");
+  expect(lines.length).toBeLessThanOrEqual(10);
+  expect(plain(lines)).toContain("No truecolor here");
+  expect(plain(lines)).toContain("PgUp/PgDn");
+  const first = plain(lines);
+  page.handleInput("\x1b[6~"); // PgDn
+  lines = page.render(36, 10, "Chat");
+  expect(plain(lines)).not.toBe(first);
+  // Page through to the System note and the sample itself.
+  let seen = first + plain(lines);
+  for (let i = 0; i < 20; i++) { page.handleInput("\x1b[6~"); seen += plain(page.render(36, 10, "Chat")); }
+  expect(seen).toContain("Review: retry budget");
+  expect(seen.replace(/\s+/g, " ")).toContain("System follows this terminal's dark background");
+  page.handleInput("\x1b[5~");
+  expect(plain(page.render(36, 10, "Chat"))).not.toBe(seen);
 });
 
 test("a very short pane keeps the selected Apply row in view", async () => {

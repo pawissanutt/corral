@@ -1,7 +1,10 @@
 import { basename } from "node:path";
 import type { HostIdentity } from "../roles/types.ts";
 import type { SettingsControl, WorkspaceSettings } from "../ui/settings-view.ts";
-import { readingPreferences, readPersonalPreferences, savePersonalPreference, type PersonalPreferences } from "./preferences.ts";
+import {
+  personalPreferenceState, readingPreferences, readPersonalPreferences, restorePersonalPreferenceState, savePersonalPreference,
+  type PersonalPreferences,
+} from "./preferences.ts";
 import { listStartupModels } from "./startup-model.ts";
 import { readWorkspaceStartup, saveWorkspaceStartup, type WorkspaceStartup } from "./startup-preference.ts";
 
@@ -12,11 +15,13 @@ interface SettingsSource {
   readonly io?: typeof workspaceIO;
   /** Where personal preferences live (tests); the process environment by default. */
   readonly env?: NodeJS.ProcessEnv;
+  /** Writes one personal preference file (tests inject failures); `savePersonalPreference` by default. */
+  readonly save?: typeof savePersonalPreference;
 }
 
 /** Owner-only callbacks. These are not tools and never change a live session's model. */
 export function terminalSettings(role: HostIdentity["role"], root: string | undefined, corral: string,
-  { modelsPath, io = workspaceIO, env = process.env }: SettingsSource = {}): SettingsControl {
+  { modelsPath, io = workspaceIO, env = process.env, save = savePersonalPreference }: SettingsSource = {}): SettingsControl {
   let startup: WorkspaceStartup | undefined;
   let bareModel: string | null | undefined;
   let generation = 0;
@@ -73,27 +78,29 @@ export function terminalSettings(role: HostIdentity["role"], root: string | unde
       if (patch.bell !== undefined) savePersonalPreference("bell", patch.bell, env);
     },
     async setLook(look, saved) {
-      // Each changed field is its own personal file; workspace and daemon configuration are never written. A failed
-      // write puts back the files this Apply already wrote, so "Not saved" leaves the saved look as it was.
-      const writes: (() => void)[] = [], undo: (() => void)[] = [];
-      const change = <K extends "appearance" | "markdown" | "reviewCues" | "phrases">(key: K, next: PersonalPreferences[K], before: PersonalPreferences[K]) => {
-        writes.push(() => savePersonalPreference(key, next, env));
-        undo.push(() => savePersonalPreference(key, before, env));
+      // Each changed field is its own personal file; workspace and daemon configuration are never written. Every file
+      // this Apply changes is captured exactly first (bytes, including values this build reads as a fallback, or
+      // absence); a failed write puts each back, so "Not saved" leaves the stored preferences as they were.
+      type LookKey = "appearance" | "markdown" | "reviewCues" | "phrases";
+      const writes: { key: LookKey; write: () => void }[] = [];
+      const change = <K extends LookKey>(key: K, next: PersonalPreferences[K]) => {
+        writes.push({ key, write: () => save(key, next, env) });
       };
-      if (look.appearance !== saved.appearance) change("appearance", look.appearance, saved.appearance);
-      if (look.reading.markdown !== saved.reading.markdown) change("markdown", look.reading.markdown, saved.reading.markdown);
-      const cues = (on: boolean) => on ? "on" as const : "off" as const;
-      if (look.reading.reviewCues !== saved.reading.reviewCues) change("reviewCues", cues(look.reading.reviewCues), cues(saved.reading.reviewCues));
+      if (look.appearance !== saved.appearance) change("appearance", look.appearance);
+      if (look.reading.markdown !== saved.reading.markdown) change("markdown", look.reading.markdown);
+      if (look.reading.reviewCues !== saved.reading.reviewCues) change("reviewCues", look.reading.reviewCues ? "on" : "off");
       const phrases = look.reading.phrases;
       if (phrases.length !== saved.reading.phrases.length || phrases.some((phrase, i) => phrase !== saved.reading.phrases[i])) {
-        change("phrases", [...phrases], [...saved.reading.phrases]);
+        change("phrases", [...phrases]);
       }
-      let done = 0;
+      // Rejects before any write when a file's state could not be put back.
+      const before = writes.map(({ key }) => personalPreferenceState(key, env));
+      let started = 0;
       try {
-        for (const write of writes) { write(); done++; }
+        for (const { write } of writes) { started++; write(); }
       } catch (error) {
-        for (const restore of undo.slice(0, done).reverse()) {
-          try { restore(); } catch { /* report the original failure */ }
+        for (let i = started - 1; i >= 0; i--) {
+          try { restorePersonalPreferenceState(writes[i]!.key, before[i]!, env); } catch { /* report the original failure */ }
         }
         throw error;
       }
