@@ -62,6 +62,10 @@ export function panelTheme(ThemeCtor: ThemeClass, mode: ReturnType<Theme["getCol
         const cue = REDUCED_CUES[color];
         return cue ? `${cue[0]}${super.fg(color, text)}${cue[1]}` : super.fg(color, text);
       }
+      // Pi draws search hits and the current match with these; raw SGR keeps them visible even where Chalk is off.
+      override bold(text: string): string { return `${BOLD[0]}${text}${BOLD[1]}`; }
+      override underline(text: string): string { return `${UNDERLINE[0]}${text}${UNDERLINE[1]}`; }
+      override inverse(text: string): string { return `\x1b[7m${text}\x1b[27m`; }
     }
     return new ReducedTheme(blank(Object.keys(DRACULA_FG)) as typeof DRACULA_FG, blank(Object.keys(DRACULA_BG)) as typeof DRACULA_BG,
       mode, { name, appearance: p.appearance, dim: ["muted", "dim", "thinkingText"] });

@@ -67,6 +67,8 @@ export function readPersonalPreferences(env = process.env): PersonalPreferences 
       try {
         const value = readPreference(dir, key);
         if (valid(key, value)) Object.assign(saved, { [key]: value });
+        // A palette this build does not know (a newer catalog's) renders as System; the file is left as saved.
+        else if (key === "appearance" && typeof value === "string") Object.assign(saved, { appearance: "system" });
       } catch { /* leave the built-in presentation default */ }
     }
   } catch { /* missing or unavailable personal directory */ }
