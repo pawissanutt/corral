@@ -80,6 +80,32 @@ fn timeline_filters_zoom_and_the_hover_guide_stay_aligned_then_reset() {
     app.wait_for("id:timeline-annotation").unwrap();
     assert_card_beside(&app, bounds_of(&app, "timeline-plot").center());
 
+    // A click pins the instant pointed at, and `=` zooms around it, so it stays read.
+    let pointed = text_of(&app, "timeline-readout");
+    let time = pointed.split(" · ").next().unwrap().to_owned();
+    app.press("id:timeline-plot").unwrap();
+    app.wait_for("id:btn-guide-unpin").unwrap();
+    let interval = text_of(&app, "timeline-interval");
+    app.press_key("=").unwrap();
+    app.wait_for_gone(&format!("text:{interval}"), Duration::from_secs(5))
+        .unwrap();
+    assert!(
+        text_of(&app, "timeline-readout").starts_with(&time),
+        "{time}"
+    );
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:btn-guide-unpin", Duration::from_secs(5))
+        .unwrap();
+    // A reflow moves the plot under a still pointer: its reading goes until it moves.
+    app.hover("id:timeline-plot").unwrap();
+    app.wait_for("id:timeline-annotation").unwrap();
+    app.set_viewport(Size::new(Points(1100.0), Points(900.0)))
+        .unwrap();
+    app.wait_for_gone("id:timeline-annotation", Duration::from_secs(5))
+        .unwrap();
+    app.hover("id:timeline-plot").unwrap();
+    app.wait_for("id:timeline-annotation").unwrap();
+
     // Leaving the plot drops the guide's card.
     app.hover("id:page-title").unwrap();
     app.wait_for_gone("id:timeline-annotation", Duration::from_secs(5))

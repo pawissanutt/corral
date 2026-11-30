@@ -69,6 +69,8 @@ pub struct State {
     pub zoom: Option<(i64, i64)>,
     /// The instant the keyboard or a touch pinned, in plot minutes.
     pub cursor: Option<i64>,
+    /// The lane that instant was pinned on, read before the selected one.
+    pub cursor_lane: Option<String>,
 }
 impl State {
     /// Select a range without navigating away. The selection goes with the range: a lane of the
@@ -214,8 +216,8 @@ pub struct PlotSegment {
     pub what: String,
     /// Still open: it runs to now.
     pub open: bool,
-    /// It began before the window, so `start` is the window's start.
-    pub before: bool,
+    /// Its recorded start in plot minutes, before `start` when it began before the window.
+    pub began: i64,
 }
 /// What pressing a lane opens: its task, or a live run's session terminal; and the words that
 /// name the press.
@@ -277,6 +279,8 @@ pub struct PlacedSegment {
     pub width: f32,
     pub kind: Kind,
     pub accessible_label: String,
+    /// A recorded instant's plot minute, which a press or the pointer on its mark reads.
+    pub instant: Option<i64>,
 }
 /// A positioned lane.
 #[derive(Debug, Clone, PartialEq)]
@@ -455,6 +459,7 @@ pub fn layout(plot: &Plot, width: f32, phone: bool, view: LaneView) -> Layout {
                     width: (x(s.end) - x1 - 1.0).max(2.0),
                     kind: s.kind,
                     accessible_label: s.label.clone(),
+                    instant: (s.start == s.end && !s.open).then_some(s.start),
                 }
             })
             .collect(),

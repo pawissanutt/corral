@@ -20,6 +20,17 @@ impl AppState {
         }
         match destination {
             Destination::Artifacts => self.escape_artifacts(),
+            // The Timeline's pinned instant lets go before the page does.
+            Destination::Timeline => {
+                let pinned = self.timeline.with_untracked(|state| state.cursor.is_some());
+                if pinned {
+                    self.timeline.update(|state| {
+                        state.cursor = None;
+                        state.cursor_lane = None;
+                    });
+                }
+                pinned
+            }
             destination if destination.system_view().is_some() => self.escape_system(),
             _ => false,
         }

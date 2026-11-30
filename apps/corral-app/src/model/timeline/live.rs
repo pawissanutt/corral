@@ -236,7 +236,7 @@ impl Clock<'_> {
             };
             format!("{from_words} · {state} · {}", duration(end - start))
         });
-        let before = self.window.minutes(from) < 0;
+        let began = self.window.minutes(from);
         let Some(lane) = self.lanes.get_mut(id) else {
             return;
         };
@@ -249,7 +249,7 @@ impl Clock<'_> {
             label,
             what: what.to_owned(),
             open: to.is_none(),
-            before,
+            began,
         });
     }
 

@@ -1,8 +1,9 @@
 //! The time guide over the lanes chart, on desktop, web and phone: a vertical line across every
 //! lane at the instant read, the instant's time at its head and, on desktop, a card beside it
 //! saying what the lane under the pointer was doing then (`model::timeline::read`). The mouse
-//! reads the instant it points at, and leaving the chart drops that reading; a phone's tap on a
-//! lane, or the keys once the chart has the focus (← → step, Page Up / Page Down to the
+//! reads the instant it points at (a recorded instant only on its mark, snapping to it), and
+//! leaving the chart, scrolling or reflowing it drops that reading; a click pins it, a key or
+//! zoom acts on it, and a finger's tap on a lane on any form, or the keys once the chart has the focus (← → step, Page Up / Page Down to the
 //! previous or next recorded change, Home / End, + − zoom, 0 fit, Escape unpin), pin an instant
 //! that stays until unpinned, read on the selected lane. The readout line over the chart says
 //! the same in words on every form. Positions are the chart's own: the guide maps them through
@@ -11,11 +12,12 @@
 
 use std::rc::Rc;
 
+use nsh_core::TouchEvent;
 use nsh_core::canvas::CanvasTextAlign;
 use nsh_core::keymap::Keystroke;
 use nsh_core::prelude::*;
 
-use super::chart::DOT;
+use super::chart::{BAR, DOT, bar_top};
 use super::shown::Shown;
 use crate::model::Form;
 use crate::model::timeline::{self, Layout, Reading};
@@ -30,8 +32,9 @@ const CARD_GAP: f32 = 12.0;
 /// Room under the last lane the line stops short of (the now caption's).
 const FOOT: f32 = 18.0;
 /// What the readout says while nothing is read.
-const PROMPT: &str = "Point at the lanes to read an instant, or focus the chart: ← → step, \
-                      Page Up / Page Down jump to a recorded change, + − zoom, 0 fits.";
+const PROMPT: &str = "Point at the lanes to read an instant and click to pin it, or focus the \
+                      chart: ← → step, Page Up / Page Down jump to a recorded change, + − zoom \
+                      around the instant read, 0 fits, Escape unpins.";
 const PROMPT_PHONE: &str = "Tap a lane to read that instant.";
 
 /// The instant read and where the guide stands for it.
@@ -48,44 +51,95 @@ struct Guide {
     hovered: bool,
 }
 
-/// What the frame reads: the page's content, the layout drawn and how often the page scrolled.
-pub(super) type Sources = (Memo<Shown>, Memo<Option<Rc<Layout>>>, Signal<u32>);
+/// What the frame reads: the page's content, the layout drawn, how often the page scrolled and
+/// whether the latest input over the chart was a finger.
+pub(super) type Sources = (
+    Memo<Shown>,
+    Memo<Option<Rc<Layout>>>,
+    Signal<u32>,
+    Signal<bool>,
+);
 
-/// The chart (`chart`, laid out as `laid`) inside the frame that reads the pointer and keys,
-/// with the readout line over it and the guide over the lanes.
-pub(super) fn frame(
-    app: AppState,
-    (data, laid, scrolled): Sources,
-    chart: AnyElement,
-) -> AnyElement {
-    let hover: Signal<Option<(f32, f32)>> = signal(None);
-    // The pointer's place is the plot's own: once the page scrolls under a pointer that stays
-    // put, that place shows another instant and lane, so the reading goes until it moves again.
-    let seen = std::cell::Cell::new(scrolled.get_untracked());
+/// Drops the pointer's reading whenever `moved` reads a new value after its first: the plot
+/// moved under a pointer that stayed put, so its last place there no longer shows that instant.
+fn drop_when<T: PartialEq + 'static>(
+    hover: Signal<Option<(f32, f32)>>,
+    moved: impl Fn() -> T + 'static,
+) {
+    let seen = std::cell::RefCell::new(None::<T>);
     effect(move || {
-        let now = scrolled.get();
-        if seen.replace(now) != now {
+        let now = moved();
+        let before = seen.replace(Some(now));
+        if before.is_some() && before != *seen.borrow() {
             untracked(|| hover.set(None));
         }
     });
+}
+
+/// The chart (`chart`, laid out as `laid`) inside the frame that reads the pointer, touches and
+/// keys, with the readout line over it and the guide over the lanes.
+pub(super) fn frame(
+    app: AppState,
+    (data, laid, scrolled, touch): Sources,
+    chart: AnyElement,
+) -> AnyElement {
+    let hover: Signal<Option<(f32, f32)>> = signal(None);
+    // Scrolling and reflow (a resize, the sidebar folding) move the plot under the pointer.
+    drop_when(hover, move || scrolled.get());
+    drop_when(hover, move || {
+        laid.with(|laid| laid.as_ref().map(|laid| laid.width.to_bits()))
+    });
     let guide = computed(move || read_guide(app, data, laid.get()?, hover.get()));
+    // Pins what the pointer reads, so the key or control acting next keeps it in view.
+    let hold = move || {
+        let held = untracked(|| {
+            guide.with(|guide| {
+                let guide = guide.as_ref().filter(|guide| guide.hovered)?;
+                Some((guide.reading.at, guide.reading.lane.clone()))
+            })
+        });
+        let bounds = untracked(|| data.with(|shown| Some(shown.lens.as_ref()?.bounds)));
+        if let (Some((at, lane)), Some(bounds)) = (held, bounds) {
+            app.act(app.timeline, move |state, _| state.pin_on(bounds, at, lane));
+        }
+    };
     let keys = [
         "left", "right", "home", "end", "pageup", "pagedown", "plus", "shift+=", "minus", "0",
     ]
     .into_iter()
     .filter_map(|key| Keystroke::parse_with(key, false).ok());
+    let handle = element_ref();
     let plot = view()
+        .element_ref(&handle)
         .test_id("timeline-plot")
         .relative()
         .w_full()
         .rounded(px(4.0))
         .on_mouse_move(move |event: &MouseEvent| {
+            // A browser's mouse events after a tap say where the finger was, not a hover.
+            if event.pointer_type == PointerType::Touch {
+                return;
+            }
+            if touch.get_untracked() {
+                touch.set(false);
+            }
             let at = (event.position.x.0, event.position.y.0);
             if hover.get_untracked() != Some(at) {
                 hover.set(Some(at));
             }
         })
         .on_mouse_leave(move |_: &MouseEvent| hover.set(None))
+        .on_touch(move |_: &TouchEvent| {
+            if !touch.get_untracked() {
+                touch.set(true);
+            }
+        })
+        // A click on the plot pins the instant pointed at, for the zoom controls to keep, and
+        // gives the plot the keys.
+        .on_press(move || {
+            hold();
+            handle.focus();
+        })
         .focusable(true)
         .focus_visible(|s| {
             s.outline(px(2.0))
@@ -94,7 +148,8 @@ pub(super) fn frame(
         })
         .capture_keys(KeyCapture::keys(keys))
         .on_key_down(move |event: &KeyEvent| {
-            // A key moves the pinned instant, which shows only once the pointer's gives way.
+            // A key acts on the instant inspected: the pointer's, pinned first, else the pin.
+            hold();
             if hover.get_untracked().is_some() {
                 hover.set(None);
             }
@@ -114,42 +169,54 @@ pub(super) fn frame(
         .into_element()
 }
 
+/// Where the pointer at (`x`, `y`) reads: the minute under it on the lane under it, or a
+/// recorded instant's own minute while it is on that instant's mark (never off it).
+fn pointed(layout: &Layout, phone: bool, (x, y): (f32, f32)) -> Option<(i64, Option<String>)> {
+    let at = layout.minute_at(x)?;
+    let Some(lane) = layout.lane_at(y) else {
+        return Some((at, None));
+    };
+    let top = bar_top(layout, phone, lane.y, BAR);
+    let mark = lane
+        .segments
+        .iter()
+        .filter_map(|s| Some((s.instant?, (s.x + s.width / 2.0 - x).abs())))
+        .filter(|&(_, off)| off <= DOT / 2.0 && (top..=top + BAR).contains(&y))
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    Some((mark.map_or(at, |(at, _)| at), Some(lane.id.clone())))
+}
+
 /// What the guide reads: the pointer's instant on the lane under it, else the pinned instant
-/// on the selected lane, while it is inside the interval drawn.
+/// on the lane it was pinned on or the selected one, while it is inside the interval drawn.
 fn read_guide(
     app: AppState,
     data: Memo<Shown>,
     layout: Rc<Layout>,
     hover: Option<(f32, f32)>,
 ) -> Option<Guide> {
-    let pointed = hover.and_then(|(x, y)| {
-        let at = layout.minute_at(x)?;
-        Some((at, layout.lane_at(y).map(|lane| lane.id.clone()), Some(y)))
+    let phone = app.form == Form::Phone;
+    let read = hover.and_then(|(x, y)| {
+        let (at, lane) = pointed(&layout, phone, (x, y))?;
+        Some((at, lane, Some(y)))
     });
-    let hovered = pointed.is_some();
-    let (at, lane, y) = match pointed {
-        Some(pointed) => pointed,
+    let hovered = read.is_some();
+    let (at, lane, y) = match read {
+        Some(read) => read,
         None => {
-            let (cursor, selected) = app
-                .timeline
-                .with(|state| (state.cursor, state.selected.clone()));
+            let (cursor, lane) = app.timeline.with(|state| {
+                let lane = state.cursor_lane.clone().or(state.selected.clone());
+                (state.cursor, lane)
+            });
             let at = cursor.filter(|at| (layout.start..=layout.end).contains(at))?;
-            let lane = selected.filter(|id| layout.lanes.iter().any(|lane| lane.id == *id));
+            let lane = lane.filter(|id| layout.lanes.iter().any(|lane| lane.id == *id));
             (at, lane, None)
         }
-    };
-    // A recorded instant is read within the reach of its drawn mark.
-    // Only the pointer reads by reach; a pinned instant reads its own minute.
-    let slack = if hovered {
-        layout.minutes_in(DOT / 2.0)
-    } else {
-        0
     };
     let reading = data.with(|shown| {
         let (plot, window) = (shown.filtered.as_ref()?, shown.window.as_ref()?);
         Some(
             app.feed
-                .with(|feed| timeline::read(plot, (at, lane.as_deref()), slack, window, feed)),
+                .with(|feed| timeline::read(plot, (at, lane.as_deref()), window, feed)),
         )
     })?;
     let lane_y = reading
@@ -193,7 +260,6 @@ fn key(app: AppState, data: Memo<Shown>, key: &str) {
         "+" | "=" => app.act(app.timeline, move |state, _| state.zoom_in(bounds)),
         "-" => app.act(app.timeline, move |state, _| state.zoom_out(bounds)),
         "0" => app.act(app.timeline, |state, _| state.fit()),
-        "Escape" => app.act(app.timeline, move |state, _| state.pin(bounds, None)),
         _ => {}
     }
 }

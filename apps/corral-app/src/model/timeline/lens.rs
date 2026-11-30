@@ -127,10 +127,20 @@ impl State {
         }
         Vec::new()
     }
+    /// Pin the instant the pointer reads at `at` on `lane`, so a key or a control that acts
+    /// next acts there and the reading stays once the pointer goes.
+    pub fn pin_on(&mut self, bounds: (i64, i64), at: i64, lane: Option<String>) -> Vec<Effect> {
+        self.pin(bounds, Some(at));
+        self.cursor_lane = lane;
+        Vec::new()
+    }
     /// Pin the instant read without a hover (none clears it); the zoomed interval moves to
     /// keep it in view.
     pub fn pin(&mut self, bounds: (i64, i64), at: Option<i64>) -> Vec<Effect> {
         let at = at.map(|at| at.clamp(bounds.0, bounds.1));
+        if at.is_none() {
+            self.cursor_lane = None;
+        }
         self.cursor = at;
         let (from, to) = self.visible(bounds);
         if let Some(at) = at
@@ -191,6 +201,7 @@ impl State {
     ) -> Vec<Effect> {
         if at.is_some() {
             self.cursor = at;
+            self.cursor_lane = Some(lane.to_owned());
         }
         if phone && at.is_some() {
             self.selected = Some(lane.to_owned());
@@ -475,24 +486,16 @@ pub struct Reading {
     pub spoken: String,
 }
 
-/// Whether `s` covers minute `at`: a span from its start to its end, a recorded instant within
-/// `slack` minutes (the pointer's reach at this zoom).
-fn covers(s: &PlotSegment, at: i64, slack: i64) -> bool {
-    if s.start == s.end && !s.open {
-        (s.start - at).abs() <= slack
-    } else {
-        s.start <= at && at <= s.end
-    }
+/// Whether `s` covers minute `at`: a span from its start to its end, a recorded instant at its
+/// own minute only (the guide snaps to an instant's mark when the pointer is on it).
+fn covers(s: &PlotSegment, at: i64) -> bool {
+    s.start <= at && at <= s.end
 }
 
 fn describe(s: &PlotSegment, window: &Window, feed: &Feed) -> String {
     let phase = s.kind.label();
-    let start = window.clock(s.start, feed);
-    let start = if s.before {
-        format!("before {start}")
-    } else {
-        start
-    };
+    // The recorded start, though the drawing begins at the window's edge.
+    let start = window.clock(s.began, feed);
     if s.start == s.end && !s.open {
         let what = if s.what.is_empty() { phase } else { &s.what };
         return format!("{what} at {start}");
@@ -502,12 +505,7 @@ fn describe(s: &PlotSegment, window: &Window, feed: &Feed) -> String {
     } else {
         format!(" · {}", s.what)
     };
-    let length = duration(s.end - s.start);
-    let length = if s.before {
-        format!("at least {length}")
-    } else {
-        length
-    };
+    let length = duration(s.end - s.began);
     if s.open {
         format!("{phase}{what} · {start}–now, ongoing · {length} so far")
     } else {
@@ -521,13 +519,7 @@ fn describe(s: &PlotSegment, window: &Window, feed: &Feed) -> String {
 /// Read minute `at` of `plot` (filtered, not cut by the zoom, so spans keep their own ends):
 /// on lane `lane` the spans covering it, or that nothing recorded there does; with no lane,
 /// which lanes have a span at it.
-pub fn read(
-    plot: &Plot,
-    (at, lane): (i64, Option<&str>),
-    slack: i64,
-    window: &Window,
-    feed: &Feed,
-) -> Reading {
+pub fn read(plot: &Plot, (at, lane): (i64, Option<&str>), window: &Window, feed: &Feed) -> Reading {
     let zone = local(window, at).map(|local| local.strftime("%Z").to_string());
     let time = match zone {
         Some(zone) => format!("{} {zone}", window.clock(at, feed)),
@@ -542,11 +534,8 @@ pub fn read(
             } else {
                 format!("{} · {}", lane.id, lane.title)
             });
-            let mut hits: Vec<&PlotSegment> = lane
-                .segments
-                .iter()
-                .filter(|s| covers(s, at, slack))
-                .collect();
+            let mut hits: Vec<&PlotSegment> =
+                lane.segments.iter().filter(|s| covers(s, at)).collect();
             hits.sort_by_key(|s| (s.end - s.start, s.start));
             if hits.is_empty() {
                 lines.push("nothing recorded at this instant".to_owned());
@@ -567,7 +556,7 @@ pub fn read(
                 .filter(|lane| {
                     lane.segments
                         .iter()
-                        .any(|s| s.start != s.end && covers(s, at, 0))
+                        .any(|s| s.start != s.end && covers(s, at))
                 })
                 .map(|lane| lane.id.as_str())
                 .collect();
