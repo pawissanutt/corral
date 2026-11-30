@@ -432,6 +432,12 @@
               "string",
               "null"
             ]
+          },
+          "revision_project": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7673,6 +7679,13 @@
           },
           "path": {
             "type": "string"
+          },
+          "project": {
+            "description": "For a task's stored patch: the project its submission recorded `head` and `base` in,\nwhich the task may have left since.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "truncated": {
             "type": "boolean"

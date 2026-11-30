@@ -21,6 +21,7 @@ fn artifact(task: &str, id: u32, kind: ArtifactKind, title: &str, minute: i64) -
         replaces: None,
         replaced_by: None,
         revision: None,
+        revision_project: None,
         description: None,
         featured: false,
     }
@@ -761,14 +762,17 @@ fn an_artifacts_mentions_resolve_at_the_commit_its_submission_recorded() {
     use crate::model::files::{Version, mention::Origin};
     let feed = Feed::default();
     let mut summary = artifact("T-7", 2, ArtifactKind::Summary, "summary.md", 1);
-    summary.project = Some("corral".into());
+    // Submitted in `corral`; the task has moved to `site` since.
+    summary.project = Some("site".into());
     summary.revision = Some("c".repeat(40));
+    summary.revision_project = Some("corral".into());
     let shown =
         |artifact: &Artifact| preview(&feed, artifact, Form::Desktop, false, &State::default());
     assert_eq!(
         shown(&summary).mentions,
         Some(Origin::new("corral", Some(Version::Commit("c".repeat(40)))))
     );
-    summary.revision = None;
-    assert_eq!(shown(&summary).mentions, Some(Origin::new("corral", None)));
+    // A commit with no recorded project names no version, in the project now.
+    summary.revision_project = None;
+    assert_eq!(shown(&summary).mentions, Some(Origin::new("site", None)));
 }

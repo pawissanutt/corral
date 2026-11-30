@@ -409,15 +409,20 @@ pub fn history(feed: &Feed, id: &str) -> Vec<EventLine> {
                 .project
                 .clone()
                 .or_else(|| task_at(feed, id).and_then(|task| task.row.task.project.clone()));
-            let recorded = crate::model::files::mention::recorded(&event.detail);
+
             EventLine {
                 at: work::when_at(event.ts, feed),
                 text: work::event_text(event),
                 by: actor_word(event.actor),
                 cites: crate::model::cite::cites_in(texts()),
                 files,
-                origin: project
-                    .map(|project| crate::model::files::mention::Origin::new(&project, recorded)),
+                // A recorded commit resolves in the project recorded with it, not the task's now.
+                origin: crate::model::files::mention::recorded_origin(
+                    feed,
+                    id,
+                    &event.detail,
+                    project.as_deref(),
+                ),
                 mentions,
             }
         })

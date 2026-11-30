@@ -500,6 +500,7 @@ fn artifact_finder_orders_and_filters_before_stable_paging() {
             replaces: None,
             replaced_by: None,
             revision: None,
+            revision_project: None,
             description: None,
             featured: false,
         };
@@ -697,6 +698,21 @@ fn review_uses_immutable_submitted_patch_and_includes_all_checks() {
     };
     assert!(file.candidate.is_none());
     assert_eq!(file.base.as_deref(), Some(submitted.base_sha.as_str()));
+    // Reassigned to another project, the patch still names the one its commits are in.
+    fixture.apply(Op::Edit {
+        id: submitted.task.clone(),
+        edit: corral_types::TaskEdit {
+            project: Some(Some("elsewhere".into())),
+            ..Default::default()
+        },
+    });
+    let DetailBody::ReviewFile(file) = get(DetailRef::ReviewFile {
+        task: submitted.task.clone(),
+        path: "with space.txt".into(),
+    }) else {
+        panic!("expected patch");
+    };
+    assert_eq!(file.project.as_deref(), Some("demo"));
 }
 
 #[test]

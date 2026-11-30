@@ -24,6 +24,7 @@ pub use content::{
 };
 pub(crate) use content::{log_hue, plain_text, utf8_text};
 
+use crate::model::files::mention::Origin;
 use corral_protocol::detail::{ArtifactNarrowing, DetailBody, DetailGet, DetailRef};
 use corral_types::{Artifact, ArtifactGroup, ArtifactKind, Reference};
 
@@ -735,6 +736,21 @@ fn row(feed: &Feed, artifact: &Artifact) -> Row {
     }
 }
 
+/// The commit the catalog says the artifact's submission recorded, in the project recorded with
+/// it: never the task's project now, which may be another repository.
+fn revision_origin(artifact: &Artifact) -> Option<Origin> {
+    let sha = artifact
+        .revision
+        .as_deref()
+        .filter(|sha| matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    Some(Origin::new(
+        artifact.revision_project.as_deref()?,
+        Some(crate::model::files::Version::Commit(
+            sha.to_ascii_lowercase(),
+        )),
+    ))
+}
+
 fn preview(feed: &Feed, artifact: &Artifact, form: Form, full: bool, state: &State) -> Preview {
     let task = Id::from(artifact.task.as_str());
     let hash = if full {
@@ -824,18 +840,8 @@ fn preview(feed: &Feed, artifact: &Artifact, form: Form, full: bool, state: &Sta
         facts,
         summary,
         content,
-        mentions: project.map(|project| {
-            crate::model::files::mention::Origin::new(
-                &project,
-                artifact
-                    .revision
-                    .as_deref()
-                    .filter(|sha| {
-                        matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
-                    })
-                    .map(|sha| crate::model::files::Version::Commit(sha.to_ascii_lowercase())),
-            )
-        }),
+        mentions: revision_origin(artifact)
+            .or_else(|| project.map(|project| Origin::new(&project, None))),
         html: is_html(feed, artifact),
         save: Save {
             reference: artifact.reference(),

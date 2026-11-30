@@ -6,7 +6,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::artifact_revision::revision;
+use crate::artifact_revision::supply;
 use anyhow::{Context, Result};
 pub use corral_types::Artifact;
 
@@ -175,7 +175,8 @@ impl Store {
         while let Some(row) = rows.next().context("read artifact listing")? {
             let mut artifact = decode_artifact(row)?;
             artifact.replaced_by = replaced_by(&mut replacements, &artifact.reference())?;
-            artifact.revision = revision(&mut revisions, &artifact.reference())?;
+            let reference = artifact.reference();
+            supply(&mut revisions, &mut artifact, &reference)?;
             artifacts.push(artifact);
         }
         Ok(artifacts)
@@ -282,7 +283,7 @@ impl Store {
                 .optional()
                 .context("read artifact run attribution")?
                 .flatten();
-            artifact.revision = revision(&mut revisions, reference)?;
+            supply(&mut revisions, &mut artifact, reference)?;
             selected.push(artifact);
         }
         Ok(selected)
@@ -303,7 +304,8 @@ impl Store {
         let mut artifact = decode_artifact(row)?;
         let mut replacements = self.artifact_replacements()?;
         artifact.replaced_by = replaced_by(&mut replacements, &artifact.reference())?;
-        artifact.revision = revision(&mut *self.artifact_revisions()?, &artifact.reference())?;
+        let reference = artifact.reference();
+        supply(&mut *self.artifact_revisions()?, &mut artifact, &reference)?;
         Ok(Some(artifact))
     }
 
@@ -701,6 +703,7 @@ impl Engine {
             replaces: target.replaces.map(str::to_owned),
             replaced_by: None,
             revision: None,
+            revision_project: None,
             description: target.note.description.map(str::to_owned),
             featured: target.note.featured,
         };

@@ -554,6 +554,8 @@ impl Engine {
             if let Some((_, request)) = bound {
                 detail["request"] = json!(request);
                 detail["candidate"] = json!(reviewer.as_ref().and_then(|run| run.head_sha.as_ref()));
+                // The repository the candidate commit is in, which the task may leave later.
+                detail["project"] = json!(task.project);
             }
             self.event(store, Some(id), check.run.as_deref(), EventKind::Verdict, actor, detail)?;
             if approve && task.attention.take().is_some() {

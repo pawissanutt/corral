@@ -378,6 +378,9 @@ pub struct Artifact {
     /// and scanned reports): supplied by the catalog and never stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
+    /// The project that submission recorded `revision` in, which the task may have left since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision_project: Option<String>,
 }
 
 impl Artifact {

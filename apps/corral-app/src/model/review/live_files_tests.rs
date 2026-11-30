@@ -16,6 +16,7 @@ fn page(base: Option<&str>, old_path: Option<&str>) -> PatchPage {
         candidate: None,
         head: Some(HEAD.into()),
         base: base.map(str::to_owned),
+        project: base.map(|_| "corral".to_owned()),
         old_path: old_path.map(str::to_owned),
     }
 }
@@ -28,11 +29,24 @@ fn a_hunks_sides_open_the_recorded_commits_and_name_a_missing_one() {
     let hunk = parse_patch("@@ -16,3 +16,3 @@\n-a\n+b\n c\n-d\n+e\n", true)
         .hunks
         .remove(0);
-    let sides = Sides::of(Some("corral".into()), &page(Some(BASE), Some("é.rs")), &[]);
+    // Submitted in `corral`; the task is in `site` now.
+    let sides = Sides::of(Some("site".into()), &page(Some(BASE), Some("é.rs")), &[]);
     let base = sides.open("e.rs", &hunk.lines, LineKind::Del).unwrap();
     assert_eq!(
-        (base.version, base.path.as_str(), base.lines, base.ask),
-        (Version::Commit(BASE.into()), "é.rs", Some((16, 18)), None)
+        (
+            base.project.as_str(),
+            base.version,
+            base.path.as_str(),
+            base.lines,
+            base.ask
+        ),
+        (
+            "corral",
+            Version::Commit(BASE.into()),
+            "é.rs",
+            Some((16, 18)),
+            None
+        )
     );
     let added = sides.open("e.rs", &hunk.lines, LineKind::Add).unwrap();
     assert_eq!(
@@ -42,11 +56,16 @@ fn a_hunks_sides_open_the_recorded_commits_and_name_a_missing_one() {
 
     // An older corrald names the old path only in the header, quoted: it is decoded.
     let notes = ["rename from \"\\303\\251.rs\"".to_owned()];
-    let unrecorded = Sides::of(Some("corral".into()), &page(None, None), &notes)
+    let unrecorded = Sides::of(Some("site".into()), &page(None, None), &notes)
         .open("e.rs", &hunk.lines, LineKind::Del)
         .unwrap();
     assert_eq!(
-        (unrecorded.ask, unrecorded.lines, unrecorded.path.as_str()),
-        (Some(Ask::Version), Some((16, 18)), "é.rs")
+        (
+            unrecorded.project.as_str(),
+            unrecorded.ask,
+            unrecorded.lines,
+            unrecorded.path.as_str()
+        ),
+        ("site", Some(Ask::Version), Some((16, 18)), "é.rs")
     );
 }

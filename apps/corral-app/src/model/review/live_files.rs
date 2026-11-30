@@ -23,6 +23,10 @@ use super::{Action, Layout, State};
 /// before a rename. A side without a recorded commit still opens, as a version not recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Sides {
+    /// The project the commits are in: recorded with the patch, or the task's own while corrald
+    /// still attaches its live candidate coordinates. None leaves both sides unrecorded.
+    recorded: Option<String>,
+    /// The task's project now, where an unrecorded side offers its current version.
     project: Option<String>,
     base: Option<String>,
     head: Option<String>,
@@ -45,7 +49,14 @@ impl Sides {
                 .filter(|candidate| head.as_deref() == Some(candidate.head.as_str()))
                 .map(|candidate| candidate.base.clone())
         });
+        // An older corrald names no project: its coordinates are trusted only while it attaches
+        // them as the live candidate, which is the task's checkout now.
+        let recorded = patch
+            .project
+            .clone()
+            .or_else(|| patch.candidate.as_ref().and(project.clone()));
         Sides {
+            recorded,
             project,
             base,
             head,
@@ -87,14 +98,13 @@ impl Sides {
             _ => self.head.as_ref(),
         }
         .filter(|sha| matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()));
-        let version = sha.map(|sha| Version::Commit(sha.to_ascii_lowercase()));
-        let unrecorded = version.is_none();
-        let target = FileTarget::new(
-            self.project.as_deref()?,
-            version.unwrap_or(Version::Head),
-            path,
-            Some((first, last)),
-        );
+        let recorded = sha.zip(self.recorded.as_deref());
+        let unrecorded = recorded.is_none();
+        let (project, version) = match recorded {
+            Some((sha, project)) => (project, Version::Commit(sha.to_ascii_lowercase())),
+            None => (self.project.as_deref()?, Version::Head),
+        };
+        let target = FileTarget::new(project, version, path, Some((first, last)));
         // No commit recorded for this side: say so, and offer the current version explicitly.
         Some(target.asking(unrecorded.then_some(crate::model::files::Ask::Version)))
     }

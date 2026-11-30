@@ -102,6 +102,7 @@ fn patch(path: &str, patch: &str, truncated: bool) -> PatchPage {
         head: None,
         base: None,
         old_path: None,
+        project: None,
     }
 }
 

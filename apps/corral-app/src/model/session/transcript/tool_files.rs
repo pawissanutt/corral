@@ -96,8 +96,19 @@ pub(super) fn open_file(raw: &super::tool::Raw<'_>, cx: super::replay::Cx<'_>) -
         return None;
     }
     let relative = if path.starts_with('/') {
-        path.strip_prefix(cx.journal.cwd.as_deref()?.trim_end_matches('/'))?
-            .strip_prefix('/')?
+        // Inside the recorded working folder: a build's cwd, or a task run's own worktree.
+        let worktree = cx
+            .feed
+            .agents
+            .get(cx.id)
+            .and_then(|row| row.run.worktree.to_str());
+        let root = cx
+            .journal
+            .cwd
+            .as_deref()
+            .or(worktree)?
+            .trim_end_matches('/');
+        path.strip_prefix(root)?.strip_prefix('/')?
     } else {
         path
     };

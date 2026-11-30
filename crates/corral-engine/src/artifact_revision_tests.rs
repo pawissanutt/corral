@@ -80,4 +80,24 @@ fn artifacts_scanned_with_a_submission_carry_its_commit_and_no_other() {
         .unwrap();
     let fetched = cx.engine.store.get_artifact(&summary.reference()).unwrap();
     assert_eq!(fetched.and_then(|row| row.revision), second_head);
+
+    // Reassigned to another project, the commits still name the repository they are in.
+    let submitted_in = cx.engine.store.get_task(&id).unwrap().unwrap().project;
+    assert!(submitted_in.is_some());
+    cx.engine
+        .edit_task(
+            &id,
+            crate::TaskEdit {
+                project: Some(Some("elsewhere".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let moved = cx
+        .engine
+        .store
+        .get_artifact(&summary.reference())
+        .unwrap()
+        .unwrap();
+    assert_eq!(moved.revision_project, submitted_in);
 }

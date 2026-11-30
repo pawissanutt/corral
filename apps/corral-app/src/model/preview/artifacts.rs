@@ -171,6 +171,7 @@ pub(super) fn library(feed: &Feed) -> Vec<Artifact> {
         replaces: None,
         replaced_by: None,
         revision: None,
+        revision_project: None,
         description: None,
         featured: false,
     };
@@ -190,6 +191,7 @@ pub(super) fn library(feed: &Feed) -> Vec<Artifact> {
             replaces: None,
             replaced_by: None,
             revision: None,
+            revision_project: None,
             description: Some("How the app reaches corrald, for every task of the project.".into()),
             featured: false,
         },

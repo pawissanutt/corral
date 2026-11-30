@@ -423,54 +423,59 @@ fn a_structured_read_opens_its_lines_in_the_runs_worktree() {
     use crate::model::session::{Action, FilesAction};
 
     let id = "T-1_R1";
-    let read = super::group_tests::called(
-        "c1",
-        "read",
-        r#"{"path":"src/lib.rs","offset":18,"limit":3}"#,
-        corral_protocol::detail::SessionToolState::Done,
-        "fn main() {}\n",
-    );
-    let mut feed = feed_for(id, vec![read]);
-    let view = |feed: &daemon::Feed| {
+    // One read of `path` in a task run's transcript; `versioned` adds what the shared preview
+    // needs (the task's project and files.versioned.v1 alone, as corrald off Linux serves it).
+    let view = |path: &str, versioned: bool| {
+        let read = super::group_tests::called(
+            "c1",
+            "read",
+            &format!(r#"{{"path":"{path}","offset":18,"limit":3}}"#),
+            corral_protocol::detail::SessionToolState::Done,
+            "fn main() {}\n",
+        );
+        let mut feed = feed_for(id, vec![read]);
+        feed.agents.insert(
+            Id::from(id),
+            crate::model::agents::source_tests::agent("T-1", "R1", corral_types::Role::Worker),
+        );
+        if versioned {
+            let mut task = bare_task(
+                "T-1",
+                "Read",
+                corral_types::Status::Running,
+                jiff::Timestamp::UNIX_EPOCH,
+            );
+            task.project = Some("corral".into());
+            feed.board_received(1, vec![Task::new(task_row(task))], &[], true);
+            feed.capabilities
+                .insert(corral_protocol::app::VERSIONED_FILES_V1.into());
+        } else {
+            feed.capabilities
+                .insert(corral_protocol::app::SESSION_FILES_V1.into());
+        }
         let target = DetailRef::Session { id: id.into() };
-        let page = transcript(&Id::from(id), &Ui::default(), feed.detail(&target), feed);
+        let page = transcript(&Id::from(id), &Ui::default(), feed.detail(&target), &feed);
         let [MessageItem::Tool(tool)] = page.messages[0].items.as_slice() else {
             panic!("one tool row")
         };
         tool.view.clone().map(|view| view.action)
     };
-    feed.agents.insert(
-        Id::from(id),
-        crate::model::agents::source_tests::agent("T-1", "R1", corral_types::Role::Worker),
-    );
-    feed.capabilities
-        .insert(corral_protocol::app::SESSION_FILES_V1.into());
-    // No versioned files here: the session's own Files view, as before.
-    assert!(matches!(
-        view(&feed),
-        Some(Action::Files(FilesAction::Open { path, .. })) if path == "src/lib.rs"
-    ));
-
-    let mut task = bare_task(
-        "T-1",
-        "Read",
-        corral_types::Status::Running,
-        jiff::Timestamp::UNIX_EPOCH,
-    );
-    task.project = Some("corral".into());
-    feed.board_received(1, vec![Task::new(task_row(task))], &[], true);
-    // Versioned files alone, as a corrald off Linux serves them, without session Files.
-    feed.capabilities
-        .remove(corral_protocol::app::SESSION_FILES_V1);
-    feed.capabilities
-        .insert(corral_protocol::app::VERSIONED_FILES_V1.into());
-    assert_eq!(
-        view(&feed),
-        Some(Action::Files(FilesAction::Preview(FileTarget::new(
-            "corral",
-            Version::Worktree(id.into()),
-            "src/lib.rs",
-            Some((18, 20)),
-        ))))
-    );
+    // Without versioned files: the session's own Files view, relative or inside the worktree.
+    for path in ["src/lib.rs", "/work/tree/src/lib.rs"] {
+        assert!(matches!(
+            view(path, false),
+            Some(Action::Files(FilesAction::Open { path, .. })) if path == "src/lib.rs"
+        ));
+    }
+    let opened = Some(Action::Files(FilesAction::Preview(FileTarget::new(
+        "corral",
+        Version::Worktree(id.into()),
+        "src/lib.rs",
+        Some((18, 20)),
+    ))));
+    assert_eq!(view("src/lib.rs", true), opened);
+    // An absolute path inside the run's worktree is that file; one outside it opens nothing.
+    assert_eq!(view("/work/tree/src/lib.rs", true), opened);
+    assert_eq!(view("/work/other/src/lib.rs", true), None);
+    assert_eq!(view("/work/tree/../other/lib.rs", true), None);
 }

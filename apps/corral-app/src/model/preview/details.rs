@@ -267,6 +267,7 @@ pub(super) fn build(feed: &Feed, target: &DetailRef) -> Result<DetailBody, Strin
                 head: run.head_sha.clone(),
                 base: Some(run.base_sha.clone()),
                 old_path: None,
+                project: record(feed, task).and_then(|record| record.task.project),
                 candidate: Some(ReviewCandidate {
                     base: run.base_sha.clone(),
                     head: run.head_sha.clone().unwrap_or_default(),

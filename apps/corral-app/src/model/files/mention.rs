@@ -72,6 +72,46 @@ pub fn recorded(detail: &serde_json::Value) -> Option<Version> {
     })
 }
 
+/// Where an event's words resolve: at the commit it recorded, in the project it recorded that
+/// commit in (its own `project`, or for an older verdict the loaded submission of the same
+/// commit). A commit whose project is not recorded names no version: the task's project now
+/// (`current`) may be another repository, so the words read as not recorded instead.
+pub fn recorded_origin(
+    feed: &crate::model::daemon::Feed,
+    task: &str,
+    detail: &serde_json::Value,
+    current: Option<&str>,
+) -> Option<Origin> {
+    let unrecorded = || current.map(|project| Origin::new(project, None));
+    let Some(version) = recorded(detail) else {
+        return unrecorded();
+    };
+    let named = |detail: &serde_json::Value| {
+        detail
+            .get("project")
+            .and_then(serde_json::Value::as_str)
+            .filter(|project| !project.is_empty())
+            .map(str::to_owned)
+    };
+    let project = named(detail).or_else(|| {
+        let Version::Commit(sha) = &version else {
+            return None;
+        };
+        crate::model::work::loaded_task(feed, task)?
+            .events
+            .iter()
+            .filter(|event| event.kind == corral_types::EventKind::Done)
+            .filter(|event| {
+                event.detail.get("sha").and_then(serde_json::Value::as_str) == Some(sha.as_str())
+            })
+            .find_map(|event| named(&event.detail))
+    });
+    match project {
+        Some(project) => Some(Origin::new(&project, Some(version))),
+        None => unrecorded(),
+    }
+}
+
 /// Where a review check's notes resolve: the task's project, at the revision its own verdict
 /// event recorded. That event is written in the check's transaction: the same run, round,
 /// result and notes, within seconds of it. Exactly one loaded event must match; a verdict past
@@ -81,7 +121,7 @@ pub fn check_origin(
     feed: &crate::model::daemon::Feed,
     check: &corral_types::Check,
 ) -> Option<Origin> {
-    let mut origin = task_origin(feed, &check.task)?;
+    let current = task_origin(feed, &check.task)?;
     let run = check.run.as_deref();
     let verdicts: Vec<_> = crate::model::work::loaded_task(feed, &check.task)
         .map(|detail| {
@@ -113,10 +153,10 @@ pub fn check_origin(
                 .collect()
         })
         .unwrap_or_default();
-    if let [verdict] = verdicts[..] {
-        origin.version = recorded(&verdict.detail);
+    match verdicts[..] {
+        [verdict] => recorded_origin(feed, &check.task, &verdict.detail, Some(&current.project)),
+        _ => Some(current),
     }
-    Some(origin)
 }
 
 /// A file named in prose: its repository-relative path and the lines it points at.

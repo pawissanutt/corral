@@ -131,8 +131,8 @@ pub(super) fn file(
     let diff = diff.ok_or(NotFound("task has no stored review patch"))?;
     // The submission this stored patch was recorded with, not the run's mutable head or base.
     let submitted = diff_submission(engine, &task.id, &run, Some(&diff))?;
-    let (head, base) = submitted.map_or((None, None), |submitted| {
-        (Some(submitted.sha), submitted.base_sha)
+    let (head, base, recorded_in) = submitted.map_or((None, None, None), |submitted| {
+        (Some(submitted.sha), submitted.base_sha, submitted.project)
     });
     // Landing can rewrite the run's base and head independently of its stored
     // patch. Do not attach a mutable or retired run's coordinates to that patch.
@@ -146,7 +146,7 @@ pub(super) fn file(
     } else {
         None
     };
-    let etag = fingerprint(&(&query.target, &diff, &candidate, &head, &base))?;
+    let etag = fingerprint(&(&query.target, &diff, &candidate, &head, &base, &recorded_in))?;
     let patch = patch(engine, &diff)?;
     let section = sections(&patch)
         .into_iter()
@@ -168,6 +168,7 @@ pub(super) fn file(
         candidate,
         head,
         base,
+        project: recorded_in,
         old_path: section.old_path,
     };
     reply(query, seq, etag, DetailBody::ReviewFile(body), next)

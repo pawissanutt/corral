@@ -398,6 +398,7 @@ mod tests {
             replaces: None,
             replaced_by: None,
             revision: None,
+            revision_project: None,
             description: None,
             featured: false,
         };

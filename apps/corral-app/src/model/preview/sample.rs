@@ -818,6 +818,7 @@ pub(super) fn artifact(
         replaces: None,
         replaced_by: None,
         revision: None,
+        revision_project: None,
         description: None,
         featured: false,
         // corrald states the project when it lists the catalog; the run is the latest one, which

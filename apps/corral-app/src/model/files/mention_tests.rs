@@ -69,13 +69,37 @@ fn recorded_revisions_come_from_the_event_that_recorded_them() {
         run: Some(run.into()),
         kind: EventKind::Verdict,
         actor: Actor::Reviewer,
-        detail: serde_json::json!({"approve": true, "round": round, "candidate": candidate, "notes": "ok"}),
+        detail: serde_json::json!({"approve": true, "round": round, "candidate": candidate, "notes": "ok", "project": "corral"}),
     };
     assert_eq!(
         recorded(&verdict("R2", 0, &reviewed).detail),
         Some(Version::Commit(reviewed.clone()))
     );
     assert_eq!(recorded(&serde_json::json!({"head": reviewed})), None);
+    // A submission made in `corral` keeps that project after the task moves to `site`; a
+    // commit without its project names no version rather than one in the project now.
+    let empty = Feed::default();
+    assert_eq!(
+        recorded_origin(
+            &empty,
+            "T-1",
+            &serde_json::json!({"sha": reviewed, "project": "corral"}),
+            Some("site")
+        ),
+        Some(Origin::new(
+            "corral",
+            Some(Version::Commit(reviewed.clone()))
+        ))
+    );
+    assert_eq!(
+        recorded_origin(
+            &empty,
+            "T-1",
+            &serde_json::json!({"sha": reviewed}),
+            Some("site")
+        ),
+        Some(Origin::new("site", None))
+    );
 
     let target = DetailRef::Task { id: "T-1".into() };
     let mut feed = Feed::default();

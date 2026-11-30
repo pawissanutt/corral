@@ -241,6 +241,7 @@ pub(super) fn read(
                     head: None,
                     base: None,
                     old_path: None,
+                    project: None,
                 })
             }
         ),

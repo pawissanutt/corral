@@ -54,10 +54,14 @@ pub(crate) fn encode_artifact_record(
         source_format: Option<&'static str>,
     }
     // Catalog-supplied fields are never stored.
-    let artifact = if artifact.replaced_by.is_some() || artifact.revision.is_some() {
+    let artifact = if artifact.replaced_by.is_some()
+        || artifact.revision.is_some()
+        || artifact.revision_project.is_some()
+    {
         Cow::Owned(Artifact {
             replaced_by: None,
             revision: None,
+            revision_project: None,
             ..artifact.clone()
         })
     } else {

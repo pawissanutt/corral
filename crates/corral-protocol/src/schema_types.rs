@@ -113,6 +113,7 @@ impl JsonSchema for Artifact {
                 "description": {"type": ["string", "null"]},
                 "featured": {"type": "boolean", "default": false},
                 "revision": {"type": ["string", "null"]},
+                "revision_project": {"type": ["string", "null"]},
             },
             "required": ["kind"],
             "x-rust-type": "corral_types::Artifact",
