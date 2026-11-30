@@ -121,17 +121,19 @@ impl AppState {
                 pick_images(request)
             }
             PickKind::File => {
-                // An ACP session takes images only; staging refuses anything else picked.
-                let filter = if self
-                    .feed
-                    .with_untracked(|feed| crate::model::agents::is_acp(feed, session.as_str()))
-                {
-                    FileFilter::new("Images", IMAGE_EXTENSIONS)
-                } else {
-                    FileFilter::new(
+                // An ACP session offers the kinds its host declares now; staging refuses
+                // anything else picked.
+                let takes = self.feed.with_untracked(|feed| {
+                    crate::model::agents::is_acp(feed, session.as_str())
+                        .then(|| assistant::acp_takes(feed, session.as_str()))
+                });
+                let filter = match takes {
+                    Some((true, false)) => FileFilter::new("Images", IMAGE_EXTENSIONS),
+                    Some((false, true)) => FileFilter::new("Text files", TEXT_EXTENSIONS),
+                    _ => FileFilter::new(
                         "Images and text files",
                         IMAGE_EXTENSIONS.into_iter().chain(TEXT_EXTENSIONS),
-                    )
+                    ),
                 };
                 pick_files(
                     FilePickRequest::new(true, 0)
@@ -422,8 +424,9 @@ impl AppState {
         refusals
     }
 
-    /// Why `session`'s tray takes no more of `kind` now: an ACP Build/Code session takes images
-    /// only, within its limits, counting `picked` (what this pick or paste staged so far).
+    /// Why `session`'s tray takes no more of `kind` now: an ACP Build/Code session takes the
+    /// kinds its host declares, within its limits, counting `picked` (what this pick or paste
+    /// staged so far).
     fn stage_check(
         &self,
         session: &Id,
@@ -478,13 +481,10 @@ impl AppState {
             .rsplit_once('.')
             .is_some_and(|(_, ext)| IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()));
         let pick = if image { PickKind::Image } else { pick };
-        // Its size is the client's to read; until it has, it reserves the most a read admits.
-        self.stage_check(
-            session,
-            &BTreeMap::new(),
-            &pick.kind(),
-            ATTACHMENT_IMAGE_MAX,
-        )?;
+        // Its size is the client's to read; until it has, an image reserves the most a read
+        // admits. A text file's is checked again at Send, once read.
+        let reserved = if image { ATTACHMENT_IMAGE_MAX } else { 0 };
+        self.stage_check(session, &BTreeMap::new(), &pick.kind(), reserved)?;
         let upload = requests::new_id();
         let handed = requests::attach_path(requests::AttachPath {
             upload: upload.clone(),

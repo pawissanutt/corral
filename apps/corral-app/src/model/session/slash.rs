@@ -7,7 +7,10 @@
 //! command is sent as the typed text through the normal send, where the host runs it. One whose
 //! argument is required fills the draft with its name instead, so the argument can be typed.
 //! Commands the app does not carry stay listed with why. Esc closes the menu and keeps the text;
-//! a `/text` that matches nothing is sent as typed.
+//! a `/text` that matches nothing is sent as typed. On an ACP session whose connection carries
+//! the agent's catalog the host's rows are its Harness commands (`harness`), each marked apart
+//! from Corral's actions; one that shares a name with a Corral row takes the `/` name and the
+//! Corral row stays in More.
 
 use corral_protocol::detail::{
     CommandSource, DetailBody, DetailRef, SessionCommands, SlashCommand,
@@ -15,8 +18,9 @@ use corral_protocol::detail::{
 use corral_protocol::session_host::SessionAction;
 use corral_protocol::session_state::SendPolicy;
 
-use crate::model::agents::{Control, control_label, kind};
+use crate::model::agents::{Control, control_label, is_acp, kind};
 use crate::model::hue::Hue;
+use crate::model::session::harness::{self, HarnessSend};
 use crate::model::session::{Action, Can, Cx, ReadState, SessionActions};
 
 use super::CommandAction;
@@ -193,6 +197,64 @@ fn host_command(cx: &Cx<'_>, command: &SlashCommand, args: Option<&str>) -> Slas
     }
 }
 
+/// One line of agent-supplied words: control characters become spaces.
+fn one_line(words: &str) -> String {
+    words
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// An ACP agent's advertised command: sent as `/<name>` and the typed argument text once
+/// checked again (`harness::dispatch`). Chosen before any argument is typed, one that takes
+/// input fills the draft with its name, its hint shown as the argument's placeholder.
+fn harness_command(cx: &Cx<'_>, command: &SlashCommand, args: Option<&str>) -> SlashRow {
+    let name = format!("/{}", command.name);
+    let hint = command
+        .args_hint
+        .as_deref()
+        .map(one_line)
+        .filter(|hint| !hint.is_empty());
+    let run = match args {
+        None if hint.is_some() => vec![Action::Draft {
+            session: cx.id.clone(),
+            text: format!("{name} "),
+        }],
+        args => vec![Action::Command(CommandAction::Harness(HarnessSend {
+            session: cx.id.clone(),
+            name: command.name.clone(),
+            text: match args.filter(|args| !args.is_empty()) {
+                Some(args) => format!("{name} {args}"),
+                None => name.clone(),
+            },
+            generation: cx.live.and_then(|live| live.generation),
+        }))],
+    };
+    let description = one_line(&command.description);
+    SlashRow {
+        id: format!(
+            "cmd-harness-{}",
+            command
+                .name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect::<String>()
+        ),
+        label: if description.is_empty() {
+            name.clone()
+        } else {
+            description
+        },
+        command: name,
+        args: hint,
+        source: Some(harness::HARNESS),
+        unavailable: harness::refusal(cx.feed, cx.id.as_str(), &command.name, cx.ui.to.as_deref()),
+        run,
+    }
+}
+
 /// The `/` menu of the session `cx` reads over its `catalog`; none while the draft is not a `/`
 /// command, after Esc closed it on this text, or while nothing matches and nothing is read.
 pub fn slash(cx: &Cx<'_>, catalog: &SessionActions) -> Option<SlashMenu> {
@@ -202,8 +264,28 @@ pub fn slash(cx: &Cx<'_>, catalog: &SessionActions) -> Option<SlashMenu> {
         return None;
     }
     let argued = args.is_some();
+    let acp = is_acp(cx.feed, cx.id.as_str());
+    let workbench = acp && harness::applies(cx.feed, cx.id.as_str());
+    // The agent's names that take the `/` name from a Corral row of the same name.
+    let harnessed: Vec<String> = if workbench {
+        harness::catalog(cx.feed, cx.id.as_str())
+            .0
+            .map(|commands| {
+                harness::offered(commands)
+                    .map(|command| command.name.to_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let mut ranked: Vec<(u8, SlashRow)> = Vec::new();
     for found in catalog.rows() {
+        if found.command.is_some_and(|command| {
+            harnessed.contains(&command.trim_start_matches('/').to_lowercase())
+        }) {
+            continue;
+        }
         let matched = match found.command {
             Some(command) => rank(command, &found.label, &name, argued),
             None => (!argued && !name.is_empty() && found.label.to_lowercase().contains(&name))
@@ -264,7 +346,7 @@ pub fn slash(cx: &Cx<'_>, catalog: &SessionActions) -> Option<SlashMenu> {
                     "act-rewind" => Some("[turn]".to_owned()),
                     _ => None,
                 },
-                source: None,
+                source: workbench.then_some(harness::CORRAL),
                 unavailable: found.unavailable.clone(),
                 run: vec![clear(cx), action],
             },
@@ -275,7 +357,15 @@ pub fn slash(cx: &Cx<'_>, catalog: &SessionActions) -> Option<SlashMenu> {
         .filter_map(|found| found.command)
         .map(|command| command.trim_start_matches('/'))
         .collect();
-    if let Some(commands) = served(cx) {
+    // Without the workbench an ACP session's catalog is not this connection's to read.
+    let served = served(cx).filter(|_| workbench || !acp);
+    if let Some(commands) = served.filter(|_| workbench) {
+        for command in harness::offered(commands) {
+            if let Some(rank) = rank(&command.name, &command.description, &name, argued) {
+                ranked.push((rank, harness_command(cx, command, args.as_deref())));
+            }
+        }
+    } else if let Some(commands) = served {
         for command in &commands.commands {
             if claimed.contains(&command.name.as_str()) {
                 continue;
@@ -288,7 +378,11 @@ pub fn slash(cx: &Cx<'_>, catalog: &SessionActions) -> Option<SlashMenu> {
     // Stable: catalog rows, then the host's, keep their order within a rank.
     ranked.sort_by_key(|(rank, _)| *rank);
     let mut rows: Vec<SlashRow> = ranked.into_iter().map(|(_, row)| row).collect();
-    let read = ReadState::of(cx.feed.detail(&target(cx)), cx.feed);
+    let read = if acp && !workbench {
+        ReadState::NotRead
+    } else {
+        ReadState::of(cx.feed.detail(&target(cx)), cx.feed)
+    };
     let note = match read {
         ReadState::Reading if !matches!(cx.can("commands"), Can::Absent) => {
             Some((Hue::Neutral, "Reading this session's commands…".to_owned()))
@@ -330,8 +424,15 @@ pub fn slash(cx: &Cx<'_>, catalog: &SessionActions) -> Option<SlashMenu> {
 
 /// The read of the host's commands while the draft is a `/` command: once, while nothing was
 /// read and the host serves them.
+/// An ACP session's are read only on a connection with the workbench, from a host that declares
+/// it serves them.
 pub(super) fn fetches(cx: &Cx<'_>) -> Option<Action> {
     typed(&cx.ui.draft)?;
+    if is_acp(cx.feed, cx.id.as_str())
+        && !(harness::applies(cx.feed, cx.id.as_str()) && cx.can("commands") == Can::Yes)
+    {
+        return None;
+    }
     crate::model::session::tabs::load(cx, Ok(target(cx)), Some("commands"))
 }
 

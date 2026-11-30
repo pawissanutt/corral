@@ -21,12 +21,16 @@ use crate::ui::kit::marks::hue_ink;
 use crate::ui::term;
 use crate::ui::tokens::{FONT_TEXT, Token, color};
 
-/// An attachment control's icon and what a screen reader says for it.
+/// An attachment control's icon and what a screen reader says for it. File shares a file's
+/// contents with the message, unlike an `@path` mention, which only names a path.
 fn face_of(action: &assistant::Action) -> (Icon, &'static str) {
     match action {
         assistant::Action::Attach(PickKind::Image) => (Icon::Review, "Attach an image"),
         assistant::Action::AttachLink => (Icon::Chevron, "Attach a link"),
-        _ => (Icon::Plans, "Attach an image or a text file"),
+        _ => (
+            Icon::Plans,
+            "Share an image or a text file's contents with the message",
+        ),
     }
 }
 

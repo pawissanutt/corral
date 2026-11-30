@@ -110,6 +110,11 @@ pub enum CommandAction {
     DismissNotice { session: Id, notice: String },
     /// End the quick chat `A-n` for good, after this device's one confirmation (as Ask's head).
     EndThread(String),
+    /// An ACP agent's advertised command, sent as text once checked again (`harness`).
+    Harness(super::harness::HarnessSend),
+    /// `/model` and the model key on an ACP session: the negotiated model setting in Details,
+    /// or why there is none to choose from.
+    AcpModel(Id),
 }
 
 /// Why an operation the host declares as `capability` cannot run now; `absent` when the
@@ -183,6 +188,11 @@ fn model(cx: &Cx<'_>) -> Option<ActionGroup> {
                 child: Some(agent.child.clone()),
             }),
             agent.model.unavailable.clone(),
+        ),
+        // An ACP agent's models are its negotiated setting, never the Pi list.
+        None if is_acp(cx.feed, cx.id) => (
+            Action::Command(CommandAction::AcpModel(session.clone())),
+            super::acp_options::model_unavailable(cx),
         ),
         None => (open(PickerKind::Model), blocked.clone()),
     };
@@ -659,6 +669,8 @@ pub(super) fn acp_send_unavailable(
     {
         return Some(why);
     }
+    // Which kinds go is checked where the tray is (`assistant::acp_check`); here only that the
+    // host takes some.
     if attachments
         && let Some(why) = acp_unavailable(
             feed,
@@ -666,6 +678,7 @@ pub(super) fn acp_send_unavailable(
             "attachments",
             "this ACP host does not accept attachments",
         )
+        && !crate::model::assistant::acp_takes(feed, session).1
     {
         return Some(why);
     }
@@ -777,6 +790,8 @@ pub(super) fn act(state: &mut State, action: CommandAction, feed: &Feed) -> Vec<
             Vec::new()
         }
         CommandAction::EndThread(chat) => vec![Effect::EndThread(chat)],
+        CommandAction::Harness(send) => super::harness::dispatch(state, send, feed),
+        CommandAction::AcpModel(session) => super::acp_options::open_model(state, &session, feed),
     }
 }
 

@@ -540,9 +540,13 @@ impl State {
         if text.is_empty() && attachments.is_empty() {
             return Vec::new();
         }
+        // A command the ACP agent advertises is its own: it goes as typed, never read as
+        // Corral's command of the same name.
+        let harness = super::harness::advertised(feed, &session, &text);
         let command = text
             .split_whitespace()
             .next()
+            .filter(|_| !harness)
             .and_then(super::actions::slash_capability);
         if let Some(why) = command
             .and_then(|(cap, fallback)| acp_unavailable(feed, &session, cap, fallback))
@@ -597,6 +601,7 @@ impl State {
         // A click or Enter with the slash menu dismissed still runs the explicit host action.
         // Don't hold the app's input transport on the summary through the legacy prompt route.
         if attachments.is_empty()
+            && !harness
             && self.ui(&session).to.is_none()
             && let Some(instructions) = text.strip_prefix("/compact")
             && (instructions.is_empty() || instructions.starts_with([' ', '\t']))

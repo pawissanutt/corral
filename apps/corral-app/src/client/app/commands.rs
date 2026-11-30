@@ -1,5 +1,8 @@
 use super::*;
 
+/// The card ids of an ACP agent's questions (elicitation), apart from its permission requests.
+const ACP_QUESTION_PREFIX: &str = "acp-question:";
+
 impl AppState {
     pub async fn request_async(
         &mut self,
@@ -295,6 +298,15 @@ impl AppState {
         // Old daemons ignore unknown launch fields and could otherwise start Pi.
         let required = match method {
             HARNESS_ACP_PROBE | SESSION_ACP_OPTION => Some(ACP_SETTINGS_V1),
+            // An old daemon has no question cards; one never answers an elicitation it did not
+            // grant the workbench for.
+            SESSION_CARD_ANSWER
+                if params["card"]
+                    .as_str()
+                    .is_some_and(|card| card.starts_with(ACP_QUESTION_PREFIX)) =>
+            {
+                Some(ACP_WORKBENCH_V1)
+            }
             BUILD_START | wire::build::CODE_START
                 if !params["harness_profile"].is_null() || !params["acp_mode"].is_null() =>
             {
@@ -362,6 +374,14 @@ impl AppState {
                 feed,
                 &request,
                 "a message needs words or a valid attachment, and uploads must be ready".into(),
+            );
+            return vec![];
+        }
+        if self.acp_text_unsupported(feed, &request) {
+            self.refuse_send(
+                feed,
+                &request,
+                "this corrald cannot share text files with an ACP session; upgrade corral or remove the file".into(),
             );
             return vec![];
         }

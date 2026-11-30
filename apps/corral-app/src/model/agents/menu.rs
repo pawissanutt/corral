@@ -351,8 +351,13 @@ mod tests {
             &facts,
         );
         let composer = composer(&cx).unwrap();
-        assert!(composer.send.unavailable.is_some());
-        assert!(composer.queue.unwrap().unavailable.is_none());
+        // No steer on this turn: Queue is the one submit, Enter included.
+        assert_eq!(
+            (composer.send.id, composer.send.policy),
+            ("btn-queue", SendPolicy::FollowUp)
+        );
+        assert!(composer.send.unavailable.is_none());
+        assert!(composer.queue.is_none());
         assert!(composer.stop.is_none());
 
         let mut state = State::default();

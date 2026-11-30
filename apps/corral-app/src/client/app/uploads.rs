@@ -288,6 +288,22 @@ impl AppState {
             })
         })
     }
+    /// Whether `request` shares a text file's contents with an ACP session on a daemon that did
+    /// not grant the workbench: such a daemon would refuse it, or worse, read it another way.
+    pub(super) fn acp_text_unsupported(&self, feed: Signal<Feed>, request: &SessionSend) -> bool {
+        self.ready
+            && feed.with_untracked(|feed| {
+                !feed.capable(ACP_WORKBENCH_V1)
+                    && crate::model::agents::is_acp(feed, &request.id)
+                    && request.attachments.iter().any(|item| match item {
+                        SendAttachment::Upload { upload, .. } => feed
+                            .uploads
+                            .get(upload.as_str())
+                            .is_some_and(|state| state.kind != AttachmentKind::Image),
+                        SendAttachment::Link { .. } | SendAttachment::Other => false,
+                    })
+            })
+    }
     /// Drops the bytes of a message's uploads once it is taken: corrald holds them. Their ready
     /// state and sha256 stay in `feed.uploads` until the send's outcome is known, so a definite
     /// refusal can put them back in the tray, ready; the app lets them go otherwise.

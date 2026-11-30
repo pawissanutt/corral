@@ -312,11 +312,80 @@ pub fn send_refs(staged: &[Staged], feed: &Feed) -> Result<Vec<SendAttachment>, 
         .collect()
 }
 
-/// What an ACP Build/Code host takes with a prompt: images only, at most four, 6 MiB in total.
+/// What an ACP Build/Code host takes with a prompt: at most four uploads, images within 6 MiB in
+/// total while it declares `attachments`, text files within 64 KiB in total while it declares
+/// `text_attachments` on a connection with the workbench. Never a link.
 const ACP_MAX_IMAGES: usize = 4;
 const ACP_MAX_BYTES: u64 = 6 * 1024 * 1024;
+const ACP_MAX_TEXT_BYTES: u64 = 64 * 1024;
 const ACP_IMAGES_ONLY: &str = "ACP takes images only";
+const ACP_TEXT_ONLY: &str = "this ACP session takes text files, not images, now";
+const ACP_NO_UPLOADS: &str = "this ACP session takes no attachments now";
+const ACP_NO_LINKS: &str = "ACP takes no links; paste the address into the message";
 const ACP_LIMITS: &str = "ACP takes at most 4 images, 6 MiB in total";
+const ACP_COUNT: &str = "ACP takes at most 4 files with a message";
+const ACP_TEXT_LIMIT: &str = "ACP takes at most 64 KiB of text files with a message";
+
+/// Which uploads the ACP session `session` takes now: images, text files.
+pub fn acp_takes(feed: &Feed, session: &str) -> (bool, bool) {
+    let declared = |capability| {
+        crate::model::agents::acp_unavailable(feed, session, capability, "not declared").is_none()
+    };
+    (
+        declared("attachments"),
+        feed.capable(corral_protocol::app::ACP_WORKBENCH_V1) && declared("text_attachments"),
+    )
+}
+
+/// Why `kind` is not taken by an ACP session taking `images` and `text`.
+fn acp_kind(kind: &AttachmentKind, (images, text): (bool, bool)) -> Option<&'static str> {
+    match kind {
+        AttachmentKind::Image if images => None,
+        AttachmentKind::Image if text => Some(ACP_TEXT_ONLY),
+        AttachmentKind::File if text => None,
+        AttachmentKind::Link => Some(ACP_NO_LINKS),
+        _ if images => Some(ACP_IMAGES_ONLY),
+        _ => Some(ACP_NO_UPLOADS),
+    }
+}
+
+/// The text bytes staged: each text upload's count, else its picked size; one still being read
+/// counts nothing here and is checked again at Send, with its size known.
+fn staged_text(staged: &[Staged], feed: &Feed, picked: &BTreeMap<Id, u64>) -> u64 {
+    staged
+        .iter()
+        .filter_map(|item| match item {
+            Staged::Upload {
+                upload,
+                kind: AttachmentKind::File,
+                ..
+            } => Some(
+                feed.uploads
+                    .get(upload)
+                    .map(|state| state.bytes)
+                    .or_else(|| picked.get(upload).copied())
+                    .unwrap_or(0),
+            ),
+            _ => None,
+        })
+        .sum()
+}
+
+fn images(staged: &[Staged]) -> Vec<Staged> {
+    staged
+        .iter()
+        .filter(|item| {
+            matches!(
+                item,
+                Staged::Upload {
+                    kind: AttachmentKind::Image,
+                    ..
+                }
+            )
+        })
+        .cloned()
+        .collect()
+}
 
 /// The bytes of what is staged: the client's count of each upload, else its picked size in
 /// `picked` while the client has not counted it yet. A local image still being read, recorded
@@ -341,8 +410,9 @@ fn staged_bytes(staged: &[Staged], feed: &Feed, picked: &BTreeMap<Id, u64>) -> u
 }
 
 /// Whether session `session`'s tray takes one more item of `kind`, `bytes` long, beside what is
-/// staged: anything while it is not an ACP Build/Code session, and while it is, an image that
-/// keeps the set within ACP's limits. The refusal is why, for the caller to name the item.
+/// staged: anything while it is not an ACP Build/Code session, and while it is, an upload of a
+/// kind it declares that keeps the set within ACP's limits. The refusal is why, for the caller
+/// to name the item.
 pub fn stage_check(
     feed: &Feed,
     session: &str,
@@ -354,37 +424,50 @@ pub fn stage_check(
     if !crate::model::agents::is_acp(feed, session) {
         return Ok(());
     }
-    if *kind != AttachmentKind::Image {
-        return Err(ACP_IMAGES_ONLY);
+    if let Some(why) = acp_kind(kind, acp_takes(feed, session)) {
+        return Err(why);
     }
-    if staged.len() >= ACP_MAX_IMAGES
-        || staged_bytes(staged, feed, picked).saturating_add(bytes) > ACP_MAX_BYTES
-    {
-        return Err(ACP_LIMITS);
+    if staged.len() >= ACP_MAX_IMAGES {
+        return Err(ACP_COUNT);
     }
-    Ok(())
+    match kind {
+        AttachmentKind::Image
+            if staged_bytes(&images(staged), feed, picked).saturating_add(bytes)
+                > ACP_MAX_BYTES =>
+        {
+            Err(ACP_LIMITS)
+        }
+        AttachmentKind::File
+            if staged_text(staged, feed, picked).saturating_add(bytes) > ACP_MAX_TEXT_BYTES =>
+        {
+            Err(ACP_TEXT_LIMIT)
+        }
+        _ => Ok(()),
+    }
 }
 
-/// The same limits at Send, for a set staged before they applied. A set the host would refuse
-/// is held back here, so the tray keeps it for the owner to trim.
-pub fn acp_check(staged: &[Staged], feed: &Feed) -> Result<(), String> {
+/// The same limits at Send to session `session`, for a set staged before they applied. A set the
+/// host would refuse is held back here, so the tray keeps it for the owner to trim.
+pub fn acp_check(staged: &[Staged], feed: &Feed, session: &str) -> Result<(), String> {
+    let takes = acp_takes(feed, session);
     for item in staged {
-        match item {
-            Staged::Upload {
-                kind: AttachmentKind::Image,
-                ..
-            } => {}
-            Staged::Upload { name, .. } => {
-                return Err(format!("Not sent: {ACP_IMAGES_ONLY}; remove {name}."));
-            }
-            Staged::Link { .. } => {
-                return Err(format!("Not sent: {ACP_IMAGES_ONLY}; remove the link."));
-            }
+        let (kind, name) = match item {
+            Staged::Upload { kind, name, .. } => (kind, name.as_str()),
+            Staged::Link { .. } => (&AttachmentKind::Link, "the link"),
+        };
+        if let Some(why) = acp_kind(kind, takes) {
+            return Err(format!("Not sent: {why}; remove {name}."));
         }
     }
-    if staged.len() > ACP_MAX_IMAGES || staged_bytes(staged, feed, &BTreeMap::new()) > ACP_MAX_BYTES
-    {
+    let none = BTreeMap::new();
+    if staged.len() > ACP_MAX_IMAGES {
+        return Err(format!("Not sent: {ACP_COUNT}."));
+    }
+    if staged_bytes(&images(staged), feed, &none) > ACP_MAX_BYTES {
         return Err(format!("Not sent: {ACP_LIMITS}."));
+    }
+    if staged_text(staged, feed, &none) > ACP_MAX_TEXT_BYTES {
+        return Err(format!("Not sent: {ACP_TEXT_LIMIT}."));
     }
     Ok(())
 }

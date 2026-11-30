@@ -121,3 +121,106 @@ fn the_queue_folds_when_a_card_is_waiting() {
             .is_some_and(|queue| queue.open)
     );
 }
+
+/// An open ACP turn whose host takes no steer offered Steer as Enter on desktop and in a
+/// terminal, which the host refused, so the owner had to find Queue. Queue is the one submit on
+/// every form, Enter included, and Enter queues exactly once; with queuing refused, the host's
+/// reason shows and nothing leaves.
+#[test]
+fn enter_queues_once_on_a_busy_acp_turn_without_steer() {
+    use corral_protocol::session_state::Capability;
+
+    use super::{Cx, Facts, SessionRole, Ui, composer};
+    use crate::model::daemon::Link;
+    use crate::model::effect::{Conn, Env};
+    use crate::model::nav::Form;
+
+    let id = Id::from("B-acp");
+    let busy = |follow_up: Option<&str>| {
+        let mut feed = Feed {
+            link: Link::Up,
+            ..Feed::default()
+        };
+        let mut live = LiveSession::default();
+        let can = [
+            ("acp_option", None),
+            ("cancel", None),
+            ("send", Some("a turn is open")),
+            ("follow_up", follow_up),
+        ];
+        live.replace_state(Some(Box::new(SessionState {
+            open: true,
+            can: can
+                .into_iter()
+                .map(|(id, why)| Capability {
+                    id: id.into(),
+                    unavailable: why.map(str::to_owned),
+                })
+                .collect(),
+            ..SessionState::default()
+        })));
+        feed.live.insert(id.clone(), live);
+        feed
+    };
+    let facts = Facts {
+        role: SessionRole::Build,
+        task: None,
+    };
+    let ui = Ui {
+        draft: "and the docs".into(),
+        ..Ui::default()
+    };
+    let feed = busy(None);
+    for form in [Form::Desktop, Form::Terminal, Form::Phone] {
+        let env = Env {
+            conn: Conn::Healthy,
+            form,
+        };
+        let shown = composer(&Cx::new(&feed, &ui, &id, env, &facts)).expect("composes");
+        assert_eq!(
+            (shown.send.id, shown.send.policy, &shown.send.unavailable),
+            ("btn-queue", SendPolicy::FollowUp, &None),
+            "{form:?}"
+        );
+        assert!(shown.queue.is_none(), "{form:?}: one submit");
+        if form != Form::Phone {
+            assert!(shown.keys.contains(&("⏎", "queue")), "{form:?}");
+        }
+    }
+    // Enter sends with the primary button's policy.
+    let mut state = State::default();
+    state.act(
+        Action::Draft {
+            session: id.clone(),
+            text: ui.draft.clone(),
+        },
+        &feed,
+    );
+    let effects = state.act(
+        Action::Send {
+            session: id.clone(),
+            text: ui.draft.clone(),
+            policy: SendPolicy::FollowUp,
+            attachments: Vec::new(),
+            restore: None,
+        },
+        &feed,
+    );
+    let sends: Vec<SendPolicy> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::SessionSend { send, .. } => Some(send.policy),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sends, [SendPolicy::FollowUp]);
+
+    let full = busy(Some("the queue is full"));
+    let env = Env {
+        conn: Conn::Healthy,
+        form: Form::Desktop,
+    };
+    let shown = composer(&Cx::new(&full, &ui, &id, env, &facts)).expect("composes");
+    assert_eq!(shown.send.id, "btn-queue");
+    assert_eq!(shown.send.unavailable.as_deref(), Some("the queue is full"));
+}

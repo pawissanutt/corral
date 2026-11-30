@@ -386,6 +386,11 @@ pub fn press(key: &str, cx: &Cx<'_>, web: bool) -> Option<Action> {
                 .then_some(model.opens)
                 .flatten()
         }
+        // An ACP agent's models are its negotiated setting, never the Pi list.
+        KeyAction::Model if crate::model::agents::is_acp(cx.feed, cx.id) => {
+            let opens = Action::Command(CommandAction::AcpModel(session));
+            (*cx.role != SessionRole::Child).then_some(opens)
+        }
         KeyAction::Model => talks(cx).then(|| {
             if cx.ui.picker.open == Some(PickerKind::Model) {
                 Action::Picker(PickerAction::Close(session))
@@ -500,8 +505,14 @@ pub fn legend_of(cx: &Cx<'_>, tab: Tab, slash: bool) -> Vec<(&'static str, &'sta
             legend.extend(part_legend(tab));
             legend
         }
-        // A child's receiver and compaction change what Enter does; the composer says how.
-        Focus::Composer if cx.ui.to.is_some() || super::activity::compacting(cx.state) => {
+        // A child's receiver, compaction and an open ACP turn change what Enter does; the
+        // composer says how.
+        Focus::Composer
+            if cx.ui.to.is_some()
+                || super::activity::compacting(cx.state)
+                || (crate::model::agents::is_acp(cx.feed, cx.id)
+                    && super::composer::parent_working(cx)) =>
+        {
             super::composer::composer(cx).map_or_else(Vec::new, |composer| composer.keys)
         }
         _ => legend(focus, tab, super::composer::working(cx)),

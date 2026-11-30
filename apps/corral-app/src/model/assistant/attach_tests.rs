@@ -76,26 +76,92 @@ fn an_acp_send_holds_back_files_links_and_sets_over_its_limits() {
             },
         );
     }
+    let check = |staged: &[Staged]| acp_check(staged, &feed, "B-acp");
     let image = upload("a.png", AttachmentKind::Image);
-    assert_eq!(acp_check(std::slice::from_ref(&image), &feed), Ok(()));
+    assert_eq!(check(std::slice::from_ref(&image)), Ok(()));
     let note = upload("notes.txt", AttachmentKind::File);
     assert!(
-        acp_check(&[image.clone(), note], &feed)
+        check(&[image.clone(), note])
             .unwrap_err()
             .contains("notes.txt")
     );
     let link = Staged::Link {
         url: "https://example.com".into(),
     };
-    assert!(acp_check(&[link], &feed).is_err());
+    assert!(check(&[link]).is_err());
+    assert!(check(&[image.clone(), upload("b.png", AttachmentKind::Image)]).is_err());
+    assert!(check(&vec![image; 5]).is_err());
+}
+
+/// An ACP host that declares text attachments on a workbench connection was still refused every
+/// text file as "images only", and one declaring none was still offered images.
+#[test]
+fn an_acp_session_takes_the_kinds_its_host_declares_within_text_limits() {
+    use corral_protocol::session_state::{Capability, SessionState};
+
+    let mut feed = Feed::default();
+    let declare = |feed: &mut Feed, ids: &[&str]| {
+        let mut live = crate::model::session::transcript::LiveSession::default();
+        live.replace_state(Some(Box::new(SessionState {
+            can: ids
+                .iter()
+                .map(|id| Capability {
+                    id: (*id).into(),
+                    unavailable: None,
+                })
+                .collect(),
+            ..SessionState::default()
+        })));
+        feed.live.insert(Id::from("B-acp"), live);
+    };
+    declare(&mut feed, &["acp_option", "text_attachments"]);
+    let file = AttachmentKind::File;
+    let image = AttachmentKind::Image;
+    let none = BTreeMap::new();
+    let check = |feed: &Feed, staged: &[Staged], kind: &AttachmentKind, bytes| {
+        stage_check(feed, "B-acp", staged, &none, kind, bytes)
+    };
+    // Without the workbench the text capability grants nothing.
+    assert!(check(&feed, &[], &file, 12).is_err());
+    feed.capabilities
+        .insert(corral_protocol::app::ACP_WORKBENCH_V1.into());
+    assert_eq!(check(&feed, &[], &file, 12), Ok(()));
+    assert!(check(&feed, &[], &image, 12).is_err(), "no `attachments`");
+    let texts: Vec<Staged> = (0..4)
+        .map(|n| {
+            let upload = Id::from(format!("t{n}"));
+            feed.uploads.insert(
+                upload.clone(),
+                crate::model::daemon::UploadState {
+                    kind: AttachmentKind::File,
+                    name: format!("{n}.txt"),
+                    media_type: "text/plain".into(),
+                    bytes: 20 * 1024,
+                    sent: 20 * 1024,
+                    sha256: String::new(),
+                    status: UploadStatus::Ready,
+                },
+            );
+            Staged::Upload {
+                upload,
+                kind: AttachmentKind::File,
+                name: format!("{n}.txt"),
+            }
+        })
+        .collect();
+    assert_eq!(check(&feed, &texts[..2], &file, 20 * 1024), Ok(()));
     assert!(
-        acp_check(
-            &[image.clone(), upload("b.png", AttachmentKind::Image)],
-            &feed
-        )
-        .is_err()
+        check(&feed, &texts[..3], &file, 20 * 1024).is_err(),
+        "over 64 KiB"
     );
-    assert!(acp_check(&vec![image; 5], &feed).is_err());
+    assert!(check(&feed, &texts, &file, 1).is_err(), "a fifth upload");
+    assert_eq!(acp_check(&texts[..3], &feed, "B-acp"), Ok(()));
+    assert!(acp_check(&texts, &feed, "B-acp").is_err());
+    declare(
+        &mut feed,
+        &["acp_option", "attachments", "text_attachments"],
+    );
+    assert_eq!(check(&feed, &texts[..1], &image, 1024), Ok(()));
 }
 
 /// The picker and paste staged text files, links and a fifth image (or a set over 6 MiB) for an
@@ -107,10 +173,13 @@ fn staging_for_an_acp_session_takes_only_images_within_its_limits() {
     let mut feed = Feed::default();
     let mut live = crate::model::session::transcript::LiveSession::default();
     live.replace_state(Some(Box::new(SessionState {
-        can: vec![Capability {
-            id: "acp_option".into(),
-            unavailable: None,
-        }],
+        can: ["acp_option", "attachments"]
+            .into_iter()
+            .map(|id| Capability {
+                id: id.into(),
+                unavailable: None,
+            })
+            .collect(),
         ..SessionState::default()
     })));
     feed.live.insert(Id::from("B-acp"), live);

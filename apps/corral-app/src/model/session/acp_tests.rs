@@ -232,3 +232,71 @@ fn acp_option_requires_idle_unique_catalog_and_exact_expected_value() {
     );
     assert!(state.act(action, &feed).is_empty());
 }
+
+/// `/model` and the model key on an ACP session opened the Pi model list, whose IDs the agent
+/// never advertised. They open the negotiated model setting in Details, or say why there is none.
+#[test]
+fn acp_model_opens_the_negotiated_setting_or_says_why() {
+    use super::{CommandAction, Cx, Facts, SessionRole, Ui};
+
+    let session = Id::from(SESSION);
+    let with = |options: serde_json::Value| {
+        let mut feed = permission(false);
+        let live = feed.live.get_mut(SESSION).unwrap().state.as_mut().unwrap();
+        live.cards.clear();
+        live.open = false;
+        live.can = vec![Capability {
+            id: "acp_option".into(),
+            unavailable: None,
+        }];
+        live.acp =
+            Some(serde_json::from_value(json!({ "requested": {}, "options": options })).unwrap());
+        feed
+    };
+    let feed = with(json!([{"id":"model", "name":"Model", "category":"model",
+        "current_value":"m-1", "values":[{"id":"m-1", "name":"One"}, {"id":"m-2", "name":"Two"}]}]));
+    let facts = Facts {
+        role: SessionRole::Build,
+        task: None,
+    };
+    let env = Env {
+        conn: Conn::Healthy,
+        form: Form::Desktop,
+    };
+    let opens = Action::Command(CommandAction::AcpModel(session.clone()));
+    let ui = Ui::default();
+    let cx = Cx::new(&feed, &ui, &session, env, &facts);
+    assert_eq!(
+        super::keys::press("mod+shift+m", &cx, false),
+        Some(opens.clone())
+    );
+    let typed = Ui {
+        draft: "/model".into(),
+        ..Ui::default()
+    };
+    let cx = Cx::new(&feed, &typed, &session, env, &facts);
+    let menu = super::slash(&cx, &super::actions(&cx)).expect("the menu opens");
+    let row = &menu.rows[menu.at.unwrap()];
+    assert_eq!(row.command, "/model");
+    assert!(row.unavailable.is_none());
+    assert_eq!(row.run.last(), Some(&opens));
+    let mut state = State::default();
+    assert!(state.act(opens.clone(), &feed).is_empty());
+    assert_eq!(state.panel.open, Some(true));
+
+    let modeless = with(json!([{"id":"mode", "name":"Mode", "category":"mode",
+        "current_value":"a", "values":[{"id":"a", "name":"A"}]}]));
+    let cx = Cx::new(&modeless, &typed, &session, env, &facts);
+    let menu = super::slash(&cx, &super::actions(&cx)).expect("the menu opens");
+    assert!(
+        menu.rows
+            .iter()
+            .find(|row| row.command == "/model")
+            .and_then(|row| row.unavailable.clone())
+            .is_some_and(|why| why.contains("model setting"))
+    );
+    let mut state = State::default();
+    state.act(opens, &modeless);
+    assert_eq!(state.panel.open, None);
+    assert!(format!("{:?}", state.ui(SESSION).notices).contains("does not advertise a model"));
+}

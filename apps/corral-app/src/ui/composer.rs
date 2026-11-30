@@ -258,7 +258,7 @@ fn page_refs(app: AppState, id: &Id, attach: Attach) -> Result<Vec<SendAttachmen
     }
     app.feed.with_untracked(|feed| {
         if crate::model::agents::is_acp(feed, id.as_str()) {
-            assistant::acp_check(&staged, feed)?;
+            assistant::acp_check(&staged, feed, id.as_str())?;
         }
         assistant::send_refs(&staged, feed)
     })

@@ -546,15 +546,24 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
             },
             None,
         ),
-        (None, None) if working && acp && cx.env.form == crate::model::nav::Form::Phone => (
-            SendButton {
-                id: "btn-queue",
-                label: "Queue",
-                policy: SendPolicy::FollowUp,
-                unavailable: refused.or_else(|| acp_policy(SendPolicy::FollowUp)),
-            },
-            None,
-        ),
+        // An ACP turn takes no steer unless its host says so: Queue is then the one submit on
+        // every form, Enter included, as on the phone, whose queue always shows instead.
+        (None, None)
+            if working
+                && acp
+                && (cx.env.form == crate::model::nav::Form::Phone
+                    || acp_policy(SendPolicy::Steer).is_some()) =>
+        {
+            (
+                SendButton {
+                    id: "btn-queue",
+                    label: "Queue",
+                    policy: SendPolicy::FollowUp,
+                    unavailable: refused.or_else(|| acp_policy(SendPolicy::FollowUp)),
+                },
+                None,
+            )
+        }
         (None, None) if working => {
             let steer = SendButton {
                 id: "btn-steer",
@@ -620,14 +629,14 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
                 .map(|label| ModelPill {
                     label,
                     pending: cx.state.and_then(|state| state.pending_model.clone()),
-                    unavailable: acp_unavailable(
-                        cx.feed,
-                        cx.id,
-                        "model",
-                        "choose the model in the ACP agent's startup configuration",
-                    )
-                    .or_else(|| unavailable(cx.can("model"))),
-                    opens: None,
+                    // An ACP agent's pill opens its negotiated model setting, or says why not.
+                    unavailable: if acp {
+                        super::acp_options::model_unavailable(cx)
+                    } else {
+                        unavailable(cx.can("model"))
+                    },
+                    opens: acp
+                        .then(|| Action::Command(super::CommandAction::AcpModel(cx.id.clone()))),
                 }),
             cx.state
                 .filter(|state| !state.effort_levels.is_empty())
@@ -638,7 +647,9 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
                 }),
         ),
     };
+    // An ACP host that takes text files offers File even while it takes no images.
     let attachments = match cx.can("attachments") {
+        _ if acp && crate::model::assistant::acp_takes(cx.feed, cx.id).1 => Some(None),
         Can::Yes => Some(None),
         Can::Unavailable(why) => Some(Some(why)),
         Can::Absent | Can::Unknown => acp_unavailable(
@@ -681,7 +692,7 @@ pub fn composer(cx: &Cx<'_>) -> Option<SessionComposer> {
                     .then_some(("⏎", "steer"))
                     .into_iter()
                     .collect()
-            } else if compacting && shell.is_none() {
+            } else if (compacting || send.id == "btn-queue") && shell.is_none() {
                 compacting_legend(stop.is_some())
             } else {
                 super::keys::legend(super::Focus::Composer, super::Tab::Chat, working)

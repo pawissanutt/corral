@@ -704,3 +704,94 @@ fn acp_worker_commands_require_the_worker_capability_in_the_shared_client() {
     let sent = send(json!({"id":"T-1","acp_mode":"native mode"}));
     assert_eq!(sent[0].1["op"]["dispatch"]["acp_mode"], "native mode");
 }
+
+/// A daemon without `acp.workbench.v1` has no harness questions and does not share text files
+/// with an ACP session: an answer to a question card and a text file sent to an ACP session
+/// never leave for it, while permission answers and the upgraded daemon are unchanged.
+#[test]
+fn acp_workbench_requests_never_leave_for_a_daemon_without_it() {
+    use corral_protocol::session_state::{Capability, SessionState};
+
+    let runtime = nsh_core::element::Runtime::default();
+    let _entered = runtime.enter();
+    let feed = signal(Feed {
+        link: Link::Up,
+        capabilities: [ASSISTANT_ATTACH_V1, SESSION_ACP_V1, ACP_SETTINGS_V1]
+            .map(str::to_owned)
+            .into(),
+        ..Feed::default()
+    });
+    let mut app = AppState::new();
+    app.ready = true;
+    let answer = |card: &str| json!({"id": "B-acp", "card": card, "answers": [], "dismiss": true});
+    let question = "acp-question:1:0b6c1f5e-3e43-4d8e-9a43-0f3f1c2b7a10";
+    assert!(
+        app.operation(feed, "q".into(), SESSION_CARD_ANSWER, answer(question))
+            .is_empty()
+    );
+    assert_eq!(
+        app.operation(
+            feed,
+            "p".into(),
+            SESSION_CARD_ANSWER,
+            answer("acp-permission:1:x")
+        )
+        .len(),
+        1
+    );
+    feed.update(|feed| {
+        let mut live = crate::model::session::transcript::LiveSession::default();
+        live.replace_state(Some(Box::new(SessionState {
+            can: vec![Capability {
+                id: "acp_option".into(),
+                unavailable: None,
+            }],
+            ..SessionState::default()
+        })));
+        feed.live.insert(Id::from("B-acp"), live);
+        feed.uploads.insert(
+            Id::from("up-1"),
+            crate::model::daemon::UploadState {
+                kind: AttachmentKind::File,
+                name: "notes.txt".into(),
+                media_type: "text/plain".into(),
+                bytes: 10,
+                sent: 10,
+                sha256: "a".repeat(64),
+                status: UploadStatus::Ready,
+            },
+        );
+    });
+    app.outbox = Some(Outbox::load("acp-text-workbench", "device").unwrap());
+    let send = |cmd_id: &str| SessionSend {
+        id: "B-acp".into(),
+        cmd_id: cmd_id.into(),
+        text: "read this".into(),
+        policy: corral_protocol::session_state::SendPolicy::Steer,
+        to: None,
+        typed_at: None,
+        attachments: vec![SendAttachment::Upload {
+            upload: "up-1".into(),
+            sha256: "a".repeat(64),
+        }],
+        profile: None,
+    };
+    assert!(
+        app.request(feed, ClientRequest::SessionSend(send("old")))
+            .is_empty()
+    );
+    assert!(feed.with_untracked(|feed| feed.operations["old"].error.is_some()));
+    feed.update(|feed| {
+        feed.capabilities.insert(ACP_WORKBENCH_V1.into());
+    });
+    assert_eq!(
+        app.request(feed, ClientRequest::SessionSend(send("new")))
+            .len(),
+        1
+    );
+    assert_eq!(
+        app.operation(feed, "q2".into(), SESSION_CARD_ANSWER, answer(question))
+            .len(),
+        1
+    );
+}

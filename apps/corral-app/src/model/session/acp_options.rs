@@ -263,6 +263,68 @@ fn unavailable(cx: &Cx<'_>) -> Option<String> {
     }
 }
 
+/// The most model values the selector lists; a longer catalog is not cut short silently.
+const MODEL_VALUES_MAX: usize = 128;
+
+/// Why `/model` on the ACP session `cx` reads has no model setting to open: none reported, none
+/// or several with the model category, no values, more than the selector lists, or a connection
+/// that cannot change options. A model is never guessed from an ID.
+pub(super) fn model_unavailable(cx: &Cx<'_>) -> Option<String> {
+    if !cx.feed.capable(ACP_SETTINGS_V1) {
+        return Some("this connection does not support changing ACP options".into());
+    }
+    let Some(settings) = catalog(cx) else {
+        return Some("the ACP host has not reported this agent's settings".into());
+    };
+    let mut models = settings
+        .options
+        .iter()
+        .filter(|option| option.category.as_deref() == Some("model"));
+    let Some(model) = models.next() else {
+        return Some("this agent does not advertise a model setting".into());
+    };
+    if models.next().is_some() {
+        return Some("this agent advertises more than one model setting".into());
+    }
+    if model.values.is_empty() {
+        return Some("this agent's model setting offers no values".into());
+    }
+    (model.values.len() > MODEL_VALUES_MAX).then(|| {
+        format!(
+            "this agent offers {} models, more than Corral lists ({MODEL_VALUES_MAX})",
+            model.values.len()
+        )
+    })
+}
+
+/// Opens the ACP settings in Details, where the model setting lists its values, or says why
+/// there is none to choose from.
+pub(super) fn open_model(state: &mut State, session: &Id, feed: &Feed) -> Vec<Effect> {
+    let facts = Facts::of(feed, session);
+    let cx = Cx::new(
+        feed,
+        state.ui(session),
+        session,
+        Env {
+            conn: Conn::Healthy,
+            form: Form::Desktop,
+        },
+        &facts,
+    );
+    let (hue, note) = match model_unavailable(&cx) {
+        Some(why) => (Hue::Held, format!("No ACP model to choose: {why}")),
+        None => {
+            state.panel.open = Some(true);
+            (
+                Hue::Neutral,
+                "Choose the model under ACP settings in Details".to_owned(),
+            )
+        }
+    };
+    state.ui_mut(session).notices.push(hue, note, feed.now);
+    Vec::new()
+}
+
 pub(super) fn options(cx: &Cx<'_>) -> Option<AcpOptions> {
     let mode = mode(cx)?;
     let why = unavailable(cx);

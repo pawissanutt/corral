@@ -87,6 +87,7 @@ pub(super) const CAPS: &[&str] = &[
     SESSION_ACP_V1,
     ACP_WORKER_V1,
     ACP_SETTINGS_V1,
+    ACP_WORKBENCH_V1,
     SESSION_FILES_V1,
     SESSION_FILE_SEARCH_V1,
     SESSION_HTML_V1,
