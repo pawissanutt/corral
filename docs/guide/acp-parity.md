@@ -77,6 +77,16 @@ used OpenCode 2.3.2 and agy 1.5.19; they are not evidence for a current run.
 | Shell | Inspect native shell workflow | Inspect requests | unverified: confirm first — permission cards for supported requests | No arbitrary client shell, terminal or filesystem | not run |
 | Fork/undo/redo/rewind/export | Source has fork and rewind command modules; inspect others | Inspect advertised commands | unverified: confirm first — copy handoff only | No fork/undo/redo/rewind/export | not run |
 
+## Known limits
+
+- **Checkout changes are read by pathname.** Untracked files are read component by
+  component from the held checkout descriptor without following symlinks, and the
+  checkout, Git directory and common directory identities are checked before and
+  after every read. Git still resolves the checkout path for tracked diffs itself,
+  so an agent that swaps the whole checkout out and back between those checks could
+  briefly have another directory's diff shown. The agent already has the owner's
+  filesystem authority; the risk is a mislabeled diff, not new access.
+
 ## How to record a live acceptance run
 
 On Linux, use trusted installed candidate binaries and a trusted provider, with
