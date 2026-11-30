@@ -597,7 +597,7 @@ fn actions(app: AppState, preview: &Preview) -> AnyElement {
             "Open in session Files",
             ButtonKind::Quiet,
             "btn-file-session-files",
-            move || app.open_session_files(session.clone(), path.clone()),
+            move || app.open_session_files(session.clone(), Some(path.clone())),
         )
     });
     let live_note = preview

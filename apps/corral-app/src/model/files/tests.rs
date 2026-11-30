@@ -278,3 +278,10 @@ fn a_resolved_selection_pins_its_exact_version() {
     );
     assert!(preview::preview(&feed, &head).link.is_none());
 }
+
+/// corrald pins a run's worktree under `T-12/R1`; the app's session is `T-12_R1`.
+#[test]
+fn a_pinned_worktree_names_the_apps_session() {
+    assert_eq!(preview::run_key("T-12/R1"), "T-12_R1");
+    assert_eq!(preview::run_key("T-12_R1"), "T-12_R1");
+}

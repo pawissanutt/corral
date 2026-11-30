@@ -466,6 +466,7 @@ fn session_files_open_the_runs_worktree_in_files_and_return_to_the_draft() {
     app.wait_for("id:files-row-NOTES.md").unwrap();
     let url = app.browser().url().map(str::to_owned).unwrap_or_default();
     assert!(url.contains("/insight/files/corral/"), "{url}");
+    assert!(app.screen().matches("id:btn-files-session-files").unwrap());
     app.press("id:files-row-NOTES.md").unwrap();
     app.wait_for("text:/Untracked notes from the run/").unwrap();
     assert!(app.screen().matches("id:file-live").unwrap());

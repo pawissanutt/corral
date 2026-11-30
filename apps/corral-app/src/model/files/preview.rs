@@ -224,13 +224,30 @@ pub fn preview(feed: &Feed, target: &FileTarget) -> Preview {
 
 /// The task run whose worktree `target` reads, while corrald still serves its session Files.
 fn classic(feed: &Feed, target: &FileTarget) -> Option<crate::model::Id> {
-    let (Version::Live { session, .. } | Version::Worktree(session)) = &target.version else {
+    if target.ask.is_some() {
+        return None;
+    }
+    classic_of(feed, &target.project, &target.version)
+}
+
+/// The task run of `project` whose worktree `version` names, while corrald still serves that
+/// session's own Files: the step to it for what the shared views do not draw or cannot read
+/// (an older checkout corrald does not pin). A pinned source names the run as corrald does
+/// (`T-12/R1`); a run of another project is not offered.
+pub fn classic_of(feed: &Feed, project: &str, version: &Version) -> Option<crate::model::Id> {
+    let (Version::Live { session, .. } | Version::Worktree(session)) = version else {
         return None;
     };
-    (target.ask.is_none()
-        && feed.capable(corral_protocol::app::SESSION_FILES_V1)
-        && feed.agents.contains_key(session.as_str()))
-    .then(|| crate::model::Id::from(session.as_str()))
+    let session = run_key(session);
+    let origin = super::mention::session_origin(feed, &session)?;
+    (feed.capable(corral_protocol::app::SESSION_FILES_V1) && origin.project == project)
+        .then(|| crate::model::Id::from(session.as_str()))
+}
+
+/// The app's key of the run a worktree source names: corrald pins a worktree under its
+/// canonical `T-12/R1`, while the app keys the run's session `T-12_R1`.
+pub(crate) fn run_key(session: &str) -> String {
+    session.replacen('/', "_", 1)
 }
 
 /// A text without a recorded version: what that means, and the one step to read it as it is
