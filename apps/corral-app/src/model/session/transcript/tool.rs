@@ -195,6 +195,9 @@ pub(super) struct Row {
     pub expanded: Vec<Section>,
     /// What the row folds by beside its tool and verb (a plan update's step, an artifact's kind).
     pub facet: Option<String>,
+    /// The full view draws the structured result the output's text holds (diagnostics,
+    /// locations), so the opened row leaves that text to raw details.
+    pub replaces_output: bool,
 }
 
 impl Row {
@@ -212,6 +215,7 @@ impl Row {
             view: None,
             expanded: Vec::new(),
             facet: None,
+            replaces_output: false,
         }
     }
 
@@ -619,10 +623,20 @@ pub(super) struct Raw<'a> {
 /// The row `row` as drawn: opened or folded by its key, with what it hides and how to open it.
 pub(super) fn finish(row: Row, key: &str, raw: Raw<'_>, rest: Rest<'_>, cx: Cx<'_>) -> Tool {
     let open = cx.open(key);
-    let has_body = tool_open::has_body(&row.expanded, &raw, cx);
+    let has_body = tool_open::has_body(&row.expanded, &row.target, &raw, cx);
     // A folded row builds nothing it would not show.
     let (body, more_output, raw_details) = if open {
-        tool_open::opened(row.expanded, &row.target, &raw, rest, key, cx)
+        tool_open::opened(
+            tool_open::Presented {
+                sections: row.expanded,
+                target: &row.target,
+                replaces_output: row.replaces_output,
+            },
+            &raw,
+            rest,
+            key,
+            cx,
+        )
     } else {
         (Vec::new(), None, None)
     };

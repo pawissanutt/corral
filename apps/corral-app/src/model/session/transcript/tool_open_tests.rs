@@ -196,7 +196,7 @@ fn an_unknown_tool_shows_its_arguments_in_words() {
         opened.body.first(),
         Some(&Section::Text {
             label: "input".into(),
-            text: "city: Oslo\ndays: 3\nnote:\nfirst\nsecond".into(),
+            text: "days: 3\nnote:\nfirst\nsecond".into(),
         })
     );
     assert_eq!(labels(&opened.body), ["input", "output"]);
@@ -395,4 +395,111 @@ fn a_helper_keeps_its_whole_prompt_beside_its_findings() {
         })
     );
     assert!(labels(&opened.body).contains(&"findings"));
+}
+
+/// A settled call of `name` with `arguments`, its result's `details` and output `text`.
+fn settled(
+    name: &str,
+    arguments: serde_json::Value,
+    details: serde_json::Value,
+    text: &str,
+) -> Feed {
+    let call = SessionItem::ToolCall {
+        call_id: "c1".into(),
+        name: name.into(),
+        arguments: arguments.to_string(),
+        summary: String::new(),
+        state: SessionToolState::Done,
+        paired: true,
+        call: None,
+        output: Some(text.into()),
+        result: Some(serde_json::json!({ "details": details }).to_string()),
+        elapsed_ms: None,
+        diff: None,
+        content: None,
+    };
+    feed_with(vec![said("assistant", "2026-11-15T10:00:00Z", vec![call])])
+}
+
+fn input_of(tool: &Tool) -> Option<&str> {
+    tool.body.iter().find_map(|section| match section {
+        Section::Text { label, text } if label == "input" => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_multi_line_prompt_is_input_even_when_its_first_line_is_the_summary() {
+    let feed = settled(
+        "explore",
+        serde_json::json!({ "prompt": "Repeat\nRepeat" }),
+        serde_json::json!({ "text": "## Done", "outcome": "completed" }),
+        "## Done",
+    );
+    let opened = row(&feed, &ui(false, &[KEY]));
+    assert_eq!(input_of(&opened), Some("prompt:\nRepeat\nRepeat"));
+}
+
+#[test]
+fn written_content_and_structured_edits_are_not_repeated_as_input() {
+    let write = settled(
+        "write",
+        serde_json::json!({ "path": "src/a.rs", "content": "fn a() {}\nfn b() {}\n" }),
+        serde_json::Value::Null,
+        "Wrote 2 lines",
+    );
+    assert_eq!(input_of(&row(&write, &ui(false, &[KEY]))), None);
+    let edit = settled(
+        "edit",
+        serde_json::json!({ "path": "src/a.rs",
+            "edits": [{ "oldText": "fn a() {}", "newText": "fn a() -> u8 { 1 }" }] }),
+        serde_json::json!({ "diff": "-1 fn a() {}\n+1 fn a() -> u8 { 1 }\n 2 fn b() {}" }),
+        "Edited",
+    );
+    let opened = row(&edit, &ui(false, &[KEY]));
+    assert!(
+        matches!(opened.body.first(), Some(Section::Diff { .. })),
+        "{:?}",
+        opened.body
+    );
+    assert_eq!(input_of(&opened), None);
+}
+
+#[test]
+fn json_output_stays_unless_its_presenter_draws_it() {
+    let expert = settled(
+        "corral_expert",
+        serde_json::json!({ "prompt": "How do gates run?" }),
+        serde_json::json!({ "conversationId": "conv-1" }),
+        r#"{"answer":"through scripts/gate.sh"}"#,
+    );
+    let opened = row(&expert, &ui(false, &[KEY]));
+    assert!(
+        output(&opened).contains("scripts/gate.sh"),
+        "{:?}",
+        opened.body
+    );
+    let lsp = settled(
+        "lsp_diagnostics",
+        serde_json::json!({ "path": "src/a.rs" }),
+        serde_json::Value::Null,
+        r#"{"diagnostics":[{"line":3,"column":1,"severity":"error","message":"boom"}],"total":1}"#,
+    );
+    let opened = row(&lsp, &ui(false, &[KEY]));
+    assert_eq!(labels(&opened.body), ["diagnostics"]);
+}
+
+#[test]
+fn diff_notes_count_toward_the_line_bound() {
+    let mut body = vec![Section::Diff {
+        label: "diff".into(),
+        hunks: Vec::new(),
+        notes: (0..60).map(|n| format!("note {n}")).collect(),
+    }];
+    let held = super::tool_open::clip(&mut body);
+    let Section::Diff { notes, .. } = &body[0] else {
+        unreachable!();
+    };
+    assert_eq!(notes.len(), PREVIEW_LINES);
+    assert!(held.any());
 }

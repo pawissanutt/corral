@@ -7,32 +7,42 @@
 //! pretty-printed only once it is pressed. Neither control opens with Expand all: each is its
 //! own key.
 
+use std::collections::HashSet;
+
 use serde_json::{Map, Value};
 
+use crate::model::review::ParsedHunk;
+
 use super::replay::{Cx, Rest, lines, size};
-use super::tool::{Raw, diff, pretty, text, written};
+use super::tool::{Raw, diff, pretty, short_path, text, written};
 use super::{Action, Disclosure, MORE_OUTPUT, RAW_DETAILS, Section};
 
 /// Lines of each text or diff a first expansion shows.
 pub(super) const PREVIEW_LINES: usize = 40;
 /// Bytes of each text or diff a first expansion shows, however few lines they make.
 pub(super) const PREVIEW_BYTES: usize = 8 * 1024;
-/// An argument longer than this cannot have been said by the row's one-line summary.
-const SAID_IN_SUMMARY: usize = 80;
 
 /// Whether the owner pressed the row's own disclosure `suffix`.
 fn pressed(cx: Cx<'_>, key: &str, suffix: &str) -> bool {
     cx.ui.expanded.contains(&format!("{key}{suffix}"))
 }
 
+/// What the row's presenter drew of the call: its full view's sections, its one-line summary,
+/// and whether that view draws the structured result the output's text holds.
+pub(super) struct Presented<'a> {
+    pub sections: Vec<Section>,
+    pub target: &'a str,
+    pub replaces_output: bool,
+}
+
 /// Whether an opened row would have anything to show, without building it.
-pub(super) fn has_body(expanded: &[Section], raw: &Raw<'_>, cx: Cx<'_>) -> bool {
+pub(super) fn has_body(expanded: &[Section], target: &str, raw: &Raw<'_>, cx: Cx<'_>) -> bool {
     !expanded.is_empty()
         || !raw.output.trim().is_empty()
         || raw.diff.is_some()
         || raw.content.is_some()
         || (cx.ui.raw_tools && recorded(raw))
-        || input(raw.arguments, &[], "").is_some()
+        || input(raw.arguments, &[], target, cx).is_some()
 }
 
 /// Whether the call has a raw record to show.
@@ -53,29 +63,28 @@ fn pending(rest: Rest<'_>) -> Option<u64> {
 /// The opened row: its readable sections, Show more output when they were bounded or are a
 /// preview, and Show raw details when this device allows them and the row has a record.
 pub(super) fn opened(
-    expanded: Vec<Section>,
-    target: &str,
+    presented: Presented<'_>,
     raw: &Raw<'_>,
     rest: Rest<'_>,
     key: &str,
     cx: Cx<'_>,
 ) -> (Vec<Section>, Option<Disclosure>, Option<Disclosure>) {
-    let presented = !expanded.is_empty();
-    let mut body = Vec::new();
-    // What the presenter's view does not already say of the arguments.
-    body.extend(input(raw.arguments, &expanded, target));
-    body.extend(expanded);
-    if !presented {
-        body.extend(raw.diff.and_then(|patch| diff("diff", patch)));
-        body.extend(raw.content.and_then(|content| written("content", content)));
+    let mut view = presented.sections;
+    if view.is_empty() {
+        view.extend(raw.diff.and_then(|patch| diff("diff", patch)));
+        view.extend(raw.content.and_then(|content| written("content", content)));
     }
+    // The arguments neither that view nor the summary says, first.
+    let mut body: Vec<Section> = input(raw.arguments, &view, presented.target, cx)
+        .into_iter()
+        .collect();
+    body.extend(view);
     let shows_output = body
         .iter()
         .any(|section| matches!(section, Section::Text { label, .. } if label == "output"));
-    // A presenter that drew its own view of a JSON result (diagnostics, locations, a corral
-    // read's fields) leaves that JSON to the raw record; any other output stays.
-    let replaced = presented && serde_json::from_str::<Value>(raw.output).is_ok();
-    if !shows_output && !replaced {
+    // Only a presenter that draws the structured result (diagnostics, locations) leaves its
+    // text to the raw record; any other output stays, JSON or not.
+    if !shows_output && !presented.replaces_output {
         body.extend(text("output", raw.output));
     }
     let whole = pressed(cx, key, MORE_OUTPUT);
@@ -138,54 +147,88 @@ fn raw_details(raw: &Raw<'_>, key: &str, cx: Cx<'_>) -> Option<Disclosure> {
     })
 }
 
-/// Whether the row's one-line summary could have said `value` whole.
-fn short(value: &Value) -> bool {
+/// Whether every non-empty line of `words` is a row of the diff `hunks` (a written file's
+/// content, an edit's old or new text).
+fn in_diff(words: &str, hunks: &[ParsedHunk]) -> bool {
+    let rows: HashSet<&str> = hunks
+        .iter()
+        .flat_map(|hunk| &hunk.lines)
+        .map(|line| line.text.trim())
+        .collect();
+    let mut wanted = words.lines().map(str::trim).filter(|row| !row.is_empty());
+    let mut any = false;
+    let all = wanted.all(|row| {
+        any = true;
+        rows.contains(row)
+    });
+    any && all
+}
+
+/// Whether the row already says `value`: a single line its one-line summary `target` holds
+/// (a path as given or as the summary shortens it), text a section holds whole, lines a diff
+/// shows, or a structured value whose every string is said so. A multi-line value is never
+/// said by the summary, which shows only its first line.
+fn said(value: &Value, sections: &[Section], target: &str, cwd: Option<&str>) -> bool {
+    let target = target.trim();
     match value {
-        Value::String(words) => !words.contains('\n') && words.len() <= SAID_IN_SUMMARY,
-        Value::Object(_) | Value::Array(_) => false,
-        _ => true,
+        Value::String(words) => {
+            let words = words.trim();
+            if words.is_empty() {
+                return true;
+            }
+            let in_summary = !words.contains('\n')
+                && !target.is_empty()
+                && (target.contains(words) || target.contains(&short_path(words, cwd)));
+            in_summary
+                || sections.iter().any(|section| match section {
+                    Section::Text { text, .. } => text.contains(words),
+                    Section::Prose(markdown) => markdown.contains(words),
+                    Section::Diff { hunks, .. } => in_diff(words, hunks),
+                })
+        }
+        Value::Array(_) | Value::Object(_) => {
+            let mut strings = Vec::new();
+            leaves(value, &mut strings);
+            !strings.is_empty()
+                && strings
+                    .iter()
+                    .all(|words| said(words, sections, target, cwd))
+        }
+        Value::Null => true,
+        value => !target.is_empty() && target.contains(&value.to_string()),
     }
 }
 
-/// Whether the row already says `value`: in its summary `target`, or in a presenter's section.
-fn said(value: &Value, sections: &[Section], target: &str) -> bool {
-    let words = match value {
-        Value::String(words) => words.trim().to_owned(),
-        Value::Object(_) | Value::Array(_) => return false,
-        value => value.to_string(),
-    };
-    if words.is_empty() {
-        return true;
+/// The strings anywhere in a structured value (its flags and counts are how, not what).
+fn leaves<'a>(value: &'a Value, into: &mut Vec<&'a Value>) {
+    match value {
+        Value::String(_) => into.push(value),
+        Value::Array(items) => items.iter().for_each(|item| leaves(item, into)),
+        Value::Object(fields) => fields.values().for_each(|item| leaves(item, into)),
+        _ => {}
     }
-    // A path the summary shortened still ends as the summary does.
-    let target = target.trim();
-    (!target.is_empty() && (target.contains(&words) || words.ends_with(target)))
-        || sections.iter().any(|section| match section {
-            Section::Text { text, .. } => text.contains(&words),
-            Section::Prose(markdown) => markdown.contains(&words),
-            Section::Diff { .. } => false,
-        })
 }
 
 /// A call's arguments in words, one `name: value` per field (a string as written, anything
-/// else as compact JSON). With no presenter view (`presented` empty), every field unless one
-/// short value is all there is, which the row's summary already says; beside a presenter's
-/// view, the fields neither it nor the summary `target` says.
-pub(super) fn input(arguments: &str, presented: &[Section], target: &str) -> Option<Section> {
+/// else as compact JSON): the fields neither the row's view `sections` nor its summary
+/// `target` says.
+pub(super) fn input(
+    arguments: &str,
+    sections: &[Section],
+    target: &str,
+    cx: Cx<'_>,
+) -> Option<Section> {
     let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(arguments) else {
         return None;
     };
-    let kept: Map<String, Value> = if presented.is_empty() {
-        if fields.len() <= 1 && fields.values().all(short) {
-            return None;
-        }
-        fields
-    } else {
-        fields
-            .into_iter()
-            .filter(|(_, value)| !said(value, presented, target))
-            .collect()
-    };
+    let cwd = cx.journal.cwd.as_deref();
+    let kept: Map<String, Value> = fields
+        .into_iter()
+        .filter(|(_, value)| !said(value, sections, target, cwd))
+        .collect();
+    if kept.is_empty() {
+        return None;
+    }
     let words: Vec<String> = kept
         .iter()
         .map(|(name, value)| match value {
@@ -199,13 +242,13 @@ pub(super) fn input(arguments: &str, presented: &[Section], target: &str) -> Opt
 
 /// What [`clip`] held back.
 #[derive(Default)]
-struct Held {
+pub(super) struct Held {
     lines: usize,
     bytes: usize,
 }
 
 impl Held {
-    fn any(&self) -> bool {
+    pub(super) fn any(&self) -> bool {
         self.lines > 0 || self.bytes > 0
     }
 
@@ -237,7 +280,7 @@ fn cut(text: &mut String, bytes: usize) -> usize {
 }
 
 /// Bounds every text and diff to [`PREVIEW_LINES`] lines and [`PREVIEW_BYTES`] bytes.
-fn clip(body: &mut [Section]) -> Held {
+pub(super) fn clip(body: &mut [Section]) -> Held {
     let mut held = Held::default();
     for section in body {
         match section {
@@ -256,10 +299,18 @@ fn clip(body: &mut [Section]) -> Held {
                 let mut rows = PREVIEW_LINES;
                 let mut bytes = PREVIEW_BYTES;
                 // Notes and hunk headers are drawn as rows too.
+                let mut kept = 0;
                 for note in notes.iter_mut() {
+                    if rows == 0 || bytes == 0 {
+                        break;
+                    }
                     held.bytes += cut(note, bytes);
                     bytes -= note.len();
+                    rows -= 1;
+                    kept += 1;
                 }
+                held.lines += notes.len() - kept;
+                notes.truncate(kept);
                 for hunk in hunks.iter_mut() {
                     held.bytes += cut(&mut hunk.header, bytes);
                     bytes -= hunk.header.len();

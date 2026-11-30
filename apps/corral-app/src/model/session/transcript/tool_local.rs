@@ -84,6 +84,8 @@ fn diagnostics(call: &Call<'_>) -> Row {
         row.expanded.extend(text("output", call.text));
         return row.ok(outcome);
     }
+    // The structured result is drawn below; its JSON stays in the raw record.
+    row.replaces_output = true;
     let items = list_of(&value, "diagnostics");
     let total = count_of(&value, "total").unwrap_or(items.len() as u64);
     row.right = str_of(&value, "server").map(str::to_owned);
@@ -157,6 +159,7 @@ fn locations(call: &Call<'_>, kind: &'static str) -> Row {
         Err(row) => return row,
     };
     let value = json(call);
+    row.replaces_output = value.is_object();
     let found = list_of(&value, "locations");
     let total = count_of(&value, "total").unwrap_or(found.len() as u64);
     let place = |item: &Value| {
