@@ -298,9 +298,23 @@ impl FileLink {
 /// A URL's scheme and authority (`https://host:port`), lower-case.
 pub fn origin(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
-    let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-    (!scheme.is_empty() && !host.is_empty())
-        .then(|| format!("{scheme}://{host}").to_ascii_lowercase())
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    // Userinfo, a backslash (a browser reads it as `/`) or blanks make the host ambiguous:
+    // such a URL names no origin here rather than one a browser would not go to.
+    if authority.contains(['@', '\\'])
+        || authority
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    let (scheme, host) = (scheme.to_ascii_lowercase(), authority.to_ascii_lowercase());
+    // A scheme's default port names the same origin as no port.
+    let host = match (scheme.as_str(), host.rsplit_once(':')) {
+        ("https", Some((name, "443"))) | ("http", Some((name, "80"))) => name.to_owned(),
+        _ => host,
+    };
+    (!scheme.is_empty() && !host.is_empty()).then(|| format!("{scheme}://{host}"))
 }
 
 /// The app's file links in `text`: rooted addresses (`/file/…`) and http(s) URLs naming one.
@@ -323,6 +337,9 @@ pub fn links_in(text: &str) -> Vec<FileLink> {
 
 /// The file an app link names: a rooted `/file/…` address, or an http(s) URL whose path is one.
 pub fn link(url: &str) -> Option<FileLink> {
+    if url.contains('\\') {
+        return None;
+    }
     let (path, origin) = if url.starts_with('/') && !url.starts_with("//") {
         (url, None)
     } else {

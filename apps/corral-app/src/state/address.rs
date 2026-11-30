@@ -32,6 +32,9 @@ thread_local! {
     /// The address's entry for the open file was pushed over the entry of the page under it,
     /// so the browser's own Back is how the file closes.
     static FILE_OVER_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The page entry and the file entry the app pushed over it, the last time it did: only
+    /// Forward from that page onto that file has the app's own entry under it again.
+    static PUSHED: std::cell::RefCell<Option<(Place, Place)>> = const { std::cell::RefCell::new(None) };
     /// The open file is being dismissed (Close, Escape): the page under it is not a new step.
     static DISMISSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The web page's origin (`https://host`), once known.
@@ -40,6 +43,15 @@ thread_local! {
 
 /// The web page's origin (`https://host:port`); none elsewhere or before it is known.
 pub(crate) fn page_origin() -> Option<String> {
+    // In the browser the page's location says it at once, before anything is drawn.
+    #[cfg(target_arch = "wasm32")]
+    if let Some(origin) = web_sys::window()
+        .and_then(|window| window.location().origin().ok())
+        .as_deref()
+        .and_then(files::origin)
+    {
+        return Some(origin);
+    }
     ORIGIN.with(|origin| origin.borrow().clone())
 }
 
@@ -95,10 +107,23 @@ impl AppState {
                 _ => HistoryBehavior::Replace,
             };
             let over = match (&was, &now) {
+                // Another version of the same file takes its entry, still over the same page.
                 (Some(Place::File(_)), Place::File(_)) => {
-                    FILE_OVER_SOURCE.with(std::cell::Cell::get)
+                    let over = FILE_OVER_SOURCE.with(std::cell::Cell::get);
+                    if over {
+                        PUSHED.with(|pushed| {
+                            if let Some((_, file)) = pushed.borrow_mut().as_mut() {
+                                *file = now.clone();
+                            }
+                        });
+                    }
+                    over
                 }
-                (_, Place::File(_)) => matches!(history, HistoryBehavior::Push),
+                (Some(source), Place::File(_)) if matches!(history, HistoryBehavior::Push) => {
+                    let pair = (source.clone(), now.clone());
+                    PUSHED.with(|pushed| *pushed.borrow_mut() = Some(pair));
+                    true
+                }
                 _ => false,
             };
             FILE_OVER_SOURCE.with(|cell| cell.set(over));
@@ -125,9 +150,18 @@ impl AppState {
             // The entry has this address already: arriving there must not write another. Forward
             // from a page onto its file's entry has that page's entry under it again.
             let was = named.replace(Some(target.clone()));
+            // Not any arrival from a page: Back onto a file entry from a later page, or onto one
+            // the app did not push, has an entry under it the app cannot vouch for.
             let over = form == Form::Desktop
                 && matches!(target, Place::File(_))
-                && was.is_some_and(|was| !matches!(was, Place::File(_)));
+                && was.is_some_and(|was| {
+                    PUSHED.with(|pushed| {
+                        pushed
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|(source, file)| *source == was && *file == target)
+                    })
+                });
             FILE_OVER_SOURCE.with(|cell| cell.set(over));
             if place.get_untracked() == target {
                 return;

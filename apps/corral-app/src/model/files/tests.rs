@@ -92,6 +92,15 @@ fn only_rooted_and_same_origin_links_open_in_place() {
     let rooted = link(&format!("/{path}")).expect("a file link");
     assert!(same.opens_here(here) && rooted.opens_here(here) && rooted.opens_here(None));
     assert!(!other.opens_here(here) && !same.opens_here(None));
+    let default_port = link(&format!("https://corral.test:443/{path}")).expect("a file link");
+    assert!(default_port.opens_here(Some("https://corral.test")));
+    // A browser goes to evil.test for both: neither may pass as this page's own link.
+    for spoof in [
+        "https://evil.test\\@corral.test",
+        "https://evil.test@corral.test",
+    ] {
+        assert!(link(&format!("{spoof}/{path}")).is_none_or(|link| !link.opens_here(here)));
+    }
 }
 
 /// A disconnect keeps the last body, marked stale and no longer loading: a selection must not
@@ -132,6 +141,10 @@ fn bytes_kept_across_a_disconnect_are_neither_pinned_nor_shown_as_current() {
         },
     );
     feed.mark_stale();
+    // Reconnecting asks again while the old bytes still show: they stay marked.
+    for cache in feed.details.values_mut() {
+        cache.loading = true;
+    }
     let Body::Lines { note, .. } = preview::preview(&feed, &live).body else {
         panic!("retained lines");
     };

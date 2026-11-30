@@ -174,16 +174,16 @@ pub fn preview(feed: &Feed, target: &FileTarget) -> Preview {
 
 fn body(feed: &Feed, target: &FileTarget, read: &DetailRef) -> Body {
     let body = served(feed, target, read);
-    let retained = target.version.mutable()
-        && feed
-            .detail(read)
-            .is_some_and(|cache| cache.stale && !cache.loading);
-    if !retained {
+    // Kept while it is asked for again too: until a fresh answer comes, the old bytes show.
+    let Some(cache) = feed.detail(read).filter(|cache| cache.stale) else {
+        return body;
+    };
+    if !target.version.mutable() {
         return body;
     }
     match body {
         // A selection read before the connection dropped is not resolved for this visit.
-        Body::Reading => Body::Unavailable {
+        Body::Reading if !cache.loading => Body::Unavailable {
             words: "The connection dropped before this version was resolved.".into(),
             offer: Some(Offer::Retry(read.clone())),
         },
