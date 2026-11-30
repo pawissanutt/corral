@@ -69,7 +69,7 @@ fn recorded_revisions_come_from_the_event_that_recorded_them() {
         run: Some(run.into()),
         kind: EventKind::Verdict,
         actor: Actor::Reviewer,
-        detail: serde_json::json!({"round": round, "candidate": candidate, "notes": "ok"}),
+        detail: serde_json::json!({"approve": true, "round": round, "candidate": candidate, "notes": "ok"}),
     };
     assert_eq!(
         recorded(&verdict("R2", 0, &reviewed).detail),
@@ -123,4 +123,8 @@ fn recorded_revisions_come_from_the_event_that_recorded_them() {
     // Another round of the same run, or an owner's check without a run, records none.
     assert_eq!(at(check(Some("R2"), 1)), None);
     assert_eq!(at(check(None, 0)), None);
+    // The same run and round written apart from the verdict (other notes) is not its occurrence.
+    let mut other = check(Some("R2"), 0);
+    other.notes = Some("an older round's notes".into());
+    assert_eq!(at(other), None);
 }

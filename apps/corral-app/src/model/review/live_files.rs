@@ -30,7 +30,13 @@ pub(super) struct Sides {
 }
 
 impl Sides {
-    pub(super) fn of(project: Option<String>, patch: &corral_protocol::detail::PatchPage) -> Sides {
+    /// `notes` are the patch's header lines: an older corrald names the pre-rename path only
+    /// there, in Git's own spelling.
+    pub(super) fn of(
+        project: Option<String>,
+        patch: &corral_protocol::detail::PatchPage,
+        notes: &[String],
+    ) -> Sides {
         let head = patch.head.clone();
         let base = patch.base.clone().or_else(|| {
             patch
@@ -43,7 +49,15 @@ impl Sides {
             project,
             base,
             head,
-            old_path: patch.old_path.clone(),
+            old_path: patch.old_path.clone().or_else(|| {
+                notes
+                    .iter()
+                    .find_map(|note| {
+                        note.strip_prefix("rename from ")
+                            .or_else(|| note.strip_prefix("copy from "))
+                    })
+                    .map(git_path)
+            }),
         }
     }
 
@@ -84,6 +98,45 @@ impl Sides {
         // No commit recorded for this side: say so, and offer the current version explicitly.
         Some(target.asking(unrecorded.then_some(crate::model::files::Ask::Version)))
     }
+}
+
+/// A path as Git writes it in a patch header: plain, or C-quoted with octal escapes for
+/// bytes outside ASCII (`"\303\251.rs"` is `é.rs`).
+fn git_path(path: &str) -> String {
+    let Some(body) = path
+        .strip_prefix('"')
+        .and_then(|body| body.strip_suffix('"'))
+    else {
+        return path.to_owned();
+    };
+    let mut decoded = Vec::with_capacity(body.len());
+    let mut bytes = body.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            decoded.push(byte);
+            continue;
+        }
+        let Some(next) = bytes.next() else { break };
+        let octal = |byte: Option<u8>| {
+            byte.filter(|b| (b'0'..=b'7').contains(b))
+                .map_or(0, |b| b - b'0')
+        };
+        decoded.push(match next {
+            b'a' => 7,
+            b'b' => 8,
+            b't' => 9,
+            b'n' => 10,
+            b'v' => 11,
+            b'f' => 12,
+            b'r' => 13,
+            b'0'..=b'3' => {
+                let (middle, last) = (octal(bytes.next()), octal(bytes.next()));
+                (next - b'0') * 64 + middle * 8 + last
+            }
+            value => value,
+        });
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 fn file_view(
@@ -143,7 +196,7 @@ fn file_view(
         },
         ButtonStyle::Quiet,
     ));
-    let sides = Sides::of(shown.task.row.task.project.clone(), patch);
+    let sides = Sides::of(shown.task.row.task.project.clone(), patch, &parsed.notes);
     let mut notes = parsed.notes;
     if parsed.hunks.is_empty() && notes.is_empty() {
         notes.push("No textual changes are served for this file.".into());

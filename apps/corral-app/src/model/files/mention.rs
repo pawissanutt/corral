@@ -72,9 +72,11 @@ pub fn recorded(detail: &serde_json::Value) -> Option<Version> {
     })
 }
 
-/// Where a review check's notes resolve: the task's project, at the revision its verdict event
-/// recorded (the same run and round), when exactly one such verdict names one. A check never
-/// borrows the task's or a later run's head.
+/// Where a review check's notes resolve: the task's project, at the revision its own verdict
+/// event recorded. That event is written in the check's transaction: the same run, round,
+/// result and notes, within seconds of it. Exactly one loaded event must match; a verdict past
+/// the loaded events, or two alike, leaves the version unrecorded rather than borrowing another
+/// round's, the task's or a later run's head.
 pub fn check_origin(
     feed: &crate::model::daemon::Feed,
     check: &corral_types::Check,
@@ -95,6 +97,18 @@ pub fn check_origin(
                             .get("round")
                             .and_then(serde_json::Value::as_u64)
                             == check.round.map(u64::from)
+                        && event
+                            .detail
+                            .get("approve")
+                            .and_then(serde_json::Value::as_bool)
+                            == Some(check.result == corral_types::CheckResult::Pass)
+                        && event
+                            .detail
+                            .get("notes")
+                            .and_then(serde_json::Value::as_str)
+                            == check.notes.as_deref()
+                        && event.ts.duration_since(check.at).abs()
+                            <= jiff::SignedDuration::from_secs(2)
                 })
                 .collect()
         })

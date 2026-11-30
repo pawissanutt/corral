@@ -28,7 +28,7 @@ fn a_hunks_sides_open_the_recorded_commits_and_name_a_missing_one() {
     let hunk = parse_patch("@@ -16,3 +16,3 @@\n-a\n+b\n c\n-d\n+e\n", true)
         .hunks
         .remove(0);
-    let sides = Sides::of(Some("corral".into()), &page(Some(BASE), Some("é.rs")));
+    let sides = Sides::of(Some("corral".into()), &page(Some(BASE), Some("é.rs")), &[]);
     let base = sides.open("e.rs", &hunk.lines, LineKind::Del).unwrap();
     assert_eq!(
         (base.version, base.path.as_str(), base.lines, base.ask),
@@ -40,11 +40,13 @@ fn a_hunks_sides_open_the_recorded_commits_and_name_a_missing_one() {
         (Version::Commit(HEAD.into()), "e.rs", Some((16, 18)))
     );
 
-    let unrecorded = Sides::of(Some("corral".into()), &page(None, None))
+    // An older corrald names the old path only in the header, quoted: it is decoded.
+    let notes = ["rename from \"\\303\\251.rs\"".to_owned()];
+    let unrecorded = Sides::of(Some("corral".into()), &page(None, None), &notes)
         .open("e.rs", &hunk.lines, LineKind::Del)
         .unwrap();
     assert_eq!(
-        (unrecorded.ask, unrecorded.lines),
-        (Some(Ask::Version), Some((16, 18)))
+        (unrecorded.ask, unrecorded.lines, unrecorded.path.as_str()),
+        (Some(Ask::Version), Some((16, 18)), "é.rs")
     );
 }

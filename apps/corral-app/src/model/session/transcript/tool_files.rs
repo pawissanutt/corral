@@ -61,8 +61,16 @@ fn changes_at(call: &Call<'_>) -> ToolView {
 /// reinterpret absolute paths outside the recorded cwd as worktree-relative paths.
 pub(super) fn open_file(raw: &super::tool::Raw<'_>, cx: super::replay::Cx<'_>) -> Option<ToolView> {
     use crate::model::session::FilesAction;
+    // A task run's worktree opens in the shared preview at the lines the read names; another
+    // session, or a corrald without versioned files, keeps the session Files view.
+    let versioned = cx
+        .feed
+        .capable(corral_protocol::app::VERSIONED_FILES_V1)
+        .then(|| crate::model::files::mention::session_origin(cx.feed, cx.id))
+        .flatten()
+        .and_then(|origin| Some((origin.project, origin.version?)));
     if !matches!(raw.tool, "read" | "write")
-        || !cx.feed.capable(corral_protocol::app::SESSION_FILES_V1)
+        || versioned.is_none() && !cx.feed.capable(corral_protocol::app::SESSION_FILES_V1)
         || !(cx.feed.agents.contains_key(cx.id)
             || cx
                 .feed
@@ -105,14 +113,6 @@ pub(super) fn open_file(raw: &super::tool::Raw<'_>, cx: super::replay::Cx<'_>) -
         return None;
     }
     let path = parts.join("/");
-    // A task run's worktree opens in the shared preview at the lines the read names; another
-    // session, or a corrald without versioned files, keeps the session Files view.
-    let versioned = cx
-        .feed
-        .capable(corral_protocol::app::VERSIONED_FILES_V1)
-        .then(|| crate::model::files::mention::session_origin(cx.feed, cx.id))
-        .flatten()
-        .and_then(|origin| Some((origin.project, origin.version?)));
     Some(ToolView {
         label: "View file",
         action: Action::Files(match versioned {
@@ -199,15 +199,11 @@ fn failure(row: Row, text: &str) -> Row {
 
 /// `:12-40` from the read's offset and limit.
 fn range(args: &Value) -> String {
-    let offset = count_of(args, "offset");
-    let limit = count_of(args, "limit");
-    if offset.is_none() && limit.is_none() {
-        return String::new();
-    }
-    let start = offset.unwrap_or(1);
-    match limit {
-        Some(limit) => format!(":{start}-{}", start + limit.max(1) - 1),
-        None => format!(":{start}"),
+    // The same lines View file opens (`lines`), so the row never names others.
+    match lines(args) {
+        Some((start, end)) if count_of(args, "limit").is_some() => format!(":{start}-{end}"),
+        Some((start, _)) => format!(":{start}"),
+        None => String::new(),
     }
 }
 

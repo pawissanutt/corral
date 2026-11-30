@@ -459,6 +459,9 @@ fn a_structured_read_opens_its_lines_in_the_runs_worktree() {
     );
     task.project = Some("corral".into());
     feed.board_received(1, vec![Task::new(task_row(task))], &[], true);
+    // Versioned files alone, as a corrald off Linux serves them, without session Files.
+    feed.capabilities
+        .remove(corral_protocol::app::SESSION_FILES_V1);
     feed.capabilities
         .insert(corral_protocol::app::VERSIONED_FILES_V1.into());
     assert_eq!(

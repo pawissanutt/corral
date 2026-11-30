@@ -9,13 +9,27 @@ fn artifacts_scanned_with_a_submission_carry_its_commit_and_no_other() {
     cx.engine.config.artifacts.globs.push("report.md".into());
     let id = cx.backlog("publish a report");
     let first = cx.dispatch(&id);
-    let early = first.worktree.join("early.md");
-    fs::write(&early, "written mid-run\n").unwrap();
+    // Attached by the run itself before it submits: same run, before the Done's scan interval.
     let early = cx
         .engine
-        .add_artifact(&id, &early, ArtifactKind::Report, None)
-        .unwrap()
-        .reference();
+        .store
+        .transaction(|store| {
+            cx.engine.add_artifact_in(
+                store,
+                crate::artifacts::ArtifactTarget {
+                    owner: crate::artifacts::ArtifactOwner::Task(&id),
+                    run: Some(&first.id),
+                    actor: Actor::Agent,
+                    replaces: None,
+                    note: Default::default(),
+                },
+                b"written mid-run\n",
+                ArtifactKind::Report,
+                "early.md",
+            )
+        })
+        .unwrap();
+    let early = early.reference();
     fs::write(first.worktree.join("report.md"), "report\n").unwrap();
     cx.done(&id);
     let first_head = cx
