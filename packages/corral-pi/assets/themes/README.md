@@ -71,8 +71,8 @@ with distributions of these palettes. The Unix release installer keeps the notic
 binaries; web builds include it at the site root.
 
 - **Corral:** first-party colors; light, dark and high contrast retain the existing Pi workbench
-  appearance colors. The sidebar roles are adapted from the Corral app's `theme.json`. The app's
-  current NSH appearance remains in effect until the app opts into these roles.
+  appearance colors. The sidebar roles are adapted from the Corral app's `theme.json`. The app draws
+  its original `theme.json` until the owner picks a palette (`apps/corral-app/src/model/palette.rs`).
 - **Dracula:** [classic Dracula color spec](https://spec.draculatheme.com/), with the [upstream MIT
   notice](https://github.com/dracula/dracula-theme/blob/8d33e5492b56740c4857c5ebe7c5d5ab4040caf1/LICENSE).
 - **Nord:** [Nord CSS swatches](https://github.com/nordtheme/nord/blob/1cef71605416a222e57225b544540ce0fcec18d4/src/nord.css)

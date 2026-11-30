@@ -348,10 +348,10 @@ fn header(app: AppState, words: &str) -> AnyElement {
 /// line's tint; long lines wrap rather than leave the row. A terminal says added or deleted by
 /// colour and by the sign again.
 fn diff_line(app: AppState, line: &NumberedLine) -> AnyElement {
-    let (tint, ink) = match line.kind {
-        LineKind::Add => (color(Token::OkBg), Token::Ok),
-        LineKind::Del => (color(Token::FailBg), Token::Fail),
-        LineKind::Context => (AdaptiveColor::TRANSPARENT, Token::Ink4),
+    let (tint, ink, words) = match line.kind {
+        LineKind::Add => (color(Token::DiffAdd), Token::DiffAddInk, Token::DiffAddText),
+        LineKind::Del => (color(Token::DiffDel), Token::DiffDelInk, Token::DiffDelText),
+        LineKind::Context => (AdaptiveColor::TRANSPARENT, Token::Ink4, Token::Ink),
     };
     let number = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
     if app.form == Form::Terminal {
@@ -398,7 +398,7 @@ fn diff_line(app: AppState, line: &NumberedLine) -> AnyElement {
                 .flex_1()
                 .min_w(px(0.0))
                 .pr(px(8.0))
-                .child(code(line.text.clone())),
+                .child(code(line.text.clone()).text_color(color(words))),
         )
         .into_element()
 }

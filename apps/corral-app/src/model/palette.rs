@@ -1,0 +1,191 @@
+//! Named palettes over the app's own theme: which catalog preset fills the light and the dark
+//! appearance slot, and the theme file that results. Pure; `state` applies it with NSH.
+//!
+//! The appearance (System, Light, Dark) stays the separate `ThemeChoice`: System follows the
+//! device and draws the slot of its appearance, Light and Dark draw their slot whatever the
+//! device shows. An empty slot is the app's original `theme.json`, so an owner who never picks
+//! a palette keeps exactly the look they had.
+
+use serde_json::{Map, Value};
+
+use crate::model::theme_catalog::{self, Appearance, Preset};
+
+/// The app's original theme, which every palette is laid over.
+pub const BASE_THEME: &str = include_str!("../../theme.json");
+
+/// Each app token and the catalog role that colours it under a named palette. Tokens are the
+/// app's `theme.json` keys (shadcn's names for those NSH components read); roles are the
+/// shared catalog's, so the pairs the catalog checks for contrast are the pairs drawn.
+const ROLES: &[(&str, &str)] = &[
+    ("background", "background"),
+    ("foreground", "text"),
+    ("card", "surface"),
+    ("card-foreground", "text"),
+    ("popover", "surface_dialog"),
+    ("popover-foreground", "text"),
+    ("primary", "accent"),
+    ("primary-foreground", "on_accent"),
+    ("secondary", "surface_raised"),
+    ("secondary-foreground", "text"),
+    ("muted", "surface_sunken"),
+    ("muted-foreground", "secondary_text"),
+    ("accent", "hover_background"),
+    ("accent-foreground", "text"),
+    ("destructive", "error"),
+    ("border", "border"),
+    ("input", "border_strong"),
+    ("ring", "focus"),
+    ("sidebar", "shell_background"),
+    ("sidebar-foreground", "shell_text"),
+    ("sidebar-accent", "shell_selection"),
+    ("sidebar-accent-foreground", "shell_text"),
+    ("sidebar-border", "shell_border"),
+    ("selection", "selection_background"),
+    ("bg-sunk", "surface_sunken"),
+    ("surface", "surface"),
+    ("surface-2", "surface_key"),
+    ("shell", "shell_background"),
+    ("shell-ink", "shell_text"),
+    ("shell-ink-2", "shell_secondary"),
+    ("shell-sel", "shell_selection"),
+    ("shell-rule", "shell_border"),
+    ("rule", "border"),
+    ("rule-2", "border_strong"),
+    ("ink-2", "text"),
+    ("ink-3", "secondary_text"),
+    ("ink-4", "secondary_text"),
+    ("sel", "selection_background"),
+    ("hover", "hover_background"),
+    ("focus", "focus"),
+    // Statuses: each ink on its own paired fill, as the catalog checks them. A status is
+    // also always said by a word or glyph, so two sharing a hue stay told apart.
+    ("you", "warning"),
+    ("you-bg", "warning_background"),
+    ("corral", "accent"),
+    ("corral-bg", "selection_background"),
+    ("worker", "info"),
+    ("worker-bg", "info_background"),
+    ("held", "warning"),
+    ("held-bg", "warning_background"),
+    ("fail", "error"),
+    ("fail-bg", "error_background"),
+    ("ok", "success"),
+    ("ok-bg", "success_background"),
+    ("diff-add", "diff_added_background"),
+    ("diff-add-ink", "diff_added_text"),
+    ("diff-add-text", "diff_added_text"),
+    ("diff-del", "diff_removed_background"),
+    ("diff-del-ink", "diff_removed_text"),
+    ("diff-del-text", "diff_removed_text"),
+];
+
+/// The preset chosen for each appearance slot, as stored: `None` is the original theme. A
+/// stored ID is kept as written, even one this build does not know, so a newer build's choice
+/// survives a downgrade; drawing falls back without rewriting it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Palettes {
+    pub light: Option<String>,
+    pub dark: Option<String>,
+}
+
+/// What the stored word names: `original` (or nothing) is the app's own theme.
+pub const ORIGINAL: &str = "original";
+
+/// A stored slot's preset ID, `None` for the original theme.
+pub fn parse_slot(stored: Option<&str>) -> Option<String> {
+    stored
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != ORIGINAL)
+        .map(str::to_owned)
+}
+
+/// The word stored for a slot.
+pub fn slot_slug(id: Option<&str>) -> &str {
+    id.unwrap_or(ORIGINAL)
+}
+
+impl Palettes {
+    pub fn slot(&self, appearance: Appearance) -> Option<&str> {
+        match appearance {
+            Appearance::Light => self.light.as_deref(),
+            Appearance::Dark => self.dark.as_deref(),
+        }
+    }
+
+    pub fn set(&mut self, appearance: Appearance, id: Option<String>) {
+        match appearance {
+            Appearance::Light => self.light = id,
+            Appearance::Dark => self.dark = id,
+        }
+    }
+
+    /// Whether every slot is the original theme.
+    pub fn original(&self) -> bool {
+        self.light.is_none() && self.dark.is_none()
+    }
+}
+
+/// The preset a slot draws: none for the original theme, a known one of the slot's appearance,
+/// else the catalog's default for it (an unknown or wrong-appearance ID).
+pub fn drawn(id: Option<&str>, appearance: Appearance) -> Option<(&'static str, &'static Preset)> {
+    let catalog = theme_catalog::catalog().ok()?;
+    id.and_then(|id| catalog.resolve_slot(Some(id), appearance))
+}
+
+/// The choices a slot offers: the original theme first, then the catalog's presets of that
+/// appearance, Corral's first, each by its stable ID and label.
+pub fn choices(appearance: Appearance) -> Vec<(Option<&'static str>, &'static str)> {
+    let mut presets: Vec<(&'static str, &'static Preset)> = theme_catalog::catalog()
+        .map(|catalog| {
+            catalog
+                .presets
+                .iter()
+                .filter(|(_, preset)| preset.appearance == appearance)
+                .map(|(id, preset)| (id.as_str(), preset))
+                .collect()
+        })
+        .unwrap_or_default();
+    presets.sort_by_key(|(id, preset)| (preset.family != "corral", *id));
+    std::iter::once((None, "Original"))
+        .chain(
+            presets
+                .into_iter()
+                .map(|(id, preset)| (Some(id), preset.label.as_str())),
+        )
+        .collect()
+}
+
+/// The theme file for `palettes`: `None` when both slots draw the original theme (the app
+/// keeps the tokens it launched with), else `theme.json` with each named slot's colours in
+/// place of that appearance's. `catalog_colors` is false where the catalog's colours cannot be
+/// painted, so the original theme draws there.
+pub fn theme(palettes: &Palettes, catalog_colors: bool) -> Option<String> {
+    if !catalog_colors {
+        return None;
+    }
+    let light = drawn(palettes.light.as_deref(), Appearance::Light);
+    let dark = drawn(palettes.dark.as_deref(), Appearance::Dark);
+    if light.is_none() && dark.is_none() {
+        return None;
+    }
+    let mut base: Value = serde_json::from_str(BASE_THEME).ok()?;
+    let vars = base.get_mut("cssVars")?;
+    for (slot, preset) in [("light", light), ("dark", dark)] {
+        if let (Some((_, preset)), Some(Value::Object(colors))) = (preset, vars.get_mut(slot)) {
+            overlay(colors, preset);
+        }
+    }
+    serde_json::to_string(&base).ok()
+}
+
+fn overlay(colors: &mut Map<String, Value>, preset: &Preset) {
+    for (token, role) in ROLES {
+        if let Some(value) = preset.roles.get(*role) {
+            colors.insert((*token).to_owned(), Value::String(value.clone()));
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "palette_tests.rs"]
+mod tests;

@@ -54,6 +54,8 @@ pub mod live;
 pub mod nav;
 /// The one next step of a task or a session.
 pub mod next;
+/// Named palettes in the app's appearance slots.
+pub mod palette;
 pub mod pane;
 /// Run, gate, review and land as marks, sentences and a plain phrase.
 pub mod pipeline;

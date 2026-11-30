@@ -504,3 +504,46 @@ fn an_inbox_handoff_artifact_opens_the_artifact() {
     app.press(&format!("id:{cite}")).unwrap();
     app.wait_for("id:artifact-full").unwrap();
 }
+
+/// A named palette redraws the open page at once, without a restart or a reconnect, and stays
+/// on this device; Original brings back the theme an owner who never picked one keeps.
+#[test]
+fn a_palette_redraws_the_open_page_and_original_restores_it() {
+    let storage = MemoryStorage::new([
+        ("corral.destination".to_owned(), "settings".to_owned()),
+        ("corral.settings".to_owned(), "general".to_owned()),
+        ("corral.theme".to_owned(), "dark".to_owned()),
+    ]);
+    let mut config = desktop();
+    config.storage = Some(storage.clone());
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:seg-palette-dark-0").unwrap();
+    // The chosen theme option's words are drawn in the theme's body ink.
+    let fill = |screen: &nsh_testing::Screen| {
+        screen
+            .span_style("id:seg-theme-2 >> text:Dark")
+            .ok()
+            .map(|style| format!("{:?}", style.color))
+    };
+    let original = fill(app.screen());
+    assert!(original.is_some());
+
+    app.press("text:Dracula Dark").unwrap();
+    app.wait_until("the palette's fill", Duration::from_secs(5), |screen| {
+        fill(screen) != original
+    })
+    .unwrap();
+    assert_eq!(
+        storage
+            .entries()
+            .get("corral.palette.dark")
+            .map(String::as_str),
+        Some("dracula-dark")
+    );
+
+    app.press("id:seg-palette-dark-0").unwrap();
+    app.wait_until("the original fill", Duration::from_secs(5), |screen| {
+        fill(screen) == original
+    })
+    .unwrap();
+}

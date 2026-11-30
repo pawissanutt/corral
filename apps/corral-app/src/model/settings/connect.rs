@@ -377,6 +377,13 @@ pub const THEMES: [(ThemeChoice, &str); 3] = [
     (ThemeChoice::Dark, "Dark"),
 ];
 
+/// How the palettes meet the theme choice, under the palette rows.
+pub const PALETTE_NOTE: &str = "System draws the palette of this device's appearance; Light and Dark always draw theirs. Original is Corral's look before palettes.";
+
+/// Why a terminal offers no palette.
+pub const PALETTE_TERMINAL: &str =
+    "This terminal draws Corral in its own colours. Palettes apply on desktop, web and phone.";
+
 /// The wide sidebar choices; a narrow window folds the sidebar to its rail whatever is chosen.
 pub const SIDEBAR: [(SidebarPref, &str); 3] = [
     (SidebarPref::Auto, "Automatic"),

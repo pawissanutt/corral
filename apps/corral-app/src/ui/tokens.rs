@@ -42,6 +42,14 @@ pub enum Token {
     FailBg,
     Ok,
     OkBg,
+    /// A diff's added row: its fill, its sign and terminal ink, and its code on the fill.
+    DiffAdd,
+    DiffAddInk,
+    DiffAddText,
+    /// A diff's removed row, as `DiffAdd*`.
+    DiffDel,
+    DiffDelInk,
+    DiffDelText,
 }
 
 impl Token {
@@ -82,11 +90,18 @@ impl Token {
             Token::FailBg => "fail-bg",
             Token::Ok => "ok",
             Token::OkBg => "ok-bg",
+            Token::DiffAdd => "diff-add",
+            Token::DiffAddInk => "diff-add-ink",
+            Token::DiffAddText => "diff-add-text",
+            Token::DiffDel => "diff-del",
+            Token::DiffDelInk => "diff-del-ink",
+            Token::DiffDelText => "diff-del-text",
         }
     }
 }
 
-/// The token's colour from the theme (light and dark values, switched natively). A token the theme
+/// The token's colour from the theme (light and dark values, switched natively; a named palette
+/// replaces the theme while the app runs, `state::palette`). A token the theme
 /// lacks falls back to the theme's foreground, so a typo shows instead of crashing.
 pub fn color(token: Token) -> AdaptiveColor {
     let theme = nsh_base::theme();

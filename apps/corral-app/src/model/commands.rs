@@ -124,6 +124,11 @@ pub enum Action {
     OpenFile,
     /// Change the persisted appearance.
     Theme(ThemeChoice),
+    /// Draw a named palette (`None`: the original theme) in an appearance slot.
+    Palette(
+        crate::model::theme_catalog::Appearance,
+        Option<&'static str>,
+    ),
     /// Select live transport, explicit preview, or disconnected data.
     Data(DataState),
     /// Show the global hotkey demo window.
@@ -316,6 +321,32 @@ pub fn commands(
                 )
             }),
     );
+    for (appearance, slot) in [
+        (crate::model::theme_catalog::Appearance::Light, "Light"),
+        (crate::model::theme_catalog::Appearance::Dark, "Dark"),
+    ]
+    .into_iter()
+    // A terminal draws in its own colours (`state::palette`).
+    .filter(|_| form != Form::Terminal)
+    {
+        rows.extend(
+            crate::model::palette::choices(appearance)
+                .into_iter()
+                .map(|(id, label)| {
+                    row(
+                        format!(
+                            "palette:{}:{}",
+                            slot.to_ascii_lowercase(),
+                            crate::model::palette::slot_slug(id)
+                        ),
+                        "Appearance",
+                        format!("{slot} palette: {label}"),
+                        None,
+                        Action::Palette(appearance, id),
+                    )
+                }),
+        );
+    }
     rows.extend(
         [
             DataState::Fixture,

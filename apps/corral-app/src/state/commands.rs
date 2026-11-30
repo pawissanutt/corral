@@ -34,6 +34,7 @@ impl AppState {
             Action::SidePane => self.toggle_pane(),
             Action::OpenFile => self.open_file_finder(),
             Action::Theme(theme) => self.set_theme(theme),
+            Action::Palette(appearance, id) => self.set_palette(appearance, id),
             Action::Data(data) => self.set_data(data),
             Action::Hotkey => self.hotkey.set(true),
             Action::Share => {

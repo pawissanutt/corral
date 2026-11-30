@@ -355,9 +355,15 @@ fn seg_fitted<T: Copy + PartialEq + 'static>(
     compact: bool,
 ) -> AnyElement {
     let form = app.form;
+    // Past a few options a group wraps at its words' width rather than squeeze each option.
+    let many = options.len() > 4;
+    let compact = compact || many;
     let current = computed(selected);
     let pick: Rc<dyn Fn(T)> = Rc::new(on_pick);
-    let group = toggle_group().flex_row().items_center();
+    let group = toggle_group()
+        .flex_row()
+        .items_center()
+        .when(many, |group| group.flex_wrap());
     let group = match form {
         Form::Terminal => group.gap(px(8.0)),
         Form::Desktop => group

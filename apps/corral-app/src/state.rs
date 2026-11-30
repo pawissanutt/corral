@@ -16,6 +16,7 @@ mod inbox;
 mod keys;
 mod live;
 mod ops;
+mod palette;
 mod pane;
 mod preview;
 mod projects;
@@ -55,6 +56,8 @@ pub struct AppState {
     pub data: Signal<DataState>,
     pub feed: source::FeedSource,
     pub theme: Signal<ThemeChoice>,
+    /// The named palette of each appearance slot on this device (`state::palette`).
+    pub palettes: Signal<crate::model::palette::Palettes>,
     /// The transport writes here even while the explicitly selected synthetic feed is shown.
     daemon_feed: Signal<daemon::Feed>,
     /// Invalidates a system picker opened before a data-source change.
@@ -251,6 +254,7 @@ impl AppState {
             theme: signal(
                 preference(THEME_KEY, ThemeChoice::from_slug).unwrap_or(ThemeChoice::System),
             ),
+            palettes: signal(palette::load()),
             sidebar: signal(preference(SIDEBAR_KEY, SidebarPref::from_slug).unwrap_or_default()),
             raw_tools: signal(crate::model::settings::connect::raw_tools(
                 Storage::get_item(RAW_TOOLS_KEY).as_deref(),
@@ -854,6 +858,7 @@ impl AppState {
             );
             untracked(|| session.update_each(|state| state.set_raw_tools(allowed)));
         });
+        palette::install(self);
     }
 }
 

@@ -269,8 +269,8 @@ fn half(form: Form, line: Option<&NumberedLine>, new_side: bool) -> AnyElement {
 /// deleted, the sign says it again, the highlighted word is bold.
 fn terminal_line(line: &NumberedLine) -> AnyElement {
     let ink = color(match line.kind {
-        LineKind::Add => Token::Ok,
-        LineKind::Del => Token::Fail,
+        LineKind::Add => Token::DiffAddInk,
+        LineKind::Del => Token::DiffDelInk,
         LineKind::Context => Token::Ink,
     });
     let number = |n: Option<u32>| n.map_or_else(|| "    ".to_owned(), |n| format!("{n:>4}"));
@@ -335,16 +335,16 @@ fn pieces(line: &NumberedLine) -> (&str, Option<&str>, &str) {
 
 fn tint(kind: LineKind) -> AdaptiveColor {
     match kind {
-        LineKind::Add => color(Token::OkBg),
-        LineKind::Del => color(Token::FailBg),
+        LineKind::Add => color(Token::DiffAdd),
+        LineKind::Del => color(Token::DiffDel),
         LineKind::Context => AdaptiveColor::TRANSPARENT,
     }
 }
 
 fn word_fill(kind: LineKind) -> AdaptiveColor {
     match kind {
-        LineKind::Add => color(Token::Ok).opacity(WORD_ALPHA),
-        LineKind::Del => color(Token::Fail).opacity(WORD_ALPHA),
+        LineKind::Add => color(Token::DiffAddInk).opacity(WORD_ALPHA),
+        LineKind::Del => color(Token::DiffDelInk).opacity(WORD_ALPHA),
         LineKind::Context => AdaptiveColor::TRANSPARENT,
     }
 }
@@ -380,8 +380,8 @@ fn gutter(form: Form, number: Option<u32>) -> AnyElement {
 
 fn sign(form: Form, line: &NumberedLine) -> AnyElement {
     let ink = match line.kind {
-        LineKind::Add => color(Token::Ok),
-        LineKind::Del => color(Token::Fail),
+        LineKind::Add => color(Token::DiffAddInk),
+        LineKind::Del => color(Token::DiffDelInk),
         LineKind::Context => color(Token::Ink4),
     };
     view()
@@ -407,7 +407,11 @@ fn code_cell(form: Form, line: &NumberedLine) -> AnyElement {
                 .font_family(FONT_MONO)
                 .text_size(px(code_size(form)))
                 .line_height(px(LINE))
-                .text_color(color(Token::Ink))
+                .text_color(color(match line.kind {
+                    LineKind::Add => Token::DiffAddText,
+                    LineKind::Del => Token::DiffDelText,
+                    LineKind::Context => Token::Ink,
+                }))
                 .child(before.to_owned())
                 .children(word.map(|word| {
                     text(word.to_owned())
