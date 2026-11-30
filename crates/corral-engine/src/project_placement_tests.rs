@@ -63,11 +63,14 @@ fn placement_accept_creates_once_and_records_the_actual_new_folder_and_revision(
     let item = filing(&engine, original.clone());
     assert_eq!(item.kind, InboxKind::DocumentPlacement);
     assert_eq!(item.from, Actor::Agent);
-    assert_eq!(item.artifacts, [artifact.clone()]);
+    assert_eq!(item.artifacts.as_slice(), std::slice::from_ref(&artifact));
     let mut padded = original.clone();
     padded.artifact = artifact.replace(':', ":0");
     assert_eq!(filing(&engine, padded).id, item.id);
-    assert_eq!(list(&engine, InboxView::ToReview), [item.clone()]);
+    assert_eq!(
+        list(&engine, InboxView::ToReview),
+        std::slice::from_ref(&item)
+    );
     assert_eq!(engine.document_tree("project").unwrap(), before);
     assert!(decide(&engine, &item.id, PlacementDecision::Accept).is_err());
 
@@ -81,7 +84,10 @@ fn placement_accept_creates_once_and_records_the_actual_new_folder_and_revision(
     assert!(decide(&engine, &item.id, PlacementDecision::Dismiss).is_err());
     assert_eq!(filing(&engine, original), settled);
     assert!(list(&engine, InboxView::ToReview).is_empty());
-    assert_eq!(list(&engine, InboxView::History), [settled.clone()]);
+    assert_eq!(
+        list(&engine, InboxView::History),
+        std::slice::from_ref(&settled)
+    );
     let outcome = settled.outcome.unwrap();
     assert_eq!(outcome.resolution, InboxResolution::Accepted);
     let result = outcome.placement.unwrap();
