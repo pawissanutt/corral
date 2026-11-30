@@ -13,10 +13,11 @@ type DialogSettlement =
   | { kind: "answered"; answers: readonly CardAnswer[]; by: AnswerSource }
   | { kind: "cancelled"; reason: "dismissed" | "expired" | "closed"; by?: AnswerSource };
 /** A watcher can receive a put-aside notice without the underlying card settling. */
-/** An entry that answered without saying otherwise took this request's own answer. */
+/** An entry that answered without saying otherwise took this request's own answer; a plan
+ * approval `preparing` was taken too, and its outcome follows by its epoch. */
 function accept(by: AnswerSource, status: AnswerStatus): AnswerStatus {
   if (by.source === "remote" && by.accepted === undefined) {
-    by.accepted = status === "delivered" || status === "answered" || status === "started";
+    by.accepted = status === "delivered" || status === "answered" || status === "started" || status === "preparing";
   }
   return status;
 }

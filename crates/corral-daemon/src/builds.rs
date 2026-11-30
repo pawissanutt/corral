@@ -366,9 +366,23 @@ impl Build {
                 .collect(),
         };
         // Briefs and questions are listed up to a cap: a full list may leave cards out.
+        let failed = page
+            .as_ref()
+            .and_then(|state| state.plan_mode.as_ref())
+            .and_then(|plan| {
+                let host = plan.approval_host.as_ref()?;
+                Some(
+                    plan.approval_failures
+                        .iter()
+                        .map(|failure| (host.clone(), failure.epoch.clone()))
+                        .collect(),
+                )
+            })
+            .unwrap_or_default();
         let pending = HeldCards {
             complete: cards.len() < crate::inbox_cards::LISTED_MAX,
             cards,
+            failed,
         };
         let offline = acp
             .filter(|_| live.is_none())
@@ -608,6 +622,12 @@ pub(crate) fn resolve(shared: &Shared, id: &str, managed_exit: bool) -> Result<S
         ended,
         unreachable,
     })
+}
+
+/// The project build `id` belongs to, if it is a build.
+pub(crate) fn project_of(shared: &Shared, id: &str) -> Option<String> {
+    let root = shared.build_data_root().ok()?.join("build");
+    Build::read(shared.root(), &root, id).ok()??.record.project
 }
 
 #[cfg(test)]

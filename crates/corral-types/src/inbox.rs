@@ -127,6 +127,22 @@ pub struct InboxItem {
     /// only on that card (`session.card.answer`), never by an ordinary reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<InboxCard>,
+    /// An answer its host took and is still carrying out (a plan approval `preparing`): the
+    /// item stays open until the host reports this attempt failed, which drops it, or the card
+    /// leaves without such a failure, which makes it the outcome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<InboxAttempt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxAttempt {
+    /// The host instance and its attempt counter, as its plan-mode state reports them.
+    pub host: String,
+    pub epoch: String,
+    pub by: Actor,
+    pub at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// A session host's question card: the session (`T-12_R1` for a task's run, `A-3` for a

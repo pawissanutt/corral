@@ -5,7 +5,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use anyhow::Result;
-use corral_engine::inbox::SessionCard;
+use corral_engine::inbox::{CardScope, SessionCard, SessionSeen};
 use corral_protocol::{
     rows::{AssistantRow, AssistantState},
     session_host::{CardAnswer, SessionCardAnswered},
@@ -28,6 +28,9 @@ pub(crate) struct PendingCard {
 pub(crate) struct HeldCards {
     pub cards: Vec<PendingCard>,
     pub complete: bool,
+    /// The answer attempts its host reports failed, as (host, epoch): a plan approval that
+    /// was `preparing` and did not start.
+    pub failed: Vec<(String, String)>,
 }
 
 /// How many cards a host lists at most (`briefedCards`, `PENDING_MAX`).
@@ -52,11 +55,10 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, HeldCards)]) -> 
         .collect();
     // A probe that failed, a host not running or a list cut short says nothing about a card
     // missing from it: keep its item open.
-    let sessions: Vec<String> = rows
+    let sessions: Vec<SessionSeen> = rows
         .iter()
         .filter(|(_, held)| held.complete)
-        .map(|(row, _)| row)
-        .filter(|row| {
+        .filter(|(row, _)| {
             matches!(
                 row.state,
                 AssistantState::Waiting
@@ -67,7 +69,12 @@ pub(crate) fn reconcile(shared: &Shared, rows: &[(AssistantRow, HeldCards)]) -> 
                     | AssistantState::Ended
             )
         })
-        .map(|row| row.id.clone())
+        .map(|(row, held)| SessionSeen {
+            session: row.id.clone(),
+            // Ended by the owner: its cards will never be answered, which is not an answer.
+            ended: row.state == AssistantState::Ended,
+            failed: held.failed.clone(),
+        })
         .collect();
     let mut hasher = DefaultHasher::new();
     (&sessions, &cards).hash(&mut hasher);
@@ -94,12 +101,8 @@ pub(crate) fn answered(
     dismiss: bool,
     reply: &SessionCardAnswered,
 ) -> Result<()> {
-    // `started` is an exit or plan the host accepted and carries out. A dismissal is never an
-    // answer, whatever the host does with it; `preparing` can still fail and leave the card.
-    if dismiss
-        || reply.accepted != Some(true)
-        || !matches!(reply.status.as_str(), "delivered" | "answered" | "started")
-    {
+    // A dismissal is never an answer, whatever the host does with it.
+    if dismiss || reply.accepted != Some(true) {
         return Ok(());
     }
     let choices: Vec<String> = answers
@@ -111,11 +114,28 @@ pub(crate) fn answered(
         .filter_map(|answer| answer.text.as_deref())
         .collect::<Vec<_>>()
         .join("; ");
-    shared.engine()?.inbox_card_answered(
-        session,
-        card,
-        &choices,
-        Some(text.as_str()).filter(|text| !text.is_empty()),
-    )?;
+    let text = Some(text.as_str()).filter(|text| !text.is_empty());
+    // The session's project and focus, as a pass over its rows would find them.
+    let scope = CardScope {
+        project: crate::builds::project_of(shared, session),
+        task: crate::assistant::focus_of(shared, session),
+    };
+    let engine = shared.engine()?;
+    match (
+        reply.status.as_str(),
+        &reply.approval_host,
+        &reply.approval_epoch,
+    ) {
+        // `started` is an exit or plan the host accepted and carries out.
+        ("delivered" | "answered" | "started", _, _) => {
+            engine.inbox_card_answered(session, card, &choices, text, &scope)?;
+        }
+        // A plan approval being prepared can still fail: kept as this attempt until the host
+        // reports how it ended.
+        ("preparing", Some(host), Some(epoch)) => {
+            engine.inbox_card_attempt(session, card, host, epoch, &choices, text, &scope)?;
+        }
+        _ => {}
+    }
     Ok(())
 }

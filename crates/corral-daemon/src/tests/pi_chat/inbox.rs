@@ -190,3 +190,34 @@ fn an_accepted_build_exit_is_recorded_with_its_choice() {
     assert_eq!(outcome.resolution, InboxResolution::Answered);
     assert_eq!(outcome.note.as_deref(), Some("land"));
 }
+
+/// Ending a chat settles its waiting question as stopped, not answered, rather than leaving it
+/// in To review pointing at a card no host will ever show again.
+#[test]
+fn ending_a_chat_stops_its_waiting_question() {
+    let (fixture, placement) = chat_fixture();
+    crate::topics::start_session_live(fixture.shared()).unwrap();
+    let path = fixture.unix_server();
+    let mut owner = Client::connect(&path);
+    let sent: SessionSent = owner.ok(SESSION_SEND, quick_send("first", "first chat"));
+    text(&mut watch(&path, &sent.session), "assistant live text");
+    placement.state(&sent.session).lock().unwrap().questions = vec![json!({
+        "id": "q-1", "card": "q-1", "approval": false, "question": "Which branch?",
+    })];
+    crate::assistant::rows(fixture.shared(), true).unwrap();
+    assert_eq!(inbox(&mut owner, false, None).len(), 1);
+    owner.ok::<Value>(
+        ASSISTANT_SESSION,
+        AssistantSessionOp::End {
+            session: sent.session.clone(),
+        },
+    );
+    crate::assistant::rows(fixture.shared(), true).unwrap();
+    assert!(inbox(&mut owner, false, None).is_empty());
+    let history = inbox(&mut owner, true, None);
+    assert_eq!(history.len(), 1, "{history:?}");
+    assert_eq!(
+        history[0].outcome.as_ref().unwrap().resolution,
+        InboxResolution::Stopped
+    );
+}

@@ -447,8 +447,10 @@ test("a prompt whose preflight ends while an approval compacts the context does 
       const approve = registry.get("card_answer")!;
       const request = { card: review, answers: answer, expected_model: by.expectedModel };
       try {
-        const ack = await approve(request) as { status: string; approval_epoch: string; approval_host: string };
+        const ack = await approve(request) as { status: string; accepted?: boolean; approval_epoch: string; approval_host: string };
         expect(ack.status).toBe("preparing");
+        // Taken as this request's answer; corrald follows its outcome by the epoch.
+        expect(ack.accepted).toBeTrue();
         expect(ack.approval_epoch).toBe(plan.brief()?.approval_epoch);
         expect(ack.approval_host).toBe(plan.brief()?.approval_host);
         await held;

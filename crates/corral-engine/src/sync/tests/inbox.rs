@@ -91,12 +91,24 @@ fn a_tool_approval_is_bound_to_its_card_and_never_kept() {
     let choice = ["allow_once".to_owned()];
     let answered = f
         .engine
-        .inbox_card_answered("T-001_R1", "q-approve", &choice, Some(MARKER))
+        .inbox_card_answered(
+            "T-001_R1",
+            "q-approve",
+            &choice,
+            Some(MARKER),
+            &crate::inbox::CardScope::default(),
+        )
         .unwrap();
     assert!(answered.is_some());
     let again = f
         .engine
-        .inbox_card_answered("T-001_R1", "q-approve", &choice, None)
+        .inbox_card_answered(
+            "T-001_R1",
+            "q-approve",
+            &choice,
+            None,
+            &crate::inbox::CardScope::default(),
+        )
         .unwrap();
     assert!(again.is_none(), "a duplicate answer records nothing");
     assert_eq!(

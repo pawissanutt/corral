@@ -27,8 +27,12 @@ How a question is answered depends on what holds it, and both surfaces use the s
   refuses a stale or already answered card before anything happens. corrald records the outcome
   only when the host took this request's own answer (`accepted: true` on its reply, never for a
   status an earlier or concurrent answer left behind) and confirms or accepts it (`delivered`, `answered`, or `started` for an
-  exit or plan it carries out), with the chosen option; a dismissal records nothing, and a plan
-  review still `preparing` stays open until its card is gone. A card answered before corrald saw it still gets one item, and one a newer block
+  exit or plan it carries out), with the chosen option; a dismissal records nothing. A plan approval
+  the host is still `preparing` is kept on the open item as that attempt (the host and epoch
+  its reply names); the host's plan state reporting that attempt failed drops it and the
+  review stays in To review, and only a card that leaves without such a failure makes it the
+  outcome. An answer recorded before any pass saw its card is filed under its session's project
+  and focus, as a pass would have filed it. A card answered before corrald saw it still gets one item, and one a newer block
   superseded first keeps the answer as its outcome; a card answered once is never answered
   again on another item. The confirmed
   answer to a task's card ends that task's block at once, whatever the next poll finds; a host
@@ -55,7 +59,8 @@ corrald brings chats' and builds' cards to the Inbox whenever it reads their row
 that follows builds (the app does): every card a host holds is its own item, not only the one
 its row shows. A host lists at most eight; from a full list corrald infers nothing about the
 cards missing from it; otherwise a card the session no longer holds moves to History as
-answered in the session (`resumed`). A host it cannot read leaves the items open rather than calling the cards
+answered in the session (`resumed`). Ending a chat or build stops its open cards (`stopped`):
+they were never answered. A host it cannot read leaves the items open rather than calling the cards
 gone. A build's waiting card (a question, a plan review or its exit) becomes an item titled by
 the build; its card title stays on the card, since corrald cannot tell an approval's from it.
 

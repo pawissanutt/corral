@@ -9,8 +9,8 @@ use corral_types::{
     Actor, Blocked, EventKind, Next,
     inbox::{
         APPROVAL_SUMMARY, INBOX_ARTIFACTS_MAX, INBOX_KEY_MAX, INBOX_SUMMARY_MAX, INBOX_TITLE_MAX,
-        InboxCard, InboxItem, InboxKind, InboxOutcome, InboxResolution, InboxView, NewHandoff,
-        bounded,
+        InboxAttempt, InboxCard, InboxItem, InboxKind, InboxOutcome, InboxResolution, InboxView,
+        NewHandoff, bounded,
     },
 };
 use jiff::Timestamp;
@@ -25,7 +25,7 @@ use crate::{
 
 #[path = "inbox_cards.rs"]
 mod cards;
-pub use cards::SessionCard;
+pub use cards::{CardScope, SessionCard, SessionSeen};
 
 pub(crate) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS inbox (
@@ -302,6 +302,7 @@ impl Store {
             },
             artifacts: Vec::new(),
             from: actor,
+            attempt: None,
             created: now,
             read: None,
             outcome: None,
@@ -558,6 +559,7 @@ impl Engine {
                 summary,
                 artifacts,
                 from: self.actor,
+                attempt: None,
                 created: Timestamp::now(),
                 read: None,
                 outcome: None,

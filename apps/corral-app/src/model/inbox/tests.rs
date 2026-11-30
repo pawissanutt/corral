@@ -17,6 +17,7 @@ fn item(id: &str, kind: InboxKind, read: bool) -> InboxItem {
         summary: None,
         artifacts: Vec::new(),
         from: Actor::Agent,
+        attempt: None,
         created: jiff::Timestamp::UNIX_EPOCH,
         read: read.then_some(jiff::Timestamp::UNIX_EPOCH),
         card: None,

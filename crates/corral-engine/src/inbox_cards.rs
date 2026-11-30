@@ -16,21 +16,86 @@ pub struct SessionCard {
     pub summary: Option<String>,
 }
 
+/// A session a pass read completely: every card it holds is among the pass's cards.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SessionSeen {
+    pub session: String,
+    /// The owner ended it: its cards will never be answered.
+    pub ended: bool,
+    /// The answer attempts its host reports failed, as (host, epoch).
+    pub failed: Vec<(String, String)>,
+}
+
+/// Where a card's session belongs, for an answer recorded before any pass saw the card.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardScope {
+    pub project: Option<String>,
+    pub task: Option<String>,
+}
+
 /// What one pass over the sessions' cards changes.
 #[derive(Default)]
 struct CardChanges<'a> {
-    /// Open items whose card the session no longer holds.
-    gone: Vec<InboxItem>,
+    /// Open items whose card the session no longer holds, and how they ended.
+    gone: Vec<(InboxItem, InboxOutcome)>,
     /// Cards held without an item.
     new: Vec<&'a SessionCard>,
     /// Items a pass closed as gone whose card the session still holds.
     back: Vec<InboxItem>,
+    /// Held items whose attempt the host reports failed.
+    failed: Vec<InboxItem>,
 }
 
 impl CardChanges<'_> {
     fn is_empty(&self) -> bool {
-        self.gone.is_empty() && self.new.is_empty() && self.back.is_empty()
+        self.gone.is_empty()
+            && self.new.is_empty()
+            && self.back.is_empty()
+            && self.failed.is_empty()
     }
+}
+
+fn failed(seen: &SessionSeen, attempt: &InboxAttempt) -> bool {
+    seen.failed
+        .iter()
+        .any(|(host, epoch)| *host == attempt.host && *epoch == attempt.epoch)
+}
+
+/// How an open item ends when its session no longer holds its card.
+fn departure(seen: &SessionSeen, item: &InboxItem) -> InboxOutcome {
+    let auto = |resolution| InboxOutcome {
+        resolution,
+        at: Timestamp::now(),
+        by: Actor::Auto,
+        seq: None,
+        note: None,
+    };
+    match &item.attempt {
+        _ if seen.ended => auto(InboxResolution::Stopped),
+        // The answer the host took left with its card and never failed: it is the decision.
+        Some(attempt) if !failed(seen, attempt) => InboxOutcome {
+            resolution: InboxResolution::Answered,
+            at: Timestamp::now(),
+            by: attempt.by,
+            seq: None,
+            note: attempt.note.clone(),
+        },
+        _ => auto(InboxResolution::Resumed),
+    }
+}
+
+/// What an item keeps of a card answer: the chosen options and, except for an approval, the
+/// owner's words.
+fn answer_note(item: &InboxItem, choices: &[String], text: Option<&str>) -> Option<String> {
+    let approval = item.card.as_ref().is_some_and(|card| card.approval);
+    let mut words = choices.join(", ");
+    if !approval && let Some(text) = text.map(str::trim).filter(|text| !text.is_empty()) {
+        if !words.is_empty() {
+            words.push_str(": ");
+        }
+        words.push_str(text);
+    }
+    Some(bounded(&words, INBOX_SUMMARY_MAX)).filter(|note| !note.is_empty())
 }
 
 /// The task a run's session names (`T-12_R1`), if it is one.
@@ -155,7 +220,12 @@ impl Store {
 
     /// A card answered before any pass saw it: an item of its own, so its answer is in History.
     /// None once any item names the card (answered already, or a duplicate).
-    fn unseen_card(&self, session: &str, card: &str) -> Result<Option<InboxItem>> {
+    fn unseen_card(
+        &self,
+        session: &str,
+        card: &str,
+        scope: &CardScope,
+    ) -> Result<Option<InboxItem>> {
         let named: bool = self
             .connection
             .query_row(
@@ -167,10 +237,16 @@ impl Store {
         if named {
             return Ok(None);
         }
-        let task = run_task(session).map(str::to_owned);
-        let project = match &task {
-            Some(task) => self.get_task(task)?.and_then(|task| task.project),
-            None => None,
+        // The session's own scope, as a pass would have found it, so a project's History
+        // holds the answer whichever came first.
+        let task = scope
+            .task
+            .clone()
+            .or_else(|| run_task(session).map(str::to_owned));
+        let project = match (&scope.project, &task) {
+            (Some(project), _) => Some(project.clone()),
+            (None, Some(task)) => self.get_task(task)?.and_then(|task| task.project),
+            (None, None) => None,
         };
         let mut item = InboxItem {
             id: String::new(),
@@ -184,6 +260,7 @@ impl Store {
             summary: Some(APPROVAL_SUMMARY.to_owned()),
             artifacts: Vec::new(),
             from: Actor::Auto,
+            attempt: None,
             created: Timestamp::now(),
             read: None,
             outcome: None,
@@ -227,21 +304,31 @@ impl Store {
     /// shows, and shown cards without an item.
     fn card_changes<'a>(
         &self,
-        sessions: &[String],
+        sessions: &[SessionSeen],
         current: &'a [SessionCard],
     ) -> Result<CardChanges<'a>> {
         let mut changes = CardChanges::default();
-        for session in sessions {
-            changes.gone.extend(
-                self.open_where("card_session=?1 AND substr(source,1,5)='card:'", [session])?
-                    .into_iter()
-                    .filter(|item| {
-                        !current.iter().any(|card| {
-                            &card.session == session
-                                && item.card.as_ref().is_some_and(|held| held.id == card.card)
-                        })
-                    }),
-            );
+        for seen in sessions {
+            let open = self.open_where(
+                "card_session=?1 AND substr(source,1,5)='card:'",
+                [&seen.session],
+            )?;
+            for item in open {
+                let held = current.iter().any(|card| {
+                    card.session == seen.session
+                        && item.card.as_ref().is_some_and(|held| held.id == card.card)
+                });
+                if !held {
+                    let outcome = departure(seen, &item);
+                    changes.gone.push((item, outcome));
+                } else if item
+                    .attempt
+                    .as_ref()
+                    .is_some_and(|attempt| failed(seen, attempt))
+                {
+                    changes.failed.push(item);
+                }
+            }
         }
         for card in current {
             if !self.has_source(&card.source())? {
@@ -251,6 +338,28 @@ impl Store {
             }
         }
         Ok(changes)
+    }
+
+    /// The one item an answer to `card` of `session` belongs to: its open item, one a pass or a
+    /// newer block closed first, or a new one for a card answered before any pass saw it. None
+    /// once any item holds its answer, however many a flapping observation opened.
+    fn card_to_answer(
+        &self,
+        session: &str,
+        card: &str,
+        scope: &CardScope,
+    ) -> Result<Option<InboxItem>> {
+        if self.card_answered(session, card)? {
+            return Ok(None);
+        }
+        let open = self
+            .open_where("card_session=?1 AND card=?2", params![session, card])?
+            .into_iter()
+            .next();
+        match open.or(self.unanswered_card(session, card)?) {
+            Some(item) => Ok(Some(item)),
+            None => self.unseen_card(session, card, scope),
+        }
     }
 
     /// Whether `card` of `session` was already answered through its card operation: a host
@@ -286,41 +395,52 @@ impl Engine {
         card: &str,
         choices: &[String],
         text: Option<&str>,
+        scope: &CardScope,
     ) -> Result<Option<InboxItem>> {
         self.store.transaction(|store| {
-            // A replayed confirmation finds this card answered on any item, however many a
-            // flapping observation opened for it.
-            if store.card_answered(session, card)? {
-                return Ok(None);
-            }
-            let open = store
-                .open_where("card_session=?1 AND card=?2", params![session, card])?
-                .into_iter()
-                .next();
-            let found = match open.or(store.unanswered_card(session, card)?) {
-                Some(item) => Some(item),
-                None => store.unseen_card(session, card)?,
-            };
-            let Some(mut item) = found else {
+            let Some(mut item) = store.card_to_answer(session, card, scope)? else {
                 return Ok(None);
             };
-            let approval = item.card.as_ref().is_some_and(|card| card.approval);
-            let mut words = choices.join(", ");
-            if !approval && let Some(text) = text.map(str::trim).filter(|text| !text.is_empty()) {
-                if !words.is_empty() {
-                    words.push_str(": ");
-                }
-                words.push_str(text);
-            }
+            item.attempt = None;
             item.outcome = Some(InboxOutcome {
                 resolution: InboxResolution::Answered,
                 at: Timestamp::now(),
                 by: self.actor,
                 seq: None,
-                note: Some(bounded(&words, INBOX_SUMMARY_MAX)).filter(|note| !note.is_empty()),
+                note: answer_note(&item, choices, text),
             });
             store.write_inbox(&item)?;
             self.end_card_block(store, &item)?;
+            Ok(Some(item))
+        })
+    }
+
+    /// The host took an answer to `card` it is still carrying out (`preparing`, attempt `epoch`
+    /// of `host`): keep it on the open item until the host reports how that attempt ended.
+    #[allow(clippy::too_many_arguments)]
+    pub fn inbox_card_attempt(
+        &self,
+        session: &str,
+        card: &str,
+        host: &str,
+        epoch: &str,
+        choices: &[String],
+        text: Option<&str>,
+        scope: &CardScope,
+    ) -> Result<Option<InboxItem>> {
+        self.store.transaction(|store| {
+            let Some(mut item) = store.card_to_answer(session, card, scope)? else {
+                return Ok(None);
+            };
+            item.outcome = None;
+            item.attempt = Some(InboxAttempt {
+                host: host.to_owned(),
+                epoch: epoch.to_owned(),
+                by: self.actor,
+                at: Timestamp::now(),
+                note: answer_note(&item, choices, text),
+            });
+            store.write_inbox(&item)?;
             Ok(Some(item))
         })
     }
@@ -355,24 +475,33 @@ impl Engine {
     /// Bring the chats' and builds' current questions to the Inbox: open an item for each card
     /// `current` shows, and close the open items of `sessions` whose card is gone (answered in
     /// the session itself, cancelled or ended). Writes only when something changed.
-    pub fn inbox_session_cards(&self, sessions: &[String], current: &[SessionCard]) -> Result<()> {
+    pub fn inbox_session_cards(
+        &self,
+        sessions: &[SessionSeen],
+        current: &[SessionCard],
+    ) -> Result<()> {
         if self.store.card_changes(sessions, current)?.is_empty() {
             return Ok(());
         }
         self.store.transaction(|store| {
-            let CardChanges { gone, new, back } = store.card_changes(sessions, current)?;
+            let CardChanges {
+                gone,
+                new,
+                back,
+                failed,
+            } = store.card_changes(sessions, current)?;
             for mut item in back {
                 item.outcome = None;
                 store.write_inbox(&item)?;
             }
-            for mut item in gone {
-                item.outcome = Some(InboxOutcome {
-                    resolution: InboxResolution::Resumed,
-                    at: Timestamp::now(),
-                    by: Actor::Auto,
-                    seq: None,
-                    note: None,
-                });
+            // A failed attempt leaves the card to be answered again; it is no decision.
+            for mut item in failed {
+                item.attempt = None;
+                store.write_inbox(&item)?;
+            }
+            for (mut item, outcome) in gone {
+                item.attempt = None;
+                item.outcome = Some(outcome);
                 store.write_inbox(&item)?;
             }
             for card in new {
@@ -399,6 +528,7 @@ impl Engine {
                     },
                     artifacts: Vec::new(),
                     from: Actor::Auto,
+                    attempt: None,
                     created: Timestamp::now(),
                     read: None,
                     outcome: None,

@@ -303,13 +303,21 @@ fn a_confirmed_answer_reaches_its_superseded_card_once() {
     block("First?", "q-1");
     block("Second?", "q-2");
     let choice = ["a".to_owned()];
-    let first = cx
-        .engine
-        .inbox_card_answered(&session, "q-1", &choice, None);
+    let first = cx.engine.inbox_card_answered(
+        &session,
+        "q-1",
+        &choice,
+        None,
+        &crate::inbox::CardScope::default(),
+    );
     assert!(first.unwrap().is_some());
-    let replay = cx
-        .engine
-        .inbox_card_answered(&session, "q-1", &choice, None);
+    let replay = cx.engine.inbox_card_answered(
+        &session,
+        "q-1",
+        &choice,
+        None,
+        &crate::inbox::CardScope::default(),
+    );
     assert!(
         replay.unwrap().is_none(),
         "a replayed confirmation records nothing"
@@ -330,5 +338,117 @@ fn a_confirmed_answer_reaches_its_superseded_card_once() {
     assert_eq!(
         q1.outcome.as_ref().unwrap().resolution,
         InboxResolution::Answered
+    );
+}
+
+fn build_card(card: &str) -> crate::inbox::SessionCard {
+    crate::inbox::SessionCard {
+        session: "B-1".into(),
+        card: card.into(),
+        approval: false,
+        project: Some("project".into()),
+        task: None,
+        title: "Build B-1 asks you".into(),
+        summary: None,
+    }
+}
+
+fn seen(failed: &[(&str, &str)], ended: bool) -> Vec<crate::inbox::SessionSeen> {
+    vec![crate::inbox::SessionSeen {
+        session: "B-1".into(),
+        ended,
+        failed: failed
+            .iter()
+            .map(|(host, epoch)| ((*host).into(), (*epoch).into()))
+            .collect(),
+    }]
+}
+
+/// A plan approval the host is still preparing is no decision yet: a failed attempt keeps the
+/// review in To review, and only an attempt that did not fail becomes the outcome when the
+/// card leaves. A card that leaves after a failure and no new attempt is no approval.
+#[test]
+fn a_plan_approval_is_the_outcome_only_once_its_attempt_did_not_fail() {
+    let cx = Fixture::new(&[]);
+    let engine = &cx.engine;
+    let scope = crate::inbox::CardScope::default();
+    let review = [build_card("plan-1")];
+    engine
+        .inbox_session_cards(&seen(&[], false), &review)
+        .unwrap();
+    let execute = ["execute".to_owned()];
+    engine
+        .inbox_card_attempt("B-1", "plan-1", "h", "1", &execute, None, &scope)
+        .unwrap();
+    engine
+        .inbox_session_cards(&seen(&[("h", "1")], false), &review)
+        .unwrap();
+    let open = list(&cx, InboxView::ToReview, None);
+    assert_eq!(open.len(), 1);
+    assert!(
+        open[0].attempt.is_none(),
+        "the failed attempt is no decision"
+    );
+    engine
+        .inbox_card_attempt("B-1", "plan-1", "h", "2", &execute, None, &scope)
+        .unwrap();
+    engine
+        .inbox_session_cards(&seen(&[("h", "1")], false), &[])
+        .unwrap();
+    let decided = list(&cx, InboxView::History, Some("execute"));
+    assert_eq!(decided.len(), 1, "{decided:?}");
+    assert_eq!(
+        decided[0].outcome.as_ref().unwrap().resolution,
+        InboxResolution::Answered
+    );
+
+    let other = [build_card("plan-2")];
+    engine
+        .inbox_session_cards(&seen(&[], false), &other)
+        .unwrap();
+    engine
+        .inbox_card_attempt("B-1", "plan-2", "h", "3", &execute, None, &scope)
+        .unwrap();
+    engine
+        .inbox_session_cards(&seen(&[("h", "3")], false), &[])
+        .unwrap();
+    let left = list(&cx, InboxView::History, None)
+        .into_iter()
+        .find(|item| item.card.as_ref().is_some_and(|card| card.id == "plan-2"))
+        .unwrap();
+    assert_eq!(
+        left.outcome.unwrap().resolution,
+        InboxResolution::Resumed,
+        "disappearance after a failed attempt is not an approval"
+    );
+}
+
+/// A card answered before any pass saw it is filed under its session's project, so filtering
+/// by project finds it whichever came first; an ended session's cards are stopped, not answered.
+#[test]
+fn an_early_answer_keeps_its_project_and_an_ended_session_stops_its_cards() {
+    let cx = Fixture::new(&[]);
+    let engine = &cx.engine;
+    let scope = crate::inbox::CardScope {
+        project: Some("project".into()),
+        task: None,
+    };
+    let choice = ["land".to_owned()];
+    engine
+        .inbox_card_answered("B-1", "exit-1", &choice, None, &scope)
+        .unwrap();
+    assert_eq!(list(&cx, InboxView::History, Some("land")).len(), 1);
+
+    engine
+        .inbox_session_cards(&seen(&[], false), &[build_card("q-1")])
+        .unwrap();
+    engine.inbox_session_cards(&seen(&[], true), &[]).unwrap();
+    let stopped = list(&cx, InboxView::History, None)
+        .into_iter()
+        .find(|item| item.card.as_ref().is_some_and(|card| card.id == "q-1"))
+        .unwrap();
+    assert_eq!(
+        stopped.outcome.unwrap().resolution,
+        InboxResolution::Stopped
     );
 }
