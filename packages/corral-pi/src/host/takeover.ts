@@ -69,7 +69,8 @@ function alive(pid: number): boolean {
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** The bridge checks work and fences app input atomically. Surviving hosts from older installs are never sent shutdown. */
-export async function takeOverHeadlessHost(dataRoot: string, record: BuildSessionRecord, ui: TakeoverUI): Promise<boolean> {
+export async function takeOverHeadlessHost(dataRoot: string, record: BuildSessionRecord, ui: TakeoverUI,
+  validateDestination?: () => void): Promise<boolean> {
   const label = `${record.trustedCode ? "Code" : "Build"} ${record.id}`;
   const retry = "Check the session in the app or its terminal, then try again.";
   let host: Awaited<ReturnType<typeof inspectHost>>;
@@ -83,21 +84,35 @@ export async function takeOverHeadlessHost(dataRoot: string, record: BuildSessio
   if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
     throw new TakeoverRefused(`${label}'s running host did not report its process ID.`, retry);
   }
-  const args = { instance: host.instance, stop_busy: false };
-  let waiting = false;
+  const askHost = (command: "handover" | "handover_check", stopBusy = false) => request(host.socket, command,
+    { instance: host.instance, stop_busy: stopBusy }).catch((error: unknown) => {
+    throw new TakeoverRefused(`${label} could not hand over (${errorMessage(error)}).`, retry);
+  });
+  const workOf = (result: Record<string, unknown>): readonly string[] => {
+    if (!Array.isArray(result.work) || !result.work.every(item => typeof item === "string")) {
+      throw new TakeoverRefused(`${label} did not report its handover state.`, retry);
+    }
+    return result.work;
+  };
+  let waiting = false, stopBusy = false;
   for (;;) {
     if (ui.cancelled?.aborted) return false;
-    const result = await request(host.socket, "handover", args).catch((error: unknown) => {
-      throw new TakeoverRefused(`${label} could not hand over (${errorMessage(error)}).`, retry);
-    });
-    if (result.shutting_down === true) break;
-    if (!Array.isArray(result.work) || !result.work.length || !result.work.every(item => typeof item === "string") || args.stop_busy) {
-      throw new TakeoverRefused(`${label} did not acknowledge the handover.`, retry);
+    // A read-only probe keeps Wait cheap and cannot stop the host before we recheck the destination.
+    if (waiting && workOf(await askHost("handover_check")).length) {
+      await sleep(250);
+      continue;
     }
+    if (ui.cancelled?.aborted) return false;
+    validateDestination?.();
+    // Work can start after an idle probe; the host still checks atomically before stopping.
+    const result = await askHost("handover", stopBusy);
+    if (result.shutting_down === true) break;
+    const work = workOf(result);
+    if (!work.length || stopBusy) throw new TakeoverRefused(`${label} did not acknowledge the handover.`, retry);
     if (!waiting) {
-      const choice = await ui.decide(result.work);
+      const choice = await ui.decide(work);
       if (choice === "leave") return false;
-      if (choice === "stop") { args.stop_busy = true; continue; }
+      if (choice === "stop") { stopBusy = true; continue; }
       waiting = true;
       ui.say(`Waiting for ${label} to finish…${ui.cancelled ? " Ctrl-C leaves it running." : ""}`);
     }
@@ -114,7 +129,7 @@ export async function takeOverHeadlessHost(dataRoot: string, record: BuildSessio
 }
 
 /** Keep readline in ownership of Ctrl-C while asking or waiting, including under the Code supervisor. */
-export async function takeOverFromTerminal(dataRoot: string, record: BuildSessionRecord): Promise<boolean> {
+export async function takeOverFromTerminal(dataRoot: string, record: BuildSessionRecord, validateDestination: () => void): Promise<boolean> {
   const cancelled = new AbortController();
   let input: Interface | undefined;
   const say = (line: string) => process.stdout.write(`${line}\n`);
@@ -137,6 +152,6 @@ export async function takeOverFromTerminal(dataRoot: string, record: BuildSessio
         if (choice === "l" || choice === "leave") return "leave";
         input.prompt();
       }
-    } });
+    } }, validateDestination);
   } finally { input?.close(); }
 }

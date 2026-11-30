@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync, statSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, realpathSync, statSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildIsRunning, errorMessage, hasOwnerMessage, inspectBuildCleanup, pruneBuildSession, pruneBuilds, removeBuild } from "../build/cleanup.ts";
 import { bindBuildResume, buildDataRoot, parseBuildFlags, parsePruneFlags, type LocalBuildOptions } from "../build/launch.ts";
@@ -89,6 +89,26 @@ export function validateBuildResume(record: BuildSessionRecord): void {
       record.branch ? `${record.worktree} has ${found} checked out, not ${record.branch}.` : `${record.worktree} has no recorded build branch.`,
       record.branch ? `Run \`git -C ${record.worktree} switch ${record.branch}\`, then ${resume}.` : `Start a new session with \`corral-pi ${command}\`.`);
   }
+}
+
+/** Read-only checks safe to repeat before handover and after the old host exits. */
+function prepareBuildResume(launch: BuildLaunchOptions, record: BuildSessionRecord, command: BuildCommand): BuildLaunchOptions {
+  if (record.cleaned) throw new Error(`Build ${record.id} no longer has a worktree; its conversation is retained`);
+  validateBuildResume(record);
+  if (!record.sessionFile || !statSync(record.sessionFile, { throwIfNoEntry: false })?.isFile()) {
+    throw new LaunchRefused("The build session has no recorded transcript to resume", `Build ${record.id} has no available recorded conversation.`,
+      `Restore its transcript or start a new session with \`corral-pi ${command}\`.`);
+  }
+  try {
+    // Match Pi's r+ open without parsing or modifying the active transcript.
+    const fd = openSync(record.sessionFile, constants.O_RDWR | constants.O_NONBLOCK);
+    try { if (!fstatSync(fd).isFile()) throw new Error("the recorded conversation is not a regular file"); }
+    finally { closeSync(fd); }
+  } catch (error) {
+    throw new LaunchRefused(errorMessage(error), `Build ${record.id} cannot read and write its recorded conversation (${record.sessionFile}).`,
+      "Restore read and write access before resuming.");
+  }
+  return bindBuildResume(launch, record);
 }
 
 /** Build the same rich-host configuration for a new build and an explicitly resumed one. */
@@ -209,7 +229,13 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
           throw new LaunchRefused("handover socket differs", `Session ${id} must hand over on its existing socket.`,
             `Omit --socket and run ${resumeCommand(id, command, launch.dataRoot)}.`);
         }
-        if (!await takeOverFromTerminal(launch.dataRoot, record)) {
+        if (!await takeOverFromTerminal(launch.dataRoot, record, () => {
+          // Read the current destination and its settings without loading the live transcript.
+          const destination = loadSession(launch.dataRoot, id);
+          if (buildSocket(launch.dataRoot, destination) !== socket) throw new LaunchRefused("handover socket changed",
+            `Session ${id}'s recorded socket changed during resume.`, `Run ${resumeCommand(id, command, launch.dataRoot)} again.`);
+          buildHostConfig(prepareBuildResume(launch, destination, command), destination, assets, local);
+        })) {
           process.stdout.write(`Session ${id} was left running.\n`);
           return;
         }
@@ -220,13 +246,7 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
         }
         local = { ...local, socket };
       }
-      if (record.cleaned) throw new Error(`Build ${id} no longer has a worktree; its conversation is retained`);
-      validateBuildResume(record);
-      if (!record.sessionFile) {
-        throw new LaunchRefused("The build session has no recorded transcript to resume", `Build ${id} has no recorded conversation to resume.`,
-          `Start a new session with \`corral-pi ${command}\`.`);
-      }
-      launch = bindBuildResume(launch, record);
+      launch = prepareBuildResume(launch, record, command);
     } else {
       const assertNewId = (id: string) => {
         if (existsSync(join(sessionDir(launch.dataRoot, id), "session.json"))) {
@@ -289,9 +309,8 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
         if (request.kind === "resume") {
           const checkTarget = () => {
             const target = loadSession(launch.dataRoot, request.id);
-            if (target.id === record.id || target.harness === "acp" || !target.trustedCode || target.cleaned ||
-                !target.sessionFile || !existsSync(target.sessionFile)) throw new Error("Choose another trusted Code session with a recorded conversation.");
-            validateBuildResume(target);
+            if (target.id === record.id || !target.trustedCode) throw new Error("Choose another trusted Code session with a recorded conversation.");
+            buildHostConfig(prepareBuildResume(launch, target, "code"), target, assets, local);
             // Check the ACP fence before giving up the current Code session. New host
             // admission still takes its own lifetime lease after the supervisor handoff.
             if (target.repository !== false) buildWriterLease(target.worktree).close();
@@ -300,7 +319,10 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
           let target = checkTarget();
           if (await buildIsRunning(launch.dataRoot, target)) {
             if (!request.takeover) throw new Error("That Code session just reopened. Pick it again to resume it here.");
-            if (!await takeOverHeadlessHost(launch.dataRoot, target, request.takeover)) {
+            const socket = buildSocket(launch.dataRoot, target);
+            if (!await takeOverHeadlessHost(launch.dataRoot, target, request.takeover, () => {
+              if (buildSocket(launch.dataRoot, checkTarget()) !== socket) throw new Error("The Code session's recorded socket changed. Pick it again.");
+            })) {
               request.takeover.say(`Code ${target.id} was left running.`);
               return;
             }

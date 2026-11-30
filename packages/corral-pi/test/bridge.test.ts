@@ -93,7 +93,7 @@ test("terminal handover rechecks work before stopping and fences new app input o
   try {
     const hello = await terminal.request(frame("hello"));
     const args = { instance: hello.result?.handover_instance };
-    await terminal.request(frame("get_state"));
+    expect((await terminal.request(frame("handover_check", args))).result).toEqual({ work: [] });
     expect((await app.request(frame("submit_input", { text: "start work", origin: "owner" }))).ok).toBe(true);
     // The terminal previously saw idle, but the app has since started a turn.
     const busy = await terminal.request(frame("handover", args));

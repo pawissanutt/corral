@@ -15,7 +15,7 @@ export const EVENT_PAGE_BYTES = FRAME_MAX_BYTES - 4 * 1024;
 
 export const COMMANDS = [
   "hello", "get_state", "submit_input", "submit_input_manifest", "submit_automation_v2", "retire_automation", "cancel", "events_since", "live_since", "shutdown", "queue_state", "queue_withdraw",
-  "set_model", "answer", "pause", "resume", "rewind", "remind_worker", "handover",
+  "set_model", "answer", "pause", "resume", "rewind", "remind_worker", "handover", "handover_check",
 ] as const;
 export type Command = typeof COMMANDS[number];
 

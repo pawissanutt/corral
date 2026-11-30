@@ -253,10 +253,11 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
         if (!liveEvents) throw new BridgeRefusal("live_unavailable", "the session has no live event stream");
         return { ...liveEvents.since(seq, EVENT_PAGE_BYTES) };
       }
+      case "handover_check":
       case "handover":
       case "shutdown": {
-        // A distinct command fails safely even if an older host rebound the socket since hello.
-        const handover = frame.command === "handover";
+        // Distinct commands fail safely even if an older host rebound the socket since hello.
+        const handover = frame.command !== "shutdown";
         if (handover) {
           if (!host.handoverWork || frame.args.instance !== handoverInstance) {
             throw new BridgeRefusal("handover_changed", "the host changed or does not support terminal handover");
@@ -267,9 +268,10 @@ export async function startBridge(options: BridgeServerOptions): Promise<BridgeS
           if (shuttingDown) throw new BridgeRefusal("shutting_down", "the host is already stopping");
           // Check and close admission in the same synchronous dispatch. In particular,
           // the app may have started a turn after the terminal last read get_state.
-          const stopBusy = frame.args.stop_busy === true;
+          const checkOnly = frame.command === "handover_check";
+          const stopBusy = !checkOnly && frame.args.stop_busy === true;
           const work = host.handoverWork(stopBusy);
-          if (work.length && !stopBusy) return { work };
+          if (checkOnly || work.length && !stopBusy) return { work };
           handingOver = true;
         }
         if (!shuttingDown) {
