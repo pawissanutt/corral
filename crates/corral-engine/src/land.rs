@@ -132,11 +132,14 @@ impl Engine {
                     && run.branch == expected.branch
                     && run.base == expected.base
                     && run.base_sha == expected.base_sha
-                    && run.head_sha == expected.head_sha,
+                    && run.head_sha == expected.head_sha
+                    && run.ended == expected.ended
+                    && run.outcome == expected.outcome,
                 LandingChanged("the worker run or its checkout changed before landing".into())
             );
             anyhow::ensure!(
                 current.status == task.status
+                    && current.blocked == task.blocked
                     && current.project == task.project
                     && current.round == task.round
                     && store.approval_identity(current)? == approval,
@@ -357,6 +360,7 @@ impl Engine {
                 }
                 if !current.status.holds_slot()
                     || current.status != task.status
+                    || current.blocked != task.blocked
                     || current.project != task.project
                     || current.round != task.round
                     || self.last_worker(store, &current)?.id != worker.id
