@@ -297,6 +297,20 @@ pub(super) fn offset(scope: &str, anchor: &str, mark: &Mark) -> Option<f32> {
     })
 }
 
+/// Where row `anchor` of `scope` starts in the scroll content, at item `key` of it when that is
+/// placed, as last laid out; none while the row is not placed.
+pub(super) fn top_of(scope: &str, anchor: &str, key: Option<&str>) -> Option<f32> {
+    SCOPES.with(|scopes| {
+        let scopes = scopes.borrow();
+        let rows = scopes.get(scope)?;
+        let (_, top, _) = rows.tops.get(anchor)?;
+        let into = key
+            .and_then(|key| rows.item(anchor, key))
+            .map_or(0.0, |(top, _)| top);
+        Some(rows.prefix() + top + into)
+    })
+}
+
 /// Item `key` of row `row` of `scope` starts `top` into the part `within` (else into the row)
 /// and is `height` high.
 pub(super) fn item_placed(

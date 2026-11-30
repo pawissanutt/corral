@@ -324,6 +324,28 @@ pub struct Following {
 }
 
 impl Transcript {
+    /// A loaded transcript of `messages` alone, for tests of what reads it.
+    #[cfg(test)]
+    pub(crate) fn of_messages(messages: Vec<Message>) -> Self {
+        Self {
+            messages,
+            message_ends: Vec::new(),
+            first: None,
+            echoes: Vec::new(),
+            older: None,
+            older_cursor: None,
+            cut: Vec::new(),
+            newer: None,
+            paging: false,
+            fill: Fill::Ready,
+            stale: None,
+            disclaimer: None,
+            after: Vec::new(),
+            scope: Id::from("B-1"),
+            reading: Reading::End,
+        }
+    }
+
     /// What a view needs to follow this transcript and to open where its reader left it. A row
     /// the shown page no longer holds (an earlier page, a rewind) opens at the end.
     pub fn following(&self) -> Following {

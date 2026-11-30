@@ -15,7 +15,10 @@ use crate::ui::tokens::{FONT_TEXT, MEASURE_CONVERSATION, MEASURE_RECORD, Token, 
 
 use super::super::run;
 use super::super::transcript;
-use super::{agents_tab, board, changes, files, pager, plan_review, proof, task, usage};
+use super::{
+    agents_tab, board, changes, files, handoff, pager, plan_review, proof, task, transcript_find,
+    usage,
+};
 
 /// The rows a terminal's conversation or view keeps however much waits in the dock.
 const MAIN_ROWS: f32 = 6.0;
@@ -253,7 +256,11 @@ pub(super) fn chat(app: AppState, page: Memo<SessionPage>) -> AnyElement {
     } else {
         shown
     };
-    transcript::follow(
+    let finding = transcript_find::Finding::new();
+    let handing = signal(None);
+    let open_handoff = handoff::opener(app, page, said, handing);
+    let find_bar = transcript_find::bar(app, reader.clone(), said, finding);
+    let followed = transcript::follow(
         app,
         reader,
         scroll()
@@ -265,7 +272,17 @@ pub(super) fn chat(app: AppState, page: Memo<SessionPage>) -> AnyElement {
         move || said.with(|t| t.as_ref().map(transcript::Earlier::of)),
         move |key| said.with(|t| t.as_ref()?.rows_below(key)),
         move || page.with(|p| p.jump),
-    )
+    );
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex_col()
+        .child(handoff::recovery(app, page, open_handoff.clone()))
+        .child(handoff::tools(app, finding, open_handoff))
+        .child(find_bar)
+        .child(followed)
+        .child(handoff::sheet(app, handing))
+        .into_element()
 }
 
 fn chat_empty(app: AppState, empty: &EmptyChat) -> AnyElement {

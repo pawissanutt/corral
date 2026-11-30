@@ -16,6 +16,9 @@ use crate::state::AppState;
 
 use super::{anchors, run};
 
+/// Room left above a revealed message, in points, so its head shows.
+const REVEAL_ROOM: f32 = 12.0;
+
 #[derive(Clone)]
 pub(crate) struct Reader {
     app: AppState,
@@ -50,6 +53,20 @@ impl Reader {
 
     pub(crate) fn geometry(&self, scope: &str) -> String {
         format!("reader:{}:{scope}", self.holder)
+    }
+
+    /// Scrolls this view to message `anchor` of `scope` (to its item `key` when placed), as a
+    /// reader's own scroll would: the view stops following the end and holds them there. False
+    /// while the message is not laid out in this view.
+    pub(crate) fn reveal(&self, scope: &str, anchor: &str, key: Option<&str>) -> bool {
+        match anchors::top_of(&self.geometry(scope), anchor, key) {
+            Some(top) => {
+                self.scroller
+                    .scroll_to_offset(px((top - REVEAL_ROOM).max(0.0)), true);
+                true
+            }
+            None => false,
+        }
     }
 
     fn identity(&self, feed: &Feed, scope: &Id) -> Option<ReaderIntent> {

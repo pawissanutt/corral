@@ -24,6 +24,7 @@ mod dock;
 mod events;
 mod exit;
 mod files;
+mod handoff;
 mod header;
 mod mention_menu;
 mod pager;
@@ -35,6 +36,7 @@ mod sidebar;
 mod status;
 mod tabs;
 mod task;
+mod transcript_find;
 mod usage;
 
 pub(crate) use files::{HtmlStop, html_target};

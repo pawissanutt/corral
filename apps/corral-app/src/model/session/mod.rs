@@ -40,7 +40,16 @@ mod exit;
 mod facts;
 mod files;
 pub(crate) mod files_large;
+pub mod find;
+#[cfg(test)]
+mod find_tests;
 mod fleet;
+pub mod handoff;
+#[cfg(test)]
+mod handoff_tests;
+mod harness;
+#[cfg(test)]
+mod harness_tests;
 mod header;
 mod keys;
 mod land;
