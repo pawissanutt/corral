@@ -416,6 +416,24 @@ fn views(cx: &Cx<'_>, tabs: &[Tab]) -> ActionGroup {
                     },
                 )
             })
+            // A task run's Files is the shared explorer; the session's own view of its current
+            // worktree stays a separate step for what that does not draw (Markdown, images,
+            // sandboxed HTML, a large file whole) or cannot pin. It is never offered from a
+            // pinned link: this reader cannot hold to the checkout a link named.
+            .chain(
+                (tabs.contains(&Tab::Files) && super::files::explorer(cx.feed, cx.id).is_some())
+                    .then(|| {
+                        row(
+                            "session-files",
+                            "Open session Files (current worktree)",
+                            None,
+                            Action::Files(super::FilesAction::Classic {
+                                session: cx.id.clone(),
+                                path: None,
+                            }),
+                        )
+                    }),
+            )
             .collect(),
     }
 }

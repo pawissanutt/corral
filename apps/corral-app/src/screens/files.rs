@@ -544,8 +544,7 @@ fn choose(app: AppState, words: &str, choices: &[FileTarget]) -> AnyElement {
         .into_element()
 }
 
-/// Copy link, Reread for a live worktree, the session's own Files for a run's worktree, and the
-/// explicit step to the current version.
+/// Copy link, Reread for a live worktree, and the explicit step to the current version.
 fn actions(app: AppState, preview: &Preview) -> AnyElement {
     let copy = preview.link.clone().map(|link| {
         let label = if link.live {
@@ -590,16 +589,6 @@ fn actions(app: AppState, preview: &Preview) -> AnyElement {
             move || app.show_in_folder(&target),
         )
     });
-    let classic = preview.classic.clone().map(|session| {
-        let path = preview.target.path.clone();
-        button(
-            app,
-            "Open in session Files",
-            ButtonKind::Quiet,
-            "btn-file-session-files",
-            move || app.open_session_files(session.clone(), Some(path.clone())),
-        )
-    });
     let live_note = preview
         .link
         .as_ref()
@@ -617,7 +606,6 @@ fn actions(app: AppState, preview: &Preview) -> AnyElement {
                 .children(copy)
                 .children(reread)
                 .children(folder)
-                .children(classic)
                 .children(current),
         )
         .children(live_note)

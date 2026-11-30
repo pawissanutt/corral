@@ -235,14 +235,6 @@ impl AppState {
         }
     }
 
-    /// The session's own Files view at `path`, for what the shared preview does not draw.
-    pub fn open_session_files(&self, session: crate::model::Id, path: Option<String>) {
-        use crate::model::session::{Action, FilesAction};
-        self.files.from.set(None);
-        self.open_live(crate::model::Live::Session(session.clone()));
-        self.session_input(Action::Files(FilesAction::Classic { session, path }), false);
-    }
-
     /// The palette's sheet has gone: Files that the phone's Open file waited with goes over the
     /// page in view now.
     pub fn palette_gone(&self) {

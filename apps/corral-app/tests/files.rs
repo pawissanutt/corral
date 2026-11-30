@@ -466,7 +466,8 @@ fn session_files_open_the_runs_worktree_in_files_and_return_to_the_draft() {
     app.wait_for("id:files-row-NOTES.md").unwrap();
     let url = app.browser().url().map(str::to_owned).unwrap_or_default();
     assert!(url.contains("/insight/files/corral/"), "{url}");
-    assert!(app.screen().matches("id:btn-files-session-files").unwrap());
+    // The session's reader cannot hold to a pinned checkout, so Files offers no step to it.
+    assert!(!app.screen().matches("id:btn-files-session-files").unwrap());
     app.press("id:files-row-NOTES.md").unwrap();
     app.wait_for("text:/Untracked notes from the run/").unwrap();
     assert!(app.screen().matches("id:file-live").unwrap());
@@ -486,17 +487,20 @@ fn session_files_open_the_runs_worktree_in_files_and_return_to_the_draft() {
     app.press("id:btn-file-show-folder").unwrap();
     app.wait_for("id:files-row-src/artifacts/mod.rs").unwrap();
     app.press("id:btn-file-show-preview").unwrap();
-    app.wait_for("id:btn-file-session-files").unwrap();
+    app.wait_for("id:file-line-7").unwrap();
+    // A pinned live link never leads to the session's reader, which could show a successor
+    // run's bytes in the same checkout as this run's.
+    assert!(!app.screen().matches("id:btn-file-session-files").unwrap());
     app.press("id:btn-file-close").unwrap();
     app.wait_for_gone("id:file-preview", Duration::from_secs(5))
         .unwrap();
     assert_eq!(draft(&app).as_deref(), Some("Half-written steer"));
 
-    // What the shared preview does not draw stays in the session's own view.
-    app.press("text:src/artifacts/title.rs:7").unwrap();
-    app.press("id:btn-file-session-files").unwrap();
+    // What the shared preview does not draw stays in the session's own view, a separate step
+    // from the session itself.
+    app.press("id:btn-session-actions").unwrap();
+    app.press("id:act-session-files").unwrap();
     app.wait_for("id:files-tree").unwrap();
-    app.wait_for("text:Current worktree copy").unwrap();
     assert!(!app.screen().matches("id:file-preview").unwrap());
 }
 

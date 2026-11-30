@@ -176,8 +176,9 @@ pub enum FilesAction {
     /// Insight › Files at the task run's own worktree, `path` selected and opened, with a way
     /// back to the session; the session's own view where Files cannot read the session.
     Explore { session: Id, path: Option<String> },
-    /// The session's own Files view, at `path` when given: what the shared preview does not
-    /// draw (rendered Markdown, images, a sandboxed HTML page, a large file's whole fetch).
+    /// The session's own Files view of its current worktree, at `path` when given: what the
+    /// shared preview does not draw (rendered Markdown, images, a sandboxed HTML page, a large
+    /// file's whole fetch). Reached only from the session itself, never from a pinned link.
     Classic { session: Id, path: Option<String> },
 }
 

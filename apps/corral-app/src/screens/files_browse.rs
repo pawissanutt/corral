@@ -1,8 +1,7 @@
 //! Insight › Files: one project's tree at one exact version, without a session. The head names
 //! the project and version (`files-version`, `files-live` for a worktree), offers HEAD and the
 //! newest branches (`files-at-<label>`) and the other projects (`files-project-<id>`), and,
-//! after Open file, the way back to the page it left (`btn-files-return`); at a run's worktree,
-//! that session's own Files (`btn-files-session-files`). Under it the search
+//! after Open file, the way back to the page it left (`btn-files-return`). Under it the search
 //! (`field-files-search`), the breadcrumbs (`files-crumb-<n>`) and the rows (`files-row-<path>`,
 //! a folder's fold `files-toggle-<path>`). A file opens in the shared preview beside the tree
 //! (pushed on the phone, one pane at a time); the preview's Show in folder comes back here at its
@@ -188,41 +187,16 @@ fn follow_scope(app: AppState) {
     });
 }
 
-/// Open file's way back to the page it left, and a run's own session Files.
+/// Open file's way back to the page it left.
 fn page_actions(app: AppState) -> AnyElement {
     let from = computed(move || {
         app.files
             .from
             .with(|from| from.as_ref().map(|(n, _)| n.clone()))
     });
-    // A run's worktree keeps the session's own Files one step away, also when Files cannot
-    // read it (an older checkout corrald does not pin).
-    let classic = computed(move || {
-        let (project, version, selected) = app.files.page.with(|state| {
-            (
-                state.project.clone(),
-                state.version.clone(),
-                state.selected.clone(),
-            )
-        });
-        let session = app.feed.with(|feed| {
-            crate::model::files::preview::classic_of(feed, project.as_deref()?, &version)
-        })?;
-        Some((session, selected))
-    });
     dynamic(move || {
         let from = from.get();
-        let classic = classic.get();
         untracked(|| {
-            let classic = classic.map(|(session, selected)| {
-                button(
-                    app,
-                    "Open in session Files",
-                    ButtonKind::Quiet,
-                    "btn-files-session-files",
-                    move || app.open_session_files(session.clone(), selected.clone()),
-                )
-            });
             let back = from.map(|name| {
                 button(
                     app,
@@ -237,7 +211,6 @@ fn page_actions(app: AppState) -> AnyElement {
                 .items_center()
                 .gap(px(8.0))
                 .children(back)
-                .children(classic)
                 .into_element()
         })
     })
