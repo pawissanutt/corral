@@ -484,3 +484,23 @@ fn skills_fixture_keeps_markdown_drafts_and_switches_read_only_builtins() {
         Some(draft.as_str())
     );
 }
+
+/// A handoff's artifact opens from the Inbox: its row keeps the citation resolved while it
+/// shows, so the press opens the artifact rather than only saying "looking up…" (T-2178).
+#[test]
+fn an_inbox_handoff_artifact_opens_the_artifact() {
+    let mut app = preview(desktop(), &[("corral.destination", "inbox")]);
+    app.wait_for("id:inbox-I-3").unwrap();
+    app.press("id:inbox-I-3").unwrap();
+    // The row names the artifact, so the report is told apart from what is attached with it.
+    app.wait_for("text:/actions-menu-report\\.md/").unwrap();
+    let cite = app
+        .screen()
+        .layout_nodes()
+        .iter()
+        .filter_map(|node| node.test_id.clone())
+        .find(|id| id.starts_with("cite-T-2:"))
+        .expect("a citation row for the handoff's artifact");
+    app.press(&format!("id:{cite}")).unwrap();
+    app.wait_for("id:artifact-full").unwrap();
+}

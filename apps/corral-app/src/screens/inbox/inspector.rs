@@ -59,28 +59,17 @@ fn title(app: AppState, shown: &Inspector) -> AnyElement {
         .into_element()
 }
 
+/// The item's artifacts as citation rows: each is kept resolved while it shows, so a press opens
+/// it (a bare `open_cite` against an unread citation only says "looking up") and the row names
+/// its title and kind, telling a report from its logs.
 fn artifacts(app: AppState, refs: &[String]) -> Vec<AnyElement> {
-    if refs.is_empty() {
+    let cites = crate::model::cite::cites_in(refs.iter().map(String::as_str));
+    if cites.is_empty() {
         return Vec::new();
     }
-    let buttons = refs.iter().enumerate().map(|(n, reference)| {
-        let cite = reference.clone();
-        button(
-            app,
-            reference.clone(),
-            ButtonKind::Ghost,
-            format!("inbox-artifact-{n}"),
-            move || app.open_cite(&cite),
-        )
-    });
     vec![
         h3(app, inbox::ARTIFACTS, None),
-        view()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(8.0))
-            .children(buttons)
-            .into_element(),
+        untracked(|| crate::screens::cites::rows(app, cites)),
     ]
 }
 

@@ -28,11 +28,6 @@ pub fn detail(feed: &mut Feed, target: &DetailRef, page: Option<&str>) -> Result
         | DetailRef::Document { .. }
         | DetailRef::DocumentSource { .. }
         | DetailRef::DocumentOpen { .. } => super::documents::serve(feed, target),
-        DetailRef::Citation { reference } => {
-            let found = super::artifacts::citation(feed, reference)?;
-            put(feed, target.clone(), DetailBody::Citation(found));
-            Ok(())
-        }
         DetailRef::Task { id } => record(feed, id)
             .map(|_| ())
             .ok_or_else(|| format!("not_found: task {id}")),
@@ -378,6 +373,11 @@ pub(super) fn build(feed: &Feed, target: &DetailRef) -> Result<DetailBody, Strin
         } => DetailBody::ArtifactDiagramElement(super::diagram::element(
             feed, reference, sha256, element,
         )?),
+        // Built here, not only on first read: every sample operation rebuilds the held details
+        // through `build`, and a citation it could not rebuild would turn `not_found`.
+        DetailRef::Citation { reference } => {
+            DetailBody::Citation(super::artifacts::citation(feed, reference)?)
+        }
         DetailRef::Closed { before } => {
             let mut rows: Vec<_> = records(feed)
                 .into_iter()
