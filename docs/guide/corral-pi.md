@@ -356,7 +356,8 @@ conversation records and never forces Git to delete a worktree or branch.
 `corral-next log <task>` and the app’s event history show landing phases. The
 `validating` event names the pinned
 landing target and source commit; rebasing and any new gate run in the leased
-worker checkout without the repository landing lock. `waiting_for_lock` records
+worker checkout without the repository landing lock. The source branch stays
+reserved even while Git detaches it during rebase. `waiting_for_lock` records
 when the wait began and, on Linux when known, the holder PID. A successful or
 stale landing records the elapsed wait in `wait_ms` if the lock was contended.
 These are log observations, not liveness guarantees after a process exits.

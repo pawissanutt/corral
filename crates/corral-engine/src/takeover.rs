@@ -10,6 +10,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 
 use crate::{Engine, SessionRef, as_refusal, refuse, runner::acp::UNCONFIRMED_WRITER};
 #[cfg(unix)]
@@ -48,6 +49,20 @@ pub(crate) type CheckoutGuard = corral_git::CommandLease;
 
 pub(crate) fn is_checkout_reserved(error: &anyhow::Error) -> bool {
     as_refusal(error).is_some_and(|r| r.reason == RESERVED)
+}
+
+/// Own the exact source or target branch independently of worktree attachment.
+/// Some Git rebase phases have a detached HEAD without a visible reservation.
+pub(crate) fn try_landing_branch_writer(
+    repo: &Path,
+    branch: &str,
+) -> Result<Option<CheckoutGuard>> {
+    let name = format!(
+        "corral-landing-branch-{:x}.lock",
+        Sha256::digest(branch.as_bytes())
+    );
+    let path = corral_git::git_common_dir(repo)?.join(name);
+    try_checkout_guard(&path, File::try_lock)
 }
 
 impl Engine {

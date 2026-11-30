@@ -82,9 +82,10 @@ impl GateFences {
             let Some(name) = lock.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if name != "corral-landing.lock"
-                && !(name.starts_with("corral-T-") && name.ends_with(".checkout.lock"))
-            {
+            let protected = name == "corral-landing.lock"
+                || (name.starts_with("corral-T-") && name.ends_with(".checkout.lock"))
+                || (name.starts_with("corral-landing-branch-") && name.ends_with(".lock"));
+            if !protected {
                 continue;
             }
             ensure!(

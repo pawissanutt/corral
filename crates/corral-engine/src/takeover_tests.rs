@@ -192,6 +192,27 @@ fn takeover_reserves_a_task_checkout_against_landing_from_another_board() {
         );
         host.unlock().unwrap();
     }
+
+    // During an apply rebase there may be neither an attached branch nor a
+    // Git reservation marker. Another board still owns the exact source ref.
+    let branch_guard =
+        crate::takeover::try_landing_branch_writer(&target_board.repo, &target_run.branch)
+            .unwrap()
+            .unwrap();
+    let before = git(&target_run.worktree, &["rev-parse", "HEAD"]);
+    git(&target_run.worktree, &["checkout", "--detach"]);
+    let attempted = engine
+        .approve(&source, Some(&target_run.branch), true)
+        .unwrap();
+    assert_ne!(attempted.outcome, Some(Outcome::Landed));
+    assert_eq!(source_board.task(&source).status, Status::Blocked);
+    assert_eq!(
+        git(&target_board.repo, &["rev-parse", &target_run.branch]),
+        before
+    );
+    git(&target_run.worktree, &["checkout", &target_run.branch]);
+    drop(branch_guard);
+
     engine
         .approve(&source, Some(&target_run.branch), true)
         .unwrap();

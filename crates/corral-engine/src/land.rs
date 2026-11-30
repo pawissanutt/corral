@@ -10,7 +10,7 @@ use crate::{
     refuse,
     review::{SendBack, gate_notes, next_done},
     review_verdict::changed_approved_candidate,
-    takeover::is_checkout_reserved,
+    takeover::{is_checkout_reserved, try_landing_branch_writer},
     tasks::{next_retry, set_lifecycle},
 };
 
@@ -104,6 +104,13 @@ impl Engine {
                 vec![next_retry(id)],
             ));
         }
+        let _source_branch = try_landing_branch_writer(&checkout.repo, &checkout.branch)?
+            .ok_or_else(|| {
+                refuse(
+                    "another landing owns the source branch",
+                    vec![Next::run(approve_op(id, onto))],
+                )
+            })?;
         self.require_previous_gate_closed(id)?;
         let approval = self.store.approval_identity(&task)?;
         let original = corral_git::rev_sha(&checkout.repo, &checkout.branch_ref())
@@ -158,13 +165,6 @@ impl Engine {
                 "pid":std::process::id(),
             }))?;
             if !checkout.path.is_dir() {
-                // Serialize the transition from an unchecked branch to a checkout.
-                // Finalization on another board must not miss the new registration.
-                let lock = corral_git::landing_lock(&checkout.repo)
-                    .context("acquire repository lock to restore landing worktree")?;
-                #[cfg(target_os = "linux")]
-                crate::gate_fences::require_held_closed(&lock)?;
-                let _lock = corral_git::CommandLease::hold(lock);
                 effects_started = true;
                 corral_git::worktree_add(
                     &checkout.repo,
@@ -275,8 +275,7 @@ impl Engine {
                 actor,
             )?;
             wait_ms = waited;
-            // Keep other boards out until the retired source ref is deleted;
-            // otherwise one could land onto it while it becomes unchecked.
+            let mut lock = Some(lock);
             self.store.transaction(|store| {
                 let mut task = store.require_task(id)?;
                 check_queued_repair(store, id, onto, force, &mut skipped)?;
@@ -296,6 +295,8 @@ impl Engine {
                 if notes.is_some() {
                     return Ok(());
                 }
+                let target_branch = try_landing_branch_writer(&checkout.repo, target)?
+                    .ok_or_else(|| LandingChanged(format!("another landing owns target {target:?}")))?;
                 if let Err(error) = corral_git::fast_forward_exact_guarded(
                     &checkout.repo, target, &target_sha, &head,
                     |path| self.landing_checkout_writer(&checkout.repo, path),
@@ -303,6 +304,9 @@ impl Engine {
                     require_landing_target(&checkout, target, &target_sha)?;
                     return Err(error).context("fast-forward landing target");
                 }
+                // The source ref remains leased until after retirement. Another
+                // board cannot land onto it when its worktree becomes unchecked.
+                drop((target_branch, lock.take()));
                 self.stop_landing_sessions(store, id, &worker.id, actor)?;
                 corral_git::worktree_remove(&checkout.repo, &checkout.path, true)
                     .context("remove landed task worktree")?;
