@@ -602,8 +602,9 @@ Native desktop backends are behind the off-by-default `desktop` Cargo feature be
 
 Relay rendezvous/dead-man delivery and native APNs/FCM push remain blocked on hosted TLS
 infrastructure and publisher credentials/tokens. Inbound OS share targets are blocked by
-NSH 0.5.0 as evidenced above. Native global Ask shortcut and tray are implemented but
-unverified on this host. Opt-in direct LAN/Tailscale reach is implemented but has not
+NSH 0.5.0 as evidenced above. The native global Ask shortcut, close-to-hide and tray Show
+and Quit were exercised with NSH 0.7.2 on Windows 11 (Win32) only; GTK and macOS remain
+unverified. Opt-in direct LAN/Tailscale reach is implemented but has not
 been exercised for remote delivery here.
 
 Biometric confirmation and native window chrome remain unverified or unbuilt. GTK desktop

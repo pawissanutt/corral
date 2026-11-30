@@ -59,7 +59,7 @@ pub(crate) fn copier(_app: AppState) -> Copier {
     let remember: Option<Copier> = None;
     std::rc::Rc::new(move |text: &str| {
         // The write happens either way; whether the system clipboard took it does not matter.
-        let _ = set_clipboard(text.to_owned());
+        drop(set_clipboard(text.to_owned()));
         if let Some(remember) = &remember {
             remember(text);
         }
