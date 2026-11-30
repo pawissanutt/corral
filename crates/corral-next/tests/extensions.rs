@@ -167,7 +167,8 @@ if [ ! -e crashed ]; then
   sleep 90 & echo $! > child
   kill -9 $(ps -o ppid= -p $PPID); exit 0
 fi
-kill -0 $(cat child) 2>/dev/null && echo overlap >> trace
+# An exited child can still have a PID while waiting for its adopter to reap it.
+ps -o stat= -p "$(cat child)" | grep -Eq '^[[:space:]]*[^[:space:]ZX]' && echo overlap >> trace
 echo deliver >> trace; cat >> delivered; echo >> delivered
 '''
 "#,
@@ -355,12 +356,18 @@ fn ext_deliver_ends_an_attempt_with_its_line() {
     );
     for pid in fs::read_to_string(root.join("bg")).unwrap().lines() {
         wait_for(|| {
-            !Command::new("kill")
-                .args(["-0", pid])
-                .stderr(std::process::Stdio::null())
-                .status()
-                .unwrap()
-                .success()
+            // A zombie can no longer run even if its adopter has not reaped it.
+            let status = Command::new("ps")
+                .args(["-o", "stat=", "-p", pid])
+                .output()
+                .unwrap();
+            matches!(
+                String::from_utf8_lossy(&status.stdout)
+                    .trim_start()
+                    .as_bytes()
+                    .first(),
+                None | Some(b'Z' | b'X')
+            )
         });
     }
     new("C");
