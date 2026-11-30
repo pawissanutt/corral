@@ -83,11 +83,27 @@ pub fn require_no_replace_refs(repo: &Path) -> Result<()> {
 
 /// Whether the checkout's tracked state matches HEAD with replacement objects disabled.
 pub fn has_original_checkout_tree(worktree: &Path) -> Result<bool> {
+    // Status can hide these entries, including leftover replacement bytes.
+    // `ls-files -v` lowercases assume-unchanged tags and uses S for skip-worktree.
+    let args = ["--no-replace-objects", "ls-files", "-v", "-z"];
+    let index = git_raw(worktree, &args)?;
+    if !index.status.success() {
+        return Err(fail(worktree, &args, &index));
+    }
+    if index.stdout.split(|byte| *byte == 0).any(|entry| {
+        entry
+            .first()
+            .is_some_and(|tag| *tag == b'S' || tag.is_ascii_lowercase())
+    }) {
+        return Ok(false);
+    }
     Ok(git(
         worktree,
         &[
             "--no-replace-objects",
             "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
             "status",
             "--porcelain",
             "--untracked-files=no",

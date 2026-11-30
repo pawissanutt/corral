@@ -149,10 +149,30 @@ fn landing_refuses_a_replacement_tree_without_touching_the_target() {
     assert!(cx.events(&task, EventKind::Gate).is_empty());
     assert!(cx.events(&task, EventKind::Landed).is_empty());
 
-    // An already recorded legacy pass cannot vouch for the original tree even
-    // after the replacement has been deleted and the source restored.
     git(&cx.repo, &["replace", "--delete", &submitted]);
     git(&run.worktree, &["reset", "--hard", &submitted]);
+    // Hiding the replacement bytes from status must not mint reusable proof.
+    git(
+        &run.worktree,
+        &["update-index", "--assume-unchanged", "file.txt"],
+    );
+    fs::write(run.worktree.join("file.txt"), "tested\n").unwrap();
+    assert!(git(&run.worktree, &["status", "--porcelain"]).is_empty());
+    assert_eq!(cx.engine.gate(&task).unwrap().result, CheckResult::Pass);
+    cx.engine.approve(&task, None, false).unwrap();
+    assert_eq!(git(&cx.repo, &["rev-parse", "HEAD"]), base);
+    assert_eq!(
+        fs::read_to_string(cx.repo.join("file.txt")).unwrap(),
+        "base\n"
+    );
+    git(
+        &run.worktree,
+        &["update-index", "--no-assume-unchanged", "file.txt"],
+    );
+    git(&run.worktree, &["reset", "--hard", &submitted]);
+
+    // A legacy pass cannot vouch for the original tree after the replacement
+    // has been deleted and the source restored either.
     cx.engine
         .store
         .insert_check(&crate::Check {
