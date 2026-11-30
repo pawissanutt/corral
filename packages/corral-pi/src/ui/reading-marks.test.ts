@@ -66,7 +66,8 @@ describe("reading marks in Pi's Markdown", () => {
     const bare = render(source, { cues: false, phrases: [] }, false);
     expect(marked.map(line => line.replace(/«[a-z-]+:|»/g, ""))).toEqual(bare.lines);
     // Selection/copy reads the source rows, not the marked ones.
-    expect(markdown.selectionRows(200, 0)?.[0]?.text).toBe("Warning: review the review fence.");
+    const selectable = markdown as unknown as { selectionRows(width: number, y: number): readonly { text: string }[] | undefined };
+    expect(selectable.selectionRows(200, 0)?.[0]?.text).toBe("Warning: review the review fence.");
   });
   test("a streaming tail stays unmarked until the stream ends, and earlier blocks are not re-rendered", () => {
     let streaming = true;
