@@ -47,16 +47,17 @@ pub(super) fn bar(app: AppState, data: Memo<Shown>) -> AnyElement {
             app.act(app.timeline, move |state, _| state.set_search(&typed));
         },
     );
+    // The toolbar's options wrap on a narrow page, so every phase stays in reach.
     let phases = track(
         app,
-        Size::Small,
+        Size::Bar,
         "Recorded phases",
         PHASES
             .into_iter()
             .map(|kind| {
                 option(
                     app,
-                    Size::Small,
+                    Size::Bar,
                     kind.label().to_owned(),
                     None,
                     move || app.timeline.with(|state| state.phases.contains(&kind)),

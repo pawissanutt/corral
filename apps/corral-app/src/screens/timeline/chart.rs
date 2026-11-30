@@ -70,7 +70,7 @@ const IDLE_ALPHA: f32 = 0.55;
 /// description and then each segment's own label.
 /// The lanes drawn are the filtered ones over the zoomed interval (`Shown::drawn`); the time
 /// guide over them (`guide.rs`) reads the instant pointed at, pinned or reached with the keys.
-pub fn lanes(app: AppState, data: Memo<Shown>) -> AnyElement {
+pub fn lanes(app: AppState, data: Memo<Shown>, scrolled: Signal<u32>) -> AnyElement {
     let form = app.form;
     let phone = form == Form::Phone;
     let width = signal(0.0_f32);
@@ -100,7 +100,7 @@ pub fn lanes(app: AppState, data: Memo<Shown>) -> AnyElement {
             let layout = laid.get()?;
             Some(untracked(|| drawn_lanes(app, &layout)))
         }));
-    guide::frame(app, data, laid, chart.into_element())
+    guide::frame(app, (data, laid, scrolled), chart.into_element())
 }
 
 fn drawn_lanes(app: AppState, layout: &Layout) -> AnyElement {

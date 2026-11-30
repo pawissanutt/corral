@@ -25,6 +25,9 @@ const KEY_STEPS: i64 = 48;
 const READ_MOST: usize = 3;
 const LIST_MOST: usize = 4;
 
+/// What the gaps section says when the filters leave no gap worth a look.
+pub const FILTERED_GAPS_NONE: &str =
+    "No block, acceptance hold or idle run of an hour or more on the lanes the filters keep.";
 /// The filter field's label and placeholder.
 pub const FILTER_LABEL: &str = "Filter lanes by task, run or title";
 /// Which parts of the page the filters narrow, said beside them.
@@ -197,9 +200,16 @@ impl State {
     }
 }
 
-/// Whether every word is in the lane's id or title, ignoring case.
+/// Whether every word is in the lane's id, title, task title or a run it recorded (`R2`),
+/// ignoring case, whichever the grouping.
 fn matches(lane: &PlotLane, words: &[String]) -> bool {
-    let said = format!("{} {}", lane.id, lane.title).to_lowercase();
+    let runs = lane.segments.iter().map(|s| s.what.as_str());
+    let said = [lane.id.as_str(), &lane.title, &lane.about]
+        .into_iter()
+        .chain(runs)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
     words.iter().all(|word| said.contains(word.as_str()))
 }
 
@@ -256,7 +266,8 @@ pub fn filter(plot: &Plot, state: &State) -> Plot {
         .map(str::to_lowercase)
         .collect();
     let phases = &state.phases;
-    let waits = phases.is_empty() || phases.contains(&Kind::Ask) || phases.contains(&Kind::Held);
+    // A lane's wait words name blocks and acceptance holds together: kept only while both show.
+    let waits = phases.is_empty() || phases.contains(&Kind::Ask) && phases.contains(&Kind::Held);
     let lanes = plot
         .lanes
         .iter()

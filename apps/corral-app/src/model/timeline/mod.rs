@@ -10,7 +10,8 @@ mod words;
 
 pub use inspect::{Inspector, Link, inspect};
 pub use lens::{
-    FILTER_LABEL, FILTER_SCOPE, Lens, PHASES, Reading, filter, lens, read, zoom as zoom_plot,
+    FILTER_LABEL, FILTER_SCOPE, FILTERED_GAPS_NONE, Lens, PHASES, Reading, filter, lens, read,
+    zoom as zoom_plot,
 };
 pub use live::{
     LIVE_GAPS_NOTE, Window, burnup_series, empty_gaps_line, gaps as live_gaps, plot as live_plot,
@@ -228,6 +229,8 @@ pub struct Opens {
 pub struct PlotLane {
     pub id: String,
     pub title: String,
+    /// More words the filter finds it by: a run lane's task title.
+    pub about: String,
     pub segments: Vec<PlotSegment>,
     /// Wait summary anchored to this row rather than floating between bars.
     pub wait: Option<String>,

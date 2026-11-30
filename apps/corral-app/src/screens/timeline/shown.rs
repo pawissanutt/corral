@@ -125,9 +125,10 @@ pub fn shown(app: AppState) -> Shown {
         };
         let (burnup, burnup_status) = burnup_parts(feed, &timeline::burnup_request(&state), now);
         Shown {
-            gaps_empty: plot
-                .is_some()
-                .then(|| timeline::empty_gaps_line(state.range)),
+            gaps_empty: plot.is_some().then(|| match state.filtering() {
+                true => timeline::FILTERED_GAPS_NONE,
+                false => timeline::empty_gaps_line(state.range),
+            }),
             plot,
             filtered,
             drawn,

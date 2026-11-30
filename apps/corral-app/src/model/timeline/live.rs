@@ -440,6 +440,14 @@ pub fn plot(page: &TimelinePage, window: &Window, grouping: Grouping, feed: &Fee
     let lanes: Vec<PlotLane> = lanes
         .into_iter()
         .map(|(_, id, lane)| PlotLane {
+            // A run's lane is titled by its role; the filter still finds it by its task's title.
+            about: match grouping {
+                Grouping::ByTask => String::new(),
+                Grouping::ByAgent => {
+                    let task = id.split('/').next().unwrap_or_default();
+                    task_title(task, &tasks, feed)
+                }
+            },
             id,
             title: lane.title,
             segments: lane.segments,

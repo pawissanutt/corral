@@ -33,6 +33,7 @@ fn lane(id: &str, title: &str, segments: Vec<PlotSegment>) -> PlotLane {
     PlotLane {
         id: id.into(),
         title: title.into(),
+        about: String::new(),
         segments,
         wait: None,
         warning: None,
@@ -95,6 +96,15 @@ fn filters_combine_words_and_phases_and_clear_together() {
         kept.lanes[0].segments,
         vec![plot.lanes[1].segments[1].clone()]
     );
+    // A run's id finds the task lane that recorded it.
+    let mut by_run = State::default();
+    by_run.set_search("r2 reviewer");
+    let found: Vec<String> = filter(&plot, &by_run)
+        .lanes
+        .into_iter()
+        .map(|l| l.id)
+        .collect();
+    assert_eq!(found, ["T-2"]);
     // Words that match no lane leave none, which the lens tells from a reply with none.
     state.set_search("nothing here");
     let none = filter(&plot, &state);

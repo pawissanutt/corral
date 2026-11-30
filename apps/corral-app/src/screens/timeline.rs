@@ -30,7 +30,8 @@ use crate::state::AppState;
 use crate::ui::kit::button::seg;
 use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::notice::{empty, error, notice};
-use crate::ui::kit::page::{body, head, measure, measured_head, pane};
+use crate::ui::kit::page::{body, head, measure, measured_head};
+use crate::ui::kit::page_phone;
 use crate::ui::kit::text::{h3, mono, plain};
 use crate::ui::term;
 use crate::ui::tokens::{FONT_TEXT, MEASURE_PAGE, Token, color};
@@ -100,6 +101,7 @@ fn with_side(app: AppState, data: Memo<Shown>, width: Signal<f32>, main: AnyElem
 
 fn desktop(app: AppState, data: Memo<Shown>) -> AnyElement {
     let page = page_head(app);
+    let scrolled = signal(0_u32);
     let width = signal(0.0_f32);
     let content = view()
         .flex_col()
@@ -110,14 +112,14 @@ fn desktop(app: AppState, data: Memo<Shown>) -> AnyElement {
                 .pt(px(12.0))
                 .px(px(18.0))
                 .pb(px(8.0))
-                .child(chart::lanes(app, data)),
+                .child(chart::lanes(app, data, scrolled)),
         )
         .child(inspector::below(app, data, width))
         .child(legend_row(app))
         .child(lower(app, data));
-    let main = pane(
+    let main = scrolling(
         app,
-        "timeline-pane",
+        scrolled,
         measure(app, MEASURE_PAGE, content.into_element()),
     );
     view()
@@ -138,6 +140,7 @@ fn desktop(app: AppState, data: Memo<Shown>) -> AnyElement {
 
 fn phone(app: AppState, data: Memo<Shown>) -> AnyElement {
     let page = page_head(app);
+    let scrolled = signal(0_u32);
     let content = view()
         .flex_col()
         .child(
@@ -156,7 +159,7 @@ fn phone(app: AppState, data: Memo<Shown>) -> AnyElement {
             view()
                 .px(px(14.0))
                 .pb(px(10.0))
-                .child(chart::lanes(app, data)),
+                .child(chart::lanes(app, data, scrolled)),
         )
         .child(inspector::below(app, data, signal(0.0)))
         .child(legend_row(app))
@@ -172,7 +175,7 @@ fn phone(app: AppState, data: Memo<Shown>) -> AnyElement {
         .flex_1()
         .flex_col()
         .min_h(px(0.0))
-        .child(pane(app, "timeline-pane", content.into_element()))
+        .child(scrolling(app, scrolled, content.into_element()))
         .into_element()
 }
 
@@ -206,6 +209,18 @@ fn terminal(app: AppState, data: Memo<Shown>) -> AnyElement {
             width,
             body(app, "timeline-pane", content.into_element()),
         ))
+        .into_element()
+}
+
+/// The page's scrolling pane, counting its scrolls in `scrolled`: content moving under a pointer
+/// that stays put tells the time guide its last reading no longer stands where the pointer is.
+fn scrolling(app: AppState, scrolled: Signal<u32>, content: AnyElement) -> AnyElement {
+    page_phone::follow_scroll(app.form, scroll())
+        .test_id("timeline-pane")
+        .flex_1()
+        .min_h(px(0.0))
+        .on_scroll(move |_: &ScrollEvent| scrolled.update(|n| *n = n.wrapping_add(1)))
+        .child(view().child(content))
         .into_element()
 }
 

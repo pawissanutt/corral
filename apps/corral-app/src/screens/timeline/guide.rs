@@ -48,15 +48,26 @@ struct Guide {
     hovered: bool,
 }
 
+/// What the frame reads: the page's content, the layout drawn and how often the page scrolled.
+pub(super) type Sources = (Memo<Shown>, Memo<Option<Rc<Layout>>>, Signal<u32>);
+
 /// The chart (`chart`, laid out as `laid`) inside the frame that reads the pointer and keys,
 /// with the readout line over it and the guide over the lanes.
 pub(super) fn frame(
     app: AppState,
-    data: Memo<Shown>,
-    laid: Memo<Option<Rc<Layout>>>,
+    (data, laid, scrolled): Sources,
     chart: AnyElement,
 ) -> AnyElement {
     let hover: Signal<Option<(f32, f32)>> = signal(None);
+    // The pointer's place is the plot's own: once the page scrolls under a pointer that stays
+    // put, that place shows another instant and lane, so the reading goes until it moves again.
+    let seen = std::cell::Cell::new(scrolled.get_untracked());
+    effect(move || {
+        let now = scrolled.get();
+        if seen.replace(now) != now {
+            untracked(|| hover.set(None));
+        }
+    });
     let guide = computed(move || read_guide(app, data, laid.get()?, hover.get()));
     let keys = [
         "left", "right", "home", "end", "pageup", "pagedown", "plus", "shift+=", "minus", "0",
@@ -82,7 +93,13 @@ pub(super) fn frame(
                 .outline_offset(px(2.0))
         })
         .capture_keys(KeyCapture::keys(keys))
-        .on_key_down(move |event: &KeyEvent| key(app, data, event.key.as_ref()))
+        .on_key_down(move |event: &KeyEvent| {
+            // A key moves the pinned instant, which shows only once the pointer's gives way.
+            if hover.get_untracked().is_some() {
+                hover.set(None);
+            }
+            key(app, data, event.key.as_ref());
+        })
         .role(AccessibilityRole::Group)
         .label("Lanes chart. Left and right read an instant; plus and minus zoom.")
         .child(chart)
@@ -122,7 +139,12 @@ fn read_guide(
         }
     };
     // A recorded instant is read within the reach of its drawn mark.
-    let slack = layout.minutes_in(DOT / 2.0);
+    // Only the pointer reads by reach; a pinned instant reads its own minute.
+    let slack = if hovered {
+        layout.minutes_in(DOT / 2.0)
+    } else {
+        0
+    };
     let reading = data.with(|shown| {
         let (plot, window) = (shown.filtered.as_ref()?, shown.window.as_ref()?);
         Some(
