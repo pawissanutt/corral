@@ -569,7 +569,7 @@ export class SettingsPage {
       const spec = PERSONAL.find(item => item.id === id)!, saved = snapshot.personal[id], here = this.options.session()[id];
       lines.push(groupRule(spec.label.toUpperCase(), "", width));
       lines.push(...fact("saved", choiceLabel(spec, saved), width, PANEL_BLUE));
-      lines.push(...fact("this terminal", here === saved ? choiceLabel(spec, here) : `${choiceLabel(spec, here)} · F2, this session only`, width));
+      lines.push(...fact("this terminal", choiceLabel(spec, here) === choiceLabel(spec, saved) ? choiceLabel(spec, here) : `${choiceLabel(spec, here)} · F2, this session only`, width));
       lines.push(...fact("applies to", "Every workspace. Saving also applies it to this terminal now.", width));
       lines.push(...wrap(muted(spec.describe), width));
     }

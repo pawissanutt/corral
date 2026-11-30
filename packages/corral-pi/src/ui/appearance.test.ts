@@ -3,8 +3,11 @@ import * as sdk from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 // The theme global the SDK components read; the package does not export its setter.
 import { setThemeInstance } from "../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { AgentMessageCard, classifyAgentNote } from "./agent-message.ts";
+import { agentIdColor, setAgentHueAppearance, setAgentHueSource } from "./agent-hues.ts";
+import { listRow } from "./panel-parts.ts";
 import {
-  ansi, DEFAULT_TERMINAL, detectTerminal, isAppearance, presetFor, resolvePalette, setTerminalSupport,
+  AGENT_HUES, ansi, contrastRatio, DEFAULT_TERMINAL, detectTerminal, isAppearance, presetFor, resolvePalette, setTerminalSupport,
 } from "./appearance.ts";
 import { panelTheme } from "./panels-theme.ts";
 import { box, PANEL_BG, PANEL_SELECTED, setPanelAppearance } from "./panels-view.ts";
@@ -12,7 +15,8 @@ import { PanelCanvas, setCanvasAppearance } from "./panel-canvas.ts";
 import { themeCatalog } from "./theme-catalog.ts";
 
 afterEach(() => {
-  setTerminalSupport(DEFAULT_TERMINAL); setPanelAppearance("dark"); setCanvasAppearance("dark"); sdk.initTheme("dark", false);
+  setTerminalSupport(DEFAULT_TERMINAL); setPanelAppearance("dark"); setCanvasAppearance("dark"); setAgentHueAppearance("dark");
+  setAgentHueSource(() => undefined); sdk.initTheme("dark", false);
 });
 const RGB = /\x1b\[[0-9;]*[34]8;2;/;
 
@@ -78,4 +82,37 @@ test("an existing transcript message repaints in the newly chosen palette", () =
   const after = message.render(40).join("");
   expect(after).toContain(ansi(mocha.markdown_heading));
   expect(after).not.toContain(ansi(latte.markdown_heading));
+});
+
+test("a selected list row ends its reverse video under reduced colors", () => {
+  setTerminalSupport(detectTerminal("256color", {}));
+  setPanelAppearance("dark");
+  const row = listRow("chosen", "", true, 20) + "after";
+  expect(row.startsWith("\x1b[7m")).toBeTrue();
+  expect(row.endsWith("\x1b[27;49mafter")).toBeTrue();
+});
+
+test("an agent's card already in the transcript takes the new palette's hue", () => {
+  setAgentHueSource(() => 0);
+  setAgentHueAppearance("dark");
+  const card = new AgentMessageCard(classifyAgentNote("## api: done\nFiles edited:\n- none\nUsage: 1 turn\n\nReport.")!, () => agentIdColor("api"));
+  expect(card.render(60)[0]).toContain(ansi(AGENT_HUES.dark[0]!));
+  setAgentHueAppearance("light");
+  expect(card.render(60)[0]).toContain(ansi(AGENT_HUES.light[0]!));
+});
+
+test("a canvas whose defaults became the terminal's own resets the painted ones before an erase", () => {
+  const canvas = new PanelCanvas();
+  canvas.write("\x1b[?1049h");
+  setTerminalSupport(detectTerminal("256color", {}));
+  setCanvasAppearance("dark");
+  expect(canvas.write("\x1b[2J").data).toBe("\x1b[39;49m\x1b[2J");
+});
+
+test("inline code stays readable on the canvas and in the user bubble for every preset", () => {
+  for (const id of Object.keys(themeCatalog.presets) as (keyof typeof themeCatalog.presets)[]) {
+    const p = resolvePalette(id);
+    expect(contrastRatio(p.code, p.background)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(p.code, p.bubble)).toBeGreaterThanOrEqual(4.5);
+  }
 });

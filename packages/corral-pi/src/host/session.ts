@@ -44,6 +44,8 @@ import { jobsPart, registerJobs } from "./remote/jobs.ts";
 import { ModelCatalogStatus, modelsPart, registerModels } from "./remote/models.ts";
 import { WorkspaceModelFavorites } from "./model-favorites.ts";
 import { readPersonalPreferences } from "./preferences.ts";
+import { getTerminalColorMode } from "@earendil-works/pi-tui";
+import { detectTerminal } from "../ui/appearance.ts";
 import { terminalSettings } from "./terminal-settings.ts";
 import { usagePart, usageTotal, type ParentUsage } from "./remote/usage.ts";
 import { contextPart, planHistory, registerWorkspace, WorkspaceGit, type WorkspaceInputs } from "./remote/workspace.ts";
@@ -658,6 +660,7 @@ export class HostSession {
       compacting: () => this.session.isCompacting,
       modelFavorites: this.modelFavorites,
       personal: readPersonalPreferences(),
+      terminal: detectTerminal(getTerminalColorMode()),
       settings: terminalSettings(options.identity.role, startupRoot, options.client.executable, { modelsPath: this.buildModelsPath }),
       identity: options.identity, cwd: options.cwd, snapshot: () => this.panelSnapshot(),
       planDocument: () => {

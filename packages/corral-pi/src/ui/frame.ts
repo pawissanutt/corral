@@ -28,7 +28,7 @@ function canvas(): string { return PANEL_TEXT + PANEL_BG; }
  * sent back to `surface` instead, so a styled span keeps a row on its surface.
  */
 export function onSurface(text: string, surface: string): string {
-  return text.replaceAll(RESET, RESET + PANEL_TEXT + surface).replaceAll("\x1b[49m", surface).replaceAll(PANEL_BG, surface);
+  return text.replaceAll(RESET, RESET + PANEL_TEXT + surface).replaceAll("\x1b[27;49m", surface).replaceAll("\x1b[49m", surface).replaceAll(PANEL_BG, surface);
 }
 /** `text` clipped with `…` to `width` cells and padded with blanks on `surface`. */
 function fit(text: string, width: number, surface: string): string {

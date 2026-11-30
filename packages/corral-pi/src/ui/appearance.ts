@@ -114,13 +114,28 @@ export function presetFor(appearance: Appearance, terminal: TerminalSupport = DE
   return appearance === "system" ? themeCatalog.defaults[terminal.appearance] : resolveTheme(appearance, terminal.appearance).id;
 }
 
+/** WCAG contrast ratio of two `#rrggbb` colours. */
+export function contrastRatio(a: string, b: string): number {
+  const luminance = (hex: string) => {
+    const [red = 0, green = 0, blue = 0] = [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
+}
+
 function catalogPalette(id: PresetId): PanelPalette {
   const preset = themeCatalog.presets[id], r = preset.roles;
+  // Inline code is drawn on the canvas and in the user bubble; where its catalog ink is not checked readable on
+  // both, it reads as body text (still set apart by its Markdown shape).
+  const code = [r.background, r.surface_user].every(bg => contrastRatio(r.markdown_inline_code_text, bg) >= 4.5)
+    ? r.markdown_inline_code_text : r.text;
   const legacy = LEGACY.find(slug => themeCatalog.legacy_ids[slug] === id);
   return { id, ink: "catalog", appearance: preset.appearance,
     background: r.background, text: r.text, muted: r.secondary_text, accent: r.accent,
     rule: r.border_strong, success: r.success, warning: r.warning, error: r.error,
-    selected: r.selection_background, line: r.border, head: r.markdown_heading, code: r.markdown_inline_code_text,
+    selected: r.selection_background, line: r.border, head: r.markdown_heading, code,
     raised: r.surface_raised, key: r.surface_key, dialog: r.surface_dialog, bubble: r.surface_user, onAccent: r.on_accent,
     searchBack: r.search_background, searchText: r.search_text,
     diffAddBack: r.diff_added_background, diffAdd: r.diff_added_text, diffDelBack: r.diff_removed_background,

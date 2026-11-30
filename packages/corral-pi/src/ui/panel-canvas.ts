@@ -59,7 +59,8 @@ export class PanelCanvas {
   write(data: string): { data: string; screen: boolean | undefined; wrap: boolean | undefined } {
     // A full redraw starts with erase commands, before Pi emits any new text/SGR. Seed the
     // new defaults first so erased blank cells change appearance too. Never enter a payload.
-    let output = this.active && this.atBoundary && this.paintedStyle !== CANVAS_STYLE ? CANVAS_STYLE : "", start = 0;
+    // Defaults that became the terminal's own reset the previous ones rather than leave them painted.
+    let output = this.active && this.atBoundary && this.paintedStyle !== CANVAS_STYLE ? CANVAS_STYLE || "\x1b[39;49m" : "", start = 0;
     if (output) this.paintedStyle = CANVAS_STYLE;
     let screen: boolean | undefined, wrap: boolean | undefined;
     for (let at = 0; at < data.length; at++) {

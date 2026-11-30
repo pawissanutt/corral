@@ -76,7 +76,8 @@ const BOLD = "\x1b[1m", UNBOLD = "\x1b[22m";
  */
 export class AgentMessageCard implements Component {
   private expanded = false;
-  constructor(readonly note: AgentNote, private readonly color: string | undefined) {}
+  /** `color` is read on every render, so a palette change repaints the card already in the transcript. */
+  constructor(readonly note: AgentNote, private readonly colorOf: () => string | undefined) {}
   setExpanded(expanded: boolean): void { this.expanded = expanded; }
   invalidate(): void {}
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -86,9 +87,9 @@ export class AgentMessageCard implements Component {
   }
   render(width: number): string[] {
     const outer = Math.max(1, Math.min(width - 1, CARD)), room = Math.max(1, outer - 3);
-    const bar = this.color ?? PANEL_MUTED;
+    const color = this.colorOf(), bar = color ?? PANEL_MUTED;
     const row = (content: string) => " " + bar + "▍" + RESET + " " + truncateToWidth(content, room, "…") + RESET;
-    const note = this.note, name = BOLD + (this.color ?? PANEL_TEXT);
+    const note = this.note, name = BOLD + (color ?? PANEL_TEXT);
     const rows: string[] = [];
     if (note.kind === "peer") {
       rows.push(row(name + plainLabel(note.from) + UNBOLD + PANEL_MUTED + ` → parent · message #${note.seq}`

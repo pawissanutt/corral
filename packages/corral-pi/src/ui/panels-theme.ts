@@ -37,6 +37,15 @@ const REDUCED_CUES: Partial<Record<ThemeColor, readonly [string, string]>> = {
 };
 
 /**
+ * The terminal's light or dark appearance as Pi knows it: the background it reported, else its colour-scheme report,
+ * else `COLORFGBG`, else dark. A theme with no colours of its own answers with exactly that.
+ */
+export function terminalThemeAppearance(ThemeCtor: ThemeClass, mode: ReturnType<Theme["getColorMode"]>): "light" | "dark" {
+  const blank = (keys: readonly string[]) => Object.fromEntries(keys.map(key => [key, ""]));
+  return new ThemeCtor(blank(Object.keys(DRACULA_FG)) as typeof DRACULA_FG, blank(Object.keys(DRACULA_BG)) as typeof DRACULA_BG, mode).appearance;
+}
+
+/**
  * Packaged host theme only: ambient theme discovery remains disabled. Every surface Pi paints is the one
  * canvas background (assistant text, tool cards, custom messages) except the user message bubble and the
  * selection and search highlights. Without truecolor every token is the terminal default (`""`): Pi keeps its

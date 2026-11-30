@@ -14,8 +14,8 @@ import type { JobControl } from "../host/job-controls.ts";
 import type { QueueControl } from "../host/queue-control.ts";
 import type { MarkSink } from "../host/transcript-marks.ts";
 import type { RemoteDialogs } from "../host/remote/dialogs.ts";
-import { hiddenThinkingLabel, panelTheme, thinkingLead, userLabel } from "./panels-theme.ts";
-import { activePalette, APPEARANCE_CHOICES, canonicalAppearance, detectTerminal, setTerminalSupport, type Appearance, type Bell, type Density, type Motion } from "./appearance.ts";
+import { hiddenThinkingLabel, panelTheme, terminalThemeAppearance, thinkingLead, userLabel } from "./panels-theme.ts";
+import { activePalette, APPEARANCE_CHOICES, canonicalAppearance, detectTerminal, setTerminalSupport, type Appearance, type TerminalSupport, type Bell, type Density, type Motion } from "./appearance.ts";
 import { Activity, ActivityClock, elapsedLabel, PassCache, SYSTEM_SCHEDULER, type Scheduler, type Ticker } from "./activity.ts";
 import { ActionPalette, type ActionGroup, type HostAction } from "./action-palette.ts";
 import { setCanvasAppearance } from "./panel-canvas.ts";
@@ -103,6 +103,8 @@ export interface NativePanelsOptions {
   readonly settings?: SettingsControl;
   /** The saved personal Display defaults this terminal opens with; F2 Display changes them for this session only. */
   readonly personal?: PersonalSettings;
+  /** What the host's terminal supports, detected before the first frame; omitted, panels detect it at session start. */
+  readonly terminal?: TerminalSupport;
 }
 /** Views a tool row's clickable label can open by name; `plan` is the sidebar's Plan tab. */
 export type PanelView = "chat" | "agents" | "changes" | "task" | "proof" | "artifacts" | "usage" | "board" | "plan";
@@ -240,6 +242,9 @@ export class NativePanels implements PanelSurface {
     // The saved personal defaults are this terminal's starting Display; session_start applies them with the theme.
     const personal = options.personal;
     if (personal) { this.appearance = personal.appearance; this.density = personal.density; this.motion = personal.motion; this.bell = personal.bell; }
+    // The terminal's colour depth is known before Pi enters the alternate screen: paint the first frame in the palette
+    // that terminal can show (session_start applies the same detection to Pi's theme).
+    if (options.terminal) { setTerminalSupport(options.terminal); this.paint(undefined, undefined); }
     this.settingsPage = options.settings ? new SettingsPage({
       control: options.settings, role: options.identity.role, session: () => this.display(),
       apply: patch => this.applyDisplay(patch), changed: () => this.refresh(),
@@ -943,7 +948,8 @@ export class NativePanels implements PanelSurface {
       this.workbench.bind(ctx.ui);
       this.prompts = 0;
       // The terminal's color depth and light/dark appearance decide how every palette paints in this process.
-      setTerminalSupport(detectTerminal(ctx.ui.theme.getColorMode()));
+      const mode = ctx.ui.theme.getColorMode();
+      setTerminalSupport({ colors: detectTerminal(mode).colors, appearance: terminalThemeAppearance(sdk.Theme, mode) });
       this.paint(ctx.ui, sdk.Theme); setMotion(this.motion);
       ctx.ui.setHiddenThinkingLabel(hiddenThinkingLabel());
       // The composer's working indicator (activity.ts) replaces Pi's loader row above the composer.

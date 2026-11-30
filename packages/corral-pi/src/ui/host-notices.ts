@@ -307,7 +307,7 @@ export function presentHostNotice(text: string, bubble?: (text: string) => Compo
   if (answers) return new AnswerBubble(answers);
   // Only input the host delivered is another agent's message: the same frame pasted by the owner stays the owner's.
   const agent = hostDelivered ? classifyAgentNote(text) : undefined;
-  if (agent) return new AgentMessageCard(agent, agentIdColor(agent.kind === "peer" ? agent.from : agent.id));
+  if (agent) return new AgentMessageCard(agent, () => agentIdColor(agent.kind === "peer" ? agent.from : agent.id));
   const notice = classifyHostNotice(text);
   if (notice) return new HostNoticeRows(notice);
   if (bubble && (text.split("\n").length > LONG_LINES || text.length > LONG_CHARS)) return new FoldedBubble(bubble(text));

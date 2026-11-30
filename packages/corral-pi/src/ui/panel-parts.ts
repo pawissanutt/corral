@@ -15,7 +15,8 @@ export type Tone = "ok" | "bad" | "warn" | "none";
 export const toneColor = (t: Tone) => t === "ok" ? PANEL_SUCCESS : t === "bad" ? PANEL_ERROR : t === "warn" ? PANEL_WARNING : PANEL_MUTED;
 export const bold = (text: string) => `\x1b[1m${text}\x1b[22m`;
 /** Ends a chip or selection background; the panel canvas maps the default back to its own surface. */
-export const BG_END = "\x1b[49m";
+/** Ends a surface: the default background, and reverse video for the terminal-default selection. */
+export const BG_END = "\x1b[27;49m";
 export const wrap = (text: string, width: number) => wrapTextWithAnsi(text, Math.max(1, width));
 
 /** A chip: glyph and word on a tone-tinted surface, coloured by tone. */
