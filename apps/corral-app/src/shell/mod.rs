@@ -64,6 +64,7 @@ pub const fn page_short(page: Destination) -> &'static str {
         Destination::Lenses => "Lenses",
         Destination::Documents => "Docs",
         Destination::History => "History",
+        Destination::Files => "Tree",
         page => page.label(),
     }
 }

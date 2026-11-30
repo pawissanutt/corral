@@ -62,6 +62,7 @@ impl AppState {
             None => self.scope_pending.set(Some(scope)),
         }
         self.project_context_removed.set(None);
+        self.files.switched.update(|n| *n = n.wrapping_add(1));
     }
 
     /// A project's page is Home scoped to it.

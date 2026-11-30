@@ -6,6 +6,7 @@
 //! so. A branch or a session's checkout is resolved once when opened and the page is then pinned
 //! to what it resolved to.
 
+pub mod browse;
 pub mod mention;
 pub mod preview;
 

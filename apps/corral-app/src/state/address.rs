@@ -29,6 +29,9 @@ pub(super) fn launched() -> Option<Place> {
 }
 
 thread_local! {
+    /// Files' files that took the tree's entry, each with that tree's place: Forward onto one
+    /// opens it over the tree again, not over whatever shows then.
+    static ON_FILES: std::cell::RefCell<Vec<(Place, Place)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The address's entry for the open file was pushed over the entry of the page under it,
     /// so the browser's own Back is how the file closes.
     static FILE_OVER_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -75,6 +78,16 @@ pub(super) fn dismiss_file() -> bool {
     false
 }
 
+/// The open file is leaving without the browser's Back: the page under it takes the file's
+/// entry rather than adding one.
+pub(super) fn take_file_entry() {
+    DISMISSING.with(|dismissing| dismissing.set(true));
+    FILE_OVER_SOURCE.with(|over| over.set(false));
+}
+
+/// How many of Files' files [`ON_FILES`] remembers.
+const ON_FILES_KEPT: usize = 16;
+
 fn href(place: &Place) -> String {
     format!("/{}", place.path())
 }
@@ -103,6 +116,19 @@ impl AppState {
                 Some(was) if *was == now => return,
                 // Closing a file shows the page it was over: that page takes the file's entry.
                 Some(Place::File(_)) if dismissed => HistoryBehavior::Replace,
+                // A file opened from Files is a step within it: Back leaves Files for its caller.
+                Some(tree @ (Place::Files(_) | Place::Destination(Destination::Files)))
+                    if matches!(now, Place::File(_)) =>
+                {
+                    ON_FILES.with(|files| {
+                        let mut files = files.borrow_mut();
+                        files.retain(|(file, _)| *file != now);
+                        files.push((now.clone(), tree.clone()));
+                        let extra = files.len().saturating_sub(ON_FILES_KEPT);
+                        files.drain(..extra);
+                    });
+                    HistoryBehavior::Replace
+                }
                 Some(was) if form == Form::Desktop && !was.same_page(&now) => HistoryBehavior::Push,
                 _ => HistoryBehavior::Replace,
             };
@@ -175,6 +201,17 @@ impl AppState {
             if under.as_ref() == Some(&target) {
                 self.back();
             } else {
+                // A file that took Files' entry opens over that tree again.
+                let tree = ON_FILES.with(|files| {
+                    files
+                        .borrow()
+                        .iter()
+                        .find(|(file, _)| *file == target)
+                        .map(|(_, tree)| tree.clone())
+                });
+                if let Some(tree) = tree.filter(|tree| place.get_untracked() != *tree) {
+                    self.open_place(tree);
+                }
                 self.open_place(target.clone());
             }
             // A move the app did not make (unsaved Configuration edits ask first, a workspace
@@ -205,10 +242,24 @@ impl AppState {
         };
         let place = Place::of(nav, self.form, shown);
         let place = self.documents.with(|state| place.with_document(state));
+        let place = self.files.page.with(|state| place.with_files(state));
         if matches!(place, Place::Task(_, TaskTab::Changes)) {
             self.impact.with(|state| place.with_impact(state))
         } else {
             place
+        }
+    }
+
+    /// Files an address names: on the phone over what shows (Forward onto Files that Open file
+    /// pushed over a page keeps that page under it), elsewhere as the destination.
+    fn show_files(&self) {
+        let shown = self
+            .nav
+            .with_untracked(|nav| nav.destination == Destination::Files);
+        if self.form == Form::Phone && !shown {
+            self.change(|nav| nav.open_files_over());
+        } else {
+            self.go(Destination::Files);
         }
     }
 
@@ -224,11 +275,17 @@ impl AppState {
                 }
                 self.go(Destination::Documents);
             }
+            Place::Destination(Destination::Files) => self.show_files(),
             Place::Destination(destination) => self.go(destination),
             Place::List(area) if self.form == Form::Phone => self.phone_list_open.set(Some(area)),
             Place::List(area) => self.go_area(area),
             Place::Project(id) => self.open_project(id),
             Place::Document(project, id) => self.open_document(project, id),
+            Place::Files(at) => {
+                self.files.settle_switches();
+                self.files_act(crate::model::files::browse::Action::At(at));
+                self.show_files();
+            }
             Place::TaskImpact(ref id, _) | Place::Task(ref id, TaskTab::Changes) => {
                 // The address must not see a Changes tab with its previous view or pick.
                 batch(|| {

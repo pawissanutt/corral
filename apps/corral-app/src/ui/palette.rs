@@ -32,7 +32,17 @@ pub fn palette(app: AppState) -> AnyElement {
             .backdrop_style(|s| s.bg(color(Token::Shell).opacity(0.5)))
             // Made on each opening: the query starts empty and nothing lives while it is closed.
             // Built untracked, so a signal the build reads cannot reset an open palette.
-            .child(dynamic(move || untracked(|| phone_panel(app))))
+            .child(dynamic(move || {
+                untracked(|| {
+                    // Its content goes with the sheet, after it has closed and left the history.
+                    cleanup(move || {
+                        app.root.run(|| {
+                            set_timeout(std::time::Duration::ZERO, move || app.palette_gone())
+                        });
+                    });
+                    phone_panel(app)
+                })
+            }))
             .into_element(),
         Form::Desktop | Form::Terminal => when(
             move || app.is_open(Overlay::Palette),

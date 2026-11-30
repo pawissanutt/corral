@@ -130,6 +130,12 @@ impl Selection {
 pub enum Route {
     Live(Live),
     File(FileTarget),
+    /// Insight › Files pushed over the phone's page in view by Open file, so Back returns to
+    /// that page as it was, `over` the destination in view then. What it shows is Files' own
+    /// state.
+    Files {
+        over: Destination,
+    },
 }
 
 impl Route {
@@ -139,6 +145,7 @@ impl Route {
         match self {
             Route::Live(live) => live.owner(),
             Route::File(_) => Destination::Home,
+            Route::Files { .. } => Destination::Files,
         }
     }
 }

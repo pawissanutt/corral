@@ -162,6 +162,7 @@ impl Icon {
             Destination::Lenses => Icon::Lenses,
             Destination::History => Icon::History,
             Destination::Documents => Icon::Documents,
+            Destination::Files => Icon::Project,
             Destination::Settings => Icon::Settings,
         }
     }

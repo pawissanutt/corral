@@ -218,7 +218,7 @@ impl Nav {
         }
         match pushed(&was.pages, &now.pages) {
             // A file opens over the page it was opened from, even from the palette.
-            Some(page) if global && !matches!(page, Route::File(_)) => {
+            Some(page) if global && !matches!(page, Route::File(_) | Route::Files { .. }) => {
                 self.land(home(&page), vec![Entry::Page(page)])
             }
             _ => {
@@ -338,6 +338,8 @@ impl Nav {
     /// The user chose `tab`: its root, with nothing over it, as the mock's tab bar does.
     pub fn select(self, tab: PhoneTab) {
         self.leaving.set(None);
+        // A tab chosen leaves whatever Open file came from behind.
+        self.app.files.from.set(None);
         batch(|| {
             self.tab.set(tab);
             self.stack.set(Vec::new());

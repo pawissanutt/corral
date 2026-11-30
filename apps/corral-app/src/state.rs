@@ -85,6 +85,8 @@ pub struct AppState {
     pub documents: Signal<crate::model::documents::State>,
     /// Activity › Inbox: the view, search words, selection and the items marked read here.
     pub inbox: source::StateSource<crate::model::inbox::State>,
+    /// Insight › Files' tree, the tree shown in a file's place and Open file's way back.
+    pub files: files::FilesUi,
     /// A task page's Changes view (Diff or Impact) and the Impact's pick.
     pub impact: Signal<review::impact::State>,
     pub agents: source::StateSource<agents::State>,
@@ -199,7 +201,8 @@ impl AppState {
         let mut launch_impact = review::impact::State::default();
         let mut launch_list = None;
         let mut launch_documents = crate::model::documents::State::default();
-        if let Some(place) = address::launched() {
+        let launch = address::launched();
+        if let Some(place) = launch.clone() {
             place.restore_impact(&mut launch_impact);
             if let crate::model::address::Place::Project(id) = &place {
                 launch_scope = Some(crate::model::projects::Scope::Project(id.clone()));
@@ -273,6 +276,7 @@ impl AppState {
             history: signal(crate::model::history::State::default()),
             documents: signal(launch_documents),
             inbox: inbox::source(data, namespace),
+            files: files::FilesUi::new(launch.as_ref()),
             impact: signal(launch_impact),
             agents: source::StateSource::new(
                 data,
@@ -646,6 +650,10 @@ impl AppState {
             });
             self.documents
                 .set(crate::model::documents::State::default());
+            // Another source's projects and versions are not this one's.
+            self.files.reset();
+            // Unsent comments were written to another source's tasks.
+            self.tasks.update(|state| state.comments.clear());
             // Another source has other operations.
             self.following.set(BTreeMap::new());
             self.watching.set(BTreeMap::new());

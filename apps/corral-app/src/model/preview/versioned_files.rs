@@ -16,15 +16,6 @@ pub const PROJECT: &str = "corral";
 pub const TITLE: &str = "src/artifacts/title.rs";
 /// A second file of the same name, so a bare `title.rs` is ambiguous.
 pub const LEGACY_TITLE: &str = "crates/legacy/src/artifacts/title.rs";
-/// Every path the sample holds at some version, which a search walks.
-const PATHS: [&str; 6] = [
-    TITLE,
-    LEGACY_TITLE,
-    "README.md",
-    "NOTES.md",
-    "assets/logo.png",
-    "data/events.json",
-];
 
 const TITLE_LINKED: &str = "//! An artifact's shown title.
 
@@ -89,9 +80,41 @@ enum Sample {
     Large,
 }
 
-fn file(source: &FileSource, path: &str) -> Option<Sample> {
+/// `site`'s HEAD: another project whose tree differs from `corral`'s.
+pub const SITE_HEAD: &str = "5e1d7c0b9a8f6e4d3c2b1a0f9e8d7c6b5a4f3e2d";
+
+/// Every file at a source, for listings and searches.
+fn paths(project: &str, source: &FileSource) -> Vec<&'static str> {
+    if project != PROJECT {
+        return vec!["README.md", "pages/index.md"];
+    }
+    let mut paths = vec![
+        "README.md",
+        "assets/logo.png",
+        "data/events.json",
+        "src/lib.rs",
+        "src/artifacts/mod.rs",
+        TITLE,
+        LEGACY_TITLE,
+    ];
+    if matches!(source, FileSource::Worktree { .. }) {
+        paths.push("NOTES.md");
+    }
+    paths
+}
+
+fn file(project: &str, source: &FileSource, path: &str) -> Option<Sample> {
+    if project != PROJECT {
+        return match path {
+            "README.md" => Some(Sample::Text("# site\n\nThe project's website.\n")),
+            "pages/index.md" => Some(Sample::Text("# Welcome\n")),
+            _ => None,
+        };
+    }
     let live = matches!(source, FileSource::Worktree { .. });
     match path {
+        "src/lib.rs" => Some(Sample::Text("pub mod artifacts;\n")),
+        "src/artifacts/mod.rs" => Some(Sample::Text("pub mod title;\n")),
         TITLE => Some(Sample::Text(match source {
             FileSource::Commit { sha } if sha == LINKED => TITLE_LINKED,
             FileSource::Commit { .. } => TITLE_HEAD,
@@ -116,9 +139,8 @@ pub(super) fn serve(feed: &mut Feed, target: &DetailRef) -> Option<Result<(), St
         DetailRef::FileVersion { project, selection } => resolve(feed, project, selection),
         DetailRef::VersionedFile {
             target: file,
-            operation: VersionedFileOperation::Search { query, limit },
-        } => search(file, query, *limit),
-        DetailRef::VersionedFile { target: file, .. } => read(file),
+            operation,
+        } => read(file, operation),
         _ => return None,
     };
     put(feed, target.clone(), DetailBody::VersionedFile(body));
@@ -134,6 +156,9 @@ fn resolve(feed: &Feed, project: &str, selection: &FileVersionSelection) -> Vers
         return unavailable(FileUnavailable::AccessRefused);
     }
     let source = match selection {
+        FileVersionSelection::Branch { branch: None } if project != PROJECT => FileSource::Commit {
+            sha: SITE_HEAD.into(),
+        },
         FileVersionSelection::Branch { branch: None } => FileSource::Commit { sha: HEAD.into() },
         FileVersionSelection::Branch { branch: Some(name) } if name == "main" => {
             FileSource::Commit { sha: HEAD.into() }
@@ -156,38 +181,40 @@ fn resolve(feed: &Feed, project: &str, selection: &FileVersionSelection) -> Vers
     }
 }
 
-/// The paths at the source whose path holds `query`, case aside, as corrald's bounded search.
-fn search(target: &VersionedFileTarget, query: &str, limit: u16) -> VersionedFileDetail {
-    if target.project != PROJECT {
-        return unavailable(FileUnavailable::MissingPath);
-    }
-    let query = query.to_lowercase();
-    let mut paths: Vec<String> = PATHS
-        .iter()
-        .filter(|path| file(&target.source, path).is_some())
-        .filter(|path| path.to_lowercase().contains(&query))
-        .map(|path| (*path).to_owned())
-        .collect();
-    let truncated = paths.len() > usize::from(limit);
-    paths.truncate(usize::from(limit));
-    VersionedFileDetail::Search {
-        target: target.clone(),
-        matches: SessionFileSearch { paths, truncated },
-    }
-}
-
-fn read(target: &VersionedFileTarget) -> VersionedFileDetail {
-    if target.project != PROJECT {
-        return unavailable(FileUnavailable::MissingPath);
-    }
+fn read(target: &VersionedFileTarget, operation: &VersionedFileOperation) -> VersionedFileDetail {
+    let corral = target.project == PROJECT;
     let known = match &target.source {
-        FileSource::Commit { sha } => sha == LINKED || sha == HEAD,
-        FileSource::Worktree { session, identity } => *identity == format!("preview-{session}"),
+        FileSource::Commit { sha } if corral => sha == LINKED || sha == HEAD,
+        FileSource::Commit { sha } => sha == SITE_HEAD,
+        FileSource::Worktree { session, identity } => {
+            corral && *identity == format!("preview-{session}")
+        }
     };
     if !known {
         return unavailable(FileUnavailable::MissingVersion);
     }
-    match file(&target.source, &target.path) {
+    let all = paths(&target.project, &target.source);
+    match operation {
+        VersionedFileOperation::List => return list(target, &all),
+        VersionedFileOperation::Search { query, limit } => {
+            let query = query.to_lowercase();
+            let found: Vec<String> = all
+                .iter()
+                .filter(|path| path.to_lowercase().contains(&query))
+                .map(|path| (*path).to_owned())
+                .collect();
+            let limit = usize::from(*limit);
+            return VersionedFileDetail::Search {
+                target: target.clone(),
+                matches: SessionFileSearch {
+                    truncated: found.len() > limit,
+                    paths: found.into_iter().take(limit).collect(),
+                },
+            };
+        }
+        VersionedFileOperation::Preview => {}
+    }
+    match file(&target.project, &target.source, &target.path) {
         None => unavailable(FileUnavailable::MissingPath),
         Some(Sample::Binary) => unavailable(FileUnavailable::UnsupportedPreview),
         Some(Sample::Large) => unavailable(FileUnavailable::TooLarge),
@@ -197,6 +224,40 @@ fn read(target: &VersionedFileTarget) -> VersionedFileDetail {
                 preview,
             },
             Err(reason) => unavailable(reason),
+        },
+    }
+}
+
+/// A folder's entries, as corrald lists them: names only, each once.
+fn list(target: &VersionedFileTarget, all: &[&str]) -> VersionedFileDetail {
+    let prefix = if target.path.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", target.path)
+    };
+    let mut entries: Vec<SessionFileEntry> = Vec::new();
+    for path in all {
+        let Some(rest) = path.strip_prefix(&prefix) else {
+            continue;
+        };
+        let (name, directory) = rest
+            .split_once('/')
+            .map_or((rest, false), |(name, _)| (name, true));
+        if !entries.iter().any(|entry| entry.name == name) {
+            entries.push(SessionFileEntry {
+                name: name.to_owned(),
+                directory,
+            });
+        }
+    }
+    if entries.is_empty() && !target.path.is_empty() {
+        return unavailable(FileUnavailable::MissingPath);
+    }
+    VersionedFileDetail::Directory {
+        target: target.clone(),
+        listing: SessionFiles {
+            entries,
+            truncated: false,
         },
     }
 }

@@ -76,13 +76,24 @@ pub(crate) fn history(app: AppState, id: Id) -> AnyElement {
     }
 }
 
+/// Keeps the unsent words outside the page, so a way back to it finds them where they were.
+fn keep(app: AppState, id: &Id, words: &str) {
+    app.tasks.update(|state| {
+        if words.is_empty() {
+            state.comments.remove(id);
+        } else {
+            state.comments.insert(id.clone(), words.to_owned());
+        }
+    });
+}
+
 /// Sends the box's words as a comment, then empties the box; nothing goes out empty.
-fn send(app: AppState, draft: Signal<String>, id: &Id) {
+fn send(app: AppState, draft: Memo<String>, id: &Id) {
     let words = draft.get_untracked();
     if words.trim().is_empty() {
         return;
     }
-    draft.set(String::new());
+    keep(app, id, "");
     let id = id.clone();
     app.act(app.work, move |state, _| {
         page::comment(&mut state.ids, &id, &words)
@@ -92,14 +103,23 @@ fn send(app: AppState, draft: Signal<String>, id: &Id) {
 /// One raised box with the field and the send; Return in the field sends.
 fn comment_box(app: AppState, id: Id) -> AnyElement {
     let form = app.form;
-    let draft = signal(String::new());
+    let kept = id.clone();
+    // One draft per task, however many of its pages are mounted: the words live in the
+    // tasks state, so a page left and come back to (or shown twice) holds the same ones.
+    let draft = {
+        let id = id.clone();
+        computed(move || {
+            app.tasks
+                .with(|state| state.comments.get(&id).cloned().unwrap_or_default())
+        })
+    };
     let empty = computed(move || draft.with(|words| words.trim().is_empty()));
     let on_enter = id.clone();
     let entry = copyable_input(app, None, move || draft.get())
         .test_id("field-comment")
         .label(format!("Comment on {id}"))
         .placeholder(page::COMMENT)
-        .on_change(move |typed: &str| draft.set(typed.to_owned()))
+        .on_change(move |typed: &str| keep(app, &kept, typed))
         .on_submit(move |_: &str| send(app, draft, &on_enter))
         .flex_1()
         .min_w(px(0.0))

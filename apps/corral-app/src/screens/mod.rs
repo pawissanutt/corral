@@ -12,6 +12,7 @@ pub mod assistant;
 pub(crate) mod cites;
 pub mod documents;
 pub mod files;
+pub mod files_browse;
 pub(crate) mod gate;
 pub mod history;
 pub mod home;
@@ -136,7 +137,7 @@ pub fn content(app: AppState) -> AnyElement {
                 Some(Route::Live(Live::Task(id) | Live::Plan(id) | Live::Review(id))) => {
                     task::page(app, id)
                 }
-                Some(Route::File(_)) | None => screen(app, destination),
+                Some(Route::File(_) | Route::Files { .. }) | None => screen(app, destination),
             }
         })
     });
@@ -200,6 +201,7 @@ fn screen(app: AppState, destination: Destination) -> AnyElement {
         }
         Destination::History => history::screen(app),
         Destination::Documents => documents::screen(app),
+        Destination::Files => files_browse::screen(app),
         Destination::Settings => settings::screen(app),
     }
 }

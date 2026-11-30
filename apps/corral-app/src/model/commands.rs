@@ -29,6 +29,9 @@ pub const fn palette_hints(query_empty: bool) -> [(&'static str, &'static str); 
     ]
 }
 
+/// The palette's global Open file row.
+pub const OPEN_FILE: &str = "Open file…";
+
 /// Live rows of one kind the palette lists without a query, and with one.
 const LIVE_IDLE: usize = 8;
 const LIVE_MATCHED: usize = 40;
@@ -117,6 +120,8 @@ pub enum Action {
     Agents,
     /// Show or hide the desktop side pane.
     SidePane,
+    /// Find a file of the project in view in Insight › Files.
+    OpenFile,
     /// Change the persisted appearance.
     Theme(ThemeChoice),
     /// Select live transport, explicit preview, or disconnected data.
@@ -255,6 +260,9 @@ pub fn commands(
             Some("N"),
             Action::NewBuild,
         ));
+    }
+    if live && managed && (preview || feed.capable(corral_protocol::app::VERSIONED_FILES_V1)) {
+        rows.push(row("open-file", "Files", OPEN_FILE, None, Action::OpenFile));
     }
     if live {
         rows.push(row(
@@ -657,7 +665,8 @@ pub const fn destination_key(destination: Destination) -> Option<&'static str> {
         | Destination::Data
         | Destination::Lenses
         | Destination::Documents
-        | Destination::History => None,
+        | Destination::History
+        | Destination::Files => None,
         Destination::Settings => Some(","),
     }
 }

@@ -53,6 +53,8 @@ pub struct State {
     pub plans: BTreeSet<Id>,
     pub filter: String,
     pub closed: Closed,
+    /// Unsent History comments by task, kept when the page leaves view (Open file and Back).
+    pub comments: std::collections::BTreeMap<crate::model::Id, String>,
 }
 
 impl State {

@@ -42,6 +42,9 @@ pub enum Place {
     /// A project file at an exact version, open over the page it was opened from
     /// (`file/<project>/commit/<sha>/<path>?lines=16-20`).
     File(FileTarget),
+    /// Insight › Files at a project's version and folder, a file selected
+    /// (`insight/files/<project>/<version>[/<folder>][?file=<path>]`).
+    Files(files::browse::At),
     /// Home scoped to a project: where the former Project page went. Only an old address
     /// names it; the scope is not part of the address the app writes.
     Project(Id),
@@ -63,6 +66,7 @@ impl Place {
     pub fn of(nav: &NavState, form: Form, shown: Shown) -> Place {
         match nav.pages.last() {
             Some(Route::File(target)) => return Place::File(target.clone()),
+            Some(Route::Files { .. }) => return Place::Destination(Destination::Files),
             Some(Route::Live(Live::Session(id))) => return Place::Session(id.clone()),
             Some(Route::Live(Live::Task(id) | Live::Plan(id) | Live::Review(id))) => {
                 return Place::Task(id.clone(), nav.task_tab);
@@ -108,6 +112,14 @@ impl Place {
         }
     }
 
+    /// Insight › Files' address names the project, version and folder it shows.
+    pub fn with_files(self, state: &files::browse::State) -> Self {
+        match (self, state.place()) {
+            (Place::Destination(Destination::Files), Some(at)) => Place::Files(at),
+            (place, _) => place,
+        }
+    }
+
     /// Sets the Changes view an address names; addresses of other tabs leave it alone.
     pub fn restore_impact(&self, state: &mut impact::State) {
         match self {
@@ -146,6 +158,7 @@ impl Place {
             Place::Document(project, id) => crate::model::documents::link(project, id),
             Place::Project(id) => format!("{PROJECTS}/{}", escape(id.as_str())),
             Place::File(target) => target.path(),
+            Place::Files(at) => at.path(),
         }
     }
 
@@ -193,6 +206,13 @@ impl Place {
                     .strip_prefix(Destination::Documents.slug())
                     .and_then(|rest| rest.strip_prefix('/'))
                     .and_then(|rest| rest.split_once('/'));
+                let browsed = rest
+                    .strip_prefix(Destination::Files.slug())
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .filter(|rest| !rest.is_empty());
+                if let Some(browsed) = browsed {
+                    return files::browse::At::parse(browsed, query).map(Place::Files);
+                }
                 if let Some((project, document)) = document {
                     return Some(Place::Document(id(project)?, id(document)?));
                 }
@@ -236,6 +256,7 @@ impl Place {
             }
             Place::Project(_) => nav.go(Destination::Home),
             Place::Document(..) => nav.go(Destination::Documents),
+            Place::Files(_) => nav.go(Destination::Files),
             // Over what shows: a link followed from a page returns to it.
             Place::File(target) => nav.open_file(target),
         }
@@ -245,6 +266,14 @@ impl Place {
     /// version of an open file: not a step the browser's Back returns to.
     pub fn same_page(&self, other: &Place) -> bool {
         matches!((self, other), (Place::File(_), Place::File(_)))
+            // Moving about Files (a folder, a selection, a version) is one step: Back leaves it.
+            || matches!(
+                (self, other),
+                (
+                    Place::Files(_) | Place::Destination(Destination::Files),
+                    Place::Files(_) | Place::Destination(Destination::Files)
+                )
+            )
             || matches!((self.task(), other.task()), (Some(a), Some(b)) if a == b)
     }
 

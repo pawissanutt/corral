@@ -63,7 +63,7 @@ pub fn side(app: AppState, width: Signal<Option<f32>>) -> AnyElement {
                     .min_h(px(0.0))
                     .flex_row()
                     .child(rule)
-                    .child(panel.child(body(app, target, true)))
+                    .child(panel.child(shown(app, target, true)))
                     .into_element()
             }
             None => view().into_element(),
@@ -76,7 +76,7 @@ pub fn side(app: AppState, width: Signal<Option<f32>>) -> AnyElement {
 pub fn phone(app: AppState, target: FileTarget) -> PhonePage {
     PhonePage {
         title: target.name().to_owned(),
-        body: body(app, target, false),
+        body: shown(app, target, false),
         trailing: None,
         bar: None,
         ask: false,
@@ -231,6 +231,26 @@ fn keep(app: AppState, target: &FileTarget) {
             _ => {}
         }
     });
+}
+
+/// The file's preview, or its folder in the preview's place after Show in folder (the page
+/// under it staying as it was).
+fn shown(app: AppState, target: FileTarget, beside: bool) -> AnyElement {
+    let opened = target.clone();
+    let folder = computed(move || {
+        app.files
+            .folder
+            .with(|folder| folder.as_ref().is_some_and(|(file, _)| *file == opened))
+    });
+    dynamic(move || {
+        if folder.get() {
+            untracked(|| super::files_browse::folder(app, beside))
+        } else {
+            let target = target.clone();
+            untracked(|| body(app, target, beside))
+        }
+    })
+    .into_element()
 }
 
 fn body(app: AppState, target: FileTarget, beside: bool) -> AnyElement {
@@ -558,6 +578,17 @@ fn actions(app: AppState, preview: &Preview) -> AnyElement {
             move || app.open_file(target.clone()),
         )
     });
+    // Only at an exact version: the folder must show the very revision the preview read.
+    let folder = preview.target.version.source().map(|_| {
+        let target = preview.target.clone();
+        button(
+            app,
+            "Show in folder",
+            ButtonKind::Quiet,
+            "btn-file-show-folder",
+            move || app.show_in_folder(&target),
+        )
+    });
     let live_note = preview
         .link
         .as_ref()
@@ -574,6 +605,7 @@ fn actions(app: AppState, preview: &Preview) -> AnyElement {
                 .gap(px(8.0))
                 .children(copy)
                 .children(reread)
+                .children(folder)
                 .children(current),
         )
         .children(live_note)

@@ -61,13 +61,15 @@ pub enum Destination {
     Documents,
     /// Insight › Git history: one project's commit graph on a ref, read-only.
     History,
+    /// Insight › Files: one project's tree at one exact version, read-only.
+    Files,
     /// Settings.
     Settings,
 }
 
 impl Destination {
     /// Destinations in navigation order.
-    pub const ALL: [Destination; 16] = [
+    pub const ALL: [Destination; 17] = [
         Self::Home,
         Self::Tasks,
         Self::Sessions,
@@ -83,6 +85,7 @@ impl Destination {
         Self::Lenses,
         Self::Documents,
         Self::History,
+        Self::Files,
         Self::Settings,
     ];
     /// Activity's pages, in the order the sidebar lists them: the owner's Inbox first.
@@ -95,14 +98,15 @@ impl Destination {
         Self::Host,
     ];
     /// Insight's pages, in the order the sidebar lists them: the System map's four views, then
-    /// Documents and Git history.
-    pub const INSIGHT: [Destination; 6] = [
+    /// Documents, Git history and Files.
+    pub const INSIGHT: [Destination; 7] = [
         Self::Structure,
         Self::Runtime,
         Self::Data,
         Self::Lenses,
         Self::Documents,
         Self::History,
+        Self::Files,
     ];
     /// The display label.
     pub const fn label(self) -> &'static str {
@@ -122,6 +126,7 @@ impl Destination {
             Self::Lenses => "Lenses",
             Self::Documents => "Documents",
             Self::History => "Git history",
+            Self::Files => "Files",
             Self::Settings => "Settings",
         }
     }
@@ -143,6 +148,7 @@ impl Destination {
             Self::Lenses => "lenses",
             Self::Documents => "documents",
             Self::History => "history",
+            Self::Files => "files",
             Self::Settings => "settings",
         }
     }
@@ -176,7 +182,8 @@ impl Destination {
             | Self::Data
             | Self::Lenses
             | Self::Documents
-            | Self::History => Area::Insight,
+            | Self::History
+            | Self::Files => Area::Insight,
             Self::Settings => Area::Settings,
         }
     }
@@ -652,6 +659,15 @@ impl NavState {
         }
         self.pages.push(Route::File(target));
     }
+    /// Pushes Files over the page in view (the phone's Open file): Back returns to it.
+    pub fn open_files_over(&mut self) {
+        self.close(Overlay::Palette);
+        if !matches!(self.pages.last(), Some(Route::Files { .. })) {
+            let over = self.destination;
+            self.pages.push(Route::Files { over });
+        }
+        self.destination = Destination::Files;
+    }
     /// The file open over the page in view.
     pub fn file(&self) -> Option<&crate::model::files::FileTarget> {
         match self.pages.last() {
@@ -665,8 +681,16 @@ impl NavState {
         let Some(route) = self.pages.pop() else {
             return false;
         };
-        if let Some(under) = self.pages.last() {
+        // A file belongs to the page under it: the first page that is not one names the place.
+        let under = self
+            .pages
+            .iter()
+            .rev()
+            .find(|page| !matches!(page, Route::File(_)));
+        if let Some(under) = under {
             self.destination = under.owner();
+        } else if let Route::Files { over } = route {
+            self.destination = over;
         } else if !matches!(route, Route::File(_)) {
             self.destination = route.owner();
         }
@@ -679,8 +703,9 @@ impl NavState {
             Route::Live(live) => Some(live),
             Route::File(_) => match pages.next()? {
                 Route::Live(live) => Some(live),
-                Route::File(_) => None,
+                Route::File(_) | Route::Files { .. } => None,
             },
+            Route::Files { .. } => None,
         }
     }
     /// Opens an overlay or moves it to the newest position.
