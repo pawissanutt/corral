@@ -264,6 +264,9 @@ pub fn details(
     };
     let mut details = super::session::details(cx, panel)?;
     for section in &mut details.sections {
+        if section.section == super::session::DetailKind::Plan {
+            section.view = Some(open_step(None));
+        }
         if let Some(SectionContent::Agents(tab)) = &mut section.content {
             for row in &mut tab.agents {
                 // A waiting child still opens its full view here; its question

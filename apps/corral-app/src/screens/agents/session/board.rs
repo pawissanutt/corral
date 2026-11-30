@@ -310,7 +310,81 @@ fn task_row(app: AppState, row: &BoardRow) -> AnyElement {
     }
 }
 
-/// The proposed plan: `◆` and its title with Review plan, its facts and reasons, then each task.
+/// A compact disclosure box that starts folded by default to keep proposed plans scannable.
+fn fold_box(
+    app: AppState,
+    test_id: &str,
+    label: &str,
+    summary: String,
+    body: impl Fn() -> AnyElement + 'static,
+) -> AnyElement {
+    let form = app.form;
+    let open = signal(false);
+    let head = view()
+        .role(AccessibilityRole::Button)
+        .label(format!("{label}, {summary}"))
+        .accessibility_state(move || AccessibilityState {
+            expanded: Some(open.get()),
+            ..AccessibilityState::default()
+        })
+        .flex_row()
+        .items_center()
+        .gap(px(7.0))
+        .cursor_pointer()
+        .on_press(move || open.update(|v| *v = !*v))
+        .when(form != Form::Terminal, |row| {
+            row.min_h(px(30.0))
+                .px(px(10.0))
+                .hover(|s| s.bg(color(Token::Hover)))
+        })
+        .child(
+            text(move || if open.get() { "▾" } else { "▸" })
+                .flex_shrink_0()
+                .text_color(color(Token::Ink3)),
+        )
+        .child(
+            words(form, label.to_owned(), color(Token::Ink2))
+                .font_weight(FontWeight::SEMIBOLD)
+                .flex_shrink_0(),
+        )
+        .child(
+            quiet(form, summary)
+                .number_of_lines(1u32)
+                .truncate()
+                .flex_1()
+                .min_w(px(0.0))
+                .when(form != Form::Terminal, |s| s.text_right()),
+        );
+    let content = dynamic(move || {
+        open.get().then(|| {
+            let inner = untracked(&body);
+            match form {
+                Form::Terminal => inner,
+                _ => view()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .border_t(px(1.0))
+                    .border_color(color(Token::Rule))
+                    .child(inner)
+                    .into_element(),
+            }
+        })
+    });
+    let box_view = view().test_id(test_id).child(head).child(content);
+    match form {
+        Form::Terminal => box_view.into_element(),
+        _ => box_view
+            .rounded(px(7.0))
+            .border_1()
+            .border_color(color(Token::Rule))
+            .bg(color(Token::BgSunk))
+            .overflow_hidden()
+            .into_element(),
+    }
+}
+
+/// The proposed plan: `◆` and its title with Review plan, folded rationale and routing labels,
+/// then each proposed task as a clickable row that unfolds its brief inline.
 fn plan_card(app: AppState, plan: &PlanCard) -> AnyElement {
     let form = app.form;
     let head = view()
@@ -338,18 +412,57 @@ fn plan_card(app: AppState, plan: &PlanCard) -> AnyElement {
         )
         .child(control_button(app, &plan.review));
     provide_styles(app);
-    let why = (!plan.why.is_empty()).then(|| markdown(app, &plan.why, false));
+    let why = (!plan.why.trim().is_empty()).then(|| {
+        let text = plan.why.clone();
+        let preview = text
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        fold_box(
+            app,
+            "board-plan-why",
+            "Why this split",
+            preview,
+            move || markdown(app, &text, false),
+        )
+    });
     let tasks: Vec<AnyElement> = plan.tasks.iter().map(|task| plan_task(app, task)).collect();
     let labels = plan.labels.clone().map(|labels| {
-        view()
-            .test_id("board-plan-labels")
-            .child(quiet(form, "Routing labels".to_owned()))
-            .children(
-                labels
-                    .into_iter()
-                    .map(|label| quiet(form, format!("· {label}"))),
-            )
+        let count = labels.len();
+        let summary = if count == 1 {
+            "1 workspace label".to_owned()
+        } else {
+            format!("{count} workspace labels")
+        };
+        fold_box(
+            app,
+            "board-plan-labels",
+            "Routing labels",
+            summary,
+            move || {
+                view()
+                    .gap(px(if form == Form::Terminal { 0.0 } else { 3.0 }))
+                    .children(
+                        labels
+                            .iter()
+                            .map(|label| quiet(form, format!("· {label}")).into_element())
+                            .collect::<Vec<_>>(),
+                    )
+                    .into_element()
+            },
+        )
     });
+    let task_list = view()
+        .role(AccessibilityRole::List)
+        .when(form != Form::Terminal, |list| {
+            list.rounded(px(8.0))
+                .border_1()
+                .border_color(color(Token::Rule))
+                .overflow_hidden()
+        })
+        .children(tasks);
     let block = view()
         .test_id("board-plan")
         .role(AccessibilityRole::Group)
@@ -357,17 +470,16 @@ fn plan_card(app: AppState, plan: &PlanCard) -> AnyElement {
         .gap(px(if form == Form::Terminal { 0.0 } else { 8.0 }))
         .child(head)
         .child(quiet(form, plan.facts.clone()))
-        .children(why)
         .children(reason(app, &plan.review))
+        .children(why)
         .children(labels)
         .children(plan.routing_omitted.clone().map(|note| quiet(form, note)))
-        .child(h3(app, "Proposed tasks", None))
-        .child(
-            view()
-                .role(AccessibilityRole::List)
-                .gap(px(if form == Form::Terminal { 0.0 } else { 10.0 }))
-                .children(tasks),
-        );
+        .child(h3(
+            app,
+            "Proposed tasks",
+            Some(plan.tasks.len().to_string()),
+        ))
+        .child(task_list);
     match form {
         Form::Terminal => block.into_element(),
         Form::Desktop | Form::Phone => block
@@ -381,43 +493,88 @@ fn plan_card(app: AppState, plan: &PlanCard) -> AnyElement {
     }
 }
 
-/// One proposed task: its key, title and facts, what it comes after, its brief's first line or
-/// the whole brief, and how much the host kept back.
+/// One proposed task: clickable row with caret, key badge, title, metadata and route; pressing the
+/// row folds or unfolds its full Markdown brief inline.
 fn plan_task(app: AppState, task: &PlanTask) -> AnyElement {
     let form = app.form;
-    let head = view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap_x(px(8.0))
-        .child(
-            mono_words(
-                app,
-                crate::model::tasks::meta::board_label(&task.key),
-                Token::Ink3,
-            )
-            .flex_shrink_0(),
+    let key_badge = {
+        let label = mono_words(
+            app,
+            crate::model::tasks::meta::board_label(&task.key),
+            Token::Ink2,
         )
+        .font_weight(FontWeight::BOLD);
+        match form {
+            Form::Terminal => label.flex_shrink_0().into_element(),
+            _ => view()
+                .flex_shrink_0()
+                .px(px(6.0))
+                .py(px(1.0))
+                .rounded(px(4.0))
+                .bg(color(Token::BgSunk))
+                .border_1()
+                .border_color(color(Token::Rule))
+                .child(label)
+                .into_element(),
+        }
+    };
+    let meta_parts: Vec<String> = [task.facts.clone(), task.depends.clone()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let meta = (!meta_parts.is_empty()).then(|| quiet(form, meta_parts.join(" · ")));
+    let route = task.route.clone().map(|route| {
+        words(form, route.words, tint(route.hue))
+            .test_id(&format!("plan-route-{}", task.key))
+            .min_w(px(0.0))
+    });
+    let main_col = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(px(if form == Form::Terminal { 0.0 } else { 3.0 }))
         .child(
             words(form, task.title.clone(), color(Token::Ink))
                 .font_weight(FontWeight::SEMIBOLD)
                 .min_w(px(0.0)),
         )
-        .children(task.facts.clone().map(|facts| quiet(form, facts)));
-    let toggle = task.toggle.clone().map(|action| {
-        button_with(
-            app,
-            if task.open {
-                "Hide brief"
-            } else {
-                "Show brief"
-            },
-            ButtonKind::Quiet,
-            ButtonOptions::default(),
-            format!("btn-plan-brief-{}", task.key),
-            move || run(app, action.clone()),
-        )
+        .children(meta)
+        .children(route);
+    let caret = task.toggle.is_some().then(|| {
+        text(if task.open { "▾" } else { "▸" })
+            .flex_shrink_0()
+            .text_color(color(Token::Ink3))
     });
+    let mut header = view()
+        .flex_row()
+        .items_start()
+        .gap(px(8.0))
+        .when(form != Form::Terminal, |row| row.px(px(10.0)).py(px(8.0)))
+        .children(caret)
+        .child(key_badge)
+        .child(main_col);
+    if let Some(action) = task.toggle.clone() {
+        header = header
+            .test_id(&format!("btn-plan-brief-{}", task.key))
+            .role(AccessibilityRole::Button)
+            .label(format!(
+                "{}, {}",
+                task.title,
+                if task.open {
+                    "hide brief"
+                } else {
+                    "show brief"
+                }
+            ))
+            .accessibility_state(AccessibilityState {
+                expanded: Some(task.open),
+                ..AccessibilityState::default()
+            })
+            .cursor_pointer()
+            .when(form != Form::Terminal, |row| {
+                row.hover(|s| s.bg(color(Token::Hover)))
+            })
+            .on_press(move || run(app, action.clone()));
+    }
     let body = task.body.as_ref().map(|body| markdown(app, body, false));
     // Where the read of the rest stands: a spinner while pages arrive, else why it failed with
     // a Retry; the clipped text stays above either.
@@ -443,31 +600,37 @@ fn plan_task(app: AppState, task: &PlanTask) -> AnyElement {
             .child(words(form, read.words, tint(read.hue)).min_w(px(0.0)))
             .children(retry)
     });
-    view()
-        .test_id(&task.id)
-        .gap(px(if form == Form::Terminal { 0.0 } else { 3.0 }))
-        .child(head)
-        .children(task.depends.clone().map(|depends| quiet(form, depends)))
-        .children(task.route.clone().map(|route| {
-            words(form, route.words, tint(route.hue))
-                .test_id(&format!("plan-route-{}", task.key))
-                .min_w(px(0.0))
-        }))
-        .children(task.preview.clone().map(|preview| {
-            quiet(form, preview)
-                .number_of_lines(1u32)
-                .truncate()
-                .min_w(px(0.0))
-        }))
-        .children(body)
-        .children(read)
-        .children(
-            task.more
-                .clone()
-                .map(|more| words(form, more, tint(Hue::Held))),
-        )
-        .children(toggle.map(|toggle| view().flex_row().child(toggle)))
-        .into_element()
+    let has_brief = body.is_some() || read.is_some() || (task.open && task.more.is_some());
+    let brief_pane = has_brief.then(|| {
+        let inner = view()
+            .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
+            .children(body)
+            .children(read)
+            .children(
+                task.more
+                    .clone()
+                    .map(|more| words(form, more, tint(Hue::Held))),
+            );
+        match form {
+            Form::Terminal => inner.pl(term::cells(2.0)).into_element(),
+            _ => inner
+                .pl(px(30.0))
+                .pr(px(12.0))
+                .py(px(8.0))
+                .bg(color(Token::BgSunk))
+                .border_t(px(1.0))
+                .border_color(color(Token::Rule))
+                .into_element(),
+        }
+    });
+    let row = view().test_id(&task.id).child(header).children(brief_pane);
+    match form {
+        Form::Terminal => row.into_element(),
+        _ => row
+            .border_b(px(1.0))
+            .border_color(color(Token::Rule))
+            .into_element(),
+    }
 }
 
 /// The build record in place of the board: the way back over the record's sections.

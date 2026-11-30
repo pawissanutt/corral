@@ -15,8 +15,11 @@ use super::{Action, Cx, Facts, Host, State, Ui};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpOptions {
+    pub summary: String,
     pub mode: String,
     pub status: String,
+    /// True when options are currently locked (turn running, stale, or unsupported).
+    pub locked: bool,
     pub requested: Vec<String>,
     pub receipts: Vec<String>,
     pub options: Vec<AcpOption>,
@@ -25,7 +28,11 @@ pub struct AcpOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpOption {
     pub label: String,
+    pub raw_id: String,
     pub current: String,
+    pub current_id: String,
+    /// Shown when the session's startup override for this category differs from the active value.
+    pub startup_diff: Option<String>,
     pub values: Vec<AcpValue>,
     /// Why no value can be chosen, when none can.
     pub unavailable: Option<String>,
@@ -34,6 +41,7 @@ pub struct AcpOption {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpValue {
     pub label: String,
+    pub raw_id: String,
     /// The agent's current value for this option.
     pub current: bool,
     pub description: Option<String>,
@@ -53,6 +61,41 @@ fn unique<'a, T>(items: impl Iterator<Item = &'a T>) -> Option<&'a T> {
 
 fn config<'a>(settings: &'a AcpSessionSettings, id: &str) -> Option<&'a AcpConfigOption> {
     unique(settings.options.iter().filter(|option| option.id == id))
+}
+
+/// Sanitize untrusted ACP option text for plain display without Rust `Debug` quotes: replace
+/// control and directional override characters and trim surrounding whitespace.
+fn clean_text(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control()
+                || matches!(
+                    c,
+                    '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+                )
+            {
+                '\u{FFFD}'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn display_name(name: &str, id: &str) -> String {
+    let shown = clean_text(name);
+    if shown.is_empty() {
+        clean_text(id)
+    } else {
+        shown
+    }
+}
+
+fn value_name(option: &AcpConfigOption, id: &str) -> String {
+    unique(option.values.iter().filter(|value| value.id == id))
+        .map_or_else(|| clean_text(id), |value| display_name(&value.name, id))
 }
 
 fn label(name: &str, id: &str) -> String {
@@ -223,6 +266,7 @@ fn unavailable(cx: &Cx<'_>) -> Option<String> {
 pub(super) fn options(cx: &Cx<'_>) -> Option<AcpOptions> {
     let mode = mode(cx)?;
     let why = unavailable(cx);
+    let locked = why.is_some();
     let options = catalog(cx).map_or_else(Vec::new, |settings| {
         settings
             .options
@@ -254,15 +298,15 @@ pub(super) fn options(cx: &Cx<'_>) -> Option<AcpOptions> {
                                 generation: cx.live.and_then(|live| live.generation),
                                 seen_seq: cx.live.and_then(|live| live.last_seq),
                             });
-                        let name = label(&value.name, &value.id);
                         AcpValue {
-                            label: if current {
-                                format!("{name} (current)")
-                            } else {
-                                name
-                            },
+                            label: display_name(&value.name, &value.id),
+                            raw_id: clean_text(&value.id),
                             current,
-                            description: value.description.as_deref().map(literal),
+                            description: value
+                                .description
+                                .as_deref()
+                                .map(clean_text)
+                                .filter(|desc| !desc.is_empty()),
                             unavailable,
                             action,
                         }
@@ -273,9 +317,21 @@ pub(super) fn options(cx: &Cx<'_>) -> Option<AcpOptions> {
                 } else {
                     why.clone()
                 };
+                let startup = match option.category.as_deref() {
+                    Some("mode") => settings.requested.mode.as_deref(),
+                    Some("model") => settings.requested.model.as_deref(),
+                    Some("thought_level") => settings.requested.effort.as_deref(),
+                    _ => None,
+                };
+                let startup_diff = startup
+                    .filter(|requested| *requested != option.current_value)
+                    .map(|requested| format!("startup: {}", clean_text(requested)));
                 AcpOption {
-                    label: label(&option.name, &option.id),
-                    current: value_label(option, &option.current_value),
+                    label: display_name(&option.name, &option.id),
+                    raw_id: clean_text(&option.id),
+                    current: value_name(option, &option.current_value),
+                    current_id: clean_text(&option.current_value),
+                    startup_diff,
                     values,
                     unavailable,
                 }
@@ -292,6 +348,7 @@ pub(super) fn options(cx: &Cx<'_>) -> Option<AcpOptions> {
     };
     let requested = catalog(cx).map_or_else(Vec::new, |settings| {
         [
+            ("mode", "mode", &settings.requested.mode),
             ("model", "model", &settings.requested.model),
             ("effort", "thought_level", &settings.requested.effort),
         ]
@@ -304,11 +361,14 @@ pub(super) fn options(cx: &Cx<'_>) -> Option<AcpOptions> {
                     .iter()
                     .filter(|option| option.category.as_deref() == Some(category)),
             );
-            let value = option.map_or_else(
-                || format!("{} (not advertised)", literal(choice)),
-                |option| value_label(option, choice),
-            );
-            Some(format!("Startup {label}: {value}"))
+            // Already surfaced inline on the matching option row when it differs.
+            if option.is_some() {
+                return None;
+            }
+            Some(format!(
+                "Startup {label}: {} (not advertised)",
+                clean_text(choice)
+            ))
         })
         .collect()
     });
@@ -320,13 +380,16 @@ pub(super) fn options(cx: &Cx<'_>) -> Option<AcpOptions> {
             format!(
                 "{} · request {}",
                 super::acp_permission::receipt(receipt),
-                literal(&receipt.card_id)
+                clean_text(&receipt.card_id)
             )
         })
         .collect();
+    let summary = summary(cx).unwrap_or_else(|| "ACP settings not reported".into());
     Some(AcpOptions {
+        summary,
         mode,
         status,
+        locked,
         requested,
         receipts,
         options,

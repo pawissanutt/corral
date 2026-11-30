@@ -45,6 +45,7 @@ fn narrow_dock_dismisses_without_undocking_or_leaving_the_page() {
     app.wait_for("id:dock-tab-B-k3x9").unwrap();
     app.wait_for("id:dock-transcript").unwrap();
     app.press("id:dock-details-toggle").unwrap();
+    app.press("id:dock-pane >> id:details-plan").unwrap();
     app.press("id:dock-pane >> id:side-step-0").unwrap();
     app.wait_for("id:ledger").unwrap();
     assert_eq!(app.screen().count("id:dock-pane").unwrap(), 0);
@@ -260,8 +261,7 @@ fn docked_plan_and_file_open_in_page_without_replacing_the_pane() {
     app.wait_for("id:dock-details-toggle").unwrap();
     app.press("id:nav-tasks").unwrap();
     app.press("id:dock-details-toggle").unwrap();
-    app.press("id:dock-pane >> id:details-changes").unwrap();
-    app.press("id:dock-pane >> id:details-agents").unwrap();
+    app.press("id:dock-pane >> id:details-plan").unwrap();
     app.press("id:dock-pane >> id:side-step-0").unwrap();
     app.wait_for("id:ledger").unwrap();
     app.wait_for("id:dock-transcript").unwrap();

@@ -33,12 +33,14 @@ use super::{
     usage,
 };
 
+pub(crate) use context::short_path;
 pub use context::{ContextFact, ContextList, ContextTab, McpRow, SideAgent, SideJob};
 pub use files::{FilesTab, SideFile};
 
 /// A section of Details, in the panel's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Section {
+    Acp,
     Task,
     Changes,
     Agents,
@@ -52,6 +54,7 @@ pub enum Section {
 impl Section {
     pub const fn slug(self) -> &'static str {
         match self {
+            Self::Acp => "acp",
             Self::Task => "task",
             Self::Changes => "changes",
             Self::Agents => "agents",
@@ -65,6 +68,7 @@ impl Section {
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Acp => "ACP",
             Self::Task => "Task",
             Self::Changes => "Changes",
             Self::Agents => "Agents",
@@ -76,6 +80,12 @@ impl Section {
         }
     }
 
+    /// Whether the section has an expandable inline body (sections whose summary says everything
+    /// open their full view directly instead of drawing a dead fold caret).
+    pub const fn foldable(self) -> bool {
+        !matches!(self, Self::Usage | Self::Board | Self::Proof)
+    }
+
     /// The host part the section is served from; none for what the engine's records or the
     /// host's state brief say.
     const fn capability(self) -> Option<&'static str> {
@@ -85,20 +95,21 @@ impl Section {
             Self::Plan => Some("plan"),
             Self::Context => Some("context"),
             Self::Board => Some("board"),
-            Self::Task | Self::Usage | Self::Proof => None,
+            Self::Acp | Self::Task | Self::Usage | Self::Proof => None,
         }
     }
 }
 
 /// Details on this device, for every session page: whether the owner opened or closed it, and
-/// the sections they folded.
+/// which sections they unfolded. Every foldable section starts folded to avoid overload.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Panel {
     /// The owner's choice; none follows the page's width.
     pub open: Option<bool>,
     /// The page is wide enough for Details beside the conversation, as the page last measured.
     pub wide: bool,
-    pub folded: BTreeSet<Section>,
+    /// Foldable sections the owner explicitly unfolded.
+    pub expanded: BTreeSet<Section>,
     /// Changes lists its first files (`files::PREVIEW_ROWS`) under its summary.
     pub preview: bool,
 }
@@ -107,6 +118,18 @@ impl Panel {
     /// Whether Details shows: the owner's choice, else open on a wide page.
     pub fn shown(&self) -> bool {
         self.open.unwrap_or(self.wide)
+    }
+
+    /// Whether `section` is folded (true by default until unfolded).
+    pub fn is_folded(&self, section: Section) -> bool {
+        !self.expanded.contains(&section)
+    }
+
+    /// Fold or unfold `section`.
+    pub fn toggle_fold(&mut self, section: Section) {
+        if !self.expanded.remove(&section) {
+            self.expanded.insert(section);
+        }
     }
 
     /// A view opens (`opens`) in the conversation's place: where Details stands in that place
@@ -166,6 +189,8 @@ pub struct DetailSection {
     pub label: &'static str,
     /// Its summary, why the host cannot serve it now and where its read stands.
     pub body: PartBody,
+    /// Whether this section has an expandable body (false for direct-link rows like Usage).
+    pub foldable: bool,
     pub folded: bool,
     pub fold: Action,
     /// `Open` (`btn-details-<slug>`): the part's full view in the conversation's place.
@@ -177,6 +202,7 @@ pub struct DetailSection {
 /// The rows of an unfolded section.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SectionContent {
+    Acp(Box<super::AcpOptions>),
     Files(Box<FilesTab>),
     /// The agents and jobs of the context read.
     Agents(ContextTab),
@@ -194,19 +220,24 @@ pub struct Details {
     pub shown: bool,
     pub sections: Vec<DetailSection>,
     pub acp: Option<super::AcpOptions>,
+    /// Compact one-line summary for the folded docked Details bar.
+    pub brief: String,
     /// Alt+B, the head's Details and the panel's close.
     pub toggle: Action,
 }
 
-/// The sections the session has: a task run's Task first and Proof last, a build's Board; a
-/// section whose part the host declared it does not serve is left out, as is one it declared
-/// nothing about (child agents excepted, which corrald's fleet reports for every host).
+/// The sections the session has: ACP first when applicable, a task run's Task and Proof, a build's
+/// Board; a section whose part the host declared it does not serve is left out, as is one it
+/// declared nothing about (child agents excepted, which corrald's fleet reports for every host).
 fn offered(cx: &Cx<'_>) -> Vec<Section> {
     if *cx.role == SessionRole::Child || cx.log_only() {
         return Vec::new();
     }
     let task_bound = cx.role.task_bound() && cx.task.is_some();
     let mut sections = Vec::new();
+    if super::acp_options::options(cx).is_some() {
+        sections.push(Section::Acp);
+    }
     if task_bound {
         sections.push(Section::Task);
     }
@@ -251,14 +282,14 @@ fn target(cx: &Cx<'_>, section: Section) -> Result<DetailRef, String> {
         Section::Context => Ok(context_target(cx)),
         Section::Board => Ok(board::target(cx)),
         Section::Proof => proof::target(cx),
-        Section::Agents | Section::Usage => Err(String::new()),
+        Section::Acp | Section::Agents | Section::Usage => Err(String::new()),
     }
 }
 
-/// `2 running · 1 waiting`: the agents and jobs at work, as the host's state counts them.
+/// `2 running · 1 waiting`, `1 command · idle`, or `none`.
 fn at_work(cx: &Cx<'_>) -> (String, Hue) {
     let Some(state) = cx.state else {
-        return ("not reported yet".into(), Hue::Neutral);
+        return ("not reported".into(), Hue::Neutral);
     };
     let running = state.children.live.saturating_add(state.jobs.live);
     let mut parts = Vec::new();
@@ -268,46 +299,112 @@ fn at_work(cx: &Cx<'_>) -> (String, Hue) {
     if state.children.waiting > 0 {
         parts.push(format!("{} waiting", state.children.waiting));
     }
-    if parts.is_empty() {
-        return ("no agents or commands at work".into(), Hue::Neutral);
+    if !parts.is_empty() {
+        let hue = if state.children.waiting > 0 {
+            Hue::You
+        } else {
+            Hue::Worker
+        };
+        return (parts.join(" · "), hue);
     }
-    let hue = if state.children.waiting > 0 {
-        Hue::You
+    let mut past = Vec::new();
+    if state.children.total > 0 {
+        past.push(if state.children.total == 1 {
+            "1 agent".into()
+        } else {
+            format!("{} agents", state.children.total)
+        });
+    }
+    if state.jobs.total > 0 {
+        past.push(if state.jobs.total == 1 {
+            "1 command".into()
+        } else {
+            format!("{} commands", state.jobs.total)
+        });
+    }
+    if past.is_empty() {
+        ("none".into(), Hue::Neutral)
     } else {
-        Hue::Worker
-    };
-    (parts.join(" · "), hue)
+        (format!("{} · idle", past.join(" · ")), Hue::Neutral)
+    }
 }
 
-/// `3/7`, `3/7 · stale`, as the host's plan brief counts the steps.
+/// `P1 · r6 · 1/5`, `3/7 · stale`, or `no plan yet`.
 fn plan_summary(cx: &Cx<'_>) -> (String, Hue) {
+    if let Some(corral_protocol::detail::DetailBody::SessionPlan(served)) =
+        cx.feed.detail(&plan::target(cx)).and_then(|c| c.body())
+        && let Some(plan) = &served.plan
+    {
+        let done = plan
+            .steps
+            .iter()
+            .filter(|step| step.state == "done")
+            .count();
+        let total = plan.steps.len();
+        let stale = served.stale
+            || cx
+                .state
+                .and_then(|state| state.plan.as_ref())
+                .is_some_and(|brief| brief.stale);
+        let label = format!("{} · r{} · {done}/{total}", plan.title, plan.revision);
+        return if stale {
+            (format!("{label} · stale"), Hue::Held)
+        } else {
+            (label, Hue::Neutral)
+        };
+    }
     match cx.state.and_then(|state| state.plan.as_ref()) {
         Some(plan) if plan.stale => (format!("{}/{} · stale", plan.done, plan.total), Hue::Held),
         Some(plan) if plan.total > 0 => {
             (format!("{}/{} done", plan.done, plan.total), Hue::Neutral)
         }
         Some(_) => ("no plan yet".into(), Hue::Neutral),
-        None => ("not reported yet".into(), Hue::Neutral),
+        None => ("not reported".into(), Hue::Neutral),
     }
 }
 
-/// `38% of the window`, as the host's usage brief reports it.
+/// `19% · 188k / 1.0M` when the host reports window size, else `19% of window` or `not reported`.
 fn context_summary(cx: &Cx<'_>) -> (String, Hue) {
     let meter = super::status::meter(cx.id, cx.state.map(|state| &state.usage));
-    match meter.percent {
-        Some(percent) => (format!("{percent}% of the model's window"), meter.hue),
-        None => ("window not reported".into(), Hue::Neutral),
+    let Some(percent) = meter.percent else {
+        return ("not reported".into(), Hue::Neutral);
+    };
+    if let Some(usage) = cx
+        .state
+        .map(|state| &state.usage)
+        .filter(|usage| usage.is_reported() && usage.context_window > 0)
+    {
+        return (
+            format!(
+                "{percent}% · {} / {}",
+                super::status::tokens(usage.context_tokens),
+                super::status::tokens(usage.context_window)
+            ),
+            meter.hue,
+        );
     }
+    (format!("{percent}% of window"), meter.hue)
 }
 
 /// A section's summary line.
-fn summary(cx: &Cx<'_>, section: Section) -> (String, Hue) {
+fn summary(cx: &Cx<'_>, section: Section, acp: Option<&super::AcpOptions>) -> (String, Hue) {
     match section {
+        Section::Acp => acp.map_or_else(
+            || ("not reported".into(), Hue::Neutral),
+            |settings| {
+                let hue = if settings.locked {
+                    Hue::Held
+                } else {
+                    Hue::Neutral
+                };
+                (settings.summary.clone(), hue)
+            },
+        ),
         Section::Task => (task::summary(cx), Hue::Neutral),
         Section::Changes => (files::summary(cx, &changes::target(cx)), Hue::Neutral),
         Section::Agents => at_work(cx),
         Section::Plan => plan_summary(cx),
-        Section::Usage => (usage::summary(cx), Hue::Neutral),
+        Section::Usage => (usage::details_summary(cx), Hue::Neutral),
         Section::Context => context_summary(cx),
         Section::Board => board::summary(cx),
         Section::Proof => (proof::summary(cx), Hue::Neutral),
@@ -325,18 +422,28 @@ fn view(cx: &Cx<'_>, section: Section) -> Option<Action> {
         Section::Task => tab(Tab::Task),
         Section::Changes => tab(Tab::Changes),
         Section::Agents => tab(Tab::Agents),
+        Section::Plan => Action::Sidebar(SidebarAction::Plan(PlanAction::Open {
+            session,
+            step: None,
+        })),
         Section::Board => tab(Tab::Board),
         Section::Proof => tab(Tab::Proof),
         Section::Usage => Action::Sub {
             session,
             sub: Some(SubView::Usage),
         },
-        Section::Plan | Section::Context => return None,
+        Section::Acp | Section::Context => return None,
     })
 }
 
-fn content(cx: &Cx<'_>, panel: &Panel, section: Section) -> Option<SectionContent> {
+fn content(
+    cx: &Cx<'_>,
+    panel: &Panel,
+    section: Section,
+    acp: Option<&super::AcpOptions>,
+) -> Option<SectionContent> {
     Some(match section {
+        Section::Acp => SectionContent::Acp(Box::new(acp?.clone())),
         Section::Changes => SectionContent::Files(Box::new(files::files_tab(
             cx,
             &changes::target(cx),
@@ -365,6 +472,34 @@ fn content(cx: &Cx<'_>, panel: &Panel, section: Section) -> Option<SectionConten
     })
 }
 
+/// Compact one-line summary of the most informative Details facts for the folded dock bar.
+fn dock_brief(sections: &[DetailSection]) -> String {
+    sections
+        .iter()
+        .filter_map(|section| {
+            let text = section.body.summary.trim();
+            if text.is_empty()
+                || matches!(
+                    text,
+                    "none" | "not reported" | "no changes yet" | "no plan yet" | "no usage yet"
+                )
+            {
+                return None;
+            }
+            match section.section {
+                Section::Acp
+                | Section::Changes
+                | Section::Plan
+                | Section::Usage
+                | Section::Context => Some(text.to_owned()),
+                _ => None,
+            }
+        })
+        .take(4)
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 /// The Details panel of the session `cx` reads, as `panel` stands; none for a child's
 /// conversation and a log, which have no parts.
 pub fn details(cx: &Cx<'_>, panel: &Panel) -> Option<Details> {
@@ -373,27 +508,33 @@ pub fn details(cx: &Cx<'_>, panel: &Panel) -> Option<Details> {
     if offered.is_empty() && acp.is_none() {
         return None;
     }
-    let sections = offered
+    let sections: Vec<DetailSection> = offered
         .into_iter()
         .map(|section| {
-            let (words, hue) = summary(cx, section);
-            let folded = panel.folded.contains(&section);
+            let (words, hue) = summary(cx, section, acp.as_ref());
+            let foldable = section.foldable();
+            let folded = !foldable || panel.is_folded(section);
             DetailSection {
                 section,
                 id: format!("details-{}", section.slug()),
                 label: section.label(),
                 body: part(cx, target(cx, section), section.capability(), words, hue),
+                foldable,
                 folded,
                 fold: Action::Sidebar(SidebarAction::Fold(section)),
                 view: view(cx, section),
-                content: (!folded).then(|| content(cx, panel, section)).flatten(),
+                content: (!folded)
+                    .then(|| content(cx, panel, section, acp.as_ref()))
+                    .flatten(),
             }
         })
         .collect();
+    let brief = dock_brief(&sections);
     Some(Details {
         shown: panel.shown(),
         sections,
         acp,
+        brief,
         toggle: Action::Sidebar(SidebarAction::Toggle),
     })
 }
@@ -401,9 +542,15 @@ pub fn details(cx: &Cx<'_>, panel: &Panel) -> Option<Details> {
 /// Each section's name and summary, for the Sessions inspector: what the host's state says,
 /// without reading a part.
 pub fn brief(cx: &Cx<'_>) -> Vec<(String, String)> {
+    let acp = super::acp_options::options(cx);
     offered(cx)
         .into_iter()
-        .map(|section| (section.label().to_owned(), summary(cx, section).0))
+        .map(|section| {
+            (
+                section.label().to_owned(),
+                summary(cx, section, acp.as_ref()).0,
+            )
+        })
         .collect()
 }
 
@@ -414,8 +561,13 @@ pub fn fetches(cx: &Cx<'_>, panel: &Panel) -> Vec<Action> {
     }
     offered(cx)
         .into_iter()
-        .filter(|section| !panel.folded.contains(section))
-        .filter(|section| !matches!(section, Section::Task | Section::Board | Section::Proof))
+        .filter(|section| !panel.is_folded(*section))
+        .filter(|section| {
+            !matches!(
+                section,
+                Section::Acp | Section::Task | Section::Board | Section::Proof | Section::Usage
+            )
+        })
         .filter_map(|section| {
             let capability = match section {
                 Section::Agents => Some("jobs"),
@@ -433,9 +585,7 @@ pub(super) fn act(state: &mut State, action: SidebarAction, feed: &Feed) -> Vec<
             return Vec::new();
         }
         SidebarAction::Fold(section) => {
-            if !state.panel.folded.remove(&section) {
-                state.panel.folded.insert(section);
-            }
+            state.panel.toggle_fold(section);
             return Vec::new();
         }
         SidebarAction::Preview => {

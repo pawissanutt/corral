@@ -107,6 +107,8 @@ pub struct PlanTab {
     pub heading: Option<String>,
     /// `3/7 done`.
     pub progress: Option<String>,
+    /// Completed share (`0.0..=1.0`) when the plan has steps.
+    pub ratio: Option<f32>,
     /// The host could not confirm the ledger: what is shown is its last copy, or nothing.
     pub stale: Option<String>,
     /// Finished steps folded into one row: `✓ 4 done`.
@@ -303,9 +305,19 @@ pub fn plan_tab(cx: &Cx<'_>) -> PlanTab {
         }
         _ => None,
     };
+    let ratio = match (plan, brief) {
+        (Some(plan), _) if !plan.steps.is_empty() => {
+            Some((done as f32 / plan.steps.len() as f32).clamp(0.0, 1.0))
+        }
+        (None, Some(brief)) if brief.total > 0 => {
+            Some((brief.done as f32 / brief.total as f32).clamp(0.0, 1.0))
+        }
+        _ => None,
+    };
     PlanTab {
         heading: plan.map(|plan| format!("Plan {} · r{}", plan.title, plan.revision)),
         progress,
+        ratio,
         stale: stale.then(|| stale_words(plan.is_some())),
         folded: fold.then(|| format!("{done} done")),
         steps: rows,

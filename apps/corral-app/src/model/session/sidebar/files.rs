@@ -149,16 +149,15 @@ fn served<'a>(cx: &Cx<'a>, target: &DetailRef) -> Option<&'a SessionChanges> {
     }
 }
 
-/// The section's header count, from the same read as its totals and preview: `167 files
-/// changed`. Before that read arrives, or when it failed, the host's state brief counts them
-/// (`changes::summary`), whose comparison can differ (a task run's candidate).
+/// The section's header count, from the same read as its totals and preview: `167 files · +334 −167`.
+/// Before that read arrives, or when it failed, the host's state brief counts them (`changes::summary`).
 pub(super) fn summary(cx: &Cx<'_>, target: &DetailRef) -> String {
     match served(cx, target) {
         Some(changes) if changes.error.is_none() => {
             match u64::from(changes.total).max(changes.files.len() as u64) {
                 0 => "no changes yet".into(),
-                1 => "1 file changed".into(),
-                n => format!("{n} files changed"),
+                1 => format!("1 file · +{} \u{2212}{}", changes.added, changes.removed),
+                n => format!("{n} files · +{} \u{2212}{}", changes.added, changes.removed),
             }
         }
         _ => super::super::changes::summary(cx),
@@ -326,7 +325,7 @@ mod tests {
 
         // The host's state brief counts nothing here (a task run's would count its candidate):
         // the header follows the read the totals come from.
-        assert_eq!(super::summary(&cx, &target), "167 files changed");
+        assert_eq!(super::summary(&cx, &target), "167 files · +334 \u{2212}167");
 
         let folded = files_tab(&cx, &target, false);
         assert!(folded.rows.is_empty());

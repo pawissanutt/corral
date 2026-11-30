@@ -60,8 +60,41 @@ fn lines(app: AppState, added: &str, removed: &str) -> AnyElement {
 
 pub(super) fn files(app: AppState, tab: &FilesTab) -> AnyElement {
     let mut out: Vec<AnyElement> = Vec::new();
-    if let Some((added, removed)) = &tab.totals {
-        out.push(inset(app, lines(app, added, removed)));
+    match (&tab.totals, &tab.preview) {
+        (Some((added, removed)), Some((words, action))) => {
+            out.push(inset(
+                app,
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(lines(app, added, removed))
+                    .child(link(
+                        app,
+                        words,
+                        ButtonKind::Quiet,
+                        "side-files-preview",
+                        action,
+                    )),
+            ));
+        }
+        (Some((added, removed)), None) => {
+            out.push(inset(app, lines(app, added, removed)));
+        }
+        (None, Some((words, action))) => {
+            out.push(inset(
+                app,
+                view().flex_row().child(link(
+                    app,
+                    words,
+                    ButtonKind::Quiet,
+                    "side-files-preview",
+                    action,
+                )),
+            ));
+        }
+        (None, None) => {}
     }
     if let Some((hue, note)) = &tab.note {
         out.push(inset(
@@ -79,18 +112,6 @@ pub(super) fn files(app: AppState, tab: &FilesTab) -> AnyElement {
     }
     if let Some(empty) = &tab.empty {
         out.push(inset(app, dim(app, empty.clone())));
-    }
-    if let Some((words, action)) = &tab.preview {
-        out.push(inset(
-            app,
-            view().flex_row().child(link(
-                app,
-                words,
-                ButtonKind::Quiet,
-                "side-files-preview",
-                action,
-            )),
-        ));
     }
     out.extend(tab.rows.iter().map(|row| file(app, row)));
     if let Some((words, action)) = &tab.more {

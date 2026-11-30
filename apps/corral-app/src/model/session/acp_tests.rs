@@ -218,6 +218,12 @@ fn acp_option_requires_idle_unique_catalog_and_exact_expected_value() {
     let summary = page.header.acp_mode.clone().unwrap();
     assert!(summary.contains("Mode Default"), "{summary}");
     let acp = page.details.unwrap().acp.unwrap();
+    assert!(!acp.locked);
+    assert_eq!(acp.options[0].label, "Permission mode");
+    assert_eq!(acp.options[0].raw_id, "m1");
+    assert_eq!(acp.options[0].current, "Default");
+    assert_eq!(acp.options[0].current_id, "default-id");
+    assert_eq!(acp.options[0].startup_diff, None);
     assert!(acp.mode.contains("chosen: \"Default\" (\"default-id\")"));
     assert!(acp.mode.contains("effective: \"Default\" (\"default-id\")"));
     let action = acp.options[0].values[1].action.clone().unwrap();

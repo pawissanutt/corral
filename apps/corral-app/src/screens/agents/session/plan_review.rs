@@ -14,12 +14,13 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 
-use crate::model::Form;
 use crate::model::hue::Hue;
 use crate::model::session::{Body, PlanDoc, PlanReview, SessionPage};
+use crate::model::{Form, Id};
 use crate::screens::markdown::{markdown, provide_styles};
 use crate::state::AppState;
-use crate::ui::kit::button::{ButtonKind, ButtonOptions, button};
+use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
+use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::page::measure;
 use crate::ui::term;
 use crate::ui::tokens::{FONT_TEXT, MEASURE_PROSE, Token, color};
@@ -140,23 +141,38 @@ fn review_card(
     let test_id = untracked(|| card.with(|c| c.as_ref().map(|c| c.id.clone()).unwrap_or_default()));
     let model =
         computed(move || card.with(|c| c.as_ref().map(|c| (c.model.clone(), c.change.clone()))));
-    let model = dynamic(move || {
+    let model_trailing = dynamic(move || {
         let (model, change) = model.get()?;
         Some(untracked(|| {
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(if form == Form::Terminal { 16.0 } else { 8.0 }))
-                .child(words(form, model, color(Token::Ink2)))
-                .child(button(
-                    app,
-                    "Change",
-                    ButtonKind::Quiet,
-                    "btn-plan-model",
-                    move || run(app, change.clone()),
-                ))
-                .into_element()
+            let short = model.strip_prefix("Model: ").unwrap_or(&model);
+            let short = short.rsplit('/').next().unwrap_or(short);
+            if form == Form::Terminal {
+                return view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(words(form, model, color(Token::Ink2)))
+                    .child(button(
+                        app,
+                        "Change",
+                        ButtonKind::Quiet,
+                        "btn-plan-model",
+                        move || run(app, change.clone()),
+                    ))
+                    .into_element();
+            }
+            button_with(
+                app,
+                format!("{short} ▾"),
+                ButtonKind::Ghost,
+                ButtonOptions {
+                    compact: form == Form::Desktop,
+                    ..ButtonOptions::default()
+                },
+                "btn-plan-model",
+                move || run(app, change.clone()),
+            )
+            .into_element()
         }))
     });
     let options =
@@ -258,10 +274,56 @@ fn review_card(
         app,
         &test_id,
         move || card.with(|c| c.as_ref().map(|c| c.title.clone()).unwrap_or_default()),
-        None,
-        vec![model, rows, field, state, retry, foot],
+        Some(model_trailing),
+        vec![rows, field, state, retry, foot],
         false,
     )
+}
+
+/// Banner shown at the top of the docked side pane while its Plan Review is expanded to the main
+/// page, keeping the conversation live in the pane with a one-click return.
+pub(super) fn elsewhere_banner(app: AppState, id: Id) -> AnyElement {
+    let form = app.form;
+    let back_id = id.clone();
+    let row = view()
+        .test_id("plan-review-in-page")
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            words(form, "Reviewing plan in main view", hue_ink(Hue::You))
+                .font_weight(FontWeight::SEMIBOLD)
+                .flex_1()
+                .min_w(px(0.0)),
+        )
+        .child(button_with(
+            app,
+            "Bring back",
+            ButtonKind::Quiet,
+            ButtonOptions {
+                compact: form == Form::Desktop,
+                ..ButtonOptions::default()
+            },
+            "btn-plan-return-pane",
+            move || app.return_plan_to_pane(&back_id),
+        ));
+    match form {
+        Form::Terminal => row.px(term::cells(1.0)).into_element(),
+        _ => view()
+            .flex_none()
+            .px(px(10.0))
+            .pt(px(8.0))
+            .child(
+                row.px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(7.0))
+                    .bg(color(Token::YouBg))
+                    .border_1()
+                    .border_color(color(Token::You).opacity(0.35)),
+            )
+            .into_element(),
+    }
 }
 
 /// `Choice received; preparing a clean context…` with the running mark, while the host prepares

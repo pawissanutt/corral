@@ -7,6 +7,7 @@
 //! Host events sheets are mounted with the page (`sheets`). test ids `session-details`,
 //! `details-<section>`, `btn-details-<section>`, `btn-details-close`, `session-details-sheet`.
 
+mod acp;
 mod context;
 mod files;
 
@@ -14,20 +15,18 @@ use nsh_core::prelude::*;
 
 use crate::model::hue::Hue;
 use crate::model::session::{
-    AcpOption, AcpOptions, Cx, DetailSection, Details, Facts, ReadState, SectionContent,
-    SessionPage,
+    Cx, DetailSection, Details, Facts, ReadState, SectionContent, SessionPage,
 };
 use crate::model::text::span;
 use crate::model::{Form, Id};
 use crate::state::AppState;
-use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with, menu_trigger};
+use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
 use crate::ui::kit::hint::hinted;
 use crate::ui::kit::notice::notice;
-use crate::ui::kit::overlay::{self, Modal, counted};
+use crate::ui::kit::overlay::{self, Modal};
 use crate::ui::kit::text::dim;
 use crate::ui::term;
 use crate::ui::tokens::{FONT_TEXT, Token, color};
-use nsh_base::{menu, menu_item};
 
 use super::super::run;
 use super::{events, hue_words, plan};
@@ -128,6 +127,14 @@ pub(super) fn panel(
 /// Details shares the dock with the conversation, never taking its place.
 pub(super) fn dock_details(app: AppState, page: Memo<SessionPage>) -> AnyElement {
     let details = details_of(page);
+    let brief = computed(move || {
+        details.with(|details| {
+            details
+                .as_ref()
+                .map(|d| d.brief.clone())
+                .unwrap_or_default()
+        })
+    });
     // Remount only when Details appears, goes or toggles: a host's stream changes the details
     // every beat, and remounting then would drop a press and the pane's scroll.
     let shown = computed(move || details.with(|details| details.as_ref().map(|d| d.shown)));
@@ -157,10 +164,20 @@ pub(super) fn dock_details(app: AppState, page: Memo<SessionPage>) -> AnyElement
                     .text_color(color(Token::Ink3));
                 let label = text(crate::model::dock::DETAILS)
                     .number_of_lines(1u32)
+                    .flex_shrink_0()
                     .font_family(FONT_TEXT)
-                    .text_size(px(12.5))
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color(Token::Ink));
+                let summary = text(move || brief.get())
+                    .number_of_lines(1u32)
+                    .truncate()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_right()
+                    .font_family(FONT_TEXT)
+                    .text_size(px(11.5))
+                    .text_color(color(Token::Ink4));
                 view()
                     .test_id("dock-details-toggle")
                     .role(AccessibilityRole::Button)
@@ -175,8 +192,8 @@ pub(super) fn dock_details(app: AppState, page: Memo<SessionPage>) -> AnyElement
                     })
                     .flex_row()
                     .flex_none()
-                    .h(px(32.0))
-                    .px(px(14.0))
+                    .h(px(30.0))
+                    .px(px(12.0))
                     .items_center()
                     .gap(px(8.0))
                     .bg(color(Token::Surface))
@@ -194,17 +211,20 @@ pub(super) fn dock_details(app: AppState, page: Memo<SessionPage>) -> AnyElement
                     })
                     .child(caret)
                     .child(label)
+                    .child(summary)
                     .into_element()
             };
             view()
                 .flex_col()
-                .when(shown, |pane| pane.flex_1().min_h(px(0.0)))
+                .flex_none()
                 .child(toggle)
                 .when(shown, |pane| {
                     pane.child(
                         scroll()
-                            .flex_1()
-                            .min_h(px(0.0))
+                            .max_h(px(260.0))
+                            .bg(color(Token::Surface))
+                            .border_b(px(1.0))
+                            .border_color(color(Token::Rule))
                             .child(sections(app, details)),
                     )
                 })
@@ -300,7 +320,6 @@ fn content(app: AppState, page: Memo<SessionPage>) -> AnyElement {
 /// Every section. A section is built again only when it folds or unfolds; its words and rows
 /// follow their own facts, so its controls stay put while its read ages.
 fn sections(app: AppState, details: Memo<Option<Details>>) -> AnyElement {
-    let acp = computed(move || details.with(|d| d.as_ref().and_then(|d| d.acp.clone())));
     let keys = computed(move || {
         details.with(|d| {
             d.as_ref()
@@ -312,10 +331,6 @@ fn sections(app: AppState, details: Memo<Option<Details>>) -> AnyElement {
         let keys = keys.get();
         untracked(|| {
             view()
-                .child(dynamic(move || {
-                    acp.get()
-                        .map(|settings| untracked(|| acp_settings(app, settings)))
-                }))
                 .children(
                     keys.into_iter()
                         .map(|key| {
@@ -341,106 +356,6 @@ fn sections(app: AppState, details: Memo<Option<Details>>) -> AnyElement {
     })
 }
 
-fn acp_settings(app: AppState, settings: AcpOptions) -> AnyElement {
-    let form = app.form;
-    let rows = settings
-        .options
-        .into_iter()
-        .enumerate()
-        .map(|(i, option)| acp_option(app, i, option))
-        .collect::<Vec<_>>();
-    let receipts = (!settings.receipts.is_empty()).then(|| {
-        view()
-            .child(super::cards::quiet(form, "Permission receipts"))
-            .children(
-                settings
-                    .receipts
-                    .into_iter()
-                    .map(|receipt| super::cards::quiet(form, receipt)),
-            )
-            .into_element()
-    });
-    inset(
-        app,
-        view()
-            .test_id("details-acp-options")
-            .child(
-                text("ACP settings")
-                    .role(AccessibilityRole::Header)
-                    .font_weight(FontWeight::BOLD),
-            )
-            .child(super::cards::quiet(form, settings.status))
-            .child(super::cards::quiet(form, settings.mode))
-            .children(rows)
-            .children(
-                settings
-                    .requested
-                    .into_iter()
-                    .map(|line| super::cards::quiet(form, line)),
-            )
-            .children(receipts),
-    )
-}
-
-/// One option: a menu of its values when one can be chosen, else its current value and why not.
-fn acp_option(app: AppState, i: usize, option: AcpOption) -> AnyElement {
-    let form = app.form;
-    if !option.values.iter().any(|value| value.action.is_some()) {
-        return view()
-            .child(super::cards::quiet(
-                form,
-                format!("{}: {}", option.label, option.current),
-            ))
-            .children(option.unavailable.map(|why| super::cards::quiet(form, why)))
-            .into_element();
-    }
-    let mut picker = menu()
-        .popup_style(|s| {
-            s.bg(color(Token::Surface))
-                .border_1()
-                .border_color(color(Token::Rule2))
-        })
-        .on_open_change(counted(app))
-        .trigger(menu_trigger(
-            app,
-            format!("{}: {}", option.label, option.current),
-            format!("Change {}", option.label),
-            &format!("acp-option-{i}"),
-        ));
-    for (j, value) in option.values.into_iter().enumerate() {
-        let current = value.current;
-        if value.action.is_none() && !current {
-            continue;
-        }
-        let action = value.action;
-        picker = picker.child(
-            menu_item()
-                .checked(Some(current))
-                .accessibility_label(value.label.clone())
-                .on_select(move || {
-                    if let Some(action) = &action {
-                        run(app, action.clone());
-                    }
-                })
-                .cursor_pointer()
-                .hover(|s| s.bg(color(Token::Hover)))
-                .focus(|s| s.bg(color(Token::Hover)))
-                .child(
-                    view()
-                        .test_id(&format!("acp-option-{i}-{j}"))
-                        .min_w(px(0.0))
-                        .child(super::cards::words(form, value.label, color(Token::Ink)))
-                        .children(
-                            value
-                                .description
-                                .map(|description| super::cards::quiet(form, description)),
-                        ),
-                ),
-        );
-    }
-    view().min_w(px(0.0)).child(picker).into_element()
-}
-
 /// One section: its header, and unfolded its frame and rows.
 fn face(app: AppState, shown: Memo<Option<DetailSection>>, folded: bool) -> AnyElement {
     let form = app.form;
@@ -448,9 +363,25 @@ fn face(app: AppState, shown: Memo<Option<DetailSection>>, folded: bool) -> AnyE
         return view().into_element();
     };
     let slug = section.section.slug();
-    let caret = text(if folded { "▸" } else { "▾" })
-        .flex_shrink_0()
-        .text_color(color(Token::Ink3));
+    let foldable = section.foldable;
+    let caret = if foldable {
+        let glyph = text(if folded { "▸" } else { "▾" })
+            .flex_shrink_0()
+            .text_color(color(Token::Ink3));
+        match form {
+            Form::Terminal => glyph.into_element(),
+            _ => glyph
+                .w(px(12.0))
+                .font_family(FONT_TEXT)
+                .text_size(px(11.0))
+                .into_element(),
+        }
+    } else {
+        match form {
+            Form::Terminal => term::space(1.0).into_element(),
+            _ => view().w(px(12.0)).flex_shrink_0().into_element(),
+        }
+    };
     let label = text(section.label)
         .number_of_lines(1u32)
         .flex_shrink_0()
@@ -468,39 +399,59 @@ fn face(app: AppState, shown: Memo<Option<DetailSection>>, folded: bool) -> AnyE
         .truncate()
         .flex_1()
         .min_w(px(0.0))
+        .when(form != Form::Terminal, |s| s.text_right())
         .text_color(move || words.with(|(_, hue)| hue_words(form, *hue)));
-    let (caret, label, summary) = match form {
-        Form::Terminal => (caret, label, summary),
+    let (label, summary) = match form {
+        Form::Terminal => (label, summary),
         _ => (
-            caret.font_family(FONT_TEXT).text_size(px(11.0)),
             label.font_family(FONT_TEXT).text_size(px(12.5)),
             summary.font_family(FONT_TEXT).text_size(px(12.0)),
         ),
     };
-    let fold = section.fold.clone();
+    let press_action = if foldable {
+        Some(section.fold.clone())
+    } else {
+        section.view.clone()
+    };
     let name = section.label;
     let spoken = move || {
-        words
-            .with(|(said, _)| format!("{name}, {said}, {}", if folded { "folded" } else { "open" }))
+        words.with(|(said, _)| {
+            if foldable {
+                format!("{name}, {said}, {}", if folded { "folded" } else { "open" })
+            } else {
+                format!("{name}, {said}")
+            }
+        })
     };
-    let header = view()
+    let mut header = view()
         .test_id(&section.id)
         .role(AccessibilityRole::Button)
         .label(spoken)
-        .accessibility_state(move || AccessibilityState {
-            expanded: Some(!folded),
-            ..AccessibilityState::default()
+        .when(foldable, |h| {
+            h.accessibility_state(move || AccessibilityState {
+                expanded: Some(!folded),
+                ..AccessibilityState::default()
+            })
         })
         .flex_row()
         .flex_1()
         .min_w(px(0.0))
         .items_center()
         .gap(px(8.0))
-        .cursor_pointer()
-        .on_press(move || run(app, fold.clone()))
+        .when(form != Form::Terminal, |h| {
+            h.py(px(6.0))
+                .px(px(4.0))
+                .rounded(px(5.0))
+                .hover(|s| s.bg(color(Token::Hover)))
+        })
         .child(caret)
         .child(label)
         .child(summary);
+    if let Some(action) = press_action {
+        header = header
+            .cursor_pointer()
+            .on_press(move || run(app, action.clone()));
+    }
     let open = section.view.clone().map(|action| {
         if form == Form::Terminal {
             return button(
@@ -527,16 +478,16 @@ fn face(app: AppState, shown: Memo<Option<DetailSection>>, folded: bool) -> AnyE
     let line = view()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(4.0))
         .child(header)
         .children(open);
     let line = match form {
         Form::Terminal => line.px(term::cells(1.0)),
-        Form::Desktop => line.min_h(px(30.0)).px(px(14.0)),
-        Form::Phone => line.min_h(px(44.0)).px(px(18.0)),
+        Form::Desktop => line.min_h(px(36.0)).pl(px(10.0)).pr(px(8.0)),
+        Form::Phone => line.min_h(px(44.0)).px(px(14.0)),
     };
     // The frame follows what it says, not the read's age, which the frame does not show.
-    let body = (!folded).then(|| {
+    let body = (foldable && !folded).then(|| {
         let facts = computed(move || {
             shown.with(|s| {
                 s.as_ref().map(|s| {
@@ -554,7 +505,6 @@ fn face(app: AppState, shown: Memo<Option<DetailSection>>, folded: bool) -> AnyE
     match form {
         Form::Terminal => column.into_element(),
         _ => column
-            .pb(px(6.0))
             .border_t(px(1.0))
             .border_color(color(Token::Rule))
             .into_element(),
@@ -608,6 +558,7 @@ fn frame(app: AppState, section: &DetailSection) -> AnyElement {
         ReadState::NotRead | ReadState::Read { .. } | ReadState::DoesNotApply(_) => None,
     };
     let rows = section.content.as_ref().map(|content| match content {
+        SectionContent::Acp(settings) => acp::body(app, settings),
         SectionContent::Files(tab) => files::files(app, tab),
         SectionContent::Agents(tab) => context::agents(app, tab),
         SectionContent::Context(tab) => context::context(app, tab),

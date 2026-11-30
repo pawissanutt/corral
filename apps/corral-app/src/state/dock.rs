@@ -33,6 +33,9 @@ pub(super) struct DockUi {
     in_pane: bool,
     /// A citation pressed in the pane, between its press and the page it opens being reached.
     cite: Signal<PaneCite>,
+    /// A docked session whose Plan Review was expanded into the main page while its conversation
+    /// stays live in the side pane.
+    plan_in_page: Signal<Option<Id>>,
 }
 
 /// Where a citation pressed in the pane stands on its way to the page it opens.
@@ -54,6 +57,7 @@ impl DockUi {
             aside: signal(false),
             in_pane: false,
             cite: signal(PaneCite::Idle),
+            plan_in_page: signal(None),
         }
     }
 }
@@ -125,6 +129,32 @@ impl AppState {
         self.dock_ui.panel
     }
 
+    /// Tracked: whether session `id`'s Plan Review is currently expanded to the main page while
+    /// its conversation stays in the side pane.
+    pub fn plan_review_in_page(&self, id: &Id) -> bool {
+        self.dock_ui
+            .plan_in_page
+            .with(|shown| shown.as_ref() == Some(id))
+            && self.pane_conversation().as_ref() == Some(id)
+    }
+
+    /// Moves a docked session's Plan Review to the main page without undocking its conversation.
+    pub fn expand_plan_to_page(&self, id: &Id) {
+        self.dock_ui.plan_in_page.set(Some(id.clone()));
+        self.open_dock_page(crate::model::Live::Session(id.clone()));
+    }
+
+    /// Returns an expanded Plan Review back into the docked side pane.
+    pub fn return_plan_to_pane(&self, id: &Id) {
+        if self
+            .dock_ui
+            .plan_in_page
+            .with_untracked(|shown| shown.as_ref() == Some(id))
+        {
+            self.dock_ui.plan_in_page.set(None);
+        }
+    }
+
     pub fn session_press(&self, action: Action) {
         if let Some(panel) = self.dock_panel() {
             match action {
@@ -133,11 +163,7 @@ impl AppState {
                     return;
                 }
                 Action::Sidebar(SidebarAction::Fold(section)) => {
-                    panel.update(|panel| {
-                        if !panel.folded.remove(&section) {
-                            panel.folded.insert(section);
-                        }
-                    });
+                    panel.update(|panel| panel.toggle_fold(section));
                     return;
                 }
                 Action::Sidebar(SidebarAction::Preview) => {
@@ -566,6 +592,7 @@ impl AppState {
 
     /// Closes a session's tab; the session itself goes on.
     pub fn undock(&self, id: &Id) {
+        self.return_plan_to_pane(id);
         if self.change_dock(|saved| {
             saved.undock(id.as_str());
             Ok(())

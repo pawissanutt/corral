@@ -235,6 +235,21 @@ fn read<'a>(cx: &Cx<'a>, target: &DetailRef) -> Option<&'a SessionContext> {
     }
 }
 
+/// Replace `/home/<user>/` or `/Users/<user>/` with `~/` for compact sidebar display.
+pub(crate) fn short_path(path: &str) -> String {
+    for prefix in ["/home/", "/Users/"] {
+        if let Some(rest) = path.strip_prefix(prefix) {
+            if let Some((_, tail)) = rest.split_once('/') {
+                return format!("~/{tail}");
+            }
+            if !rest.is_empty() {
+                return "~".into();
+            }
+        }
+    }
+    path.to_owned()
+}
+
 fn facts(cx: &Cx<'_>, context: Option<&SessionContext>) -> Vec<ContextFact> {
     let fact = |label, value: String, mono| ContextFact {
         label,
@@ -244,10 +259,12 @@ fn facts(cx: &Cx<'_>, context: Option<&SessionContext>) -> Vec<ContextFact> {
     };
     let mut facts = Vec::new();
     if let Some(context) = context {
-        facts.push(fact("Directory", context.cwd.clone(), true));
+        facts.push(fact("Directory", short_path(&context.cwd), true));
         match &context.worktree {
             Some(worktree) => {
-                facts.push(fact("Worktree", worktree.clone(), true));
+                if worktree != &context.cwd {
+                    facts.push(fact("Worktree", short_path(worktree), true));
+                }
                 facts.push(match &context.branch {
                     Some(branch) => fact("Branch", branch.clone(), true),
                     None => fact("Branch", "none checked out (detached)".into(), false),
@@ -279,14 +296,14 @@ fn facts(cx: &Cx<'_>, context: Option<&SessionContext>) -> Vec<ContextFact> {
                 .unwrap_or(usage.context_tokens as f32 * 100.0 / usage.context_window as f32)
                 .clamp(0.0, 100.0);
             ContextFact {
-                label: "Context",
+                label: "Window",
                 value: format!(
-                    "{}% · {} / {}",
-                    percent.round() as u32,
+                    "{} / {} · {}%",
                     tokens(usage.context_tokens),
-                    tokens(usage.context_window)
+                    tokens(usage.context_window),
+                    percent.round() as u32
                 ),
-                mono: false,
+                mono: true,
                 hue: if percent >= 95.0 {
                     Hue::Fail
                 } else if percent >= 80.0 {
@@ -296,7 +313,7 @@ fn facts(cx: &Cx<'_>, context: Option<&SessionContext>) -> Vec<ContextFact> {
                 },
             }
         }
-        None => fact("Context", "window not reported".into(), false),
+        None => fact("Window", "not reported".into(), false),
     });
     facts
 }

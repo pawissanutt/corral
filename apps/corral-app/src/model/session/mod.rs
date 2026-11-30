@@ -162,6 +162,7 @@ pub use questions::{
 };
 pub use queue::{QueueControl, QueueDock, QueueItem};
 pub use read_state::ReadState;
+pub(crate) use sidebar::short_path;
 pub use sidebar::{
     ContextFact, ContextList, ContextTab, DetailSection, Details, FilesTab, McpRow, Panel,
     Section as DetailKind, SectionContent, SideAgent, SideFile, SideJob, SidebarAction, SidebarUi,

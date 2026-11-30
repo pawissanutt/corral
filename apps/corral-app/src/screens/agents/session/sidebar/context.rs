@@ -237,22 +237,77 @@ fn facts(app: AppState, facts: &[ContextFact]) -> AnyElement {
         .into_element()
 }
 
-/// A list's names: context files one per line (they are paths), the rest run together.
+/// A list's names: context files as filename + muted parent folder, skills as compact pills.
 fn items(app: AppState, list: &ContextList) -> AnyElement {
     if list.items.is_empty() {
         return dim(app, list.empty).into_element();
     }
     if list.label == "Context files" {
         return view()
+            .gap(px(if app.form == Form::Terminal { 0.0 } else { 3.0 }))
             .children(
                 list.items
                     .iter()
                     .map(|path| {
-                        mono(app, path.clone())
-                            .number_of_lines(1u32)
-                            .truncate()
+                        let short = crate::model::session::short_path(path);
+                        let (folder, name) = match short.rsplit_once('/') {
+                            Some((dir, file)) => (dir.to_owned(), file.to_owned()),
+                            None => (String::new(), short),
+                        };
+                        view()
+                            .flex_row()
+                            .items_baseline()
+                            .gap(px(6.0))
                             .min_w(px(0.0))
-                            .text_color(hue_words(app.form, Hue::Neutral))
+                            .child(
+                                mono(app, name)
+                                    .number_of_lines(1u32)
+                                    .flex_shrink_0()
+                                    .text_color(crate::ui::tokens::color(
+                                        crate::ui::tokens::Token::Ink2,
+                                    )),
+                            )
+                            .children((!folder.is_empty()).then(|| {
+                                mono(app, folder)
+                                    .number_of_lines(1u32)
+                                    .truncate()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_color(crate::ui::tokens::color(
+                                        crate::ui::tokens::Token::Ink4,
+                                    ))
+                            }))
+                            .into_element()
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .into_element();
+    }
+    if list.label == "Skills" && app.form != Form::Terminal {
+        return view()
+            .flex_row()
+            .flex_wrap()
+            .gap(px(4.0))
+            .children(
+                list.items
+                    .iter()
+                    .map(|skill| {
+                        view()
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded(px(4.0))
+                            .bg(crate::ui::tokens::color(crate::ui::tokens::Token::BgSunk))
+                            .border_1()
+                            .border_color(crate::ui::tokens::color(crate::ui::tokens::Token::Rule))
+                            .child(
+                                text(skill.clone())
+                                    .number_of_lines(1u32)
+                                    .font_family(FONT_MONO)
+                                    .text_size(px(11.0))
+                                    .text_color(crate::ui::tokens::color(
+                                        crate::ui::tokens::Token::Ink3,
+                                    )),
+                            )
                             .into_element()
                     })
                     .collect::<Vec<_>>(),

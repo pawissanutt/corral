@@ -85,3 +85,62 @@ fn details_follow_the_width_until_the_owner_chooses() {
     state.act(Action::Sidebar(SidebarAction::Wide(true)), &served);
     assert_eq!(shown(&served, &state).map(|(open, _)| open), Some(false));
 }
+
+/// Every Details section starts folded to prevent information overload; Usage and Board have no
+/// dead fold caret, Plan carries its open-ledger action, and toggling unfolds only the chosen
+/// section.
+#[test]
+fn details_sections_start_folded_and_only_foldable_sections_toggle() {
+    let mut state = State::default();
+    let served = feed(&["changes", "children", "plan", "context", "board"]);
+    let id = Id::from(SESSION);
+    let facts = Facts {
+        role: SessionRole::Build,
+        task: None,
+    };
+    let ui = Ui::default();
+    let cx = Cx::new(
+        &served,
+        &ui,
+        &id,
+        daemon_env(&served, Form::Desktop),
+        &facts,
+    );
+
+    let initial = details(&cx, &state.panel).expect("details");
+    assert!(initial.sections.iter().all(|s| s.folded));
+    assert!(
+        initial
+            .sections
+            .iter()
+            .find(|s| s.section == DetailKind::Usage)
+            .is_some_and(|s| !s.foldable && s.view.is_some())
+    );
+    assert!(
+        initial
+            .sections
+            .iter()
+            .find(|s| s.section == DetailKind::Plan)
+            .is_some_and(|s| s.foldable && s.view.is_some())
+    );
+
+    state.act(
+        Action::Sidebar(SidebarAction::Fold(DetailKind::Plan)),
+        &served,
+    );
+    let after = details(&cx, &state.panel).expect("details");
+    assert!(
+        after
+            .sections
+            .iter()
+            .find(|s| s.section == DetailKind::Plan)
+            .is_some_and(|s| !s.folded && s.content.is_some())
+    );
+    assert!(
+        after
+            .sections
+            .iter()
+            .find(|s| s.section == DetailKind::Context)
+            .is_some_and(|s| s.folded)
+    );
+}

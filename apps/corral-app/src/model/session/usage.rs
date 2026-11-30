@@ -161,6 +161,21 @@ pub fn total(cx: &Cx<'_>) -> Option<Total> {
     brief_total(cx)
 }
 
+/// Compact Details-row summary without repeating the context window meter (which Context owns).
+pub fn details_summary(cx: &Cx<'_>) -> String {
+    let Some(total) = total(cx) else {
+        return "not reported".into();
+    };
+    if total.tokens == 0 && total.cost_usd.is_none() {
+        return "no usage yet".into();
+    }
+    format!(
+        "{} · {} tokens",
+        cost_text(total.cost_usd, total.partial),
+        tokens(total.tokens)
+    )
+}
+
 /// `$1.24+ · 48.0k tokens · ctx 24%`; `No usage recorded yet.` while the host counted nothing.
 pub fn summary(cx: &Cx<'_>) -> String {
     let Some(total) = total(cx) else {

@@ -5,10 +5,10 @@
 
 use nsh_core::prelude::*;
 
-use crate::model::Form;
 use crate::model::session::{self, Body, EmptyChat, SessionPage};
+use crate::model::{Form, Id};
 use crate::state::AppState;
-use crate::ui::kit::button::{ButtonKind, button};
+use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
 use crate::ui::kit::page::{measure, measure_fill};
 use crate::ui::term;
 use crate::ui::tokens::{FONT_TEXT, MEASURE_CONVERSATION, MEASURE_RECORD, Token, color};
@@ -43,11 +43,25 @@ pub(super) fn view_bar(app: AppState, page: Memo<SessionPage>) -> AnyElement {
     if form == Form::Terminal {
         return view().into_element();
     }
+    #[derive(Clone, PartialEq)]
+    enum PlanMove {
+        None,
+        Expand(Id),
+        Return(Id),
+    }
+    let in_dock = app.dock_panel().is_some();
     let shown = computed(move || {
         page.with(|p| {
             // The plan's way back puts its review aside; the card stays pending.
             if let Body::PlanReview(doc) = &p.body {
-                return Some(("Plan review".to_owned(), doc.back.clone()));
+                let placement = if in_dock && crate::model::dock::supported(form) {
+                    PlanMove::Expand(p.id.clone())
+                } else if !in_dock && app.plan_review_in_page(&p.id) {
+                    PlanMove::Return(p.id.clone())
+                } else {
+                    PlanMove::None
+                };
+                return Some(("Plan review".to_owned(), doc.back.clone(), placement));
             }
             let on_view = p.tab != session::Tab::Chat || p.sub.is_some();
             on_view.then(|| {
@@ -62,13 +76,39 @@ pub(super) fn view_bar(app: AppState, page: Memo<SessionPage>) -> AnyElement {
                         session: p.id.clone(),
                         tab: session::Tab::Chat,
                     },
+                    PlanMove::None,
                 )
             })
         })
     });
     dynamic(move || {
-        shown.get().map(|(label, back)| {
+        shown.get().map(|(label, back, placement)| {
             untracked(|| {
+                let trailing = match placement {
+                    PlanMove::None => None,
+                    PlanMove::Expand(id) => Some(button_with(
+                        app,
+                        "Expand to page ↗",
+                        ButtonKind::Ghost,
+                        ButtonOptions {
+                            compact: form == Form::Desktop,
+                            ..ButtonOptions::default()
+                        },
+                        "btn-plan-expand-page",
+                        move || app.expand_plan_to_page(&id),
+                    )),
+                    PlanMove::Return(id) => Some(button_with(
+                        app,
+                        "Back to side pane",
+                        ButtonKind::Ghost,
+                        ButtonOptions {
+                            compact: form == Form::Desktop,
+                            ..ButtonOptions::default()
+                        },
+                        "btn-plan-return-pane",
+                        move || app.return_plan_to_pane(&id),
+                    )),
+                };
                 let line = view()
                     .test_id("session-view-bar")
                     .flex_row()
@@ -86,9 +126,12 @@ pub(super) fn view_bar(app: AppState, page: Memo<SessionPage>) -> AnyElement {
                         text(label)
                             .number_of_lines(1u32)
                             .truncate()
+                            .flex_1()
+                            .min_w(px(0.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(color(Token::Ink)),
-                    );
+                    )
+                    .children(trailing);
                 match form {
                     Form::Terminal => line.px(term::cells(1.0)).into_element(),
                     Form::Desktop => view()

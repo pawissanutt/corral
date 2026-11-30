@@ -625,6 +625,7 @@ pub fn menu_trigger_reactive(
     let words = text(words)
         .number_of_lines(1u32)
         .truncate()
+        .flex_shrink(1.0)
         .min_w(px(0.0))
         .text_color(color(Token::Ink));
     let target = view()
@@ -634,8 +635,10 @@ pub fn menu_trigger_reactive(
         .accessible(true)
         .flex_row()
         .items_center()
-        .flex_shrink_0()
+        .flex_shrink(1.0)
         .min_w(px(0.0))
+        .max_w(relative(1.0))
+        .overflow_hidden()
         .cursor_pointer();
     match form {
         Form::Terminal => target
@@ -674,6 +677,7 @@ pub fn menu_trigger_reactive(
                 )
                 .child(
                     view()
+                        .flex_shrink_0()
                         .rotate(deg(90.0))
                         .accessibility_elements_hidden(true)
                         .child(icon(

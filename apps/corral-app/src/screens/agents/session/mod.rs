@@ -123,13 +123,17 @@ pub fn page(app: AppState, id: Id) -> AnyElement {
     });
     // Details widens with the page; BESIDE reads the whole page, before Details takes its share.
     let panel_width = computed(move || sidebar::panel_width(room.get()));
-    // The pane holds the conversation, and with it a plan review opened there: the page draws
-    // neither a second time.
+    // The pane holds the conversation, and with it an in-pane plan review; when expanded to the
+    // main page, the plan review moves here while the conversation stays live in the side pane.
+    let plan_expanded = computed(move || {
+        page.with(|p| matches!(p.body, Body::PlanReview(_)) && app.plan_review_in_page(&p.id))
+    });
     let conversation_beside = computed(move || {
         let shown = app.pane_conversation();
         page.with(|p| {
             shown.as_ref() == Some(&p.id)
                 && matches!(p.body, Body::Chat(_) | Body::Log(_) | Body::PlanReview(_))
+                && !plan_expanded.get()
         })
     });
     let plan_id = id.clone();
@@ -156,7 +160,7 @@ pub fn page(app: AppState, id: Id) -> AnyElement {
         .child(when(
             move || {
                 let shown = app.pane_conversation();
-                page.with(|p| shown.as_ref() != Some(&p.id))
+                page.with(|p| shown.as_ref() != Some(&p.id)) || plan_expanded.get()
             },
             {
                 let id = id.clone();
@@ -309,21 +313,61 @@ pub fn compact(app: AppState, id: Id, page: Memo<SessionPage>, form: Compact) ->
         let quick = DetailRef::Session { id: id.to_string() };
         untracked(|| app.scope().refresh(quick));
     }
-    let commands = command_menu::matches(page);
+    // Auto-fold docked Details when entering Plan Review, and clear an expanded review once it
+    // settles or closes.
+    if form == Compact::Dock {
+        let reviewing = computed(move || page.with(|p| matches!(p.body, Body::PlanReview(_))));
+        let was_reviewing = Rc::new(Cell::new(false));
+        let review_id = id.clone();
+        effect(move || {
+            let now = reviewing.get();
+            let prev = was_reviewing.replace(now);
+            if now && !prev {
+                if let Some(panel) = app.dock_panel() {
+                    untracked(|| panel.update(|panel| panel.open = Some(false)));
+                }
+            } else if !now && prev {
+                untracked(|| app.return_plan_to_pane(&review_id));
+            }
+        });
+    }
+    let plan_elsewhere = computed(move || {
+        form == Compact::Dock
+            && page
+                .with(|p| matches!(p.body, Body::PlanReview(_)) && app.plan_review_in_page(&p.id))
+    });
+    // When Plan Review is expanded to the main page, keep the conversation live in the side pane.
+    let shown_page = if form == Compact::Dock {
+        let id = id.clone();
+        computed(move || {
+            if !plan_elsewhere.get() {
+                return page.get();
+            }
+            let env = app.env();
+            app.feed.with(|feed| {
+                app.session
+                    .with(|state| session::compact(feed, state, &id, env))
+            })
+        })
+    } else {
+        page
+    };
+    let commands = command_menu::matches(shown_page);
     // A card answers in place on Home or in the inspector: its composer takes the keys only
     // when pressed, so the list's keys keep walking the cards.
     let card = form == Compact::Card;
     let ask = !matches!(form, Compact::Card | Compact::Dock);
+    let plan_open = computed(move || shown_page.with(|p| p.dock.plan.is_some()));
     let tail = view()
         .flex_none()
         .when(!card, |tail| {
-            tail.child(header::local_notice(app, id.clone(), page))
+            tail.child(header::local_notice(app, id.clone(), shown_page))
         })
-        .child(dock::dock(app, page, false))
-        .child(command_menu::menu(app, page, commands, ask))
+        .child(dock::dock(app, shown_page, false))
+        .child(command_menu::menu(app, shown_page, commands, ask))
         .child(bottom(
             app,
-            page,
+            shown_page,
             id.clone(),
             commands,
             ask,
@@ -332,20 +376,30 @@ pub fn compact(app: AppState, id: Id, page: Memo<SessionPage>, form: Compact) ->
             card,
         ))
         .when(!matches!(form, Compact::Composer | Compact::Card), |tail| {
-            tail.child(status::bar(app, page, false))
+            tail.child(when(
+                move || !plan_open.get(),
+                move || untracked(|| status::bar(app, shown_page, false)),
+            ))
         });
     match form {
         Compact::Drawer | Compact::Dock => view()
             .flex_1()
             .min_h(px(0.0))
             .flex_col()
-            .child(banner(app, page))
+            .child(banner(app, shown_page))
             .when(form == Compact::Dock, |pane| {
                 pane.child(sidebar::dock_details(app, page))
             })
+            .when(form == Compact::Dock, |pane| {
+                let banner_id = id.clone();
+                pane.child(when(
+                    move || plan_elsewhere.get(),
+                    move || untracked(|| plan_review::elsewhere_banner(app, banner_id.clone())),
+                ))
+            })
             // A plan review opened here: its way back over the document in the transcript's
             // place, the card in the dock under it, as on the page.
-            .child(view_bar(app, page))
+            .child(view_bar(app, shown_page))
             .child(
                 view()
                     .test_id(if ask {
@@ -357,13 +411,13 @@ pub fn compact(app: AppState, id: Id, page: Memo<SessionPage>, form: Compact) ->
                     .min_h(px(0.0))
                     .flex_col()
                     .child(if ask {
-                        plan_review::in_place(app, page, chat)
+                        plan_review::in_place(app, shown_page, chat)
                     } else {
-                        main(app, page)
+                        main(app, shown_page)
                     }),
             )
             .child(when(
-                move || ask || page.with(|p| !matches!(p.body, Body::Log(_))),
+                move || ask || shown_page.with(|p| !matches!(p.body, Body::Log(_))),
                 move || tail.clone(),
             ))
             .into_element(),
@@ -767,6 +821,7 @@ fn bottom(
         Confirm,
         Decision,
         Answer,
+        Hidden,
         Composer,
         Bar,
     }
@@ -778,6 +833,10 @@ fn bottom(
                 Place::Decision
             } else if p.dock.answer.is_some() {
                 Place::Answer
+            } else if p.dock.plan.is_some() {
+                // While Plan Review is open, its card's own Feedback/Note field is the active
+                // input; hiding the composer reclaims vertical room for the plan document.
+                Place::Hidden
             } else if p.composer.is_some() {
                 Place::Composer
             } else {
@@ -794,7 +853,7 @@ fn bottom(
     dynamic(move || {
         let place = place.get();
         let id = id.clone();
-        if card && place == Place::Composer && has_waiting.get() {
+        if place == Place::Hidden || (card && place == Place::Composer && has_waiting.get()) {
             return view().into_element();
         }
         untracked(|| {
@@ -802,6 +861,7 @@ fn bottom(
                 Place::Confirm => decision::confirm(app, page),
                 Place::Decision => decision::decision(app, page),
                 Place::Answer => questions::answer(app, page),
+                Place::Hidden => return view().into_element(),
                 Place::Composer if ask => ask_composer(app, id, composer, command, focused),
                 Place::Composer => session_composer(app, id, composer, command, focused),
                 // The bar's band runs edge to edge; it keeps its words to the measure itself.

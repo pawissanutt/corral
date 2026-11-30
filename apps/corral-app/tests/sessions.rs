@@ -526,6 +526,7 @@ fn every_details_section_opens_in_the_sample_preview_on_phone_and_desktop() {
         if !in_tree(&app, "session-details") {
             app.press("id:btn-details").unwrap();
         }
+        app.press("id:details-plan").unwrap();
         for step in 0..5 {
             wait_in_tree(&mut app, &format!("side-step-{step}"));
         }

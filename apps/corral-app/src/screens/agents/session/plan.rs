@@ -57,7 +57,7 @@ pub(super) fn tab(app: AppState, tab: &PlanTab) -> AnyElement {
                         .min_w(px(0.0))
                         .flex_1()
                         .into_element(),
-                    dim(app, progress.clone().unwrap_or_default())
+                    dim(app, "Ledger ↗")
                         .number_of_lines(1u32)
                         .flex_shrink_0()
                         .into_element(),
@@ -66,6 +66,27 @@ pub(super) fn tab(app: AppState, tab: &PlanTab) -> AnyElement {
         }
         (None, Some(progress)) => out.push(inset(app, dim(app, progress.clone()))),
         (None, None) => {}
+    }
+    if let Some(ratio) = tab.ratio
+        && form != Form::Terminal
+    {
+        let share = ratio.clamp(0.0, 1.0);
+        out.push(inset(
+            app,
+            view()
+                .h(px(3.0))
+                .w_full()
+                .rounded(px(99.0))
+                .bg(color(Token::BgSunk))
+                .overflow_hidden()
+                .child(
+                    view()
+                        .h_full()
+                        .w(relative(share))
+                        .rounded(px(99.0))
+                        .bg(crate::ui::kit::marks::hue_ink(Hue::Ok)),
+                ),
+        ));
     }
     if let Some(stale) = &tab.stale {
         out.push(inset(
@@ -115,7 +136,7 @@ fn step_row(app: AppState, step: &StepRow) -> AnyElement {
     let mut content = vec![
         mark(app, glyph, hue),
         plain(app, step.text.clone())
-            .number_of_lines(1u32)
+            .number_of_lines(2u32)
             .truncate()
             .min_w(px(0.0))
             .flex_1()
@@ -125,7 +146,7 @@ fn step_row(app: AppState, step: &StepRow) -> AnyElement {
     if step.wait.is_some() {
         content.push(dim(app, "…").flex_shrink_0().into_element());
     }
-    let row = list_row(
+    let row = crate::ui::kit::rows::list_row_tall(
         app,
         match &step.wait {
             Some(wait) => format!("{}, waits for {wait}", step.text),
