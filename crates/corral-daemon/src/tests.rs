@@ -606,9 +606,9 @@ fn settings_snapshot_distinguishes_builtin_defaults_from_workspace_values() {
     );
     assert_eq!(
         serde_json::to_value(row.project_defaults.as_ref().unwrap()).unwrap(),
-        json!({"path": "", "base": null, "gate": [], "reviewer": null, "profile": "omp-sol",
-               "running": null, "env": {}, "max_rounds": 2, "branch_prefix": "corral/",
-               "auto_dispatch": false, "auto_land": false})
+        json!({"path": "", "base": null, "gate": [], "gate_timeout_seconds": 1800,
+               "reviewer": null, "profile": "omp-sol", "running": null, "env": {},
+               "max_rounds": 2, "branch_prefix": "corral/", "auto_dispatch": false, "auto_land": false})
     );
 }
 

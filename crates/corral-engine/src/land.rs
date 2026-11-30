@@ -25,7 +25,8 @@ fn reviewable(task: &Task) -> bool {
 
 impl Engine {
     pub fn approve(&self, id: &str, onto: Option<&str>, force: bool) -> Result<Run> {
-        let _writer = self.checkout_writer(id)?;
+        // A same-task pipeline gate may still be finishing after Done replied.
+        // Wait for it before checking the checkout fence in approve_as.
         self.with_pipeline_lock(id, || self.approve_as(id, onto, force, self.actor))
     }
 
