@@ -257,6 +257,23 @@ fn either_slot_previews_from_system_and_cancel_keeps_the_theme() {
     }
     // The live Theme is System again: its option draws in the pressed ink it had at launch.
     assert_eq!(system(app.screen()), pressed_system);
+
+    // A slot shown alone, then General left: the slot ends with it, and nothing is unapplied.
+    app.press("id:seg-preview-slot-2").unwrap();
+    app.wait_for("id:btn-appearance-apply").unwrap();
+    app.press("id:nav-home").unwrap();
+    app.wait_for_gone("id:appearance-editor", Duration::from_secs(5))
+        .unwrap();
+    app.press("id:nav-settings").unwrap();
+    app.wait_for("id:appearance-editor").unwrap();
+    app.wait_until("the theme's fill", Duration::from_secs(5), |screen| {
+        fill(screen) == original
+    })
+    .unwrap();
+    assert!(
+        !app.shows("Apply"),
+        "a slot shown for a look stayed unapplied"
+    );
 }
 
 /// On a phone a palette builds the page again: the owner's place must stay, and the wrapped

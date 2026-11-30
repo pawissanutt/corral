@@ -846,21 +846,6 @@ impl AppState {
         effect(move || remember(DESTINATION_KEY, destination.get().slug()));
         let settings = computed(move || nav.with(|nav| nav.settings));
         effect(move || remember(SETTINGS_KEY, settings.get().slug()));
-        effect(move || {
-            let scheme = match self.appearance.viewing.get() {
-                Some(crate::model::theme_catalog::Appearance::Light) => Appearance::Light,
-                Some(crate::model::theme_catalog::Appearance::Dark) => Appearance::Dark,
-                None => appearance(self.theme.get()),
-            };
-            set_color_scheme(scheme);
-        });
-        // Stored apart from the scheme: a Theme choice joining an unapplied appearance edit
-        // waits for Apply (`state::appearance`).
-        effect(move || {
-            if !self.appearance.editing() {
-                remember(THEME_KEY, self.theme.get().slug());
-            }
-        });
         effect(move || remember(SIDEBAR_KEY, self.sidebar.get().slug()));
         let session = self.session;
         effect(move || {
@@ -873,6 +858,8 @@ impl AppState {
         });
         reading::install(self);
         palette::install(self);
+        // The Theme choice and the scheme drawn, with the appearance editor's slot preview.
+        appearance::install(self);
     }
 }
 

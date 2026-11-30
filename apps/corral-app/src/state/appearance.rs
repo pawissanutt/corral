@@ -32,6 +32,8 @@ pub struct Editor {
     /// The appearance slot drawn for a look in place of the one Theme picks; never stored,
     /// and dropped by Apply, Cancel and a Theme choice.
     pub viewing: Signal<Option<Appearance>>,
+    /// How many editors are mounted; a slot shown for a look ends when none is.
+    pub shown: Signal<u32>,
 }
 
 impl Editor {
@@ -44,6 +46,7 @@ impl Editor {
             restore: signal(None),
             refocus: signal(None),
             viewing: signal(None),
+            shown: signal(0),
         }
     }
 
@@ -51,6 +54,31 @@ impl Editor {
     pub fn editing(&self) -> bool {
         self.prior.with(Option::is_some)
     }
+}
+
+/// Draws the scheme Theme picks, or the slot shown for a look, and stores Theme when nothing is
+/// unapplied. Ends a slot shown for a look once no editor is mounted (Home, the phone's Back), so the
+/// app never stays in a slot Theme did not choose with nowhere to undo it.
+pub(super) fn install(app: AppState) {
+    effect(move || {
+        let scheme = match app.appearance.viewing.get() {
+            Some(Appearance::Light) => nsh_core::prelude::Appearance::Light,
+            Some(Appearance::Dark) => nsh_core::prelude::Appearance::Dark,
+            None => super::appearance(app.theme.get()),
+        };
+        set_color_scheme(scheme);
+    });
+    // Stored apart from the scheme: a Theme choice joining an unapplied edit waits for Apply.
+    effect(move || {
+        if !app.appearance.editing() {
+            super::remember(super::THEME_KEY, app.theme.get().slug());
+        }
+    });
+    effect(move || {
+        if app.appearance.shown.get() == 0 && untracked(|| app.appearance.viewing.get().is_some()) {
+            untracked(|| app.view_slot(None));
+        }
+    });
 }
 
 impl AppState {
@@ -84,6 +112,20 @@ impl AppState {
         }
         self.begin(now);
         batch(|| self.show(next));
+        self.settle();
+    }
+
+    /// Ends the edit when nothing is unapplied any more (back to what it began with, no slot
+    /// shown), so the palette's commands store at once again.
+    fn settle(&self) {
+        let back = self.appearance.viewing.get_untracked().is_none()
+            && self
+                .appearance
+                .prior
+                .with_untracked(|prior| prior.as_ref() == Some(&self.look()));
+        if back {
+            self.appearance.prior.set(None);
+        }
     }
 
     /// Keeps `now` as what Cancel puts back, unless an edit is already unapplied.
@@ -101,6 +143,7 @@ impl AppState {
         }
         self.begin(self.look());
         self.appearance.viewing.set(slot);
+        self.settle();
     }
 
     /// The Theme choice. While an edit is unapplied it joins that edit: shown at once,
@@ -112,6 +155,7 @@ impl AppState {
                 self.theme.set(choice);
             }
         });
+        self.settle();
     }
 
     pub fn edit_palette(&self, slot: Appearance, id: Option<&str>) {
@@ -168,7 +212,12 @@ impl AppState {
         let Some(prior) = self.appearance.prior.get_untracked() else {
             return;
         };
-        self.keep_place();
+        // Only a palette or Markdown change builds the page again; any other leaves no body
+        // to take the offset, which would then move a later visit.
+        let now = self.look();
+        if now.palettes != prior.palettes || now.reading.markdown != prior.reading.markdown {
+            self.keep_place();
+        }
         batch(|| {
             self.show(prior);
             self.appearance.viewing.set(None);

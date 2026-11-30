@@ -505,6 +505,16 @@ pub fn body_kept(
         restore.set(None);
     }
     let pending = stored(back);
+    // A bounded number of asks: content that never grows long enough, or a resize, must not
+    // keep moving the owner's scroll later.
+    let asks = stored(0u8);
+    let ask = move |y: f32| {
+        if asks.replace(asks.get() + 1) < MAX_RESTORE_ASKS {
+            scroller.scroll_to(Point::new(px(0.0), px(y)), false);
+        } else {
+            pending.replace(None);
+        }
+    };
     let form = app.form;
     scroll()
         .test_id(test_id)
@@ -526,17 +536,27 @@ pub fn body_kept(
                 if (at - y).abs() < 1.0 {
                     pending.replace(None);
                 } else if end + 1.0 >= y {
-                    scroller.scroll_to(Point::new(px(0.0), px(y)), false);
+                    ask(y);
                 }
             }
         })
+        // The owner's own scroll wins over a place still being restored.
+        .on_scroll_drag_start(move |_: &Point<Points>| {
+            pending.replace(None);
+        })
+        .on_wheel(move |_: &WheelEvent| {
+            pending.replace(None);
+        })
         .on_layout(move |_: &Bounds<Points>| {
             if let Some(y) = pending.get() {
-                scroller.scroll_to(Point::new(px(0.0), px(y)), false);
+                ask(y);
             }
         })
         .into_element()
 }
+
+/// How often [`body_kept`] asks to return to its offset before giving up.
+const MAX_RESTORE_ASKS: u8 = 8;
 
 fn body_scroll(app: AppState, test_id: &str, content: AnyElement) -> Scroll {
     page_phone::follow_scroll(app.form, scroll())

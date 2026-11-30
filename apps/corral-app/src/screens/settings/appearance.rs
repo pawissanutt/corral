@@ -34,6 +34,14 @@ const BESIDE_CELLS: f32 = 120.0;
 const RESET: &str = "btn-appearance-reset";
 
 pub fn editor(app: AppState) -> AnyElement {
+    let shown = app.appearance.shown;
+    untracked(|| shown.update(|count| *count += 1));
+    cleanup(move || {
+        // At the app's own teardown the count is already gone.
+        if let Some(count) = untracked(|| shown.try_get()) {
+            shown.try_set(count.saturating_sub(1));
+        }
+    });
     refocus::scope(app.appearance.refocus, move || built(app))
 }
 
