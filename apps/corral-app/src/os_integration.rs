@@ -1,6 +1,7 @@
 //! Native desktop entry points. The shortcut raises the real Ask composer, not the fixture
 //! hotkey illustration. Closing the main window hides it so its root and shortcut stay alive;
-//! Quit in the tray ends the process. NSH releases root-owned registrations on unmount.
+//! a later launch or a Dock reopen shows it again; Quit in the tray ends the process. NSH
+//! releases root-owned registrations on unmount.
 //!
 //! `CORRAL_ASK_SHORTCUT` overrides `mod+shift+space` (NSH keystroke syntax). Linux may ask the
 //! owner to choose a binding through the desktop portal; no global keys are claimed on web/TUI.
@@ -10,7 +11,9 @@ mod tray;
 use std::cell::RefCell;
 
 use nsh_core::desktop::{Shortcut, WindowAttributes};
-use nsh_core::element::desktop::{Window, WindowRef, current_window, register_global_shortcut};
+use nsh_core::element::desktop::{
+    Window, WindowRef, current_window, on_reopen, register_global_shortcut,
+};
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 
@@ -69,6 +72,9 @@ pub(crate) fn install(app: AppState) {
         return;
     }
     tray::install(app);
+    // A second launch (Windows, Linux) or a Dock/Finder reopen (macOS): NSH 0.7 only reports
+    // it, and the app shows the window it wants.
+    on_reopen(raise);
 
     let shortcut = match std::env::var("CORRAL_ASK_SHORTCUT") {
         Ok(shortcut) => shortcut,

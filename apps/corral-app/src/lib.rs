@@ -50,8 +50,9 @@ pub fn App() -> impl IntoElement {
     let app = AppState::install(form);
     crate::ui::composer::install_terminal_copy(app);
     // NSH 0.7's desktop root is an invisible application host: the app's UI shows only in a
-    // window it declares. Off the desktops (web, phone, terminal, headless) the window is the
-    // app's one surface, so every form shares this tree.
+    // window it declares (a headless test on a desktop OS opens it too). Off the desktop OSes
+    // and in a terminal the window's content is the app's one surface, so every form shares
+    // this tree.
     let main = nsh_core::element::desktop::window()
         .id("main")
         .title("Corral");
