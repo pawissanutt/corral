@@ -225,7 +225,7 @@ fn a_streaming_message_withholds_only_the_block_being_written() {
 }
 
 /// While a table streams, its last row's cells are still being written and stay unmarked, also
-/// inside a list.
+/// inside a list and with the row's closing pipe, until the row's line ends.
 #[test]
 fn a_streaming_tables_last_row_stays_unmarked() {
     let source = "- item\n\n  | a | b |\n  | - | - |\n  | review | review |\n  | review | review";
@@ -234,6 +234,10 @@ fn a_streaming_tables_last_row_stays_unmarked() {
         .map(|mark| mark.0)
         .collect();
     assert_eq!(blocks, [3, 4]);
+    // A trailing pipe adds only a dropped cell: the row stays open until its line ends.
+    let row = "| a | b |\n| - | - |\n| review | review |";
+    assert_eq!(streamed(row, &["review"]), []);
+    assert_eq!(streamed(&format!("{row}\n"), &["review"]).len(), 2);
 }
 
 /// A raw HTML block shows its literal text but is no block of prose: the paragraph after it is

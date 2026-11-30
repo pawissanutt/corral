@@ -151,11 +151,20 @@ pub(super) fn settled(source: &str, parsed: &Document) -> Vec<bool> {
                 && written.get(&leaf.place) == Some(&leaf.text)
         })
         .collect();
-    let open_rows: Vec<usize> = before
+    let mut open_rows: Vec<usize> = before
         .iter()
         .zip(&settled)
         .filter_map(|(leaf, settled)| leaf.row.filter(|_| !settled))
         .collect();
+    // A row is written until its line ends, even when the probe only adds a cell the table
+    // drops (`| a | b |`): while the last line is unterminated and could be a row, the last
+    // cell's row is open. At worst this keeps a settled row unmarked a little longer.
+    let last_line = source.rsplit('\n').next().unwrap_or_default();
+    if last_line.contains('|')
+        && let Some(row) = before.last().and_then(|leaf| leaf.row)
+    {
+        open_rows.push(row);
+    }
     for (leaf, settled) in before.iter().zip(&mut settled) {
         if leaf.row.is_some_and(|row| open_rows.contains(&row)) {
             *settled = false;
