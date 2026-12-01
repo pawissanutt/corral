@@ -415,3 +415,56 @@ fn a_hosted_tool_route_keeps_the_inherited_route_from_another_file() {
     assert_eq!(route("web_search"), Some("provider/search"));
     assert_eq!(route("image_gen"), Some("provider/image"));
 }
+
+#[test]
+fn clearing_the_last_dotted_hosted_tool_keeps_an_empty_override() {
+    use super::super::resolved::config_item;
+
+    let main = "[configs.base.hosted_tools]\nimage_gen = 'openai/gpt-image-1'\n[configs.child]\nextends = 'base'\n";
+    let dotted = "hosted_tools.image_gen = 'off'\n";
+    let fragment = format!("[configs.child]\n{dotted}");
+    let child = Path::of(&["configs", "child", "hosted_tools"]);
+    for (mut editor, holder) in [
+        (split_editor(main, &fragment), Some(0)),
+        (
+            Editor {
+                draft: format!("{main}{dotted}"),
+                ..Editor::default()
+            },
+            None,
+        ),
+        (
+            Editor {
+                draft: concat!(
+                    "[configs]\nchild = { extends = 'base', hosted_tools.image_gen = 'off' }\n",
+                    "[configs.base.hosted_tools]\nimage_gen = 'openai/gpt-image-1'\n",
+                )
+                .into(),
+                ..Editor::default()
+            },
+            None,
+        ),
+    ] {
+        editor
+            .apply(&Edit::Caps(caps::Change::Hosted {
+                set: "child".into(),
+                tool: "image_gen",
+                selector: None,
+            }))
+            .unwrap();
+        if holder.is_some() {
+            assert_eq!(editor.draft, main);
+        }
+        let edited = document::parse(editor.text(holder)).unwrap();
+        assert!(
+            document::get(&edited, &child)
+                .and_then(|item| item.as_table_like())
+                .is_some_and(|table| table.is_empty()),
+            "the empty override must survive serialization in its original file"
+        );
+        let merged = document::parse(&editor.view()).unwrap();
+        let (origin, tools) = config_item(&merged, "child", "hosted_tools").unwrap();
+        assert_eq!(origin, "child");
+        assert!(tools.as_table_like().unwrap().get("image_gen").is_none());
+    }
+}

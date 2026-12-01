@@ -21,7 +21,14 @@ impl Editor {
         let effective = resolved::config_item(&view, set, section);
         let edits = changes(effective.and_then(|(_, item)| item.as_table_like()));
         let path = configs::path(set, &[section]);
+        let at = configs::path(set, &[]);
         let owns_section = effective.is_some_and(|(origin, _)| origin == set);
+        let masks_parent = document::get(&view, &configs::path(set, &["extends"]))
+            .and_then(Item::as_str)
+            .filter(|parent| *parent != set)
+            .and_then(|parent| document::get(&view, &configs::path(parent, &[section])))
+            .and_then(Item::as_table_like)
+            .is_some();
         let mut docs = BTreeMap::<_, DocumentMut>::new();
         for (key, value) in edits {
             let key = configs::path(set, &[section, key]);
@@ -30,7 +37,6 @@ impl Editor {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
                     let mut doc = document::parse(self.text(holder))?;
-                    let at = configs::path(set, &[]);
                     if !owns_section
                         && let Some(table) = document::table_mut(doc.as_table_mut(), &at.0, true)
                     {
@@ -45,11 +51,30 @@ impl Editor {
                 None => document::remove(doc, &key),
             }
         }
-        for (holder, doc) in docs {
+        for (holder, mut doc) in docs {
+            if masks_parent
+                && let Some(item) = document::table_mut(doc.as_table_mut(), &at.0, false)
+                    .and_then(|table| table.get_mut(section))
+            {
+                keep_empty_override(item);
+            }
             *self.text_mut(holder) = doc.to_string();
         }
         self.added = None;
         Ok(())
+    }
+}
+
+fn keep_empty_override(item: &mut Item) {
+    // Dotted tables serialize only their keys. An empty one needs a header or braces to
+    // keep the child's whole-table override from disappearing.
+    match item {
+        Item::Table(table) if table.is_empty() => {
+            table.set_dotted(false);
+            table.set_implicit(false);
+        }
+        Item::Value(Value::InlineTable(table)) if table.is_empty() => table.set_dotted(false),
+        _ => {}
     }
 }
 
