@@ -446,6 +446,14 @@ pub(crate) enum ProjectCommand {
 #[derive(Subcommand)]
 pub(crate) enum ConfigCommand {
     Check,
+    /// Find the file that sets a dotted key.
+    Where {
+        key: String,
+    },
+    /// Print the merged value of a dotted key.
+    Get {
+        key: String,
+    },
 }
 
 #[derive(Subcommand)]

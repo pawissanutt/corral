@@ -23,12 +23,14 @@ mod profile;
 mod project;
 pub mod registration;
 mod routing;
+pub mod set;
 pub use extension::{Extension, ExtensionTool, Slot};
 pub use harness::Harness;
 pub use kind::{HarnessKind, Job, Resolved};
 pub use profile::{ModelSelector, Profile};
 pub use project::{EffectiveProject, Project};
 pub use routing::{RouteReason, RoutingLabel, RoutingRule, WorkerRoute};
+pub use set::ConfigFile;
 
 mod wrap;
 pub(crate) use wrap::render_wrap;
@@ -177,31 +179,19 @@ impl Default for ArtifactConfig {
 }
 
 impl Config {
-    pub fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("reading configuration {}", path.display()))?;
-        let config = Self::parse(&text)
-            .with_context(|| format!("parsing configuration {}", path.display()))?;
+    fn validate_on_load(&self) -> Vec<ConfigProblem> {
         // Keep legacy loading permissive; validate new policy settings before use.
         let mut problems = Vec::new();
-        for (name, harness) in &config.harnesses {
+        for (name, harness) in &self.harnesses {
             harness.validate_on_load(name, &mut problems);
         }
-        problems.extend(profile::extends_problems(&config.profiles));
-        for (name, profile) in &config.profiles {
-            profile.validate_on_load(name, config.harnesses.get(&profile.harness), &mut problems);
+        problems.extend(profile::extends_problems(&self.profiles));
+        for (name, profile) in &self.profiles {
+            profile.validate_on_load(name, self.harnesses.get(&profile.harness), &mut problems);
         }
-        automation::validate(&config, &mut problems);
-        routing::validate_labels(&config, &mut problems);
-        if !problems.is_empty() {
-            let details = problems.iter().map(ToString::to_string).collect::<Vec<_>>();
-            bail!(
-                "invalid configuration {}:\n{}",
-                path.display(),
-                details.join("\n")
-            );
-        }
-        Ok(config)
+        automation::validate(self, &mut problems);
+        routing::validate_labels(self, &mut problems);
+        problems
     }
 
     pub fn parse(text: &str) -> std::result::Result<Self, ConfigProblem> {
@@ -479,6 +469,7 @@ impl Config {
 
 fn problem(key: impl Into<String>, message: impl Into<String>) -> ConfigProblem {
     ConfigProblem {
+        file: None,
         key: Some(key.into()),
         message: message.into(),
         line: None,
@@ -497,6 +488,7 @@ fn parse_problem(text: &str, error: &toml::de::Error, key: Option<String>) -> Co
         (Some(line), Some(column))
     });
     ConfigProblem {
+        file: None,
         key,
         message: error.message().to_owned(),
         line,

@@ -3,6 +3,7 @@ mod artifact;
 mod board_plan;
 mod board_status;
 mod cli;
+mod config_cmd;
 mod diagram;
 mod doc;
 mod editor;
@@ -37,10 +38,8 @@ use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, json};
 
-use args::{
-    ArtifactCommand, Cli, Command, ConfigCommand, ExtCommand, Id, Message, Text, UsageCommand,
-    Verdict,
-};
+use args::{ArtifactCommand, Cli, Command, ExtCommand, Id, Message, Text, UsageCommand, Verdict};
+use config_cmd::checked_config;
 use output::Output;
 
 fn main() -> ExitCode {
@@ -121,10 +120,8 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
     if let Command::Routing(args) = command {
         return routing::run(&root, args, out);
     }
-    if let Command::Config(ConfigCommand::Check) = command {
-        let config = checked_config(&root)?;
-        out.value(&config, |out, _| writeln!(out, "Configuration is valid"))?;
-        return Ok(0);
+    if let Command::Config(command) = command {
+        return config_cmd::run(&root, command, out);
     }
     if let Command::Ext(ExtCommand::Check { name, project }) = command {
         return ext::check(&root, &checked_config(&root)?, &name, project, out);
@@ -531,19 +528,6 @@ fn write_message(
         run,
         seq: engine.store.latest_seq()?,
         ..Applied::default()
-    })
-}
-
-fn checked_config(root: &Path) -> Result<Config> {
-    let path = root.join(".corral-next/corral.toml");
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("read configuration {}", path.display()))?;
-    Config::check(root, &text).map_err(|problems| {
-        let mut message = String::from("configuration problems:");
-        for problem in problems {
-            message.push_str(&format!("\n  {problem}"));
-        }
-        anyhow::anyhow!(message)
     })
 }
 
