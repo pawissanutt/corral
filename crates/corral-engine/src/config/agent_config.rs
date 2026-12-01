@@ -207,9 +207,7 @@ impl AgentConfig {
             }
         }
         for (name, value) in &self.settings {
-            if let Some(error) = settings_error(name, value) {
-                problems.push(problem(format!("{key}.{name}"), error));
-            }
+            validate_setting(name, value, &format!("{key}.{name}"), problems);
         }
         if let Some(delegation) = &self.delegation {
             delegation.validate(config, &format!("{key}.delegation"), problems);
@@ -217,19 +215,43 @@ impl AgentConfig {
     }
 }
 
-fn settings_error(key: &str, value: &Value) -> Option<&'static str> {
-    let only = |keys: &[&str]| {
-        value
-            .as_table()
-            .is_some_and(|table| table.keys().all(|key| keys.contains(&key.as_str())))
-    };
-    match key {
+fn validate_setting(name: &str, value: &Value, key: &str, problems: &mut Vec<ConfigProblem>) {
+    // Match the Pi host's Build and ExploreConfigSchema limits.
+    let (fields, table_error): (&[(&str, i64, i64)], _) = match name {
+        "build" => (
+            &[("max_parallel", 1, 32)],
+            "build accepts only max_parallel",
+        ),
+        "explore" => (
+            &[("max_turns", 1, 64), ("timeout_secs", 1, 600)],
+            "explore accepts only max_turns and timeout_secs",
+        ),
         "skills" | "hosted_tools" | "web" | "browser" | "lsp" | "fallback" | "bash_rules"
-        | "hooks" | "background_shell" | "llama_cpp" => None,
-        "build" => (!only(&["max_parallel"])).then_some("build accepts only max_parallel"),
-        "explore" => (!only(&["max_turns", "timeout_secs"]))
-            .then_some("explore accepts only max_turns and timeout_secs"),
-        _ => Some("unknown config key"),
+        | "hooks" | "background_shell" | "llama_cpp" => return,
+        _ => {
+            problems.push(problem(key, "unknown config key"));
+            return;
+        }
+    };
+    let Some(table) = value.as_table().filter(|table| {
+        table
+            .keys()
+            .all(|name| fields.iter().any(|(field, ..)| name == field))
+    }) else {
+        problems.push(problem(key, table_error));
+        return;
+    };
+    for &(field, min, max) in fields {
+        if let Some(value) = table.get(field)
+            && !value
+                .as_integer()
+                .is_some_and(|value| (min..=max).contains(&value))
+        {
+            problems.push(problem(
+                format!("{key}.{field}"),
+                format!("must be an integer between {min} and {max}"),
+            ));
+        }
     }
 }
 

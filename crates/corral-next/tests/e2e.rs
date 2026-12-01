@@ -603,4 +603,24 @@ fn config_check_names_migration_for_unmigrated_profiles() {
         error.contains("corral-next config migrate-profiles"),
         "{error}"
     );
+
+    // A legacy config without named children must still allow default exploration.
+    fs::write(
+        root.join(".corral-next/pi.toml"),
+        "[build]\nmax_parallel = 2\n",
+    )
+    .unwrap();
+    success(migration_cli(
+        root,
+        &["config", "migrate-profiles", "--write"],
+    ));
+    let delegation: serde_json::Value = serde_json::from_str(&success(migration_cli(
+        root,
+        &["config", "get", "configs.main.delegation", "--json"],
+    )))
+    .unwrap();
+    assert_eq!(
+        delegation,
+        serde_json::json!({ "children": [], "mode": "standard" })
+    );
 }

@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 
 const nullableString = z.string().nullable();
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 const selector = z.string().regex(/^[^/\s]+\/[^\s\p{Cc}]+$/u);
 const child = z.strictObject({
   name: z.string(), model: nullableString, effort: nullableString, service_tier: nullableString, description: nullableString,
@@ -18,13 +19,13 @@ const delegation = z.strictObject({
 });
 export const ResolvedProfileSchema = z.strictObject({
   v: z.literal(1), name: z.string(), extends: nullableString,
-  harness: z.string(), kind: z.enum(["pi", "acp", "command"]),
+  harness: z.string(), harness_digest: sha256.optional(), kind: z.enum(["pi", "acp", "command"]),
   model: nullableString, effort: nullableString, mode: nullableString, args: z.array(z.string()),
   fallback: z.array(selector).nullable(), service_tier: nullableString, description: nullableString,
   config: z.object({
     name: z.string(), mcp: z.strictObject({ servers: z.record(z.string(), z.unknown()) }), delegation: delegation.nullable(),
   }).catchall(z.unknown()).nullable(),
-  digest: z.string().regex(/^[0-9a-f]{64}$/u),
+  digest: sha256,
 });
 export type ResolvedProfile = z.infer<typeof ResolvedProfileSchema>;
 

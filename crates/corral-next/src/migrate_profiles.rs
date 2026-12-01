@@ -478,11 +478,13 @@ fn migrate_pi(
             ));
         }
     }
-    if !children.is_empty() || !delegation.is_empty() {
-        delegation.insert("children", strings(children.iter().map(String::as_str)));
-        if !children.is_empty() {
-            plan.notes.push("Profiles using main gain named children in chat and delegation routes in every role that delegates.".into());
-        }
+    // An explicit delegation table keeps default exploration available without named children.
+    delegation.insert("children", strings(children.iter().map(String::as_str)));
+    delegation
+        .entry("mode")
+        .or_insert_with(|| value("standard"));
+    if !children.is_empty() {
+        plan.notes.push("Profiles using main gain named children in chat and delegation routes in every role that delegates.".into());
     }
     migrate_startup(docs, raw, before)?;
     migrate_config(docs, raw, build, explore, delegation)
@@ -634,9 +636,17 @@ fn migrate_startup(docs: &mut Documents, raw: &dyn TableLike, before: &Config) -
             String::new()
         } else if let Some(name) = before.profiles.keys().find(|name| {
             before.resolved(name).is_some_and(|resolved| {
-                resolved.kind == HarnessKind::Pi
-                    && resolved.profile.model.as_deref() == Some(model)
-                    && resolved.profile.effort.is_none()
+                let profile = resolved.profile;
+                resolved.harness_name == "pi"
+                    && resolved.kind == HarnessKind::Pi
+                    && profile.model.as_deref() == Some(model)
+                    && profile.effort.is_none()
+                    && profile.args.is_empty()
+                    && profile.fallback.is_none()
+                    && profile.service_tier.is_none()
+                    && profile.acp_mode.is_none()
+                    // An unconfigured legacy Pi profile gains main during migration.
+                    && matches!(profile.config.as_deref(), None | Some("main"))
             })
         }) {
             name.clone()
@@ -646,6 +656,10 @@ fn migrate_startup(docs: &mut Documents, raw: &dyn TableLike, before: &Config) -
                 "startup.{old} cannot contain a blank model"
             );
             let name = format!("startup-{}", slug(model));
+            ensure!(
+                !before.profiles.contains_key(&name),
+                "profiles.{name} already exists and differs from the generated Pi startup profile (model={model:?})"
+            );
             add_generated(docs, &name, model, None)?;
             name
         };
@@ -749,9 +763,7 @@ fn migrate_config(
             }
         }
     }
-    if !delegation.is_empty() {
-        main.insert("delegation", Item::Table(delegation));
-    }
+    main.insert("delegation", Item::Table(delegation));
     if let (Some(mcp), Some(servers)) = (mcp, servers) {
         for (name, _) in servers.iter() {
             ensure!(
@@ -776,3 +788,7 @@ fn migrate_config(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "migrate_profiles_tests.rs"]
+mod tests;

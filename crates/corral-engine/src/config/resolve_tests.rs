@@ -70,6 +70,7 @@ description = "Bounded read-only exploration"
         serde_json::to_value(&resolved).unwrap(),
         json!({
             "v": 1, "name": "sol-high", "extends": "sol", "harness": "pi", "kind": "pi",
+            "harness_digest": resolved.harness_digest,
             "model": "openai-codex/example", "effort": "high", "mode": null, "args": ["--quiet"],
             "fallback": ["openai/example"], "service_tier": null, "description": null,
             "config": {
@@ -87,4 +88,13 @@ description = "Bounded read-only exploration"
             "digest": resolved.digest,
         })
     );
+}
+
+#[test]
+fn editing_a_same_named_harness_command_changes_profile_digest() {
+    let mut config = Config::default();
+    let before = config.resolve_profile("pi").unwrap();
+    config.harnesses.get_mut("pi").unwrap().command = "different-pi-wrapper {model_args}".into();
+    let after = config.resolve_profile("pi").unwrap();
+    assert_ne!(before.digest, after.digest);
 }

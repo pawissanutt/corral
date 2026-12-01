@@ -19,6 +19,8 @@ pub struct ResolvedProfile {
     pub name: String,
     pub extends: Option<String>,
     pub harness: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_digest: Option<String>,
     pub kind: HarnessKind,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -77,11 +79,14 @@ impl Config {
             .as_deref()
             .map(|name| self.resolve_agent_config(name))
             .transpose()?;
+        let harness =
+            serde_json::to_vec(resolved.harness).context("serialize harness for digest")?;
         let mut result = ResolvedProfile {
             v: 1,
             name: name.into(),
             extends: profile.extends.clone(),
             harness: resolved.harness_name.into(),
+            harness_digest: Some(format!("{:x}", Sha256::digest(harness))),
             kind: resolved.kind,
             model: profile.model.clone(),
             effort: profile.effort.clone(),
