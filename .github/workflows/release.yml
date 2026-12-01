@@ -360,14 +360,15 @@ jobs:
                           page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(f'{url}/') else route.abort())
                           page.get_by_test_id('btn-open-help').click()
                           expect(page.get_by_test_id('help-build')).to_contain_text(build['digest'][:12])
+                          search = page.get_by_test_id('field-help').get_by_role('textbox')
                           for query, section_id, content in examples:
-                              page.get_by_test_id('field-help').fill(query)
+                              search.fill(query)
                               page.get_by_test_id('help-result-0').click()
                               expect(page.get_by_test_id('help-section-id')).to_have_text(section_id)
                               expect(page.get_by_test_id('help-body')).to_contain_text(content)
                               page.get_by_test_id('btn-help-back').click()
                           guide_index, link_index, destination = local_link
-                          page.get_by_test_id('field-help').fill('')
+                          search.fill('')
                           page.get_by_test_id(f'help-guide-{guide_index}').click()
                           page.get_by_test_id(f'help-link-{link_index}').click()
                           expect(page.get_by_test_id('help-section-id')).to_have_text(destination)
