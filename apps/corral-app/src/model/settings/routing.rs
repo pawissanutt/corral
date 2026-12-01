@@ -6,6 +6,9 @@
 //! catch-all and every rule below it, and both defaults, are never reached. A matched rule whose
 //! profile does not exist is refused, never passed over, so nothing here names a fallback for it.
 
+use corral_protocol::config::{
+    ConfigRouteOutcome, ConfigRoutePreview, ConfigRouteStep, ConfigRouteStepKind, ConfigRouteTask,
+};
 use serde_json::{Map, Value as Json};
 use toml_edit::{DocumentMut, Item, Value};
 
@@ -510,6 +513,297 @@ pub fn new_rule_profile(draft: &str, routing: &Routing) -> String {
                 .map(str::to_owned)
         })
         .unwrap_or_default()
+}
+
+/// The engine's routing decision for `task` over `config` (a parsed set with corral's built-in
+/// profiles merged in, as the settings snapshot carries it), step by step, as
+/// `Config::explain_worker_route` records it and corrald answers `config.route_preview`. The
+/// sample preview answers with it; a connected app always asks corrald. A title pattern is
+/// matched only when it is plain words (after an optional `(?i)`): the app has no regex engine,
+/// so any other pattern reads as not matching, which the step says.
+pub fn explain(config: &Map<String, Json>, task: &ConfigRouteTask) -> ConfigRoutePreview {
+    let mut trace = Trace::default();
+    let route = route(config, task, &mut trace);
+    let rules = config
+        .get("routing")
+        .and_then(Json::as_array)
+        .map_or(0, Vec::len);
+    trace.finish(rules, route)
+}
+
+#[derive(Default)]
+struct Trace {
+    steps: Vec<ConfigRouteStep>,
+    label: Option<String>,
+}
+
+impl Trace {
+    fn record(&mut self, step: ConfigRouteStepKind, outcome: ConfigRouteOutcome, reason: &str) {
+        self.steps.push(ConfigRouteStep {
+            step,
+            outcome,
+            reason: reason.to_owned(),
+        });
+    }
+
+    /// The steps routing never visited, in the engine's order and words.
+    fn finish(mut self, rules: usize, route: Result<String, String>) -> ConfigRoutePreview {
+        use ConfigRouteStepKind::{Default, Dispatch, Label, Project, Rule, Task};
+        let rule_won = matches!(
+            self.steps.last(),
+            Some(ConfigRouteStep {
+                step: Rule { .. },
+                outcome: ConfigRouteOutcome::Matched,
+                ..
+            })
+        );
+        let order = [Dispatch, Task, Label]
+            .into_iter()
+            .chain((0..rules).map(|index| Rule { index }))
+            .chain([Project, Default]);
+        let rest: Vec<_> = order.skip(self.steps.len()).collect();
+        for step in rest {
+            let (outcome, reason) = if rule_won && matches!(step, Rule { .. }) {
+                (
+                    ConfigRouteOutcome::NeverReached,
+                    "An earlier rule matched first",
+                )
+            } else if route.is_ok() {
+                (
+                    ConfigRouteOutcome::Skipped,
+                    "An earlier step picked the profile",
+                )
+            } else {
+                (
+                    ConfigRouteOutcome::Skipped,
+                    "Routing stopped before this step",
+                )
+            };
+            self.record(step, outcome, reason);
+        }
+        let (profile, refusal) = match route {
+            Ok(profile) => (Some(profile), None),
+            Err(refusal) => (None, Some(refusal)),
+        };
+        ConfigRoutePreview {
+            steps: self.steps,
+            profile,
+            label: self.label,
+            refusal,
+        }
+    }
+}
+
+/// The words of a JSON list (one word stands for a list of it).
+fn words(value: Option<&Json>) -> Vec<String> {
+    match value {
+        Some(Json::Array(items)) => items
+            .iter()
+            .filter_map(Json::as_str)
+            .map(str::to_owned)
+            .collect(),
+        Some(Json::String(word)) => vec![word.clone()],
+        _ => Vec::new(),
+    }
+}
+
+fn route(
+    config: &Map<String, Json>,
+    task: &ConfigRouteTask,
+    trace: &mut Trace,
+) -> Result<String, String> {
+    use ConfigRouteOutcome::{Matched, NotMatched, Skipped};
+    use ConfigRouteStepKind::{Default, Dispatch, Label, Project, Rule, Task};
+    let table = |key: &str| config.get(key).and_then(Json::as_object);
+    let known = |name: &str| -> Result<String, String> {
+        if table("profiles").is_some_and(|profiles| profiles.contains_key(name)) {
+            Ok(name.to_owned())
+        } else {
+            Err(format!(
+                "unknown profile {name:?}; update .corral-next/corral.toml or set --profile"
+            ))
+        }
+    };
+    if let Some(name) = &task.dispatch_profile {
+        trace.record(Dispatch, Matched, "A profile was chosen at dispatch");
+        return known(name);
+    }
+    trace.record(Dispatch, Skipped, "No profile chosen at dispatch");
+    if let Some(name) = &task.profile {
+        trace.record(Task, Matched, "The task has a saved profile");
+        return known(name);
+    }
+    trace.record(Task, Skipped, "No profile saved on the task");
+    let label = match table("routing_labels") {
+        None => {
+            trace.record(Label, Skipped, "Routing labels are not configured");
+            None
+        }
+        Some(menu) => {
+            let selected: Vec<&String> = menu
+                .iter()
+                .filter(|(label, entry)| {
+                    task.tags.contains(label)
+                        || words(entry.get("aliases"))
+                            .iter()
+                            .any(|alias| task.tags.contains(alias))
+                })
+                .map(|(label, _)| label)
+                .collect();
+            if let [label] = selected.as_slice() {
+                trace.record(Label, Matched, "Task tags select a routing label");
+                trace.label = Some((*label).clone());
+                Some((*label).clone())
+            } else {
+                trace.record(
+                    Label,
+                    NotMatched,
+                    "Task tags must select exactly one routing label",
+                );
+                let why = if selected.is_empty() {
+                    "missing routing label".to_owned()
+                } else {
+                    let names: Vec<&str> = selected.iter().map(|name| name.as_str()).collect();
+                    format!("conflicting routing labels ({})", names.join(", "))
+                };
+                let choices: Vec<&str> = menu.keys().map(String::as_str).collect();
+                return Err(format!(
+                    "{why}; choose exactly one routing label from: {}",
+                    choices.join(", ")
+                ));
+            }
+        }
+    };
+    let rules = config.get("routing").and_then(Json::as_array);
+    for (index, rule) in rules.into_iter().flatten().enumerate() {
+        match mismatch(rule, task, label.as_deref()) {
+            Ok(None) => {
+                trace.record(
+                    Rule { index },
+                    Matched,
+                    "The first rule that matches this task",
+                );
+                return known(
+                    rule.get("profile")
+                        .and_then(Json::as_str)
+                        .unwrap_or_default(),
+                );
+            }
+            Ok(Some(reason)) => trace.record(Rule { index }, NotMatched, reason),
+            Err(error) => {
+                trace.record(
+                    Rule { index },
+                    NotMatched,
+                    "The rule's title pattern is invalid",
+                );
+                return Err(format!("compiling routing[{index}].title_regex: {error}"));
+            }
+        }
+    }
+    if let Some(label) = label.filter(|label| label != "general") {
+        return Err(format!(
+            "no worker rule matches routing label {label:?} and this task's metadata; add a matching [[routing]] rule in .corral-next/corral.toml or set a worker profile override"
+        ));
+    }
+    if let Some(project) = &task.project {
+        let Some(settings) = table("projects").and_then(|projects| projects.get(project)) else {
+            trace.record(Project, NotMatched, "The task's project is not configured");
+            return Err(format!(
+                "unknown project {project:?}; update .corral-next/corral.toml"
+            ));
+        };
+        if let Some(name) = settings.get("profile").and_then(Json::as_str) {
+            trace.record(Project, Matched, "The task's project sets a worker profile");
+            return known(name);
+        }
+        trace.record(
+            Project,
+            NotMatched,
+            "The task's project sets no worker profile",
+        );
+    } else {
+        trace.record(Project, NotMatched, "The task has no project");
+    }
+    if let Some(name) = table("defaults")
+        .and_then(|defaults| defaults.get("profile"))
+        .and_then(Json::as_str)
+    {
+        trace.record(
+            Default,
+            Matched,
+            "The workspace sets a default worker profile",
+        );
+        return known(name);
+    }
+    trace.record(
+        Default,
+        NotMatched,
+        "No workspace default worker profile is set",
+    );
+    Err("no worker profile resolves for this task; set a worker profile override".into())
+}
+
+/// Why `rule` does not take `task`, in the engine's order and words; an error for a title
+/// pattern that does not parse.
+fn mismatch(
+    rule: &Json,
+    task: &ConfigRouteTask,
+    label: Option<&str>,
+) -> Result<Option<&'static str>, String> {
+    let wanted = rule.get("label").and_then(Json::as_str);
+    let in_category = match wanted {
+        Some(required) => label == Some(required),
+        None => label.is_none_or(|label| label == "general"),
+    };
+    if !in_category {
+        return Ok(Some("Routing label does not match"));
+    }
+    let matches = |key: &str, value: Option<&str>| {
+        let listed = words(rule.get(key));
+        listed.is_empty() || value.is_some_and(|value| listed.iter().any(|item| item == value))
+    };
+    if !matches("kind", task.kind.as_deref()) {
+        return Ok(Some("Task kind does not match"));
+    }
+    if !matches("size", task.size.as_deref()) {
+        return Ok(Some("Task size does not match"));
+    }
+    if !matches("difficulty", task.difficulty.map(|value| value.as_str())) {
+        return Ok(Some("Task difficulty does not match"));
+    }
+    if rule
+        .get("project")
+        .and_then(Json::as_str)
+        .is_some_and(|project| Some(project) != task.project.as_deref())
+    {
+        return Ok(Some("Task project does not match"));
+    }
+    if let Some(pattern) = rule.get("title_regex").and_then(Json::as_str) {
+        regex_syntax::Parser::new()
+            .parse(pattern)
+            .map_err(|error| error.to_string())?;
+        if !plain_match(pattern, &task.title) {
+            return Ok(Some("Task title does not match"));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `title` holds `pattern`, when the pattern is plain words after an optional `(?i)`;
+/// any other pattern needs a regex engine the app does not carry, so it never matches here.
+fn plain_match(pattern: &str, title: &str) -> bool {
+    let (folded, words) = match pattern.strip_prefix("(?i)") {
+        Some(words) => (true, words),
+        None => (false, pattern),
+    };
+    if regex_syntax::escape(words) != words {
+        return false;
+    }
+    if folded {
+        title.to_lowercase().contains(&words.to_lowercase())
+    } else {
+        title.contains(words)
+    }
 }
 
 #[cfg(test)]

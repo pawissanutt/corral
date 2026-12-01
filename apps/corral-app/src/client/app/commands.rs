@@ -161,6 +161,15 @@ impl AppState {
                 corral_protocol::config::PI_HOSTED_TOOL_MODELS,
                 value(request),
             ),
+            ClientRequest::ConfigRoutePreview {
+                request_id,
+                request,
+            } => self.operation(
+                feed,
+                request_id,
+                corral_protocol::config::CONFIG_ROUTE_PREVIEW,
+                value(request),
+            ),
             ClientRequest::PiAppStartup {
                 request_id,
                 request,

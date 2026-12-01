@@ -45,4 +45,6 @@ pub struct State {
     pub acp_probe: acp::Probe,
     pub skills: skills::Editors,
     pub skill_fixture: skills::Fixture,
+    /// Agents › Task routing's tester: its sample task and the draft's last route preview.
+    pub route_tester: route_preview::Tester,
 }

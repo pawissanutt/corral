@@ -4,6 +4,7 @@
 //! leaving the text unchanged, or replaces it and re-projects the settings and project rows
 //! from it.
 
+use corral_protocol::config::{ConfigRoutePreview, ConfigRoutePreviewRequest};
 use corral_protocol::rows::{ExtensionHealth, SettingsSnapshot};
 use corral_types::{ConfigProblem, Refusal};
 use serde_json::{Map, Value, json};
@@ -315,6 +316,52 @@ pub fn config(feed: &mut Feed, key: &Id, put: Option<&str>) {
             refusal,
         },
     );
+}
+
+/// Answers `config.route_preview` under `key` from the request's draft alone, as corrald
+/// routes a sample task against the proposed set: the app's mirror of the engine's order
+/// (`settings::routing::explain`) over the draft and its listed files, corral's built-in
+/// profiles merged in. A draft that does not parse is refused with no steps, as corrald does.
+pub fn config_route_preview(feed: &mut Feed, key: &Id, request: &ConfigRoutePreviewRequest) {
+    let preview = match document::parse(&request.toml) {
+        Err(error) => ConfigRoutePreview {
+            steps: Vec::new(),
+            profile: None,
+            label: None,
+            refusal: Some(error),
+        },
+        Ok(_) => {
+            let mut config = parsed(&request.toml);
+            for file in request.files.iter().filter(|file| !file.delete) {
+                if let Ok(doc) = document::parse(&file.toml) {
+                    merge(&mut config, document::json(&doc));
+                }
+            }
+            crate::model::settings::routing::explain(&config, &request.task)
+        }
+    };
+    feed.operations.insert(
+        key.clone(),
+        Operation {
+            method: corral_protocol::config::CONFIG_ROUTE_PREVIEW.into(),
+            loading: false,
+            value: serde_json::to_value(preview).ok(),
+            error: None,
+            refusal: None,
+        },
+    );
+}
+
+/// `into` with every key of `from`: objects merge key by key, anything else replaces.
+fn merge(into: &mut Map<String, Value>, from: Map<String, Value>) {
+    for (key, value) in from {
+        match (into.get_mut(&key), value) {
+            (Some(Value::Object(inner)), Value::Object(more)) => merge(inner, more),
+            (_, value) => {
+                into.insert(key, value);
+            }
+        }
+    }
 }
 
 const BUILT_IN_HARNESSES: [&str; 5] = ["omo", "omp", "claude", "pi", "generic"];

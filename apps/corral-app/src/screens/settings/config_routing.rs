@@ -3,6 +3,8 @@
 //! whether it is a catch-all or never reached), with Edit opening one rule's fields at a time
 //! and Move up and Move down as the keyboard's way to reorder. The focus follows a moved rule,
 //! goes to the new rule's first field after Add and to the row taking a removed rule's place.
+//! The tester above (`config_routing/tester.rs`) routes a sample task against the draft; the
+//! rule it matched says so on its row (`config-rule-<n>-tested`).
 //! IDs: `config-routing-order`, `btn-config-default-edit`, `config-rules`, `config-rule-<n>`,
 //! `btn-config-rule-<n>-<edit|up|down|remove|profile>`, `btn-config-rule-add`.
 
@@ -25,6 +27,8 @@ use crate::ui::kit::notice::notice;
 use crate::ui::kit::text::{h3, h3_flush};
 use crate::ui::term;
 use crate::ui::tokens::{Token, color};
+
+mod tester;
 
 /// A rule's controls the keyboard focus is handed between as rules move.
 #[derive(Clone, Copy)]
@@ -69,6 +73,8 @@ pub(super) fn routing(app: AppState, groups: &[Group], live: Memo<Live>) -> AnyE
         parts.push(space(app, 10.0));
     }
     parts.extend([
+        tester::tester(app, read),
+        space(app, 12.0),
         order(app, read),
         space(app, 12.0),
         h3(app, "Rules", Some("first match wins".into())),
@@ -296,7 +302,8 @@ fn row(
         .test_id(&format!("config-rule-{index}"))
         .min_w(px(0.0))
         .gap(gap(app.form, 12.0))
-        .child(head)
+        // In the head's column, so an untested rule adds no row (a blank one in a terminal).
+        .child(view().min_w(px(0.0)).child(head).child(tested(app, index)))
         .child(editor);
     match app.form {
         Form::Terminal => framed.into_element(),
@@ -307,6 +314,32 @@ fn row(
             .rounded(px(if app.form == Form::Phone { 10.0 } else { 8.0 }))
             .into_element(),
     }
+}
+
+/// Said on the row of the rule the tester's task matched.
+fn tested(app: AppState, index: usize) -> AnyElement {
+    let matched = computed(move || {
+        app.settings.with(|state| {
+            crate::model::settings::route_preview::matched_rule(&state.route_tester) == Some(index)
+        })
+    });
+    dynamic(move || {
+        if !matched.get() {
+            return view().into_element();
+        }
+        untracked(|| {
+            view()
+                .test_id(&format!("config-rule-{index}-tested"))
+                .child(cell(
+                    app,
+                    "✓ The tested task matches this rule",
+                    Token::Ok,
+                    false,
+                ))
+                .into_element()
+        })
+    })
+    .into_element()
 }
 
 /// What the rule matches and the profile it picks (a configured one opens in Profiles), then

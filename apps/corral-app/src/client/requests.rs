@@ -120,6 +120,11 @@ pub enum ClientRequest {
         request_id: String,
         request: corral_protocol::config::PiHostedToolModelsRequest,
     },
+    /// Agents › Task routing's tester: a sample task routed against the draft.
+    ConfigRoutePreview {
+        request_id: String,
+        request: corral_protocol::config::ConfigRoutePreviewRequest,
+    },
     /// The app-managed Ask/Chat and Build startup defaults (`config.pi_app_startup`).
     PiAppStartup {
         request_id: String,
