@@ -10,17 +10,19 @@ records the profile it resolved to.
 
 The owner decided on 2026-11-30:
 
-- **Configuration scope: selection only.** A profile picks which workspace MCP servers,
-  skills and abilities its agent uses. It does not redefine them.
+- **No workspace-wide agent configuration.** A profile's configuration is standalone:
+  nothing applies to an agent unless its profile names it. This covers MCP, skills, hosted
+  tools, fallback, limits and delegation. Configuration may be reusable and shared between
+  profiles. This replaces the earlier answer of "selection only".
+- **Delegation belongs to the profile**, not to the workspace.
 - **`[build.profiles]` is retired by a one-time migration.** After it, the old table is a
   config error, not a deprecated alias.
 - **Single-level `extends`.** A profile may extend one other profile.
 - **One way to start a child.** `task` starts every child and `agent_wait` collects it. The
   `explore` and `corral_expert` tools are removed, not kept as wrappers.
 
-Not changing: which harness may do which job (ACP reviewers, ACP chat and ACP automation stay
-refused for their recorded reasons), role authority, hosted tool backends, provider
-fallback inventory, and task routing rules.
+Not changing: which harness may do which job (ACP reviewers, ACP chat and ACP automation
+stay refused for their recorded reasons), role authority, and task routing rules.
 
 ## 1. What breaks the idea today
 
@@ -75,11 +77,13 @@ have `task` with `kind = "explore"` next to the `explore` tool (`boundFleetSetti
 (`childThinking`). A `[profiles]` entry without `effort` passes no flag and gets the
 harness default.
 
-**Configuration is not in a profile.** The Pi host derives abilities from the role and from
+**Configuration is global.** The Pi host derives abilities from the role and from
 whole-workspace `pi.toml` tables: `[web]`, `[mcp]`, `[skills]`, `[bash_rules]`, `[hooks]`,
-`[browser]`, `[expert]` (`workspaceSettings` in `packages/corral-pi/src/host/config.ts`).
-Two profiles on the same harness cannot differ. Four host messages still tell the owner to
-set `agent.capabilities.<role>.*`, the retired engine's naming.
+`[browser]`, `[expert]`, `[hosted_tools]`, `[fallback]` (`workspaceSettings` in
+`packages/corral-pi/src/host/config.ts`). The child list and `[build.delegation]` are
+workspace-wide too. Two profiles on the same harness cannot differ in any of it. Four host
+messages still tell the owner to set `agent.capabilities.<role>.*`, the retired engine's
+naming.
 
 **Records are partial.** A run stores `profile`, `harness`, `model` and `effort`
 (`crates/corral-types/src/lib.rs`), not `args`, `fallback` or mode. The Pi host receives
@@ -90,29 +94,55 @@ flags, never the profile name, and its session record stores neither.
 
 ## 2. Model
 
-Three layers, each with one owner:
+A profile is a harness, model settings and a config. Nothing else decides what an agent is.
 
-| Layer | Says | Lives in |
+| Table | Says | Scope |
 |---|---|---|
-| Harness | How to launch an agent program and which jobs it can do | `[harnesses]` |
-| Profile | Which agent: harness, model settings, selection | `[profiles]` |
-| Delegation policy | Which children an agent may start, and when | `[delegation]` |
-| Inventory | What exists for the Pi harness to select from | `[mcp]`, `[skills]`, `[fallback]`, `[hosted_tools]` |
-| Use site | Where a profile is used | the table that uses it, by name |
+| `[harnesses.<name>]` | How to launch an agent program and which jobs it can do | a definition |
+| `[mcp.servers.<name>]` | How to reach one MCP server and which of its tools are allowed | a definition |
+| `[configs.<name>]` | What an agent uses: MCP, skills, hosted tools, fallback, limits, delegation | reusable; applies only through a profile |
+| `[profiles.<name>]` | Which agent: a harness, model settings and one config | the unit every launch names |
 
-The inventory tables are today's `pi.toml`: MCP server definitions, skill directories,
-provider fallbacks and hosted tool models. They define no agents. Which file holds a
-table is a separate question, answered under Files below.
+A definition is inert. A server that no config lists is used by no agent, and a config
+that no profile names applies to no agent. There is no table whose contents reach an agent
+without its profile saying so.
 
 ```toml
 [harnesses.agy]
 kind = "acp"
 acp_argv = ["agy", "acp", "--sandbox"]
 
+[mcp.servers.docs]
+projects = ["corral"]
+command = "docs-mcp"
+tools = { search = "read" }
+
+[configs.coding]
+mcp = ["docs"]
+skills = { user_dirs = ["~/.agents/skills"] }
+hosted_tools = { web_search = "openai-codex/gpt-6-luna" }
+fallback = { providers = { openai-codex = ["openai"] } }
+build = { max_parallel = 3 }
+
+[configs.coding.delegation]
+children = ["trace", "architect"]
+review_child = "sol-high"
+
+[[configs.coding.delegation.routes]]
+match = "Bounded read-only codebase exploration or execution-path tracing"
+kind = "explore"
+profile = "trace"
+strategy = "prefer_child"
+
+[configs.scout]
+extends = "coding"
+mcp = []
+
 [profiles.sol]
 harness = "pi"
 model = "openai-codex/gpt-6.2-sol"
 effort = "medium"
+config = "coding"
 description = "General non-UI implementation"
 
 [profiles.sol-high]
@@ -121,14 +151,53 @@ effort = "high"
 
 [profiles.trace]
 harness = "pi"
-model = "openai-codex/gpt-6.1-sol"
+model = "openai-codex/gpt-6-luna"
 effort = "medium"
 service_tier = "priority"
-description = "Read-only execution-path tracing"
-
-[profiles.trace.use]
-mcp = []
+config = "scout"
+description = "Bounded read-only codebase exploration"
 ```
+
+### Configs
+
+A config has the shape `pi.toml` has today, under a name. Its keys are today's tables:
+`skills`, `hosted_tools`, `web`, `browser`, `lsp`, `fallback`, `bash_rules`, `hooks`,
+`background_shell`, `llama_cpp`, `build` (for `max_parallel`) and `explore` (for
+`max_turns` and `timeout_secs`), each with the fields it has now. Four things differ:
+
+- `mcp` is a list of names from `[mcp.servers]`. A server's `projects` and per-tool
+  `read`/`write` policy stay on its definition and still apply.
+- `delegation` holds the child list, `default_child`, `review_child`, `mode` and `routes`.
+  It replaces membership in `[build.profiles]` and the `[build.delegation]` table.
+- `[startup]` is not in a config. It chooses a profile (section 3).
+- `[expert]` and `[explore].model` are gone (section 3).
+
+Rules:
+
+- **A profile names one config or none.** A Pi profile without `config` gets the role's
+  built-in tools and nothing optional: no MCP server, no user skill directory, no hosted
+  tool, no provider fallback, no named child.
+- **A config may extend one other config**, on the same rule as profiles: the parent's
+  keys are copied and the child replaces them key by key at the top level. `mcp = []` in
+  the child removes every server; it does not merge with the parent's list.
+- **A profile does not override config keys inline.** A variation is another config that
+  extends the first, so a config is always readable in one place.
+- **The role is still the ceiling.** Effective setup = role ceiling ∩ the profile's config.
+  A config never grants authority: a reviewer on any profile stays read-only, hooks stay
+  worker-only, and required role procedures and the host's fixed bash rules always apply.
+- **`config` is rejected on `acp` and `command` profiles.** Corral cannot enforce another
+  harness's configuration, and saying so is better than accepting a table that does
+  nothing. Their configuration is `mode` and `args`.
+
+What is still outside a profile, and why:
+
+| Outside | Why |
+|---|---|
+| `[harnesses]`, `[mcp.servers]` | Definitions. Inert until a profile or config names them. |
+| `[defaults].profile`, `[projects]`, `[[routing]]`, `[automation]`, `[startup]` | Use sites. They choose a profile; they configure no agent. |
+| Role ceilings, fixed bash rules, built-in skills, required role procedures | Host code, not configuration. |
+| Logins | The credential store, not a config file. |
+| Running slots, gates, runner, daemon | The board and engine, not an agent. |
 
 ### Files
 
@@ -136,25 +205,27 @@ Tables are the contract. Files are only grouping.
 
 Corral reads `.corral-next/corral.toml` and every `*.toml` in `.corral-next/config/` as one
 document. Tables merge key by key. A key set in two files is a config problem that names
-both files. Arrays never merge, so a policy's routes stay in one file, in one order. File
+both files. Arrays never merge, so a config's routes stay in one file, in one order. File
 names carry no meaning.
 
 ```
 .corral-next/
   corral.toml        board and engine: projects, limits, defaults, routing, daemon
   config/
-    agents.toml      [harnesses] [profiles] [delegation]
-    pi.toml          Pi inventory: [mcp] [skills] [fallback] [hosted_tools], limits
+    agents.toml      [harnesses] [profiles]
+    configs.toml     [configs]
+    mcp.toml         [mcp.servers]
 ```
 
-That layout is a starting point, not a rule. Splitting `config/pi.toml` into `mcp.toml`,
-`skills.toml`, `fallback.toml` and `limits.toml` is moving tables between files, with no
-schema or code change. Keeping everything in one file is equally valid.
+That layout is a starting point, not a rule. One config can be spread by topic, with
+`[configs.coding.skills]` in `skills.toml` and `[configs.coding.fallback]` in
+`fallback.toml`, by moving tables between files with no schema or code change. Keeping
+everything in one file is equally valid.
 
 - **Reading.** The engine loads the set once, checks its own tables and every name that
-  crosses files (a profile's `use.mcp` against `[mcp.servers]`), and rejects a top-level
-  table that neither the engine nor the Pi host owns. The Pi host gets its tables from
-  the merged set, not from a path. Today about twenty Rust files and the Pi host name
+  crosses files (a config's `mcp` against `[mcp.servers]`), and rejects a top-level table
+  that neither the engine nor the Pi host owns. The Pi host gets its settings from the
+  resolved profile, not from a path. Today about twenty Rust files and the Pi host name
   `corral.toml` or `pi.toml` directly.
 - **Writing.** `config.get` and `config.put` carry one whole document and one revision
   today (`ConfigDocument` in `crates/corral-protocol/src/config.rs`). They gain a file
@@ -170,8 +241,7 @@ interruption between the writes leaves a set the config check reports. `corral.t
 `pi.toml` already have this property through `[startup].ask_profile`.
 
 The file model is independent of everything else here: no other section depends on which
-file a table is in. It is the last phase, where `.corral-next/pi.toml` moves to
-`config/pi.toml` and the agent tables may leave `corral.toml`.
+file a table is in.
 
 ### Harness kind
 
@@ -204,15 +274,13 @@ table. Relaxing a cell later is one edit with its own evidence.
 | `model`, `effort` | all | A Pi selector for `pi`; an opaque option ID for `acp`. |
 | `mode` | acp | Replaces `acp_mode`. |
 | `fallback`, `service_tier` | pi | `service_tier` keeps its current limit to explore children. |
-| `delegation` | pi | A `[delegation.<name>]` policy; absent uses `[defaults].delegation`. |
+| `config` | pi | The name of one `[configs.<name>]`. Absent means nothing optional. |
 | `args` | pi, command | |
 | `description` | all | What the profile is for; shown in pickers and to delegating parents. |
-| `use` | pi | Selection, section 4. |
 
 A field a kind does not accept is a config problem naming the profile and the field, as
-today. `extends` copies the parent's fields and the child overrides them key by key; `use`
-is replaced as a whole, not merged, so a child's selection is readable on its own. A cycle,
-a missing parent or a two-level chain is a config problem.
+today. `extends` copies the parent's fields, `config` included, and the child overrides
+them key by key. A cycle, a missing parent or a two-level chain is a config problem.
 
 Absent `effort` means the harness or model default everywhere.
 
@@ -225,10 +293,11 @@ belongs in the brief; when to pick a profile belongs in its `description` and in
 
 ### One resolver
 
-The engine resolves a name to a `ResolvedProfile`: `extends` applied, kind checked against
-the job, fields validated. The Pi host stops parsing `[profiles]` and `[build.profiles]`
-itself and reads resolved profiles from `corral-next profiles resolve --json`, the way it
-already reads the startup setting through `corral-next pi-startup`.
+The engine resolves a name to a `ResolvedProfile`: `extends` applied on the profile and on
+its config, server names replaced by their definitions, kind checked against the job,
+fields validated. The Pi host stops parsing `[profiles]`, `[build.profiles]` and `pi.toml`
+itself and reads the resolved profile from `corral-next profiles resolve --json`, the way
+it already reads the startup setting through `corral-next pi-startup`.
 
 ## 3. Use sites
 
@@ -241,83 +310,67 @@ Changed:
 | Today | After |
 |---|---|
 | `pi.toml [build.profiles.<name>]` | `[profiles.<name>]` |
-| child offered because it sits in `[build.profiles]` | `children = ["trace", ...]` in a `[delegation.<name>]` policy |
-| child named `default`, or `[build.profiles.default]` | keyword `default`; optional `default_child` in the policy |
-| child named `review` | optional `review_child` in the policy |
+| child offered because it sits in `[build.profiles]` | `children = ["trace", ...]` in a config's `delegation` |
+| child named `default`, or `[build.profiles.default]` | keyword `default`; optional `default_child` |
+| child named `review` | optional `review_child` |
 | the `explore` and `corral_expert` tools | `task` with `kind = "explore"`, then `agent_wait` |
 | `[explore].model`, pinned to the parent's provider | a profile, named by a delegation route |
 | `[expert]`, on the parent's provider | a profile, named by a delegation route |
-| `pi.toml [build.delegation]`, one for the workspace, Build only | `[delegation.<name>]`, chosen per profile, every role that delegates |
+| `pi.toml [build.delegation]`, one for the workspace, Build only | `[configs.<name>.delegation]`, per profile, every role that delegates |
+| every other `pi.toml` table, one for the workspace | the same key in `[configs.<name>]` |
 | `[startup].build_model` | `[startup].build_profile` |
 | `[startup].model` | `[startup].profile` |
 | `BuildStart.harness_profile` and `.profile` | one `profile`; `model`, `effort`, `mode`, `fallback` stay as overrides |
 
-A policy's `children` is the explicit list of profiles a parent on that policy may
-delegate to. It keeps three things bounded that membership in `[build.profiles]` bounds
-today: the list shown to the parent, the names a route may use, and the providers a
-worker loads for its children
-(`childProfileProviders` in `host/capabilities.ts`). Without it, merging the namespaces
-would load every profile's provider, including metered ones, into worker sessions.
-
-A worker's `slice` and `review` children still require a named child and refuse `default`
-and raw models. An `explore` child may use `default` in every role, so a worker with no
-child profiles can still explore on its own model, as the `explore` tool lets it today.
-
 Per-launch overrides stay: a model, effort or mode chosen at launch wins over the profile
 for that session and is recorded as an override. Interactive sessions can still switch
-models; the profile is their starting setup.
+models; the profile is their starting setup. Neither changes the session's config.
 
-Hosted tool backends (`[hosted_tools]`) stay raw models. They are not agents.
+### Delegation
 
-### One kind of child, one way to start it
+A session delegates under its profile's config: that config's `children`,
+`default_child`, `review_child`, `mode` and `routes`. How an agent should delegate depends
+on which agent it is: a route to a stronger model is pointless for a parent already
+running that model, and a parent on one login may need children on the same login.
 
-Every agent a session starts is a child: a separate session that runs a profile from
-its parent's delegation policy under the ceiling of its kind (`slice`, `explore` or
-`review`). The profile's `use` selection applies to it. `task` is the only tool that
-starts a child and `agent_wait` collects its report.
+`children` is the explicit list of profiles a parent may delegate to. It bounds three
+things that membership in `[build.profiles]` bounds today: the list shown to the parent,
+the names a route may use, and the providers a worker loads for its children
+(`childProfileProviders` in `host/capabilities.ts`).
+
+- **The role still filters.** Each role sees its config's routes for the kinds it may
+  start: Build all three, a worker `slice`, `review` and `explore`, chat `explore` and
+  `review`. A reviewer starts none.
+- **A child runs its own profile.** Its tools, MCP servers and skills come from its own
+  profile's config under the ceiling of its kind (`slice`, `explore` or `review`), not
+  from its parent. The keyword `default` runs the parent's profile, config included.
+- **A child never delegates**, so the `delegation` key matters only for the profile a
+  top-level session runs.
+- **Limits are the parent's.** `build.max_parallel` and the `explore` ceilings come from
+  the parent's config: they bound what a parent may spend on children.
+- **`default` for explore.** A worker's `slice` and `review` children still require a
+  named child and refuse `default` and raw models. An `explore` child may use `default` in
+  every role, so a worker with no children can still explore on its own model, as the
+  `explore` tool lets it today.
+
+### One way to start a child
+
+`task` is the only tool that starts a child and `agent_wait` collects its report.
+Exploration and consultation are ordinary profiles that a route points at:
 
 ```toml
-[profiles.trace]
-harness = "pi"
-model = "openai-codex/gpt-6-luna"
-effort = "medium"
-service_tier = "priority"
-description = "Bounded read-only codebase exploration"
-
 [profiles.architect]
 harness = "pi"
 model = "anthropic/claude-fable-5-2"
 effort = "high"
+config = "scout"
 description = "Read-only consultation on hard design questions"
 
-[defaults]
-delegation = "main"      # the policy of a profile that names none
-
-[delegation.main]
-children = ["trace", "architect", "ui-hard", "sol-high"]
-review_child = "sol-high"       # build_review; absent uses default
-
-[[delegation.main.routes]]
-match = "Bounded read-only codebase exploration or execution-path tracing"
-kind = "explore"
-profile = "trace"
-strategy = "prefer_child"
-
-[[delegation.main.routes]]
+[[configs.coding.delegation.routes]]
 match = "A hard design or diagnosis question that needs a stronger model's opinion"
 kind = "explore"
 profile = "architect"
-
-[delegation.scout-only]
-children = ["trace"]
-
-[profiles.sonnet]
-harness = "pi"
-model = "anthropic/claude-sonnet-5-5"
-delegation = "scout-only"
 ```
-
-What replaces each removed piece:
 
 | Today | After |
 |---|---|
@@ -328,29 +381,9 @@ What replaces each removed piece:
 | the expert's fixed consult prompt | the host research prompt every explore child gets |
 | `[expert] max_turns`, `timeout_secs`, `max_parallel` | removed; the explore ceilings apply |
 
-- **Delegation belongs to the profile.** A session delegates under the policy its profile
-  names: that policy's `children`, `default_child`, `review_child`, `mode` and `routes`.
-  How an agent should delegate depends on which agent it is: a route to a stronger model
-  is pointless for a parent already running that model, and a parent on one login may
-  need children on the same login.
-- **Policies are named and shared.** A policy is defined once under `[delegation.<name>]`
-  and any number of profiles name it, so profiles that delegate alike do not repeat its
-  routes. A profile with no `delegation` uses `[defaults].delegation`; with neither, only
-  the keyword `default` is available. `extends` inherits the parent's policy like any
-  other field.
-- **Policies are engine tables.** A policy names profiles and a profile names a policy,
-  so the engine checks every name when the config is checked, whichever file each is in.
-  The Pi inventory then holds no agent wiring.
-- **The role still filters.** Each role sees its policy's routes for the kinds it may
-  start: Build all three, a worker `slice`, `review` and `explore`, chat `explore` and
-  `review`. A reviewer starts none. A child never delegates, so a policy matters only for
-  the profile a top-level session runs.
-- **Launch overrides do not change the policy.** A model chosen at launch or switched
-  mid-session keeps the launch profile's policy.
-- `[explore] max_turns` and `timeout_secs` stay as the ceilings for every explore child.
-  They limit the job, not the agent.
-- `web_search` is not a child. It is one hosted request, stays in `AuxiliaryRuntime` and
-  keeps its model in `[hosted_tools]`. That runtime loses its explore and expert branches.
+`web_search` is not a child. It is one hosted request, stays in `AuxiliaryRuntime` and
+takes its model from the config's `hosted_tools`. That runtime loses its explore and
+expert branches.
 
 What changes for a session:
 
@@ -362,114 +395,87 @@ What changes for a session:
   cannot leave the parent's provider at all. A parent on local inference still never
   reaches a cloud login for a child.
 - **Consultation is no longer chat-only.** `corral_expert` exists only in chat sessions.
-  Any role that may start an explore child can now use a consult profile in its policy's
-  `children`.
+  Any role that may start an explore child can use a consult profile its config lists.
 
 ### Two routers, one namespace
 
-Both routers keep their own rules and now name the same profiles.
+Both routers keep their own rules and name the same profiles.
 
-- **Board routing** (`[[routing]]` in `corral.toml`) is the engine matching task metadata
-  to a worker profile, after a dispatch override and a saved task override and before the
-  project and workspace defaults (`resolve_worker_route`). A rule's profile is checked
-  against the worker row of the eligibility table when the config is checked.
-- **Delegation routing** (`[[delegation.<name>.routes]]`) is the parent
-  model, in any role that delegates, judging an assignment against each route's `match`
-  text in its profile's policy to pick a child kind and profile. A route's profile must
-  be in that policy's `children` or be `default`.
+- **Board routing** (`[[routing]]`) is the engine matching task metadata to a worker
+  profile, after a dispatch override and a saved task override and before the project and
+  workspace defaults (`resolve_worker_route`). A rule's profile is checked against the
+  worker row of the eligibility table when the config is checked.
+- **Delegation routing** (`[[configs.<name>.delegation.routes]]`) is the parent model, in
+  any role that delegates, judging an assignment against each route's `match` text to pick
+  a child kind and profile. A route's profile must be in that config's `children` or be
+  `default`.
 
-Board routing stays workspace-wide by nature: it chooses the profile, so it cannot belong
-to one. Delegation routing follows from that choice: the rule picks the worker's profile,
-and the profile brings its policy.
+Board routing is workspace-wide by nature: it chooses the profile, so it cannot belong to
+one. Delegation follows from that choice: the rule picks the worker's profile, and the
+profile brings its config.
 
 A setup that is defined twice today, once as a worker profile and once as a child profile
 with the same model and effort, becomes one profile named by a routing rule and by a
-delegation route. The routers themselves are not merged: one is rule matching by the
-engine, the other is judgment by a model.
+delegation route. The routers are not merged: one is rule matching by the engine, the
+other is judgment by a model.
 
-## 4. Selection
-
-`[profiles.<name>.use]` narrows what the role and the workspace already provide. It cannot
-add anything.
-
-```toml
-[profiles.lean.use]
-mcp = ["docs"]                          # only these [mcp.servers]; [] for none
-skills.disabled = ["frontend"]          # added to the workspace's disabled names
-abilities.disabled = ["web", "browser"] # optional abilities to switch off
-```
-
-Effective setup = role ceiling ∩ workspace inventory ∩ profile selection. An absent key
-selects everything allowed, so a profile without `use` behaves as it does today.
-
-- `mcp` is an allowlist because a server adds tools. An unknown server name is a config
-  problem. Per-project visibility and per-tool `read`/`write` policy still apply.
-- `skills.disabled` follows the workspace switch: by name, and required role procedures
-  cannot be switched off.
-- `abilities.disabled` accepts only abilities `workspaceSettings` treats as optional. The
-  exact list is fixed when this phase is implemented.
-
-`use` is rejected on `acp` and `command` profiles: Corral cannot enforce another harness's
-configuration, and saying so is better than accepting a table that does nothing. Their
-configuration is `mode` and `args`.
-
-A profile never grants authority. A reviewer on any profile stays read-only.
-
-## 5. Records
+## 4. Records
 
 A run and a session store the profile name and the `ResolvedProfile` used at launch,
-including overrides and selection. The existing `profile`, `harness`, `model` and `effort`
-columns stay as the queryable summary; the snapshot is one nullable JSON column. The Pi
-host receives the profile name and writes it to its session record.
+including overrides and the resolved config. The existing `profile`, `harness`, `model`
+and `effort` columns stay as the queryable summary; the snapshot is one nullable JSON
+column. The Pi host receives the profile name and writes it to its session record.
 
 A row shows the name and marks it when today's profile of that name resolves differently
 from the snapshot, so "same name, different agent" is visible.
 
-## 6. Migration
+## 5. Migration
 
-`corral-next config migrate-profiles` prints the edits to both files and applies them with
-`--write` under the current config revisions:
+`corral-next config migrate-profiles` prints its edits and applies them with `--write`
+under the current config revisions. After it, every agent behaves as it does today.
 
-- Each `[build.profiles.<name>]` becomes `[profiles.<name>]` with `harness = "pi"`, and its
-  name joins `children` in `[delegation.main]`. A `role` is dropped and its text printed,
-  so the owner can move it into a route's `match` or a `description`.
+- Today's `pi.toml` becomes one config, `[configs.main]`: each workspace table becomes the
+  same key, `mcp` lists every defined server, and `[build.delegation]` becomes its
+  `delegation` with fields unchanged. `[startup]` and the server definitions stay where
+  they are.
+- Every profile on a Pi harness gets `config = "main"`.
+- Each `[build.profiles.<name>]` becomes `[profiles.<name>]` with `harness = "pi"` and
+  `config = "main"`, and its name joins `children`. A `role` is dropped and its text
+  printed, so the owner can move it into a route's `match` or a `description`.
 - A migrated child without `effort` gets `effort = "off"`, preserving what it does today.
 - `[build.profiles.default]` becomes `[profiles.build-default]` with
   `default_child = "build-default"`. `[build.profiles.review]` becomes
   `review_child = "review"`.
 - `acp_mode` becomes `mode`. Startup models become profiles named after the model,
   reusing an existing profile when one resolves identically.
-- `[build.delegation]` moves to `[delegation.main]` with its fields
-  unchanged, and `[defaults] delegation = "main"` is set. Every profile then delegates as
-  it does today; no profile gets a `delegation` field.
-- `[explore].model` and `[expert].model` each become a profile in that policy's `children`
-  with a route of `kind = "explore"` appended after the existing routes. Both are
-  reported: the explore profile because a provider that differs from the parent's no
-  longer falls back, the expert profile because its `[expert]` limits are dropped.
+- `[explore].model` and `[expert].model` each become a profile in `children` with a route
+  of `kind = "explore"` appended after the existing routes. Both are reported: the explore
+  profile because a provider that differs from the parent's no longer falls back, the
+  expert profile because its `[expert]` limits are dropped.
 - A name present in both tables with different content stops the migration and lists both.
   Nothing is renamed automatically.
 
 After the migration release, `[build.profiles]`, `acp_mode`, `[startup].model`,
-`[startup].build_model`, `[build.delegation]`, `[explore].model` and `[expert]` are config
-errors that name this command,
-following the `RemovedModelOption` precedent in `build/profiles.ts`.
+`[startup].build_model`, `[explore].model`, `[expert]` and every workspace-level table a
+config now holds are config errors that name this command, following the
+`RemovedModelOption` precedent in `build/profiles.ts`.
 
-## 7. Phases
+## 6. Phases
 
-Each phase lands on its own and leaves the system working.
+Each phase lands on its own and leaves the system working. Until phase 6, the `pi.toml`
+tables not yet moved stay workspace-wide.
 
 1. **Kinds, eligibility and the resolver.** Add `kind`, the eligibility table, `extends`,
    `description` and `ResolvedProfile`. Replace the string comparisons. No config file
    changes meaning. Check: existing engine and daemon tests pass unchanged; one test per
    table row that is a refusal today.
-2. **One namespace.** `profiles resolve`, `[delegation.<name>]` policies with
-   `[defaults].delegation` and the profile `delegation` field, the migration command and
-   the removal errors.
-   The Pi host drops its two parsers and shows the delegation policy to workers and chat.
-   Check: a migrated fixture resolves every child to the same provider, model, effort and
-   tier as before.
-3. **References and wire.** Startup names profiles; `BuildStart` takes one
-   `profile`, with `harness_profile` accepted as an alias until the app follows.
+2. **One namespace.** `profiles resolve`, `[configs.<name>]` holding `delegation` only,
+   the profile `config` field, the migration command and the removal errors for
+   `[build.profiles]` and `[build.delegation]`. The Pi host drops its two profile parsers
+   and shows the delegation policy to workers and chat. Check: a migrated fixture resolves
+   every child to the same provider, model, effort and tier as before.
+3. **References and wire.** Startup names profiles; `BuildStart` takes one `profile`, with
+   `harness_profile` accepted as an alias until the app follows.
 4. **One way to start a child.** Add `focus` to explore children and allow `default` for
    them in workers. Remove the `explore` and `corral_expert` tools, `FleetRuntime.explore`,
    `[explore].model`, `[expert]` and the explore and expert branches of `AuxiliaryRuntime`.
@@ -478,36 +484,43 @@ Each phase lands on its own and leaves the system working.
    the parent everything `runAuxiliarySession` does; close any gap in the fleet path.
 5. **Records.** The snapshot column, the profile name in the Pi session record, and the
    changed-since marker.
-6. **Selection.** `[profiles.<name>.use]`, and the stale `agent.capabilities` messages
-   corrected.
-7. **App.** One Profiles screen showing kind, eligible jobs, what extends what and where
-   each profile is used; every start sheet picks a profile first and offers overrides.
-
+6. **Standalone configuration.** The remaining `pi.toml` tables move into configs, a child
+   takes its settings from its own profile, the Pi host reads only the resolved profile,
+   and the stale `agent.capabilities` messages are corrected. Check: a migrated fixture
+   gives each role the same abilities and settings as before, and a profile with no
+   config has none of the optional ones.
+7. **App.** One Profiles screen showing kind, eligible jobs, config, what extends what and
+   where each profile is used; a Configs screen replacing the workspace Skills, hosted
+   tools and startup-model panels; every start sheet picks a profile first and offers
+   overrides.
 8. **Files.** The merged config set, per-file `config.get` and `config.put`,
-   `config where`, file names in config problems and in the app. `pi.toml` moves into
-   `config/`. Check: one fixture resolves identically as one file and split into four.
+   `config where`, file names in config problems and in the app. Check: one fixture
+   resolves identically as one file and split into four.
 
 Rename `SummaryProfile` and `ResearchProfile` in whichever phase touches those files.
 
-## 8. Open questions
+## 7. Open questions
 
-1. **Bare sessions.** A `corral-pi build` outside a workspace reads `.corral-next/pi.toml`
+1. **Shape of reusable configuration.** Recommended and not yet confirmed: `[configs]` as
+   above, one per profile, no inline overrides, single-level `extends`. The alternatives
+   are a separate named set per topic (an MCP set, a skill set, a fallback set), which
+   reuses more finely but gives a profile six references instead of one, and everything
+   inline on the profile with sharing only through `extends`. The table name is open too:
+   "config" also means the files and the `corral-next config` command.
+2. **Settings that restrict.** Absent means none. For settings that add access that is the
+   safe side. `bash_rules` and `hooks` restrict, so a profile without a config runs under
+   the host's fixed bash rules only. Recommended: `config check` lists every launchable Pi
+   profile that has no config, so it is a visible choice.
+3. **Bare sessions.** A `corral-pi build` outside a workspace reads `.corral-next/pi.toml`
    at the Git top level without the `corral-next` binary. With one resolver in the engine
-   it needs that binary to resolve children. Recommended: require it, and a bare session
-   without it offers only `default` and says why. The alternative is a second resolver in
-   TypeScript held to shared test vectors. Whether the two binaries always install together
-   is not confirmed. The merged config set raises the same need for the Pi host's own
-   tables.
-2. **Saving a raw model as a default.** The terminal startup picker saves a catalog model
+   it needs that binary to resolve profiles and configs. Recommended: require it, and a
+   bare session without it runs the built-in `pi` profile with no config and says why. The
+   alternative is a second resolver in TypeScript held to shared test vectors. Whether the
+   two binaries always install together is not confirmed.
+4. **Saving a raw model as a default.** The terminal startup picker saves a catalog model
    today. With `[startup].profile` it would save a profile. Recommended: the picker lists
    profiles first, a raw model remains a per-launch override, and "save as profile" creates
    one. This changes a daily interaction and needs the owner's agreement.
-3. **Selection shape.** `mcp` is an allowlist and the other two are deny lists. That
-   follows what each controls, at the cost of two conventions in one table.
-4. **Shape of per-profile delegation.** The owner prefers delegation linked to the profile.
-   Recommended and not yet confirmed: named policies that profiles select, as above. The
-   alternative is the policy written inline under each profile, which needs no second
-   table but repeats the routes in every base profile that delegates alike.
 5. **Built-in profiles.** `omo`, `omp`, `claude`, `pi` and `generic` are profiles named
    after harnesses, and the built-in default is `omp-sol`. Whether to keep shipping them is
    separate from this design and not decided here.
@@ -521,9 +534,12 @@ Rename `SummaryProfile` and `ResearchProfile` in whichever phase touches those f
 ## Not audited
 
 The app's Settings panels were checked only at `model/settings/profiles.rs`,
-`harnesses.rs` and `pi_app_startup.rs`; phase 7 needs a full pass. The interaction between
-the saved startup preference outside a workspace (`host/preferences.ts`) and model
-favorites was not traced. The isolation of `runAuxiliarySession` and of a fleet explore
-child was not compared line by line, nor whether an explore child's prompt frames file and
-log contents as untrusted data the way the expert prompt does. `[expert]` has no guide
-today.
+`harnesses.rs` and `pi_app_startup.rs`; phase 7 needs a full pass. The full list of
+`pi.toml` tables was taken from `workspaceSettings` and the build settings parser, not
+from a schema, so phase 6 starts by enumerating them. How a child's tools are derived
+from its parent today (`parentLoadout` and `childLocalTools` in `host/session.ts`) was not
+traced, and phase 6 changes it. The interaction between the saved startup preference
+outside a workspace (`host/preferences.ts`) and model favorites was not traced. The
+isolation of `runAuxiliarySession` and of a fleet explore child was not compared line by
+line, nor whether an explore child's prompt frames file and log contents as untrusted
+data the way the expert prompt does. `[expert]` has no guide today.
