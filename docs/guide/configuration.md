@@ -159,8 +159,10 @@ Corral cannot connect to the wrapped host.
 ## Configs, servers and delegation
 
 A Pi profile may name one reusable config. Definitions have no effect until selected.
-A profile without a config has no MCP servers, skills, hosted tools, web, delegation or
-configured bash rules beyond the host's fixed rules. Role permissions still limit access.
+A profile without a config has no MCP servers, repository or user skills, hosted tools,
+web, `task` tool or configured bash rules beyond the host's fixed rules; only bundled
+skills and project instructions such as `AGENTS.md` load. Role permissions still limit
+access.
 
 ```toml
 [mcp.servers.docs]
@@ -205,6 +207,13 @@ nested keys. `mcp = []` removes inherited servers. Available settings tables are
 validates their contents. Configs and `service_tier` are Pi-only; priority tier requires
 an `openai-codex/` model.
 
+A session offers the `task` tool only when its config has a `delegation` table. An empty
+table (`children = []`) names no children, so `task` can start only `default` children
+where the role allows them: explore in every role, and slice or review in Build. Workers
+still need a named child for slice and review. Build's own review step does not depend
+on the table: it uses `review_child`, else `default`. Repository and user skills load
+only when the config has a `skills` table that does not set `enabled = false`.
+
 Delegation lists allowed Pi child profiles. `default_child` and `review_child`, when
 set, must be in `children`. Routes select `explore` or `slice` and a listed profile or
 `default`. `strategy` is `when_delegating` (the default) or `prefer_child`. The parent
@@ -231,8 +240,11 @@ or replace the name with `--startup terminal|build|ask` to inspect a startup sel
 For an existing installation, run `corral-next config migrate-profiles` to preview the
 one-time migration, then add `--write` to apply it. It moves Pi settings into a shared
 config, converts child profiles and delegation, startup defaults, ACP mode and project
-review-neutral docs, and reports dropped role text and changes needing attention. For an
-expert model without a provider, supply `--expert-provider <id>` or leave it unmigrated.
+review-neutral docs, and reports dropped role text and changes needing attention. The
+shared config always gets a `delegation` table, so migrated sessions keep `task`. An
+`[expert].model` without a provider stops the command until you supply
+`--expert-provider <id>`; an `[explore].model` without one stops it until you write it as
+`<provider>/<model>`.
 Conflicting names require a decision rather than an automatic rename. An existing
 `.corral-next/pi.toml` or `acp_mode` key is an error naming this migration command.
 
