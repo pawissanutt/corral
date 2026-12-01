@@ -96,6 +96,7 @@ Three layers, each with one owner:
 |---|---|---|
 | Harness | How to launch an agent program and which jobs it can do | `corral.toml [harnesses]` |
 | Profile | Which agent: harness, model settings, selection | `corral.toml [profiles]` |
+| Delegation policy | Which children an agent may start, and when | `corral.toml [delegation]` |
 | Use site | Where a profile is used | the table that uses it, by name |
 
 `pi.toml` remains the Pi harness's inventory: what exists (MCP server definitions, skill
@@ -158,6 +159,7 @@ table. Relaxing a cell later is one edit with its own evidence.
 | `model`, `effort` | all | A Pi selector for `pi`; an opaque option ID for `acp`. |
 | `mode` | acp | Replaces `acp_mode`. |
 | `fallback`, `service_tier` | pi | `service_tier` keeps its current limit to explore children. |
+| `delegation` | pi | A `[delegation.<name>]` policy; absent uses `[defaults].delegation`. |
 | `args` | pi, command | |
 | `description` | all | What the profile is for; shown in pickers and to delegating parents. |
 | `use` | pi | Selection, section 4. |
@@ -194,21 +196,20 @@ Changed:
 | Today | After |
 |---|---|
 | `pi.toml [build.profiles.<name>]` | `corral.toml [profiles.<name>]` |
-| child offered because it sits in `[build.profiles]` | `pi.toml [children] profiles = ["trace", ...]` |
-| child named `default`, or `[build.profiles.default]` | keyword `default`; optional `[children] default = "<profile>"` |
-| child named `review` | optional `[children] review = "<profile>"` |
+| child offered because it sits in `[build.profiles]` | `children = ["trace", ...]` in a `[delegation.<name>]` policy |
+| child named `default`, or `[build.profiles.default]` | keyword `default`; optional `default_child` in the policy |
+| child named `review` | optional `review_child` in the policy |
 | the `explore` and `corral_expert` tools | `task` with `kind = "explore"`, then `agent_wait` |
 | `[explore].model`, pinned to the parent's provider | a profile, named by a delegation route |
 | `[expert]`, on the parent's provider | a profile, named by a delegation route |
-| `[build.delegation]`, shown to Build only | `[children.delegation]`, shown to every role that delegates |
+| `pi.toml [build.delegation]`, one for the workspace, Build only | `corral.toml [delegation.<name>]`, chosen per profile, every role that delegates |
 | `[startup].build_model` | `[startup].build_profile` |
 | `[startup].model` | `[startup].profile` |
 | `BuildStart.harness_profile` and `.profile` | one `profile`; `model`, `effort`, `mode`, `fallback` stay as overrides |
 
-`[children] profiles` is the explicit list of profiles a parent may delegate to. It is a
-top-level table because worker and chat sessions use it as well as Build. It keeps three
-things bounded that membership in `[build.profiles]` bounds today: the list shown to the
-parent, the names a route may use, and the providers a worker loads for its children
+A policy's `children` is the explicit list of profiles a parent on that policy may
+delegate to. It keeps three things bounded that membership in `[build.profiles]` bounds
+today: the list shown to the parent, the names a route may use, and the providers a worker loads for its children
 (`childProfileProviders` in `host/capabilities.ts`). Without it, merging the namespaces
 would load every profile's provider, including metered ones, into worker sessions.
 
@@ -225,8 +226,8 @@ Hosted tool backends (`[hosted_tools]`) stay raw models. They are not agents.
 ### One kind of child, one way to start it
 
 Every agent a session starts is a child: a separate session that runs a profile from
-`[children] profiles` under the ceiling of its kind (`slice`, `explore` or `review`). The
-profile's `use` selection applies to it. `task` is the only tool that starts a child and
+its parent's delegation policy under the ceiling of its kind (`slice`, `explore` or
+`review`). The profile's `use` selection applies to it. `task` is the only tool that starts a child and
 `agent_wait` collects its report.
 
 ```toml
@@ -244,21 +245,31 @@ model = "anthropic/claude-fable-5-2"
 effort = "high"
 description = "Read-only consultation on hard design questions"
 
-# pi.toml
-[children]
-profiles = ["trace", "architect", "ui-hard", "sol-high"]
-review = "sol-high"      # build_review; absent uses default
+[defaults]
+delegation = "main"      # the policy of a profile that names none
 
-[[children.delegation.routes]]
+[delegation.main]
+children = ["trace", "architect", "ui-hard", "sol-high"]
+review_child = "sol-high"       # build_review; absent uses default
+
+[[delegation.main.routes]]
 match = "Bounded read-only codebase exploration or execution-path tracing"
 kind = "explore"
 profile = "trace"
 strategy = "prefer_child"
 
-[[children.delegation.routes]]
+[[delegation.main.routes]]
 match = "A hard design or diagnosis question that needs a stronger model's opinion"
 kind = "explore"
 profile = "architect"
+
+[delegation.scout-only]
+children = ["trace"]
+
+[profiles.sonnet]
+harness = "pi"
+model = "anthropic/claude-sonnet-5-5"
+delegation = "scout-only"
 ```
 
 What replaces each removed piece:
@@ -272,15 +283,25 @@ What replaces each removed piece:
 | the expert's fixed consult prompt | the host research prompt every explore child gets |
 | `[expert] max_turns`, `timeout_secs`, `max_parallel` | removed; the explore ceilings apply |
 
-- The delegation policy moves from `[build.delegation]` to `[children.delegation]` with the
-  same fields. Each role sees the routes for the kinds it may start: Build all three, a
-  worker `slice`, `review` and `explore`, chat `explore` and `review`. A reviewer starts
-  none.
-- The child list and the delegation policy are workspace-wide, as `[build.profiles]` and
-  `[build.delegation]` are today. They are not part of a profile: every session that may
-  delegate reads the same routes, whatever profile it runs. A profile can narrow which
-  children its agent may use (section 4) and cannot add routes. A child never delegates,
-  so the policy matters only for the profile a top-level session runs.
+- **Delegation belongs to the profile.** A session delegates under the policy its profile
+  names: that policy's `children`, `default_child`, `review_child`, `mode` and `routes`.
+  How an agent should delegate depends on which agent it is: a route to a stronger model
+  is pointless for a parent already running that model, and a parent on one login may
+  need children on the same login.
+- **Policies are named and shared.** A policy is defined once under `[delegation.<name>]`
+  and any number of profiles name it, so profiles that delegate alike do not repeat its
+  routes. A profile with no `delegation` uses `[defaults].delegation`; with neither, only
+  the keyword `default` is available. `extends` inherits the parent's policy like any
+  other field.
+- **Policies live in `corral.toml`.** A policy names profiles and a profile names a
+  policy, so one file holds both and the engine checks every name when the config is
+  checked. `pi.toml` then holds no agent wiring.
+- **The role still filters.** Each role sees its policy's routes for the kinds it may
+  start: Build all three, a worker `slice`, `review` and `explore`, chat `explore` and
+  `review`. A reviewer starts none. A child never delegates, so a policy matters only for
+  the profile a top-level session runs.
+- **Launch overrides do not change the policy.** A model chosen at launch or switched
+  mid-session keeps the launch profile's policy.
 - `[explore] max_turns` and `timeout_secs` stay as the ceilings for every explore child.
   They limit the job, not the agent.
 - `web_search` is not a child. It is one hosted request, stays in `AuxiliaryRuntime` and
@@ -296,8 +317,8 @@ What changes for a session:
   cannot leave the parent's provider at all. A parent on local inference still never
   reaches a cloud login for a child.
 - **Consultation is no longer chat-only.** `corral_expert` exists only in chat sessions.
-  Any role that may start an explore child can now use a consult profile in
-  `[children] profiles`.
+  Any role that may start an explore child can now use a consult profile in its policy's
+  `children`.
 
 ### Two routers, one namespace
 
@@ -307,10 +328,14 @@ Both routers keep their own rules and now name the same profiles.
   to a worker profile, after a dispatch override and a saved task override and before the
   project and workspace defaults (`resolve_worker_route`). A rule's profile is checked
   against the worker row of the eligibility table when the config is checked.
-- **Delegation routing** (`[[children.delegation.routes]]` in `pi.toml`) is the parent
+- **Delegation routing** (`[[delegation.<name>.routes]]` in `corral.toml`) is the parent
   model, in any role that delegates, judging an assignment against each route's `match`
-  text to pick a child kind and profile.
-  A route's profile must be in `[children] profiles` or be `default`.
+  text in its profile's policy to pick a child kind and profile. A route's profile must
+  be in that policy's `children` or be `default`.
+
+Board routing stays workspace-wide by nature: it chooses the profile, so it cannot belong
+to one. Delegation routing follows from that choice: the rule picks the worker's profile,
+and the profile brings its policy.
 
 A setup that is defined twice today, once as a worker profile and once as a child profile
 with the same model and effort, becomes one profile named by a routing rule and by a
@@ -327,7 +352,6 @@ add anything.
 mcp = ["docs"]                          # only these [mcp.servers]; [] for none
 skills.disabled = ["frontend"]          # added to the workspace's disabled names
 abilities.disabled = ["web", "browser"] # optional abilities to switch off
-children = ["trace"]                    # only these [children] profiles; [] for none
 ```
 
 Effective setup = role ceiling ∩ workspace inventory ∩ profile selection. An absent key
@@ -339,9 +363,6 @@ selects everything allowed, so a profile without `use` behaves as it does today.
   cannot be switched off.
 - `abilities.disabled` accepts only abilities `workspaceSettings` treats as optional. The
   exact list is fixed when this phase is implemented.
-- `children` is an allowlist over `[children] profiles`. A route whose profile is outside
-  it is not shown to that session, and `default` stays available for the kinds that allow
-  it. An unknown name is a config problem.
 
 `use` is rejected on `acp` and `command` profiles: Corral cannot enforce another harness's
 configuration, and saying so is better than accepting a table that does nothing. Their
@@ -365,16 +386,18 @@ from the snapshot, so "same name, different agent" is visible.
 `--write` under the current config revisions:
 
 - Each `[build.profiles.<name>]` becomes `[profiles.<name>]` with `harness = "pi"`, and its
-  name joins `[children] profiles`. A `role` is dropped and its text printed, so the owner
-  can move it into a route's `match` or a `description`.
+  name joins `children` in `[delegation.main]`. A `role` is dropped and its text printed,
+  so the owner can move it into a route's `match` or a `description`.
 - A migrated child without `effort` gets `effort = "off"`, preserving what it does today.
 - `[build.profiles.default]` becomes `[profiles.build-default]` with
-  `[children] default = "build-default"`. `[build.profiles.review]` becomes
-  `[children] review = "review"`.
+  `default_child = "build-default"`. `[build.profiles.review]` becomes
+  `review_child = "review"`.
 - `acp_mode` becomes `mode`. Startup models become profiles named after the model,
   reusing an existing profile when one resolves identically.
-- `[build.delegation]` moves to `[children.delegation]` unchanged.
-- `[explore].model` and `[expert].model` each become a profile in `[children] profiles`
+- `[build.delegation]` moves to `[delegation.main]` in `corral.toml` with its fields
+  unchanged, and `[defaults] delegation = "main"` is set. Every profile then delegates as
+  it does today; no profile gets a `delegation` field.
+- `[explore].model` and `[expert].model` each become a profile in that policy's `children`
   with a route of `kind = "explore"` appended after the existing routes. Both are
   reported: the explore profile because a provider that differs from the parent's no
   longer falls back, the expert profile because its `[expert]` limits are dropped.
@@ -394,8 +417,9 @@ Each phase lands on its own and leaves the system working.
    `description` and `ResolvedProfile`. Replace the string comparisons. No config file
    changes meaning. Check: existing engine and daemon tests pass unchanged; one test per
    table row that is a refusal today.
-2. **One namespace.** `profiles resolve`, the `[children]` table with `profiles`,
-   `default`, `review` and `delegation`, the migration command and the removal errors.
+2. **One namespace.** `profiles resolve`, `[delegation.<name>]` policies with
+   `[defaults].delegation` and the profile `delegation` field, the migration command and
+   the removal errors.
    The Pi host drops its two parsers and shows the delegation policy to workers and chat.
    Check: a migrated fixture resolves every child to the same provider, model, effort and
    tier as before.
@@ -428,12 +452,12 @@ Rename `SummaryProfile` and `ResearchProfile` in whichever phase touches those f
    today. With `[startup].profile` it would save a profile. Recommended: the picker lists
    profiles first, a raw model remains a per-launch override, and "save as profile" creates
    one. This changes a daily interaction and needs the owner's agreement.
-3. **Selection shape.** `mcp` and `children` are allowlists and the other two are deny
-   lists. That follows what each controls, at the cost of two conventions in one table.
-4. **One child list for every role.** `[children] profiles` is shared, so a worker may use
-   a consult profile that only chat reaches today. Recommended: keep one list and one
-   policy, and narrow per profile with `use.children` where cost shows a need, not per
-   role. `use.children` is recommended and not yet confirmed by the owner.
+3. **Selection shape.** `mcp` is an allowlist and the other two are deny lists. That
+   follows what each controls, at the cost of two conventions in one table.
+4. **Shape of per-profile delegation.** The owner prefers delegation linked to the profile.
+   Recommended and not yet confirmed: named policies that profiles select, as above. The
+   alternative is the policy written inline under each profile, which needs no second
+   table but repeats the routes in every base profile that delegates alike.
 5. **Built-in profiles.** `omo`, `omp`, `claude`, `pi` and `generic` are profiles named
    after harnesses, and the built-in default is `omp-sol`. Whether to keep shipping them is
    separate from this design and not decided here.
