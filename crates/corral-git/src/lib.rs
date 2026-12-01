@@ -11,6 +11,7 @@ mod bounded;
 #[cfg(test)]
 mod contract_tests;
 mod file_tree;
+mod forced_remove;
 pub use file_tree::{
     FileTree, FileTreeEntry, FileTreeKind, MissingFileCommit, file_blob, file_commit, file_tip,
     file_tree, file_tree_entry,
@@ -418,8 +419,12 @@ pub fn worktree_remove(repo: &Path, path: &Path, force: bool) -> Result<()> {
         args.push("--force");
     }
     args.push(&p);
-    git(repo, &args)?;
-    Ok(())
+    match git(repo, &args) {
+        Err(error) if force && forced_remove::abandoned(repo, path, &error) => {
+            forced_remove::finish(path)
+        }
+        result => result.map(drop),
+    }
 }
 
 /// True when the worktree has no staged, unstaged or untracked changes (`status --porcelain` empty).

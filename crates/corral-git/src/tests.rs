@@ -215,6 +215,24 @@ fn rebase_conflict_aborts_cleanly() {
     assert_eq!(rev_sha(&repo, "main").unwrap(), before);
 }
 
+#[cfg(unix)]
+#[test]
+fn forced_remove_retires_a_worktree_holding_a_read_only_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (tmp, repo) = init();
+    let w = wt(&tmp, &repo, "feat");
+    let locked = w.join("cache/locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("blob"), "x").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+
+    worktree_remove(&repo, &w, true).unwrap();
+
+    assert!(!w.exists());
+    assert!(!git(&repo, &["worktree", "list"]).unwrap().contains("feat"));
+}
+
 #[test]
 fn delete_branch_removes_it() {
     let (tmp, repo) = init();
