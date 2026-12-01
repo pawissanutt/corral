@@ -27,6 +27,11 @@ const ELSEWHERE: &str =
 /// make a diagram's row again (when a block follows it), and the choice outlives that.
 pub(crate) type Opened = Rc<RefCell<BTreeSet<String>>>;
 
+/// The diagrams of a whole reader that show their source, by their code, provided around it:
+/// a row off screen is unmounted and drawn again, and the choice outlives that too.
+#[derive(Clone, Default)]
+pub(crate) struct Kept(pub(crate) Opened);
+
 /// The fence's `code` drawn: its diagram, else a note and its source as a code block.
 pub(crate) fn block(
     app: AppState,

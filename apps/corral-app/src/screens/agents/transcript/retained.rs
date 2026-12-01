@@ -74,6 +74,9 @@ pub(super) fn render(
     shown: Memo<Option<Shared<Transcript>>>,
 ) -> AnyElement {
     provide_styles(app);
+    // Rows away from the reader are unmounted: what a reader opened in them is kept here.
+    provide_context(image::Full::default());
+    provide_context(crate::screens::mermaid::Kept::default());
     let terminal = app.form == Form::Terminal;
     let sides = if app.form == Form::Phone { 16.0 } else { 24.0 };
     let edge = move |content| view().flex_row().px(px(sides)).py(px(4.0)).child(content);
@@ -208,10 +211,9 @@ pub(super) fn render(
                             Body::Echo(_) => None,
                         })
                     });
-                    let block = windowed(&geometry, &scope, &anchor, move |scope| {
+                    windowed(&geometry, &scope, &anchor, move |scope| {
                         message_row(app, scope, message.clone(), shown, cut)
-                    });
-                    anchored(&scope, &anchor, block)
+                    })
                 }
             };
             if terminal {
@@ -247,11 +249,13 @@ pub(super) fn render(
     }
 }
 
-/// Message `anchor`'s row while the reader is within a view of it; further away, an empty
-/// view of the height it was last laid out at, so the rows off screen are neither mounted
-/// nor measured (expanding, folding or a new width) and the scroll content keeps its length.
-/// The row keeps its place and key, so it is mounted again as the reader nears it, with its
-/// disclosures as they are then.
+/// Message `anchor`'s row, placed among the transcript's rows by its anchor so the reading
+/// position can hold on to it. While the reader is within a view of it, it is drawn; further
+/// away it is an empty view of the height it was last laid out at, so rows off screen are
+/// neither mounted nor measured (expanding, folding or a new width) and the scroll content
+/// keeps its length. Whether it is near is read from this row's own place, as laid out now:
+/// a fold or a new width that moves it into view mounts it without a scroll. It keeps its key,
+/// so it is mounted again as the reader nears it, with its disclosures as they are then.
 fn windowed(
     reader: &Reader,
     scope: &str,
@@ -259,17 +263,49 @@ fn windowed(
     row: impl Fn(String) -> AnyElement + 'static,
 ) -> AnyElement {
     let (reader, scope, anchor) = (reader.clone(), scope.to_owned(), anchor.to_owned());
+    let token = anchors::token();
+    {
+        let (scope, anchor) = (scope.clone(), anchor.clone());
+        cleanup(move || anchors::forget(&scope, &anchor, token));
+    }
+    // Top in the transcript and height, as this row was last laid out.
+    let place = signal(None::<(f32, f32)>);
     let near = {
         let (reader, scope, anchor) = (reader.clone(), scope.clone(), anchor.clone());
-        computed(move || reader.near(&anchor, untracked(|| anchors::extent(&scope, &anchor))))
+        let drawn = std::cell::Cell::new(true);
+        computed(move || {
+            let extent = place
+                .get()
+                .map(|(top, height)| (anchors::prefix(&scope) + top, height));
+            let near = reader.near(&anchor, extent, drawn.get());
+            drawn.set(near);
+            near
+        })
     };
-    dynamic(move || {
-        if near.get() {
-            return untracked(|| row(scope.clone()));
-        }
-        let height = anchors::extent(&scope, &anchor).map_or(0.0, |(_, height)| height);
-        view().min_w(px(0.0)).h(px(height)).into_element()
-    })
+    let drawn = {
+        let scope = scope.clone();
+        dynamic(move || {
+            if near.get() {
+                return untracked(|| row(scope.clone()));
+            }
+            let height = place.get_untracked().map_or(0.0, |(_, height)| height);
+            view().min_w(px(0.0)).h(px(height)).into_element()
+        })
+    };
+    view()
+        .min_w(px(0.0))
+        .on_layout(move |frame: &Bounds<Points>| {
+            let (top, height) = (frame.origin.y.0, frame.size.height.0);
+            anchors::placed(&scope, &anchor, token, top, height);
+            let moved = place.with_untracked(|was| {
+                was.is_none_or(|(t, h)| (t - top).abs() > 0.5 || (h - height).abs() > 0.5)
+            });
+            if moved {
+                place.set(Some((top, height)));
+            }
+        })
+        .child(drawn)
+        .into_element()
 }
 
 fn message_row(

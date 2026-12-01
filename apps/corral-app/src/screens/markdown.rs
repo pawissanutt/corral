@@ -726,7 +726,7 @@ fn shown(
     provide_context(MarkdownPlugins::new().with(marks::Painter {
         terminal: app.form == Form::Terminal,
     }));
-    let opened = super::mermaid::Opened::default();
+    let opened = use_context::<super::mermaid::Kept>().map_or_else(Default::default, |kept| kept.0);
     let also = opened.clone();
     let pressed = origin;
     let words = words

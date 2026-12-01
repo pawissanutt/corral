@@ -58,17 +58,19 @@ impl Reader {
         }
     }
 
-    /// Whether row `anchor` of `scope` (a geometry key), placed at `extent` (top in the scroll
-    /// content and height; none until laid out), is within a view of what the reader sees.
+    /// Whether row `anchor`, placed at `extent` (top in the scroll content and height; none
+    /// until laid out), is within a view of what the reader sees; a row `drawn` now stays so
+    /// for half a view more, so a reflow at the edge does not mount and retire it in turn.
     /// Rows not laid out yet, and every row before the view reports where it is, are mounted.
-    pub(super) fn near(&self, anchor: &str, extent: Option<(f32, f32)>) -> bool {
+    pub(super) fn near(&self, anchor: &str, extent: Option<(f32, f32)>, drawn: bool) -> bool {
         if self.pinned.with(|pin| pin.as_deref() == Some(anchor)) {
             return true;
         }
         let (Some((offset, height)), Some((top, high))) = (self.window.get(), extent) else {
             return true;
         };
-        top + high >= offset - height && top <= offset + 2.0 * height
+        let slack = if drawn { height / 2.0 } else { 0.0 };
+        top + high >= offset - height - slack && top <= offset + 2.0 * height + slack
     }
 
     pub(crate) fn geometry(&self, scope: &str) -> String {
@@ -242,6 +244,12 @@ impl Reader {
                 return;
             }
             reader.offset.take();
+            // Another transcript: what the view showed and a row a reveal asked for were of
+            // the last one.
+            untracked(|| {
+                reader.window.set(None);
+                reader.pinned.set(None);
+            });
             if let Some(old) = reader.bound.replace(id) {
                 untracked(|| reader.app.transcript_step(old));
             }

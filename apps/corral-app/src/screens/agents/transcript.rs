@@ -177,25 +177,6 @@ fn body_column(app: AppState, rows: impl IntoIterator<Item = AnyElement>) -> Any
         .into_element()
 }
 
-/// A message's block, placed among the transcript's rows by its anchor so the reading
-/// position can hold on to it.
-fn anchored(scope: &str, anchor: &str, block: AnyElement) -> AnyElement {
-    let token = anchors::token();
-    let scope = scope.to_owned();
-    let key = anchor.to_owned();
-    {
-        let (scope, key) = (scope.clone(), key.clone());
-        cleanup(move || anchors::forget(&scope, &key, token));
-    }
-    view()
-        .min_w(px(0.0))
-        .on_layout(move |frame: &Bounds<Points>| {
-            anchors::placed(&scope, &key, token, frame.origin.y.0, frame.size.height.0);
-        })
-        .child(block)
-        .into_element()
-}
-
 /// An item of message `anchor`, placed in the part `within` (else in the message) by its
 /// stable key so the reading position holds on to the item it is in while rows arrive above
 /// and below.

@@ -311,14 +311,9 @@ pub(super) fn top_of(scope: &str, anchor: &str, key: Option<&str>) -> Option<f32
     })
 }
 
-/// Where row `anchor` of `scope` is in the scroll content (top and height), as last laid out.
-pub(super) fn extent(scope: &str, anchor: &str) -> Option<(f32, f32)> {
-    SCOPES.with(|scopes| {
-        let scopes = scopes.borrow();
-        let rows = scopes.get(scope)?;
-        let (_, top, height) = rows.tops.get(anchor)?;
-        Some((rows.prefix() + top, *height))
-    })
+/// Where the transcript of `scope` starts in the scroll content, as last laid out.
+pub(super) fn prefix(scope: &str) -> f32 {
+    SCOPES.with(|scopes| scopes.borrow().get(scope).map_or(0.0, Rows::prefix))
 }
 
 /// Whether item `key` of row `anchor` of `scope` is laid out: its row is mounted.
