@@ -307,3 +307,53 @@ fn a_fresh_connection_lists_an_older_proposal_behind_many_newer_ones() {
     let shown: Vec<String> = known.iter().take(MAX_SHOWN).cloned().collect();
     assert_eq!(state.act(Action::Shown(shown), &feed).len(), MAX_SHOWN);
 }
+
+fn cache(page: SessionPage) -> crate::model::daemon::DetailCache {
+    crate::model::daemon::DetailCache {
+        transcript_seams: Default::default(),
+        target: corral_protocol::detail::DetailRef::Session { id: "A-1".into() },
+        pages: Vec::new(),
+        loading: false,
+        stale: false,
+        error: None,
+        merged: Some(corral_protocol::detail::DetailBody::Session(page)),
+    }
+}
+
+/// A fresh connection reads a newest page naming no proposal; the owner scrolls back in the
+/// conversation, which reads the older page into a reader window. Its pending proposal then
+/// gets a dock line with Review, starting from no known proposal.
+#[test]
+fn scrolling_back_on_a_fresh_connection_finds_an_older_proposal() {
+    let mut feed = Feed::default();
+    feed.capabilities
+        .insert(corral_protocol::config::CONFIG_CHANGE_SETS_V1.into());
+    let head = cache(page(vec![bash("git status", "clean")]));
+    feed.details
+        .insert(crate::model::daemon::detail_key(&head.target), head);
+    assert!(in_session(&feed, "A-1").is_empty());
+    let older = cache(page(vec![bash(
+        "\"$CORRAL\" --json config propose --file scout.json",
+        &serde_json::json!({ "id": A, "state": "pending" }).to_string(),
+    )]));
+    feed.transcript_windows.insert(
+        1,
+        crate::model::daemon::ReaderPage {
+            scope: "A-1".into(),
+            cache: older,
+            newer: false,
+        },
+    );
+    let named = in_session(&feed, "A-1");
+    assert_eq!(named, vec![A.to_owned()]);
+    let mut state = State::default();
+    state.act(
+        Action::Seen {
+            session: "A-1".into(),
+            ids: named,
+        },
+        &feed,
+    );
+    assert_eq!(state.known["A-1"], vec![A.to_owned()]);
+    assert_eq!(line(&state, &feed, A).id, A);
+}

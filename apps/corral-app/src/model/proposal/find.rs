@@ -76,15 +76,28 @@ pub fn in_session(feed: &Feed, scope: &str) -> Vec<String> {
     if !feed.capable(corral_protocol::config::CONFIG_CHANGE_SETS_V1) {
         return Vec::new();
     }
-    crate::model::session::transcript::page(feed.detail(&DetailRef::Session {
+    let head = crate::model::session::transcript::page(feed.detail(&DetailRef::Session {
         id: scope.to_owned(),
-    }))
-    .map(found)
-    .unwrap_or_default()
+    }));
+    // The conversation's own scroll back reads older pages into reader windows, apart from the
+    // shared page: a proposal named there joins too, newest page first.
+    let windows = feed
+        .transcript_windows
+        .iter()
+        .rev()
+        .filter(|(_, window)| window.scope == scope)
+        .filter_map(|(_, window)| crate::model::session::transcript::page(Some(&window.cache)));
+    let mut ids: Vec<String> = Vec::new();
+    for page in head.into_iter().chain(windows) {
+        for id in found(page) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
 }
 
-/// Whether `command` runs `corral[-next] [global flags] config propose` or `config status`
-/// as words; `--root` may take its value as the next word.
 /// Whether the transcript of session scope `scope` has an older page to read, which may name
 /// proposals not seen yet (a fresh connection reads only the newest page).
 pub fn older_available(feed: &Feed, scope: &str) -> bool {
@@ -96,6 +109,8 @@ pub fn older_available(feed: &Feed, scope: &str) -> bool {
     })
 }
 
+/// Whether `command` runs `corral[-next] [global flags] config propose` or `config status`
+/// as words; `--root` may take its value as the next word.
 fn proposal_command(command: &str) -> bool {
     let words: Vec<&str> = command
         .split(|ch: char| ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')'))
