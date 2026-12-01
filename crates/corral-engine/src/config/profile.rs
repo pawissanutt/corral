@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
+
 use corral_types::ConfigProblem;
 use serde::{Deserialize, Serialize};
 
-use super::{Harness, problem};
+use super::{Harness, HarnessKind, problem};
 use crate::error::refuse;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -16,6 +18,62 @@ pub struct Profile {
     /// Optional adapter-owned ACP session mode ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub acp_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extends: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<String>,
+}
+
+pub(super) fn apply_extends(profiles: &mut BTreeMap<String, Profile>) {
+    let inherited: Vec<_> = profiles
+        .iter()
+        .filter_map(|(name, child)| {
+            let parent = profiles.get(child.extends.as_deref()?)?;
+            if parent.extends.is_some() {
+                return None;
+            }
+            let mut child = child.clone();
+            if child.harness.is_empty() {
+                child.harness.clone_from(&parent.harness);
+            }
+            if child.args.is_empty() {
+                child.args.clone_from(&parent.args);
+            }
+            child.model = child.model.or_else(|| parent.model.clone());
+            child.effort = child.effort.or_else(|| parent.effort.clone());
+            child.acp_mode = child.acp_mode.or_else(|| parent.acp_mode.clone());
+            child.fallback = child.fallback.or_else(|| parent.fallback.clone());
+            child.service_tier = child.service_tier.or_else(|| parent.service_tier.clone());
+            child.config = child.config.or_else(|| parent.config.clone());
+            Some((name.clone(), child))
+        })
+        .collect();
+    profiles.extend(inherited);
+}
+
+pub(super) fn extends_problems(profiles: &BTreeMap<String, Profile>) -> Vec<ConfigProblem> {
+    profiles
+        .iter()
+        .filter_map(|(name, profile)| {
+            let parent = profile.extends.as_deref()?;
+            let message = if name == parent {
+                "cannot extend itself".into()
+            } else {
+                match profiles.get(parent) {
+                    None => format!("unknown profile {parent:?}"),
+                    Some(profile) if profile.extends.is_some() => {
+                        format!("cannot extend {parent:?}, which itself extends another profile")
+                    }
+                    Some(_) => return None,
+                }
+            };
+            Some(problem(format!("profiles.{name}.extends"), message))
+        })
+        .collect()
 }
 
 /// An exact Pi model selector. Pi owns provider and catalog validation.
@@ -56,13 +114,27 @@ impl Profile {
         }
     }
 
-    pub(super) fn fallback_harness_error(&self) -> Option<&'static str> {
-        (self.fallback.is_some() && self.harness != "pi")
-            .then_some("fallback is only supported by the Pi harness")
+    pub(super) fn fallback_harness_error(
+        &self,
+        harness: Option<&Harness>,
+        harness_name: &str,
+    ) -> Option<&'static str> {
+        (self.fallback.is_some()
+            && harness.is_none_or(|harness| harness.kind(harness_name) != HarnessKind::Pi))
+        .then_some("fallback is only supported by the Pi harness")
+    }
+
+    pub(crate) fn kind(&self, harness: Option<&Harness>) -> HarnessKind {
+        if self.acp_mode.is_some() {
+            HarnessKind::Acp
+        } else {
+            // Unknown harnesses are diagnosed separately; they cannot opt into Pi jobs.
+            harness.map_or(HarnessKind::Command, |harness| harness.kind(&self.harness))
+        }
     }
 
     pub(crate) fn uses_acp(&self, harness: Option<&Harness>) -> bool {
-        self.acp_mode.is_some() || harness.is_some_and(|harness| harness.acp_argv.is_some())
+        self.kind(harness) == HarnessKind::Acp
     }
 
     pub(crate) fn reject_acp_launch(&self, harness: Option<&Harness>) -> anyhow::Result<()> {
@@ -75,13 +147,52 @@ impl Profile {
         Ok(())
     }
 
+    pub(super) fn validate_on_load(
+        &self,
+        name: &str,
+        harness: Option<&Harness>,
+        problems: &mut Vec<ConfigProblem>,
+    ) {
+        if self.uses_acp(harness) {
+            self.validate(name, harness, problems);
+        } else {
+            self.validate_service_tier(name, harness, problems);
+        }
+    }
+
+    fn validate_service_tier(
+        &self,
+        name: &str,
+        harness: Option<&Harness>,
+        problems: &mut Vec<ConfigProblem>,
+    ) {
+        let Some(tier) = self.service_tier.as_deref() else {
+            return;
+        };
+        let error = if self.kind(harness) != HarnessKind::Pi {
+            "service_tier is only supported by Pi harness profiles"
+        } else if !matches!(tier, "default" | "priority") {
+            "must be default or priority"
+        } else if tier == "priority"
+            && self
+                .model
+                .as_deref()
+                .is_none_or(|model| !model.starts_with("openai-codex/"))
+        {
+            "priority requires a model starting with openai-codex/"
+        } else {
+            return;
+        };
+        problems.push(problem(format!("profiles.{name}.service_tier"), error));
+    }
+
     pub(super) fn validate(
         &self,
         name: &str,
         harness: Option<&Harness>,
         problems: &mut Vec<ConfigProblem>,
     ) {
-        let acp = harness.is_some_and(|harness| harness.acp_argv.is_some());
+        let acp = harness.is_some_and(|harness| harness.kind(&self.harness) == HarnessKind::Acp);
         if acp {
             if !self.args.is_empty() {
                 problems.push(problem(
@@ -115,7 +226,7 @@ impl Profile {
             ));
         }
         if !acp {
-            if let Some(error) = self.fallback_harness_error() {
+            if let Some(error) = self.fallback_harness_error(harness, &self.harness) {
                 problems.push(problem(format!("profiles.{name}.fallback"), error));
             }
             if self.acp_mode.is_some() {
@@ -125,6 +236,7 @@ impl Profile {
                 ));
             }
         }
+        self.validate_service_tier(name, harness, problems);
         for (key, invalid) in [
             (
                 "args",

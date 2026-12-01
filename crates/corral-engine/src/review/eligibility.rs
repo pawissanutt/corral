@@ -1,16 +1,20 @@
 use anyhow::Result;
 
-use crate::{Actor, Blocked, Engine, Next, Op, Run, Store, Task, runner::acp::UNCONFIRMED_WRITER};
+use crate::{
+    Actor, Blocked, Engine, Next, Op, Run, Store, Task, config::Job,
+    runner::acp::UNCONFIRMED_WRITER,
+};
 
 pub(super) const ACP_REVIEW_DISABLED: &str = "ACP reviewer disabled";
 const ACP_REVIEW_REQUIREMENTS: &str = "Missing verified read-only candidate access, authentication isolation from owner credentials, state and sockets, and a structured SHA/round-bound verdict receipt.";
 
 impl Engine {
     pub(super) fn is_acp_review_profile(&self, name: &str) -> bool {
-        self.config
-            .profiles
-            .get(name)
-            .is_some_and(|profile| profile.uses_acp(self.config.harnesses.get(&profile.harness)))
+        self.config.profiles.get(name).is_some_and(|profile| {
+            !profile
+                .kind(self.config.harnesses.get(&profile.harness))
+                .runs(Job::Reviewer)
+        })
     }
 
     pub(super) fn acp_reviewer_block(&self, id: &str, profile: &str, fenced: bool) -> Blocked {

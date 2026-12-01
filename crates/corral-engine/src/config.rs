@@ -18,12 +18,14 @@ use crate::model::Task;
 pub mod automation;
 mod extension;
 mod harness;
+mod kind;
 mod profile;
 mod project;
 pub mod registration;
 mod routing;
 pub use extension::{Extension, ExtensionTool, Slot};
 pub use harness::Harness;
+pub use kind::{HarnessKind, Job, Resolved};
 pub use profile::{ModelSelector, Profile};
 pub use project::{EffectiveProject, Project};
 pub use routing::{RouteReason, RoutingLabel, RoutingRule, WorkerRoute};
@@ -183,15 +185,11 @@ impl Config {
         // Keep legacy loading permissive; validate new policy settings before use.
         let mut problems = Vec::new();
         for (name, harness) in &config.harnesses {
-            if harness.acp_argv.is_some() {
-                harness.validate(name, &mut problems);
-            }
+            harness.validate_on_load(name, &mut problems);
         }
+        problems.extend(profile::extends_problems(&config.profiles));
         for (name, profile) in &config.profiles {
-            let harness = config.harnesses.get(&profile.harness);
-            if profile.uses_acp(harness) {
-                profile.validate(name, harness, &mut problems);
-            }
+            profile.validate_on_load(name, config.harnesses.get(&profile.harness), &mut problems);
         }
         automation::validate(&config, &mut problems);
         routing::validate_labels(&config, &mut problems);
@@ -285,6 +283,7 @@ impl Config {
             }
             harness.validate(name, &mut problems);
         }
+        problems.extend(profile::extends_problems(&self.profiles));
         for (name, profile) in &self.profiles {
             if name.trim().is_empty() {
                 problems.push(problem("profiles", "names must not be empty"));
@@ -525,7 +524,7 @@ fn builtin_harnesses() -> BTreeMap<String, Harness> {
                 command: command.into(),
                 model_flag: has_model.then(|| "--model".into()),
                 effort_flag: has_model.then(|| "--effort".into()),
-                acp_argv: None,
+                ..Harness::default()
             },
         )
     })
@@ -572,6 +571,7 @@ fn deserialize_profiles<'de, D: Deserializer<'de>>(
     let supplied = BTreeMap::<String, Profile>::deserialize(d)?;
     let mut profiles = builtin_profiles();
     profiles.extend(supplied);
+    profile::apply_extends(&mut profiles);
     Ok(profiles)
 }
 
@@ -602,7 +602,7 @@ pub fn render_command(
     if harness.command.trim().is_empty() || harness.command.contains('\0') {
         bail!("harness command must be nonempty and contain no NUL");
     }
-    if let Some(error) = profile.fallback_harness_error() {
+    if let Some(error) = profile.fallback_harness_error(Some(harness), &profile.harness) {
         bail!("{error}");
     }
     let mut output = String::with_capacity(harness.command.len());
@@ -781,6 +781,8 @@ pub(crate) fn valid_env_key(key: &str) -> bool {
 
 #[cfg(test)]
 mod acp_tests;
+#[cfg(test)]
+mod kind_tests;
 #[cfg(test)]
 #[path = "config_tests.rs"]
 mod tests;

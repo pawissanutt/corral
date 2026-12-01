@@ -659,7 +659,7 @@ impl Engine {
         let parent = self.state_dir.join("runs").join(&task.id);
         fs::create_dir_all(&parent).context("create task run directory")?;
         let dir = parent.join(&run.id);
-        let pi = definition.harness == "pi";
+        let pi = harness.kind(&definition.harness) == crate::config::HarnessKind::Pi;
         if pi || worker.is_some() {
             crate::runner::pi::private_dir(&dir, false)?;
         } else {

@@ -7,8 +7,9 @@ use super::{DispatchAcp, LaunchRequest, PendingLaunch};
 #[cfg(unix)]
 use crate::runner::acp::{self, InitialReceipt};
 use crate::{
-    Actor, Blocked, Engine, Role, Run, SessionRef, Status, Store, events::EventKind,
-    prompt::PromptReferences, refuse, store::acp_initial::Initial, tasks::set_lifecycle,
+    Actor, Blocked, Engine, Role, Run, SessionRef, Status, Store, config::HarnessKind,
+    events::EventKind, prompt::PromptReferences, refuse, store::acp_initial::Initial,
+    tasks::set_lifecycle,
 };
 
 pub(crate) mod candidate;
@@ -35,7 +36,7 @@ impl Engine {
             .get(profile)
             .context("unknown profile")?;
         let harness = self.config.harnesses.get(&definition.harness);
-        if harness.is_none_or(|h| h.acp_argv.is_none()) {
+        if harness.is_none_or(|h| h.kind(&definition.harness) != HarnessKind::Acp) {
             if request.mode.is_some() {
                 return Err(refuse("--acp-mode requires an ACP worker profile", vec![]));
             }

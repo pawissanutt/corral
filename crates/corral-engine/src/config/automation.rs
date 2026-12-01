@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use corral_types::ConfigProblem;
 use serde::{Deserialize, Serialize};
 
-use super::{Config, problem};
+use super::{Config, HarnessKind, Job, problem};
 
 mod cron;
 pub use cron::matches_minute;
@@ -44,7 +44,11 @@ pub fn profile_refusal(config: &Config, name: &str) -> Option<String> {
     let Some(profile) = config.profiles.get(name) else {
         return Some(format!("unknown profile {name:?}"));
     };
-    if profile.uses_acp(config.harnesses.get(&profile.harness)) {
+    let kind = profile.kind(config.harnesses.get(&profile.harness));
+    if kind.runs(Job::Automation) {
+        return None;
+    }
+    if kind == HarnessKind::Acp {
         return Some(
             "ACP automation disabled: isolated role policy and budget enforcement are unavailable; \
              the ACP host does not support submit_automation_v2 or retirement, and durable \
@@ -52,7 +56,7 @@ pub fn profile_refusal(config: &Config, name: &str) -> Option<String> {
                 .into(),
         );
     }
-    (profile.harness != "pi").then(|| format!("profile {name:?} must use the pi harness"))
+    Some(format!("profile {name:?} must use the pi harness"))
 }
 
 pub(super) fn validate(config: &Config, problems: &mut Vec<ConfigProblem>) {

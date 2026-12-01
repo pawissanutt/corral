@@ -1,7 +1,7 @@
 use corral_types::ConfigProblem;
 use serde::{Deserialize, Serialize};
 
-use super::problem;
+use super::{HarnessKind, problem};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -13,11 +13,44 @@ pub struct Harness {
     /// Literal executable and arguments for an ACP host, never a shell template.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub acp_argv: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<HarnessKind>,
 }
 
 impl Harness {
+    pub fn kind(&self, name: &str) -> HarnessKind {
+        self.kind.unwrap_or_else(|| {
+            if self.acp_argv.is_some() {
+                HarnessKind::Acp
+            } else if name == "pi" {
+                HarnessKind::Pi
+            } else {
+                HarnessKind::Command
+            }
+        })
+    }
+
+    pub(super) fn validate_on_load(&self, name: &str, problems: &mut Vec<ConfigProblem>) {
+        // Check ACP-only settings even if an explicit kind contradicts the argv.
+        if self.kind(name) == HarnessKind::Acp || self.acp_argv.is_some() {
+            self.validate(name, problems);
+        }
+    }
+
     pub(super) fn validate(&self, name: &str, problems: &mut Vec<ConfigProblem>) {
         let key = |field: &str| format!("harnesses.{name}.{field}");
+        match (self.kind(name), self.acp_argv.is_some()) {
+            (HarnessKind::Acp, false) => {
+                problems.push(problem(key("kind"), "kind \"acp\" requires acp_argv"));
+            }
+            (HarnessKind::Pi | HarnessKind::Command, true) => {
+                problems.push(problem(
+                    key("kind"),
+                    "a harness with acp_argv must use kind \"acp\"",
+                ));
+            }
+            _ => {}
+        }
         if let Some(argv) = &self.acp_argv {
             if !self.command.trim().is_empty() {
                 problems.push(problem(
