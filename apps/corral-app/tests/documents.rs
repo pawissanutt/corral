@@ -92,14 +92,23 @@ fn artifact(width: f32, words: &str) -> Headless {
     app.wait_for("id:field-artifacts").unwrap();
     app.type_text("id:field-artifacts", words).unwrap();
     app.wait_for("id:btn-add-to-documents").unwrap();
+    assert_eq!(app.screen().count("text:project in scope").unwrap(), 0);
     app
 }
 
-/// A task's report added from its preview, with no reference typed: the form names it, the
-/// chosen folder holds the new document, and its source is that exact artifact.
+/// A task's report added from its preview, with no reference typed: Cancel first returns to it
+/// under All projects again; then the chosen folder holds the new document, whose source is that
+/// exact artifact.
 #[test]
 fn a_task_artifact_is_added_to_a_chosen_folder_from_its_preview() {
     let mut app = artifact(1440.0, "usage-coverage-report");
+    app.press("id:btn-add-to-documents").unwrap();
+    app.wait_for("text:project in scope").unwrap();
+    app.press("id:btn-documents-cancel").unwrap();
+    app.wait_for("id:artifact-preview >> text:usage-coverage-report.md")
+        .unwrap();
+    app.wait_for_gone("text:project in scope", Duration::from_secs(5))
+        .unwrap();
     app.press("id:btn-add-to-documents").unwrap();
     app.wait_for("id:documents-form >> text:/^Add T-10:3 to Documents$/i")
         .unwrap();

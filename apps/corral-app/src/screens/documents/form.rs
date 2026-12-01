@@ -69,7 +69,11 @@ fn send(app: AppState, data: Memo<Page>, opened: u64) {
         key = Some(act.key.clone());
         vec![Effect::Act(act)]
     });
-    if let Some(key) = key {
+    // The dispatcher drops an identical operation still waiting for corrald (a form cancelled
+    // and opened again while its first send is out): this form then waits for nothing.
+    if let Some(key) = key
+        && untracked(|| app.act_status(&key).is_some())
+    {
         app.documents_act(Action::Sent { key, made });
     }
 }
