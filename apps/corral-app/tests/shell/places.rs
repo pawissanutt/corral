@@ -503,7 +503,7 @@ fn skills_fixture_keeps_markdown_drafts_and_switches_read_only_builtins() {
     app.wait_for("id:field-pi-skill-markdown").unwrap();
     assert_eq!(app.screen().count("id:btn-pi-skill-save").unwrap(), 0);
     app.press("id:btn-pi-skill-toggle").unwrap();
-    app.wait_for("text:Enable in this config").unwrap();
+    app.wait_for("text:Enable in this set").unwrap();
     app.press("id:btn-pi-skill-back").unwrap();
 
     app.press("id:btn-pi-skill-9").unwrap();
