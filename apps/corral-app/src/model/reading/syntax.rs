@@ -59,7 +59,79 @@ pub fn spans(language: Option<&str>, code: &str) -> Option<Spans> {
     limn::each_token(code, Some(grammar), Some(registry), |token| {
         push(&mut out, code, token);
     });
+    if language == "xhtml" {
+        non_ascii_tags(code, &mut out);
+    }
     Some(out)
+}
+
+/// XML allows a tag name to start with any letter, but `limn`'s HTML grammar opens a tag only
+/// on an ASCII one and leaves `<é titre="café"/>` plain. Such tags (outside a comment or
+/// string) take their tag, attribute and value roles here; every other tag stays `limn`'s.
+fn non_ascii_tags(code: &str, out: &mut Spans) {
+    let mut from = 0;
+    while let Some(n) = code[from..].find('<') {
+        let open = from + n;
+        let name_from = open + if code[open..].starts_with("</") { 2 } else { 1 };
+        from = open + 1;
+        let starts_non_ascii = code[name_from..]
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_ascii() && c.is_alphabetic());
+        let quoted = out.iter().any(|(range, role)| {
+            matches!(role, Role::Comment | Role::String) && range.contains(&open)
+        });
+        if !starts_non_ascii || quoted {
+            continue;
+        }
+        let tag = tag_spans(code, open, name_from);
+        let Some(end) = tag.last().map(|(range, _)| range.end) else {
+            continue;
+        };
+        out.retain(|(range, _)| range.end <= open || range.start >= end);
+        let at = out.partition_point(|(range, _)| range.end <= open);
+        out.splice(at..at, tag);
+        from = end;
+    }
+}
+
+/// One tag's roles from its `<` to its `>` (or the code's end): punctuation, the name as a
+/// keyword, attribute names as variables and quoted values as strings.
+fn tag_spans(code: &str, open: usize, name_from: usize) -> Spans {
+    let tag_name_end = name_end(code, name_from);
+    let mut spans: Spans = vec![
+        (open..name_from, Role::Punctuation),
+        (name_from..tag_name_end, Role::Keyword),
+    ];
+    let mut at = tag_name_end;
+    while let Some(c) = code[at..].chars().next() {
+        let (end, role) = match c {
+            '>' => (at + 1, Some(Role::Punctuation)),
+            '"' | '\'' => {
+                let close = code[at + 1..].find(c).map_or(code.len(), |n| at + 2 + n);
+                (close, Some(Role::String))
+            }
+            '/' | '=' => (at + 1, Some(Role::Punctuation)),
+            c if c == '_' || c.is_alphabetic() => (name_end(code, at), Some(Role::Variable)),
+            c => (at + c.len_utf8(), None),
+        };
+        if let Some(role) = role {
+            spans.push((at..end, role));
+        }
+        at = end;
+        if c == '>' {
+            break;
+        }
+    }
+    spans
+}
+
+/// The end of an XML name from `from`: letters, digits, `_`, `-`, `.` and `:`.
+fn name_end(code: &str, from: usize) -> usize {
+    code[from..]
+        .char_indices()
+        .find(|(_, c)| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')))
+        .map_or(code.len(), |(n, _)| from + n)
 }
 
 /// Tags the app has always read whose grammar `limn` names otherwise.
@@ -238,6 +310,22 @@ mod tests {
             roles("rust", "// TODO: revise"),
             [("// TODO: revise", Role::Comment)]
         );
+    }
+
+    /// limn's HTML grammar opens a tag only on an ASCII letter; XHTML's non-ASCII tag names
+    /// keep their roles, as before, and ordinary tags around them stay limn's.
+    #[test]
+    fn xhtml_non_ascii_tags_keep_their_roles() {
+        let found = roles("xhtml", "<p><é titre=\"café\"/></p><!-- <ü/> -->");
+        for expected in [
+            ("p", Role::Keyword),
+            ("é", Role::Keyword),
+            ("titre", Role::Variable),
+            ("\"café\"", Role::String),
+        ] {
+            assert!(found.contains(&expected), "{expected:?} in {found:?}");
+        }
+        assert!(!found.contains(&("ü", Role::Keyword)), "{found:?}");
     }
 
     #[test]
