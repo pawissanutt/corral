@@ -51,6 +51,29 @@ fn the_origin_decides_what_is_asked_before_a_file_shows() {
     assert_eq!(Mention::from_url(&path.url()), Some(path));
 }
 
+#[test]
+fn session_mentions_use_the_recorded_code_or_build_project() {
+    let mut feed = crate::model::preview::feed(0, String::new(), String::new(), None);
+    let path = mention("crates/corral-daemon/src/config/acp_probe.rs:18-24").unwrap();
+    for (scope, project) in [("B-code", "corral"), ("B-k2a1/child/helper", "site")] {
+        let target = session_origin(&feed, scope).unwrap().target(&path);
+        assert_eq!(
+            target,
+            FileTarget::new(project, Version::Head, &path.path, Some((18, 24)))
+                .asking(Some(Ask::Version))
+        );
+    }
+    feed.assistants
+        .get_mut("B-code")
+        .unwrap()
+        .build
+        .as_mut()
+        .unwrap()
+        .project = None;
+    assert!(session_origin(&feed, "B-code").is_none());
+    assert!(session_origin(&feed, "A-7").is_none());
+}
+
 /// A submission's `sha` and a bound verdict's `candidate` are recorded revisions; a review
 /// check's notes resolve at its own verdict's revision (same run and round), never at another.
 #[test]

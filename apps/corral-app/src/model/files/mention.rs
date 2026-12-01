@@ -48,18 +48,25 @@ pub fn task_origin(feed: &crate::model::daemon::Feed, task: &str) -> Option<Orig
 }
 
 /// Where a session's conversation (`scope`, a child's included) resolves: a task run's own
-/// worktree as it is now, in its task's project. Another session names no versioned source,
-/// so its mentions name no project rather than a guessed one.
+/// worktree, or the project recorded by a Code or Build session. Those sessions don't record
+/// the revision a mention refers to, so ask before showing the project's current version.
 pub fn session_origin(feed: &crate::model::daemon::Feed, scope: &str) -> Option<Origin> {
     let session = scope
         .split_once("/child/")
         .map_or(scope, |(session, _)| session);
-    let row = feed.agents.get(session)?;
-    let project = task_origin(feed, &row.run.task)?.project;
-    Some(Origin::new(
-        &project,
-        Some(Version::Worktree(session.to_owned())),
-    ))
+    if let Some(row) = feed.agents.get(session) {
+        let project = task_origin(feed, &row.run.task)?.project;
+        return Some(Origin::new(
+            &project,
+            Some(Version::Worktree(session.to_owned())),
+        ));
+    }
+    let build = feed.assistants.get(session)?.build.as_ref()?;
+    let project = build
+        .project
+        .as_deref()
+        .filter(|project| !project.is_empty())?;
+    Some(Origin::new(project, None))
 }
 
 /// The commit an event recorded with its words: a submission's `sha`, or the `candidate` a

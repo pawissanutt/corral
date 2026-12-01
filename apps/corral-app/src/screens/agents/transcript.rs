@@ -241,7 +241,7 @@ pub(crate) fn transcript(
     reader: &Reader,
     shown: Memo<Option<Shared<Transcript>>>,
 ) -> AnyElement {
-    // A task run's mentions open its own worktree as it is now; another session names none.
+    // A task run names its worktree; Code and Build can name their project without a version.
     let origin = computed(move || {
         shown.with(|page| {
             let scope = page.as_ref().map(|page| page.scope.clone())?;
