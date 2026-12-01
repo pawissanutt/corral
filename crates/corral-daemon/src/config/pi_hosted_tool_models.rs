@@ -8,7 +8,6 @@ use std::{
 };
 
 use anyhow::Result;
-use corral_engine::pi_hosted_tools::valid_model_id;
 use corral_protocol::{
     app::APP_CONTROL_MAX,
     config::{
@@ -18,6 +17,7 @@ use corral_protocol::{
 };
 use serde_json::Value;
 
+use super::pi_hosted_tools::{section::Settings, valid_model_id};
 use crate::conn::{Conn, reply};
 
 const DEADLINE: Duration = Duration::from_secs(15);
@@ -36,6 +36,14 @@ impl Pending {
         root: &Path,
         request: PiHostedToolModelsRequest,
     ) -> Result<()> {
+        if let Err(error) = Settings::read(root, &request.config) {
+            return crate::conn::error(
+                conn,
+                id,
+                corral_protocol::rpc::ErrorCode::InvalidParams,
+                &error.to_string(),
+            );
+        }
         if self.0.len() < MAX_PENDING
             && let Some(attempt) = Attempt::start(root, request)
         {

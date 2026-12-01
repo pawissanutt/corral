@@ -153,7 +153,7 @@ fn body(engine: &Engine, target: &DetailRef) -> Result<DetailBody> {
                 pending_review_verdict: engine.pending_review_verdict(&task)?,
                 gate_attempt: None,
                 task,
-                runs: store.list_runs(id)?,
+                runs: app_runs(store.list_runs(id)?),
                 checks: store.list_checks(id)?,
                 artifacts: store.list_artifacts(Some(id))?,
                 events,
@@ -194,7 +194,7 @@ fn body(engine: &Engine, target: &DetailRef) -> Result<DetailBody> {
             let events = store.events_in_window(from, to)?;
             let tasks = timeline_tasks(store, &runs, &events)?;
             DetailBody::Timeline(TimelinePage {
-                runs,
+                runs: app_runs(runs),
                 events,
                 tasks,
             })
@@ -220,6 +220,14 @@ fn body(engine: &Engine, target: &DetailRef) -> Result<DetailBody> {
         }
         _ => bail!("invalid: unsupported detail"),
     })
+}
+
+fn app_runs(mut runs: Vec<Run>) -> Vec<Run> {
+    // Keep detail pages bounded; the launch snapshot belongs to the private run record.
+    for run in &mut runs {
+        run.profile_snapshot = None;
+    }
+    runs
 }
 
 fn timeline_tasks(store: &Store, runs: &[Run], events: &[Event]) -> Result<Vec<TimelineTask>> {

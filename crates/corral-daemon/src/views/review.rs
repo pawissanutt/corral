@@ -93,7 +93,7 @@ pub(super) fn detail(engine: &Engine, id: &str) -> Result<ReviewDetail> {
         .get_task(id)?
         .ok_or(NotFound("task not found"))?;
     let (run, diff) = submission(engine, id)?;
-    let run = run.ok_or(NotFound("task has no submitted worker run"))?;
+    let mut run = run.ok_or(NotFound("task has no submitted worker run"))?;
     let max_rounds = engine.config.task_max_rounds(&task);
     let files = if let Some(diff) = &diff {
         sections(&patch(engine, diff)?)
@@ -104,6 +104,7 @@ pub(super) fn detail(engine: &Engine, id: &str) -> Result<ReviewDetail> {
         Vec::new()
     };
     let head = diff_head(engine, &task.id, &run, diff.as_ref())?;
+    run.profile_snapshot = None;
     Ok(ReviewDetail {
         head,
         task: task.id,

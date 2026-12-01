@@ -403,6 +403,10 @@
               "null"
             ]
           },
+          "profile_changed": {
+            "description": "The recorded launch profile no longer matches the saved profile.",
+            "type": "boolean"
+          },
           "run": {
             "$ref": "#/components/schemas/Run"
           },
@@ -708,6 +712,10 @@
               "string",
               "null"
             ]
+          },
+          "profile_changed": {
+            "description": "The recorded launch profile no longer matches the saved profile.",
+            "type": "boolean"
           },
           "question_id": {
             "description": "Host question id for the owner prompt shown while Waiting.",
@@ -1786,7 +1794,7 @@
             "type": "array"
           },
           "harness_profile": {
-            "description": "Workspace ACP profile, distinct from the Pi build profile below.",
+            "description": "Backward-compatible alias for `profile`.",
             "type": [
               "string",
               "null"
@@ -1811,7 +1819,7 @@
             ]
           },
           "profile": {
-            "description": "A `[build.profiles]` name. Explicit fields override the profile.",
+            "description": "A workspace `[profiles]` name. Explicit fields override the profile.",
             "type": [
               "string",
               "null"
@@ -2531,7 +2539,7 @@
             ]
           },
           "harness_profile": {
-            "description": "Workspace ACP profile; absent preserves the Pi launcher.",
+            "description": "Backward-compatible alias for `profile`.",
             "type": [
               "string",
               "null"
@@ -2544,6 +2552,13 @@
             ]
           },
           "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "description": "A workspace `[profiles]` name. Explicit fields override the profile.",
             "type": [
               "string",
               "null"
@@ -7920,14 +7935,14 @@
             "description": "No app Build override has been saved; the terminal preference still applies.",
             "type": "boolean"
           },
-          "build_model": {
-            "description": "The effective saved Build model (including the legacy shared model if inherited).",
+          "build_problem": {
             "type": [
               "string",
               "null"
             ]
           },
-          "build_problem": {
+          "build_profile": {
+            "description": "The effective saved Build profile (including the terminal profile if inherited).",
             "type": [
               "string",
               "null"
@@ -7985,13 +8000,13 @@
           },
           {
             "additionalProperties": false,
-            "description": "Null selects no saved Build model, even if the legacy shared model is set.",
+            "description": "Null selects no saved Build profile, even if the terminal profile is set.",
             "properties": {
               "kind": {
-                "const": "build_model",
+                "const": "build_profile",
                 "type": "string"
               },
-              "model": {
+              "profile": {
                 "type": [
                   "string",
                   "null"
@@ -8000,7 +8015,7 @@
             },
             "required": [
               "kind",
-              "model"
+              "profile"
             ],
             "type": "object"
           }
@@ -8008,6 +8023,9 @@
       },
       "PiChildProfile": {
         "properties": {
+          "config": {
+            "type": "string"
+          },
           "effort": {
             "type": [
               "string",
@@ -8015,6 +8033,7 @@
             ]
           },
           "model": {
+            "description": "Empty when the child leaves the model unspecified.",
             "type": "string"
           },
           "name": {
@@ -8030,14 +8049,14 @@
       "PiConfigFacts": {
         "properties": {
           "child_profiles": {
-            "description": "Named entries in `[build.profiles]`; does not assert launch eligibility.",
+            "description": "Named delegation children, grouped by their parent config.",
             "items": {
               "$ref": "#/components/schemas/PiChildProfile"
             },
             "type": "array"
           },
           "path": {
-            "description": "Absolute path on the daemon host.",
+            "description": "Absolute path to the main workspace config on the daemon host.",
             "type": "string"
           },
           "status": {
@@ -8098,6 +8117,10 @@
         "additionalProperties": false,
         "description": "Read the selected provider's model metadata without changing Pi preferences.",
         "properties": {
+          "config": {
+            "default": "",
+            "type": "string"
+          },
           "provider": {
             "$ref": "#/components/schemas/PiHostedToolProvider"
           },
@@ -8106,6 +8129,7 @@
           }
         },
         "required": [
+          "config",
           "tool",
           "provider"
         ],
@@ -8193,8 +8217,15 @@
                 "type": "null"
               }
             ]
+          },
+          "config": {
+            "default": "",
+            "type": "string"
           }
         },
+        "required": [
+          "config"
+        ],
         "type": "object"
       },
       "PiSkillDetail": {
@@ -8219,6 +8250,10 @@
       "PiSkillGet": {
         "additionalProperties": false,
         "properties": {
+          "config": {
+            "default": "",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -8230,6 +8265,7 @@
           }
         },
         "required": [
+          "config",
           "id"
         ],
         "type": "object"
@@ -8237,6 +8273,10 @@
       "PiSkillPut": {
         "additionalProperties": false,
         "properties": {
+          "config": {
+            "default": "",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -8254,6 +8294,7 @@
           }
         },
         "required": [
+          "config",
           "id",
           "text",
           "revision"
@@ -8311,6 +8352,10 @@
       "PiSkillToggle": {
         "additionalProperties": false,
         "properties": {
+          "config": {
+            "default": "",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -8328,6 +8373,7 @@
           }
         },
         "required": [
+          "config",
           "name",
           "enabled",
           "revision"
@@ -8355,6 +8401,10 @@
       "PiSkillsRequest": {
         "additionalProperties": false,
         "properties": {
+          "config": {
+            "default": "",
+            "type": "string"
+          },
           "project": {
             "type": [
               "string",
@@ -8362,12 +8412,15 @@
             ]
           }
         },
+        "required": [
+          "config"
+        ],
         "type": "object"
       },
       "PiStartupChange": {
         "additionalProperties": false,
         "properties": {
-          "model": {
+          "profile": {
             "description": "Null clears the workspace override.",
             "type": [
               "string",
@@ -8385,7 +8438,7 @@
       },
       "PiStartupConfig": {
         "properties": {
-          "model": {
+          "profile": {
             "type": [
               "string",
               "null"
@@ -8402,7 +8455,7 @@
       },
       "PiStartupRequest": {
         "additionalProperties": false,
-        "description": "Read the startup setting, or update the single key without exposing raw Pi TOML.",
+        "description": "Read the startup setting, or update the single key without exposing raw TOML.",
         "properties": {
           "change": {
             "anyOf": [
@@ -14128,6 +14181,10 @@
               "null"
             ]
           },
+          "profile_changed": {
+            "description": "The recorded launch profile no longer matches the saved profile.",
+            "type": "boolean"
+          },
           "ready": {
             "description": "Whether the pipeline appended `ready` for the current review.",
             "type": "boolean"
@@ -15825,6 +15882,14 @@
       "name": "config.pi_skills",
       "params": [
         {
+          "name": "config",
+          "required": true,
+          "schema": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        {
           "name": "project",
           "required": false,
           "schema": {
@@ -15863,6 +15928,14 @@
     {
       "name": "config.pi_skill_get",
       "params": [
+        {
+          "name": "config",
+          "required": true,
+          "schema": {
+            "default": "",
+            "type": "string"
+          }
+        },
         {
           "name": "id",
           "required": true,
@@ -15909,6 +15982,14 @@
     {
       "name": "config.pi_skill_put",
       "params": [
+        {
+          "name": "config",
+          "required": true,
+          "schema": {
+            "default": "",
+            "type": "string"
+          }
+        },
         {
           "name": "id",
           "required": true,
@@ -15969,6 +16050,14 @@
     {
       "name": "config.pi_skill_toggle",
       "params": [
+        {
+          "name": "config",
+          "required": true,
+          "schema": {
+            "default": "",
+            "type": "string"
+          }
+        },
         {
           "name": "enabled",
           "required": true,
@@ -16042,6 +16131,14 @@
               }
             ]
           }
+        },
+        {
+          "name": "config",
+          "required": true,
+          "schema": {
+            "default": "",
+            "type": "string"
+          }
         }
       ],
       "result": {
@@ -16072,6 +16169,14 @@
     {
       "name": "config.pi_hosted_tool_models",
       "params": [
+        {
+          "name": "config",
+          "required": true,
+          "schema": {
+            "default": "",
+            "type": "string"
+          }
+        },
         {
           "name": "provider",
           "required": true,
@@ -19752,7 +19857,7 @@
           "name": "harness_profile",
           "required": false,
           "schema": {
-            "description": "Workspace ACP profile, distinct from the Pi build profile below.",
+            "description": "Backward-compatible alias for `profile`.",
             "type": [
               "string",
               "null"
@@ -19793,7 +19898,7 @@
           "name": "profile",
           "required": false,
           "schema": {
-            "description": "A `[build.profiles]` name. Explicit fields override the profile.",
+            "description": "A workspace `[profiles]` name. Explicit fields override the profile.",
             "type": [
               "string",
               "null"
@@ -19876,7 +19981,7 @@
           "name": "harness_profile",
           "required": false,
           "schema": {
-            "description": "Workspace ACP profile; absent preserves the Pi launcher.",
+            "description": "Backward-compatible alias for `profile`.",
             "type": [
               "string",
               "null"
@@ -19897,6 +20002,17 @@
           "name": "name",
           "required": false,
           "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "profile",
+          "required": false,
+          "schema": {
+            "description": "A workspace `[profiles]` name. Explicit fields override the profile.",
             "type": [
               "string",
               "null"

@@ -132,7 +132,13 @@ pub(crate) fn effective(config: &Config, id: &str) -> Result<String> {
         .harnesses
         .get(&profile.harness)
         .context("missing automation harness")?;
-    let bytes = serde_json::to_vec(&(rule, agent, harness, profile))?;
+    let resolved = config.resolve_profile(&agent.profile)?;
+    let bytes = if resolved.config.is_some() {
+        serde_json::to_vec(&(rule, agent, harness, profile, resolved.digest))?
+    } else {
+        // Preserve the saved activation fence for unchanged legacy profiles.
+        serde_json::to_vec(&(rule, agent, harness, profile))?
+    };
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 

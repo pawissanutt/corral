@@ -12,12 +12,12 @@ use crate::{assistant, state::Shared};
 
 pub(crate) fn handle(root: &Path, request: PiStartupRequest) -> Result<PiStartupConfig> {
     let preference = match request.change {
-        Some(change) => pi_startup::save(root, &change.revision, change.model),
+        Some(change) => pi_startup::save(root, &change.revision, change.profile),
         None => pi_startup::read(root),
     }?;
     Ok(PiStartupConfig {
         revision: preference.revision,
-        model: preference.model,
+        profile: preference.profile,
     })
 }
 
@@ -31,12 +31,13 @@ pub(crate) fn handle_app(
         let selection = match change.selection {
             PiAppStartupSelection::AskProfile { profile } => {
                 if let Some(name) = &profile {
-                    pi_startup::check_ask_profile_name(name)?;
                     assistant::profile(&assistant::config(shared)?, name)?;
                 }
                 AppStartupChange::AskProfile(profile)
             }
-            PiAppStartupSelection::BuildModel { model } => AppStartupChange::BuildModel(model),
+            PiAppStartupSelection::BuildProfile { profile } => {
+                AppStartupChange::BuildProfile(profile)
+            }
         };
         let saved = pi_startup::save_app(shared.root(), &change.revision, selection)?;
         shared.publish();
@@ -47,7 +48,7 @@ pub(crate) fn handle_app(
     Ok(PiAppStartupConfig {
         revision: preference.revision,
         ask_profile: preference.ask_profile,
-        build_model: preference.build_model,
+        build_profile: preference.build_profile,
         build_inherited: preference.build_inherited,
         ask_problem: preference.ask_problem.map(str::to_owned),
         build_problem: preference.build_problem.map(str::to_owned),

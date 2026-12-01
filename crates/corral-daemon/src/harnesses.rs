@@ -1,27 +1,26 @@
 //! Sample descriptive host facts off the daemon event loop and Settings read path.
 use std::{
-    collections::BTreeMap,
     ffi::OsStr,
-    fs::File,
-    io::{ErrorKind, Read},
+    io::ErrorKind,
     path::Path,
     sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
 
-use corral_engine::{Config, config::ModelSelector};
+use corral_engine::{
+    Config,
+    config::{HarnessKind, ModelSelector},
+};
 use corral_protocol::rows::{
     AcpHarnessFacts, AcpHostStatus, AcpProtocolStatus, HarnessFact, HarnessStatus, PiChildProfile,
     PiConfigFacts, PiConfigStatus,
 };
-use rustix::fs::{self, Access, AtFlags, Mode, OFlags};
-use serde::Deserialize;
+use rustix::fs::{self, Access, AtFlags};
 
 use crate::state::Shared;
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
-const PI_FILE_MAX: u64 = 256 * 1024;
 const FACT_BYTES_MAX: usize = 8 * 1024;
 const ENTRIES_MAX: usize = 64;
 
@@ -31,7 +30,7 @@ pub(crate) struct Inventory(Mutex<Observation>);
 #[derive(Default, PartialEq, Eq)]
 struct Observation {
     harnesses: Option<(String, Vec<HarnessFact>)>,
-    pi: Option<PiConfigFacts>,
+    pi: Option<(String, PiConfigFacts)>,
 }
 
 // A stale mount can block filesystem access indefinitely. Run only one sampler, hold no
@@ -63,16 +62,19 @@ pub(crate) fn start_sampler(shared: &Arc<Shared>) {
 impl Observation {
     fn read(root: &Path) -> Self {
         let search = std::env::var_os("PATH");
-        let harnesses = crate::config::get_at(root).ok().and_then(|doc| {
-            let config = crate::config::candidate(&doc).ok()?;
-            let revision = doc.revision?;
-            Some((revision, harness_facts(&config, search.as_deref())?))
+        let Ok(doc) = crate::config::get_at(root) else {
+            return Self::default();
+        };
+        let parsed = crate::config::candidate(&doc).ok();
+        let Some(revision) = doc.revision else {
+            return Self::default();
+        };
+        let harnesses = parsed.as_ref().and_then(|config| {
+            harness_facts(config, search.as_deref()).map(|facts| (revision.clone(), facts))
         });
-        let path = root.join(crate::STATE_DIR).join("pi.toml");
-        Self {
-            harnesses,
-            pi: pi_config(&path),
-        }
+        let path = root.join(crate::STATE_DIR).join("corral.toml");
+        let pi = pi_config(&path, parsed.as_ref()).map(|facts| (revision, facts));
+        Self { harnesses, pi }
     }
 }
 
@@ -94,7 +96,11 @@ impl Inventory {
             .harnesses
             .as_ref()
             .and_then(|(sample, facts)| (Some(sample.as_str()) == revision).then(|| facts.clone()));
-        (harnesses, observed.pi.clone())
+        let pi = observed
+            .pi
+            .as_ref()
+            .and_then(|(sample, facts)| (Some(sample.as_str()) == revision).then(|| facts.clone()));
+        (harnesses, pi)
     }
 }
 
@@ -226,101 +232,69 @@ fn absent(error: &std::io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct PiSettings {
-    build: ChildProfiles,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct ChildProfiles {
-    profiles: BTreeMap<String, ChildProfile>,
-}
-
-#[derive(Deserialize)]
-struct ChildProfile {
-    model: ModelSelector,
-    effort: Option<String>,
-    // Pi refuses this old field rather than inferring a connection from it.
-    connection: Option<serde::de::IgnoredAny>,
-}
-
-fn pi_config(path: &Path) -> Option<PiConfigFacts> {
-    let display = display_value(path.to_str()?, 1024)?.to_owned();
+fn pi_config(path: &Path, config: Option<&Config>) -> Option<PiConfigFacts> {
     let mut facts = PiConfigFacts {
-        path: display,
+        path: display_value(path.to_str()?, 1024)?.to_owned(),
         status: PiConfigStatus::Unavailable,
         child_profiles: Vec::new(),
     };
-    // Nonblocking open also avoids hanging the daemon on a misconfigured FIFO.
-    let file = match fs::open(
-        path,
-        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(file) => File::from(file),
-        Err(rustix::io::Errno::NOENT) => {
+    if let Some(config) = config {
+        if config.configs.is_empty() {
             facts.status = PiConfigStatus::Missing;
-            return Some(facts);
+        } else if let Some(profiles) = child_profiles(config) {
+            facts.child_profiles = profiles;
+            facts.status = PiConfigStatus::Read;
         }
-        Err(_) => return Some(facts),
-    };
-    if let Some(profiles) = read_child_profiles(file) {
-        facts.child_profiles = profiles;
-        facts.status = PiConfigStatus::Read;
     }
     Some(facts)
 }
 
-fn read_child_profiles(file: File) -> Option<Vec<PiChildProfile>> {
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut content = String::new();
-    file.take(PI_FILE_MAX + 1)
-        .read_to_string(&mut content)
-        .ok()?;
-    if content.len() as u64 > PI_FILE_MAX {
-        return None;
-    }
-    // Decode only these named fields; no raw TOML, errors, provider settings, or credentials
-    // leave this module. Pi remains authoritative on provider/catalog/launch validity.
-    let settings: PiSettings = toml::from_str(&content).ok()?;
-    if settings.build.profiles.len() > ENTRIES_MAX {
-        return None;
-    }
-    let profiles: Vec<_> = settings
-        .build
-        .profiles
-        .into_iter()
-        .map(|(name, row)| {
-            if row.connection.is_some() {
+fn child_profiles(config: &Config) -> Option<Vec<PiChildProfile>> {
+    let mut facts = Vec::new();
+    for (config_name, settings) in &config.configs {
+        let Some(delegation) = &settings.delegation else {
+            continue;
+        };
+        for name in &delegation.children {
+            if facts.len() >= ENTRIES_MAX {
                 return None;
             }
-            let model = display_value(row.model.as_str(), 256)?;
-            let provider = model.split_once('/')?.0;
-            if !provider
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
-            {
-                return None;
-            }
-            let effort = row.effort.filter(|value| !value.is_empty());
-            if effort
-                .as_ref()
-                .is_some_and(|value| display_value(value, 64).is_none())
-            {
-                return None;
-            }
-            Some(PiChildProfile {
-                name: display_value(&name, 96)?.to_owned(),
-                model: model.to_owned(),
-                effort,
-            })
-        })
-        .collect::<Option<_>>()?;
-    fits(&profiles).then_some(profiles)
+            let resolved = config
+                .resolved(name)
+                .filter(|profile| profile.kind == HarnessKind::Pi)?;
+            let model = match &resolved.profile.model {
+                Some(model) => {
+                    let model = ModelSelector::try_from(model.clone()).ok()?;
+                    let model = display_value(model.as_str(), 256)?;
+                    let provider = model.split_once('/')?.0;
+                    if !provider
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+                    {
+                        return None;
+                    }
+                    model.to_owned()
+                }
+                None => String::new(),
+            };
+            let effort = resolved
+                .profile
+                .effort
+                .as_deref()
+                .filter(|effort| !effort.is_empty())
+                .map(|effort| display_value(effort, 64).map(str::to_owned));
+            facts.push(PiChildProfile {
+                config: display_value(config_name, 96)?.to_owned(),
+                name: display_value(name, 96)?.to_owned(),
+                model,
+                effort: match effort {
+                    Some(value) => Some(value?),
+                    None => None,
+                },
+            });
+        }
+    }
+    fits(&facts).then_some(facts)
 }
 
 fn display_value(value: &str, max: usize) -> Option<&str> {

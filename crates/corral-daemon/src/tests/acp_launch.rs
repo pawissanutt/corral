@@ -1,7 +1,7 @@
 //! Exercise enrolled and legacy clients against the daemon's real launch path.
 use super::*;
 use corral_protocol::{
-    build::{BUILD_REMOVE, BUILD_START, BuildMode, CODE_RESUME, CODE_START},
+    build::{BUILD_PROFILE_V1, BUILD_REMOVE, BUILD_START, BuildMode, CODE_RESUME, CODE_START},
     detail::{DetailBody, DetailReply, HostPresence, SessionPage},
     rows::{AssistantLocation, AssistantRow, AssistantState},
     rpc::ErrorCode,
@@ -76,8 +76,8 @@ harness = "missing"
     let mut owner = Client::connect(&sock);
     let mut old = Client::connect(&sock);
     assert_eq!(
-        hello(&mut owner, &[wire::SESSION_ACP_V1]).caps,
-        [wire::SESSION_ACP_V1]
+        hello(&mut owner, &[wire::SESSION_ACP_V1, BUILD_PROFILE_V1]).caps,
+        [wire::SESSION_ACP_V1, BUILD_PROFILE_V1]
     );
     assert!(hello(&mut old, &[wire::ACP_WORKBENCH_V1]).caps.is_empty());
     let mut workbench = Client::connect(&sock);
@@ -104,7 +104,7 @@ harness = "missing"
         hello(&mut images, &[wire::SESSION_ACP_V1, attach]).caps,
         [wire::SESSION_ACP_V1, attach]
     );
-    let code_req = json!({"project":"demo", "harness_profile":"external", "name":"code-fixture"});
+    let code_req = json!({"project":"demo", "profile":"external", "name":"code-fixture"});
     let build_req = json!({"project":"demo", "harness_profile":"external", "name":"fixture", "here":false,
                           "model":"model override", "acp_mode":"override:mode"});
     assert_eq!(
@@ -120,11 +120,24 @@ harness = "missing"
         assert!(error.message.contains(wire::SESSION_ACP_V1));
     }
     for (method, req) in [
-        (BUILD_START, json!({"here":false,"acp_mode":"auto"})),
         (
             BUILD_START,
-            json!({"here":false,"harness_profile":"external","profile":"pi-build"}),
+            json!({"here":false, "harness_profile":"external", "profile":"pi"}),
         ),
+        (
+            CODE_START,
+            json!({"project":"demo", "harness_profile":"external", "profile":"pi"}),
+        ),
+    ] {
+        let error = owner.call(method, req).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Refused);
+        assert_eq!(
+            error.message,
+            "Send one profile, not both profile and harness_profile"
+        );
+    }
+    for (method, req) in [
+        (BUILD_START, json!({"here":false,"acp_mode":"auto"})),
         (
             BUILD_START,
             json!({"here":false,"harness_profile":"external","fallback":[]}),

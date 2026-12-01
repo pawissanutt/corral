@@ -8,14 +8,18 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use corral_engine::{Config, pi_preferences};
+use corral_engine::Config;
 use corral_protocol::config::{
     PiSkillDetail, PiSkillGet, PiSkillPut, PiSkillRow, PiSkillSource, PiSkillToggle,
     PiSkillsCatalog, PiSkillsRequest,
 };
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, open, openat, renameat, unlinkat};
 use sha2::{Digest, Sha256};
-use toml_edit::{Array, DocumentMut, Item, Table};
+use toml_edit::Array;
+
+use super::pi_hosted_tools::section::Settings;
+
+const SECTION: &str = "skills";
 
 const LIMIT: usize = 256 * 1024;
 const HEADER_LIMIT: usize = 16 * 1024;
@@ -70,26 +74,20 @@ fn policy_string(s: &str) -> bool {
         && s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}') == s
 }
 
-fn policy(doc: &DocumentMut) -> Result<Policy> {
-    let table = doc
-        .get("skills")
-        .map(|item| {
-            item.as_table_like()
-                .context("pi.toml skills must be a table")
-        })
-        .transpose()?;
+fn policy(settings: &Settings) -> Result<Policy> {
+    let table = settings.section(SECTION)?;
     let list = |key| -> Result<Vec<String>> {
         let Some(item) = table.and_then(|table| table.get(key)) else {
             return Ok(Vec::new());
         };
         item.as_array()
-            .context("pi.toml skills entries must be arrays of strings")?
+            .context("skills entries must be arrays of strings")?
             .iter()
             .map(|item| {
                 item.as_str()
                     .filter(|s| policy_string(s))
                     .map(str::to_owned)
-                    .context("pi.toml skills entries must be nonempty strings")
+                    .context("skills entries must be nonempty strings")
             })
             .collect()
     };
@@ -361,9 +359,9 @@ fn select(root: &Path, project: Option<&str>, policy: &Policy) -> Result<Vec<Ent
     Ok(scan.entries)
 }
 
-fn resolve(root: &Path, project: Option<&str>, id: &str) -> Result<Entry> {
-    let (_, doc) = pi_preferences::read(root)?;
-    select(root, project, &policy(&doc)?)?
+fn resolve(root: &Path, config: &str, project: Option<&str>, id: &str) -> Result<Entry> {
+    let settings = Settings::read(root, config)?;
+    select(root, project, &policy(&settings)?)?
         .into_iter()
         .find(|entry| entry.row.id == id)
         .context("Unknown Pi skill identity")
@@ -379,8 +377,9 @@ fn within_frame(value: &impl serde::Serialize) -> Result<()> {
 }
 
 pub(crate) fn catalog(root: &Path, req: PiSkillsRequest) -> Result<PiSkillsCatalog> {
-    let (revision, doc) = pi_preferences::read(root)?;
-    let skills = select(root, req.project.as_deref(), &policy(&doc)?)?
+    let settings = Settings::read(root, &req.config)?;
+    let revision = settings.revision();
+    let skills = select(root, req.project.as_deref(), &policy(&settings)?)?
         .into_iter()
         .map(|entry| entry.row)
         .collect();
@@ -404,7 +403,7 @@ fn local_revision(text: &str, meta: &Metadata) -> String {
 }
 
 pub(crate) fn get(root: &Path, req: PiSkillGet) -> Result<PiSkillDetail> {
-    let entry = resolve(root, req.project.as_deref(), &req.id)?;
+    let entry = resolve(root, &req.config, req.project.as_deref(), &req.id)?;
     let (text, revision) = match entry.backing {
         Backing::Shipped(text) => (text.to_owned(), hash(text.as_bytes())),
         Backing::Local(path) => {
@@ -443,7 +442,7 @@ impl Drop for Candidate<'_> {
 
 pub(crate) fn put(root: &Path, req: PiSkillPut) -> Result<PiSkillDetail> {
     within_frame(&req)?;
-    let entry = resolve(root, req.project.as_deref(), &req.id)?;
+    let entry = resolve(root, &req.config, req.project.as_deref(), &req.id)?;
     ensure!(entry.row.editable, "This Pi skill is read-only");
     let Backing::Local(path) = entry.backing else {
         anyhow::bail!("This Pi skill is read-only");
@@ -482,7 +481,7 @@ pub(crate) fn put(root: &Path, req: PiSkillPut) -> Result<PiSkillDetail> {
 
     // Re-select from live policy/registry and recheck identity and bytes before
     // publication. Rename never follows a substituted link or overwrites an inode.
-    let current = resolve(root, req.project.as_deref(), &req.id)?;
+    let current = resolve(root, &req.config, req.project.as_deref(), &req.id)?;
     ensure!(
         current.row.editable
             && matches!(current.backing, Backing::Local(ref current) if *current == path),
@@ -519,368 +518,36 @@ pub(crate) fn put(root: &Path, req: PiSkillPut) -> Result<PiSkillDetail> {
 }
 
 pub(crate) fn toggle(root: &Path, req: PiSkillToggle) -> Result<PiSkillsCatalog> {
+    let settings = Settings::read(root, &req.config)?;
+    settings.check_revision(&req.revision)?;
+    let mut policy = policy(&settings)?;
+    let entries = select(root, req.project.as_deref(), &policy)?;
+    let switchable = |row: &PiSkillRow| row.name == req.name && !row.shadowed && !row.required;
+    let entry = entries
+        .iter()
+        .find(|entry| switchable(&entry.row))
+        .context("No switchable skill with this name; role procedures are always required")?;
+    let unchanged = req.enabled == entry.row.enabled;
     let mut result = PiSkillsCatalog {
-        skills: Vec::new(),
-        revision: "0".repeat(64),
+        skills: entries.into_iter().map(|entry| entry.row).collect(),
+        revision: req.revision.clone(),
     };
-    let revision = pi_preferences::save(
-        root,
-        &req.revision,
-        "Pi skill policy changed; reload the catalog before saving",
-        |doc| {
-            let mut policy = policy(doc)?;
-            let entries = select(root, req.project.as_deref(), &policy)?;
-            let entry = entries
-                .iter()
-                .find(|entry| {
-                    entry.row.name == req.name && !entry.row.shadowed && !entry.row.required
-                })
-                .context(
-                    "No switchable skill with this name; role procedures are always required",
-                )?;
-            let unchanged = req.enabled == entry.row.enabled;
-            result.skills = entries.into_iter().map(|entry| entry.row).collect();
-            for row in &mut result.skills {
-                if row.name == req.name && !row.shadowed && !row.required {
-                    row.enabled = req.enabled;
-                }
-            }
-            // Reserve room for the revision and result fields before committing the write.
-            within_frame(&result)?;
-            if unchanged {
-                return Ok(());
-            }
-            policy.disabled.retain(|name| *name != req.name);
-            if !req.enabled {
-                policy.disabled.push(req.name.clone());
-            }
-            if doc.get("skills").is_none() {
-                doc.insert("skills", Item::Table(Table::new()));
-            }
-            let table = doc
-                .get_mut("skills")
-                .and_then(Item::as_table_like_mut)
-                .context("pi.toml skills must be a table")?;
-            let mut value: Array = policy.disabled.iter().map(String::as_str).collect();
-            if let Some(old) = table.get("disabled").and_then(Item::as_array) {
-                *value.decor_mut() = old.decor().clone();
-            }
-            table.insert("disabled", toml_edit::value(value));
-            Ok(())
-        },
-    )?;
-    result.revision = revision;
+    for row in result.skills.iter_mut().filter(|row| switchable(row)) {
+        row.enabled = req.enabled;
+    }
+    within_frame(&result)?;
+    let fields = (!unchanged).then(|| {
+        policy.disabled.retain(|name| *name != req.name);
+        if !req.enabled {
+            policy.disabled.push(req.name);
+        }
+        let disabled: Array = policy.disabled.iter().map(String::as_str).collect();
+        ("disabled", Some(toml_edit::Value::Array(disabled)))
+    });
+    result.revision = settings.write_fields(&req.revision, SECTION, fields)?;
     Ok(result)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::{fs, os::unix::fs::symlink};
-    const BODY: &str = "---\nname: programming\ndescription: Test skill\n---\nOriginal\n";
-
-    #[test]
-    fn duplicate_user_root_spends_its_entry_budget_once() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        fs::write(root.path().join("SKILL.md"), BODY)?;
-        let mut scan = Scan {
-            entries: Vec::new(),
-            paths: HashSet::new(),
-            roots: HashSet::new(),
-            visited: 4095,
-        };
-        scan.root(root.path(), PiSkillSource::User)?;
-        scan.root(&root.path().join("."), PiSkillSource::User)?;
-        assert_eq!(scan.visited, 4096);
-        assert_eq!(scan.entries.len(), 1);
-        Ok(())
-    }
-
-    #[test]
-    fn catalog_save_and_toggle_use_pis_plain_scalar_name() -> Result<()> {
-        const SKILL: &str =
-            include_str!("../../../../packages/corral-pi/test/fixtures/skills/team/SKILL.md");
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        let state = root.join(crate::STATE_DIR);
-        fs::create_dir(&state)?;
-        let skills = root.join("custom");
-        fs::create_dir_all(skills.join("team"))?;
-        let path = skills.join("team/SKILL.md");
-        fs::write(&path, SKILL)?;
-        const MERGE: &str =
-            include_str!("../../../../packages/corral-pi/test/fixtures/skills/merge-name/SKILL.md");
-        fs::create_dir(skills.join("merge-name"))?;
-        fs::write(skills.join("merge-name/SKILL.md"), MERGE)?;
-        fs::write(
-            state.join("pi.toml"),
-            format!(
-                "[skills]\nuser_dirs = [{}]\n",
-                toml_edit::Value::from(skills.to_str().unwrap())
-            ),
-        )?;
-        let before = catalog(root, PiSkillsRequest { project: None })?;
-        assert!(before.skills.iter().any(|r| r.name == "merge-name"));
-        assert!(!before.skills.iter().any(|r| r.name == "<<"));
-        let row = before.skills.iter().find(|r| r.name == "0b101").unwrap();
-        let detail = get(
-            root,
-            PiSkillGet {
-                project: None,
-                id: row.id.clone(),
-            },
-        )?;
-        let put_req = |text: String| PiSkillPut {
-            project: None,
-            id: row.id.clone(),
-            revision: detail.revision.clone(),
-            text,
-        };
-        assert!(put(root, put_req(SKILL.replace("name: 0b101", "name: team"))).is_err());
-        let duplicate = SKILL.replace(
-            "description:",
-            "metadata: {version: 1, version: 2}\ndescription:",
-        );
-        let aliases = SKILL.replace(
-            "description:",
-            &format!(
-                "label: &label shared\nmetadata: [{}]\ndescription:",
-                ["*label"; 100].join(",")
-            ),
-        );
-        let early_delimiter = SKILL.replace("description:", "---note: draft\ndescription:");
-        for invalid in [
-            duplicate,
-            aliases,
-            format!("\u{feff}\u{feff}{SKILL}"),
-            early_delimiter,
-        ] {
-            assert!(put(root, put_req(invalid)).is_err());
-            assert_eq!(fs::read_to_string(&path)?, SKILL);
-        }
-        // Pi also accepts lone CR as a line ending. Keep the original bytes when saving.
-        let updated = format!("{SKILL}\nUpdated.").replace('\n', "\r");
-        put(root, put_req(updated.clone()))?;
-        assert_eq!(fs::read_to_string(&path)?, updated);
-        toggle(
-            root,
-            PiSkillToggle {
-                project: None,
-                name: row.name.clone(),
-                enabled: false,
-                revision: before.revision,
-            },
-        )?;
-        assert_eq!(policy(&pi_preferences::read(root)?.1)?.disabled, ["0b101"]);
-        Ok(())
-    }
-
-    #[test]
-    fn project_edit_is_revision_checked_and_refuses_links() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        let state = root.join(crate::STATE_DIR);
-        let path = root.join("repo/.agents/skills/nested/demo/SKILL.md");
-        fs::create_dir(&state)?;
-        fs::create_dir_all(path.parent().context("Missing skill parent directory")?)?;
-        fs::write(
-            state.join("corral.toml"),
-            "[projects.demo]\npath = 'repo'\n",
-        )?;
-        fs::write(&path, BODY)?;
-        let skill_root = root.join("repo/.agents/skills");
-        fs::write(
-            skill_root.join("bad.md"),
-            BODY.replace("programming", "\" padded \""),
-        )?;
-        fs::write(skill_root.join(".ignore"), "a/\n")?;
-        for folder in ["a", "z"] {
-            fs::create_dir(skill_root.join(folder))?;
-            fs::write(
-                skill_root.join(folder).join("SKILL.md"),
-                BODY.replace("programming", "local-name"),
-            )?;
-        }
-        let project = || Some("demo".into());
-        let entries = catalog(root, PiSkillsRequest { project: project() })?.skills;
-        assert!(!entries.iter().any(|e| e.name.contains("padded")));
-        let candidates: Vec<_> = entries.iter().filter(|e| e.name == "local-name").collect();
-        assert_eq!(candidates.len(), 2);
-        assert!(candidates.iter().all(|e| e.enabled && !e.shadowed));
-        let entry = entries
-            .iter()
-            .find(|e| e.path == path.to_str().unwrap())
-            .unwrap();
-        assert!(entry.shadowed && entry.editable && !entry.enabled);
-        let request = || PiSkillGet {
-            project: project(),
-            id: entry.id.clone(),
-        };
-        let before = get(root, request())?;
-        assert_eq!(before.text, BODY);
-        assert!(
-            get(
-                root,
-                PiSkillGet {
-                    project: None,
-                    ..request()
-                }
-            )
-            .is_err()
-        );
-        assert!(
-            get(
-                root,
-                PiSkillGet {
-                    id: path.display().to_string(),
-                    ..request()
-                }
-            )
-            .is_err()
-        );
-        let change = |rev: &str| PiSkillPut {
-            project: project(),
-            id: entry.id.clone(),
-            text: BODY.replace("Original", "Updated"),
-            revision: rev.into(),
-        };
-        assert!(
-            put(
-                root,
-                PiSkillPut {
-                    text: BODY.replace("programming", "renamed"),
-                    ..change(&before.revision)
-                }
-            )
-            .is_err()
-        );
-        let saved = put(root, change(&before.revision))?;
-        assert_eq!(saved.text, fs::read_to_string(&path)?);
-        assert_eq!(saved.revision, get(root, request())?.revision);
-        assert_eq!(
-            put(root, change(&before.revision))
-                .err()
-                .unwrap()
-                .to_string(),
-            STALE
-        );
-        let alias = root.join("alias");
-        fs::hard_link(&path, &alias)?;
-        assert!(put(root, change(&saved.revision)).is_err());
-        fs::remove_file(&path)?;
-        symlink(&alias, &path)?;
-        assert!(get(root, request()).is_err());
-        assert!(put(root, change(&saved.revision)).is_err());
-        assert_eq!(fs::read_to_string(alias)?, saved.text);
-        Ok(())
-    }
-
-    #[test]
-    fn policy_toggles_preserve_unrelated_settings_and_required_procedures() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        let state = root.join(crate::STATE_DIR);
-        let user = root.join("user");
-        fs::create_dir(&state)?;
-        fs::create_dir(&user)?;
-        fs::write(
-            user.join("extra.md"),
-            BODY.replace("programming", "Team-Notes"),
-        )?;
-        let path = state.join("pi.toml");
-        let unrelated = "[hosted_tools]\nweb_search = 'off'\n";
-        fs::write(
-            &path,
-            format!(
-                "{unrelated}[skills]\nuser_dirs = [{}]\ndisabled = ['corral-worker']\n",
-                toml_edit::Value::from(user.to_str().unwrap())
-            ),
-        )?;
-        let before = catalog(root, PiSkillsRequest { project: None })?;
-        let request = |name: &str, revision: &str| PiSkillToggle {
-            project: None,
-            name: name.into(),
-            enabled: false,
-            revision: revision.into(),
-        };
-        let shipped = get(
-            root,
-            PiSkillGet {
-                project: None,
-                id: "shipped:programming".into(),
-            },
-        )?;
-        assert!(shipped.text.starts_with("---"));
-        assert!(
-            put(
-                root,
-                PiSkillPut {
-                    project: None,
-                    id: shipped.id,
-                    text: BODY.into(),
-                    revision: shipped.revision
-                }
-            )
-            .is_err()
-        );
-        assert!(
-            before
-                .skills
-                .iter()
-                .any(|s| s.name == "Team-Notes" && s.editable)
-        );
-        assert!(
-            before
-                .skills
-                .iter()
-                .any(|s| s.name == "corral-worker" && s.enabled && s.required)
-        );
-        assert!(toggle(root, request("corral-worker", &before.revision)).is_err());
-        let after = toggle(root, request("corral-diagrams", &before.revision))?;
-        assert!(
-            after
-                .skills
-                .iter()
-                .any(|s| s.name == "corral-diagrams" && !s.enabled && !s.required)
-        );
-        assert!(toggle(root, request("Team-Notes", &before.revision)).is_err());
-        assert!(toggle(root, request("unknown", &after.revision)).is_err());
-        let after = toggle(root, request("Team-Notes", &after.revision))?;
-        assert!(
-            after
-                .skills
-                .iter()
-                .any(|s| s.name == "Team-Notes" && !s.enabled)
-        );
-        fs::write(
-            user.join("worker.md"),
-            BODY.replace("programming", "corral-worker"),
-        )?;
-        let mut enable = request("corral-worker", &after.revision);
-        enable.enabled = true;
-        let enabled = toggle(root, enable)?;
-        let disabled = toggle(root, request("corral-worker", &enabled.revision))?;
-        assert!(
-            disabled
-                .skills
-                .iter()
-                .any(|s| s.name == "corral-worker" && !s.required && !s.enabled)
-        );
-        assert!(
-            disabled
-                .skills
-                .iter()
-                .any(|s| s.name == "corral-worker" && s.required && s.enabled)
-        );
-        assert!(fs::read_to_string(&path)?.starts_with(unrelated));
-        for invalid in ["relative", "/", "~/"] {
-            let invalid_doc = format!("[skills]\nuser_dirs = ['{invalid}']\n");
-            fs::write(&path, &invalid_doc)?;
-            assert!(catalog(root, PiSkillsRequest { project: None }).is_err());
-            let (revision, _) = pi_preferences::read(root)?;
-            assert!(toggle(root, request("frontend", &revision)).is_err());
-            assert_eq!(fs::read_to_string(&path)?, invalid_doc);
-        }
-        Ok(())
-    }
-}
+#[path = "pi_skills_tests.rs"]
+mod tests;

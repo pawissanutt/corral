@@ -50,8 +50,15 @@ fn saved<'a>(config: &'a Config, rule: &str) -> Result<(&'a str, &'a str)> {
     Ok((&agent.profile, &agent.instructions))
 }
 
-fn launch_settings(config: &Config, name: &str) -> Result<Value> {
-    serde_json::to_value(profile(config, name)?).context("serialize automation launch settings")
+fn launch_settings(config: &Config, resolved: &ResolvedProfile) -> Result<Value> {
+    let (harness, profile) = profile(config, &resolved.name)?;
+    if resolved.config.is_some() {
+        serde_json::to_value((harness, profile, &resolved.digest))
+    } else {
+        // Keep older bindings for profiles that have no standalone agent config.
+        serde_json::to_value((harness, profile))
+    }
+    .context("serialize automation launch settings")
 }
 
 fn matches(
@@ -74,13 +81,12 @@ pub(super) fn launch_policy<'a>(
         return Ok(None);
     };
     let (profile, instructions) = saved(config, &binding.rule)?;
-    if !matches(
-        chat,
-        binding,
-        profile,
-        instructions,
-        &launch_settings(config, profile)?,
-    ) {
+    config.check_job(profile, corral_engine::config::Job::Automation)?;
+    if chat.meta.profile != profile
+        || binding.instructions != instructions
+        || (chat.meta.profile_snapshot.is_none()
+            && binding.launch != launch_settings(config, &config.resolve_profile(profile)?)?)
+    {
         return Err(refuse(
             "automation policy changed; the rule needs a fresh chat",
             vec![],
@@ -292,7 +298,9 @@ pub(crate) fn deliver(
             vec![],
         ));
     }
-    let launch = launch_settings(&config, profile)?;
+    config.check_job(profile, corral_engine::config::Job::Automation)?;
+    let resolved = config.resolve_profile(profile)?;
+    let launch = launch_settings(&config, &resolved)?;
     if let Some(id) = chat {
         ensure!(number(id).is_some(), "invalid automation chat id");
         if lookup(shared, id)?.is_some_and(|chat| !belongs(&chat, rule)) {
@@ -327,6 +335,7 @@ pub(crate) fn deliver(
                 false,
                 None,
                 profile.into(),
+                serde_json::to_value(resolved).context("record automation chat profile")?,
                 Some(Binding {
                     rule: rule.into(),
                     instructions: instructions.into(),

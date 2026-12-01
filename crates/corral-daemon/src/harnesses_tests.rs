@@ -45,19 +45,23 @@ fn settings_use_cached_host_facts_without_leaking_pi_settings_or_reusing_an_old_
         ),
     )
     .unwrap();
-    let pi = state.join("pi.toml");
+    let fragments = state.join("config");
+    fs::create_dir(&fragments).unwrap();
+    let agents = fragments.join("agents.toml");
     fs::write(
-        &pi,
+        &agents,
         r#"
-[build.profiles.reviewer]
+[profiles.reviewer]
+harness = "pi"
 model = "anthropic-api/claude-opus-5-5"
 effort = "high"
 description = "description-not-served"
-api_key = "credential-not-served"
-[build.profiles.second]
+[profiles.second]
+harness = "pi"
 model = "anthropic-api/claude-opus-5-5"
-effort = ""
-[web]
+[configs.main.delegation]
+children = ["reviewer", "second"]
+[configs.main.web]
 api_key = "another-credential-not-served"
 "#,
     )
@@ -73,13 +77,13 @@ api_key = "another-credential-not-served"
     assert_eq!(custom.executable.as_deref(), executable.to_str());
     assert_eq!(custom.resolved_path.as_deref(), executable.to_str());
     let pi_facts = observed.pi_config.as_ref().unwrap();
-    assert_eq!(pi_facts.path, pi.to_str().unwrap());
+    assert_eq!(pi_facts.path, config.to_str().unwrap());
     assert_eq!(pi_facts.status, PiConfigStatus::Read);
     assert_eq!(
         serde_json::to_value(&pi_facts.child_profiles).unwrap(),
         serde_json::json!([
-            {"name":"reviewer", "model":"anthropic-api/claude-opus-5-5", "effort":"high"},
-            {"name":"second", "model":"anthropic-api/claude-opus-5-5"}
+            {"config":"main", "name":"reviewer", "model":"anthropic-api/claude-opus-5-5", "effort":"high"},
+            {"config":"main", "name":"second", "model":"anthropic-api/claude-opus-5-5"}
         ])
     );
     let projected = serde_json::to_string(&(facts, pi_facts)).unwrap();
@@ -87,11 +91,11 @@ api_key = "another-credential-not-served"
     assert!(!marker.exists());
 
     fs::remove_file(&executable).unwrap();
-    fs::remove_file(&pi).unwrap();
     // Even when the row cache is invalidated, a read cannot update host facts itself.
     shared.publish();
     assert_eq!(settings(&fixture), observed);
 
+    fs::remove_file(&agents).unwrap();
     fs::write(&config, "[harnesses.custom]\ncommand = 'new-command'\n").unwrap();
     shared.refresh_config().unwrap();
     assert!(settings(&fixture).harness_facts.is_none());
@@ -101,8 +105,8 @@ api_key = "another-credential-not-served"
         PiConfigStatus::Missing
     );
     fs::write(
-        &pi,
-        "[build.profiles.legacy]\nmodel = 'anthropic/opus'\nconnection = 'anthropic-api'\n",
+        &agents,
+        "[configs.broken.delegation]\nchildren = ['missing']\n",
     )
     .unwrap();
     sample();

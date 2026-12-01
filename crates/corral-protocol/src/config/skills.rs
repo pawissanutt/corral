@@ -19,20 +19,29 @@ pub enum PiSkillSource {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("required" = ["config"]))]
 pub struct PiSkillsRequest {
+    #[serde(default)]
+    pub config: String,
     pub project: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("required" = ["config", "id"]))]
 pub struct PiSkillGet {
+    #[serde(default)]
+    pub config: String,
     pub project: Option<String>,
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("required" = ["config", "id", "text", "revision"]))]
 pub struct PiSkillPut {
+    #[serde(default)]
+    pub config: String,
     pub project: Option<String>,
     pub id: String,
     pub text: String,
@@ -41,7 +50,10 @@ pub struct PiSkillPut {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("required" = ["config", "name", "enabled", "revision"]))]
 pub struct PiSkillToggle {
+    #[serde(default)]
+    pub config: String,
     pub project: Option<String>,
     pub name: String,
     pub enabled: bool,

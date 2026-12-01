@@ -63,7 +63,8 @@ fn same_profile_does_not_admit_a_stale_policy() {
 fn allocation_survives_failed_launch_and_never_claims_owner_chat() {
     let (_dir, shared) = fixture();
     save_rule(&shared, true, "saved policy");
-    let manual = create(&shared, false, None, "pi".into(), None).unwrap();
+    let recorded = snapshot(&load_config(&shared).unwrap(), "pi").unwrap();
+    let manual = create(&shared, false, None, "pi".into(), recorded, None).unwrap();
     assert!(fire(&shared, Some(&manual.id())).is_err());
     assert_eq!(allocated_chat(&shared, "rule").unwrap(), None);
 

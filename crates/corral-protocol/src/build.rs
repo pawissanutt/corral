@@ -4,6 +4,7 @@ use corral_types::TaskDifficulty;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub const BUILD_PROFILE_V1: &str = "build.profile.v1";
 pub const BUILD_START: &str = "build.start";
 pub const BUILD_REMOVE: &str = "build.remove";
 
@@ -12,7 +13,10 @@ pub const CODE_RESUME: &str = "code.resume";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CodeStart {
-    /// Workspace ACP profile; absent preserves the Pi launcher.
+    /// A workspace `[profiles]` name. Explicit fields override the profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Backward-compatible alias for `profile`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness_profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -29,7 +33,7 @@ pub struct CodeStart {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BuildStart {
-    /// Workspace ACP profile, distinct from the Pi build profile below.
+    /// Backward-compatible alias for `profile`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness_profile: Option<String>,
     /// Agent-native mode ID; absent inherits the profile or agent default.
@@ -51,7 +55,7 @@ pub struct BuildStart {
     /// Ordered list of `<provider>/<model>` routes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fallback: Vec<String>,
-    /// A `[build.profiles]` name. Explicit fields override the profile.
+    /// A workspace `[profiles]` name. Explicit fields override the profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
 }

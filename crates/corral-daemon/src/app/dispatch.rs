@@ -68,6 +68,7 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                         | app::ACP_WORKER_V1
                         | app::SESSION_TRANSCRIPT_V1
                         | app::BUILD_V1
+                        | build::BUILD_PROFILE_V1
                         | app::SYSTEM_V1
                         | wire::host::HOST_V1
                         | wire::detail::STREAM_TERMINAL_V1
@@ -77,12 +78,10 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                         | wire::USAGE_V1
                         | wire::SETTINGS_V1
                         | settings::CONFIG_FILES_V1
+                        | settings::CONFIG_CONFIGS_V1
                         | wire::AUTOMATION_V1
-                        | settings::PI_STARTUP_V1
-                        | settings::PI_APP_STARTUP_V1
-                        | settings::PI_HOSTED_TOOLS_V1
-                        | settings::PI_SKILLS_V1
-                        | settings::PI_HOSTED_TOOL_MODELS_V1
+                        | settings::PI_STARTUP_V2
+                        | settings::PI_APP_STARTUP_V2
                         | wire::CLOSED_V1
                         | app::DOCUMENTS_V1
                         | app::CITATIONS_V1
@@ -209,16 +208,20 @@ pub(crate) fn serve(
         chat::ASSISTANT_WARM => answer!(Ok(assistant::warm(shared, decode(params)?)?)),
         chat::ASSISTANT_SESSION => answer!(Ok(assistant::session(shared, decode(params)?)?)),
         build::CODE_START => answer!({
-            let request = decode_start(shared, topics, params, || device_id().map(|_| ()))?;
-            Ok(builds::start_code(shared, request)?)
+            let start = decode_start(shared, topics, params, builds::start_code, || {
+                device_id().map(|_| ())
+            })?;
+            Ok(start.launch(shared)?)
         }),
         build::CODE_RESUME => answer!({
             let target: control::SessionTarget = decode(params)?;
             Ok(builds::resume_code(shared, &target.id)?)
         }),
         build::BUILD_START => answer!({
-            let request = decode_start(shared, topics, params, || device_id().map(|_| ()))?;
-            Ok(builds::start(shared, request)?)
+            let start = decode_start(shared, topics, params, builds::start, || {
+                device_id().map(|_| ())
+            })?;
+            Ok(start.launch(shared)?)
         }),
         build::BUILD_REMOVE => answer!(Ok(builds::remove(shared, decode(params)?)?)),
         host::SESSION_SEND => answer!(Ok(sessions::send(
@@ -597,13 +600,16 @@ fn decode_start<T: DeserializeOwned>(
     shared: &Shared,
     topics: &Subscriptions<'_>,
     params: Value,
+    prepare: impl FnOnce(&Shared, T) -> Result<builds::StartPlan>,
     require_device: impl FnOnce() -> Result<(), Failure>,
-) -> Result<T, Failure> {
-    if !["harness_profile", "acp_mode"]
-        .iter()
-        .any(|field| params.get(field).is_some_and(|value| !value.is_null()))
-    {
-        return decode(params);
+) -> Result<builds::StartPlan, Failure> {
+    let fallback = params.get("fallback").is_some();
+    let mode = params.get("acp_mode").is_some_and(|mode| !mode.is_null());
+    let request = serde_json::from_value(params)
+        .map_err(|_| Failure::new(ErrorCode::InvalidParams, "Invalid Build or Code request"))?;
+    let start = prepare(shared, request)?;
+    if !start.acp && !mode {
+        return Ok(start);
     }
     require_device()?;
     if !topics.has_session_acp() {
@@ -614,15 +620,13 @@ fn decode_start<T: DeserializeOwned>(
         };
         return Err(Failure::new(ErrorCode::InvalidParams, reason));
     }
-    if params.get("profile").is_some_and(|value| !value.is_null())
-        || params.get("fallback").is_some()
-    {
+    if fallback {
         return Err(Failure::new(
             ErrorCode::InvalidParams,
-            "An ACP start cannot select a Pi build profile or fallback",
+            "An ACP start cannot select a Pi fallback",
         ));
     }
-    decode_acp(params)
+    Ok(start)
 }
 
 fn decode_acp<T: DeserializeOwned>(value: Value) -> Result<T, Failure> {

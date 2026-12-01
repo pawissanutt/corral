@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, Result, anyhow, bail};
 use corral_engine::{
     Check, CheckKind, Config, ConfigProblem, Engine, Role, Run, SessionStatus, Status, Task,
-    store::TaskFilter, usage::UsageSummary,
+    config::set::ConfigFile, store::TaskFilter, usage::UsageSummary,
 };
 use corral_protocol::{
     Health,
@@ -284,6 +284,15 @@ fn read(shared: &Shared, topic: Topic, view: RowView) -> Result<Rows> {
 
 fn settings(shared: &Shared) -> Result<Rows> {
     let document = crate::config::get(shared)?;
+    let files: Vec<_> = std::iter::once(ConfigFile {
+        name: "corral.toml".into(),
+        text: document.toml.clone(),
+    })
+    .chain(document.files.iter().map(|file| ConfigFile {
+        name: file.name.clone(),
+        text: file.toml.clone(),
+    }))
+    .collect();
     let (config, problem, extensions, automations, ask_chat_profile, acp_probes) =
         match crate::config::candidate(&document) {
             Ok(parsed) => (
@@ -291,7 +300,7 @@ fn settings(shared: &Shared) -> Result<Rows> {
                 None,
                 extensions(shared, &parsed),
                 automations(shared, &parsed),
-                crate::assistant::configured_toml(&document.toml)
+                crate::assistant::configured_in(&parsed, &files)
                     .unwrap_or(false)
                     .then(|| crate::assistant::default_profile(shared, &parsed).to_owned()),
                 shared.acp_probes.matching(&parsed),
@@ -507,7 +516,8 @@ pub(super) fn task_rows(engine: &Engine, mut tasks: Vec<Task>) -> Result<Vec<Tas
         .map(|mut task| {
             let (worker, reviewer) = active.remove(&task.id).unwrap_or_default();
             // Preserve the legacy preference for the worker when both are live.
-            let run = worker.or_else(|| reviewer.clone());
+            let mut run = worker.or_else(|| reviewer.clone());
+            let mut reviewer = reviewer;
             let (gate, review) = current_checks(engine, &task, run.as_ref())?;
             let ready =
                 task.status == Status::Review && engine.store.has_ready_since_done(&task.id)?;
@@ -548,7 +558,14 @@ pub(super) fn task_rows(engine: &Engine, mut tasks: Vec<Task>) -> Result<Vec<Tas
                     .map(|(status, count)| StatusCount { status, count })
                     .collect()
             });
+            let profile_changed = run
+                .as_mut()
+                .is_some_and(|run| project_run(&engine.config, run));
+            if let Some(reviewer) = &mut reviewer {
+                project_run(&engine.config, reviewer);
+            }
             Ok(TaskRow {
+                profile_changed,
                 plan_children,
                 recovery_session,
                 task,
@@ -728,9 +745,44 @@ fn projects(engine: &Engine, acp_workbench: bool) -> Result<Vec<ProjectRow>> {
         .collect()
 }
 
+pub(crate) fn profile_changed(
+    config: Option<&Config>,
+    name: &str,
+    snapshot: Option<&serde_json::Value>,
+) -> bool {
+    profile_digest_changed(
+        config,
+        name,
+        snapshot
+            .and_then(|value| value.get("digest"))
+            .and_then(serde_json::Value::as_str),
+    )
+}
+
+pub(crate) fn profile_digest_changed(
+    config: Option<&Config>,
+    name: &str,
+    digest: Option<&str>,
+) -> bool {
+    digest.is_some_and(|digest| {
+        config.is_some_and(|config| {
+            config
+                .resolve_profile(name)
+                .is_ok_and(|profile| profile.digest != digest)
+                || config.resolved(name).is_none()
+        })
+    })
+}
+
+fn project_run(config: &Config, run: &mut Run) -> bool {
+    // The app needs the drift marker, not a copy of a potentially large private agent config.
+    let snapshot = run.profile_snapshot.take();
+    profile_changed(Some(config), &run.profile, snapshot.as_ref())
+}
+
 fn agents(engine: &Engine) -> Result<Vec<AgentRow>> {
     let mut agents = Vec::new();
-    for run in engine.store.live_runs(None)? {
+    for mut run in engine.store.live_runs(None)? {
         if let Some(session) = &run.session {
             let (status, paused) = engine
                 .session_runner()
@@ -738,6 +790,7 @@ fn agents(engine: &Engine) -> Result<Vec<AgentRow>> {
                 .with_context(|| format!("observe session {} {}", run.task, run.id))?;
             if status != SessionStatus::Gone {
                 agents.push(AgentRow {
+                    profile_changed: project_run(&engine.config, &mut run),
                     run,
                     status,
                     paused,

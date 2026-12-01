@@ -4,11 +4,12 @@ use crate::views::json_len;
 use anyhow::anyhow;
 use corral_engine::{
     Config,
-    config::HarnessKind,
+    config::{HarnessKind, ResolvedProfile},
     runner::{
         acp as launcher,
         pi::{BuildLaunch, PiRefusal, PiRunner},
     },
+    write_profile_file,
 };
 use corral_protocol::{
     app::SESSION_PART_MAX,
@@ -23,12 +24,12 @@ use std::{
     thread,
 };
 
-pub(crate) fn start(shared: &Shared, request: BuildStart) -> Result<AssistantRow> {
-    start_host(shared, request, false)
+pub(crate) fn start(shared: &Shared, request: BuildStart) -> Result<StartPlan> {
+    StartPlan::new(shared, request, false)
 }
 
-pub(crate) fn start_code(shared: &Shared, request: CodeStart) -> Result<AssistantRow> {
-    start_host(
+pub(crate) fn start_code(shared: &Shared, request: CodeStart) -> Result<StartPlan> {
+    StartPlan::new(
         shared,
         BuildStart {
             harness_profile: request.harness_profile,
@@ -36,7 +37,7 @@ pub(crate) fn start_code(shared: &Shared, request: CodeStart) -> Result<Assistan
             project: Some(request.project),
             name: request.name,
             here: true,
-            profile: None,
+            profile: request.profile,
             model: request.model,
             effort: request.effort,
             fallback: Vec::new(),
@@ -69,10 +70,104 @@ fn acp_host_executable(_shared: &Shared) -> Result<PathBuf> {
     launcher::host_executable()
 }
 
-fn start_host(shared: &Shared, request: BuildStart, code: bool) -> Result<AssistantRow> {
-    if let Some(profile) = request.harness_profile.as_deref() {
-        return start_acp(shared, &request, profile, code);
+pub(crate) struct StartPlan {
+    config: Config,
+    profile: Option<String>,
+    request: BuildStart,
+    code: bool,
+    pub acp: bool,
+}
+
+impl StartPlan {
+    fn new(shared: &Shared, request: BuildStart, code: bool) -> Result<Self> {
+        if let (Some(profile), Some(alias)) = (&request.profile, &request.harness_profile)
+            && profile != alias
+        {
+            return Err(refuse(
+                "Send one profile, not both profile and harness_profile",
+                vec![],
+            ));
+        }
+        // Read one saved snapshot for routing, project resolution and launch.
+        let config = Config::load(&shared.root().join(crate::STATE_DIR).join("corral.toml"))
+        .map_err(|_| refuse("Session start requires valid saved workspace configuration; check Settings → Configuration", vec![]))?;
+        let startup = &config.startup;
+        let default = if code {
+            startup.profile.as_deref()
+        } else {
+            startup
+                .build_profile
+                .as_deref()
+                .or(startup.profile.as_deref())
+        }
+        .filter(|name| !name.is_empty());
+        let profile = request
+            .profile
+            .as_deref()
+            .or(request.harness_profile.as_deref())
+            .or(default);
+        let acp = match profile.map(|name| (name, config.resolved(name))) {
+            Some((name, Some(resolved))) => match resolved.kind {
+                HarnessKind::Acp => true,
+                HarnessKind::Pi => false,
+                HarnessKind::Command => {
+                    return Err(refuse(
+                        format!("Profile {name:?} cannot run a Build or Code session"),
+                        vec![],
+                    ));
+                }
+            },
+            Some((_, None)) if request.harness_profile.is_some() => {
+                return Err(refuse(
+                    "Select a configured ACP workspace profile in Settings → Configuration",
+                    vec![],
+                ));
+            }
+            Some((name, None)) => {
+                return Err(refuse(
+                    format!("Unknown workspace profile {name:?}"),
+                    vec![],
+                ));
+            }
+            None => false,
+        };
+        let profile = profile.map(str::to_owned);
+        Ok(Self {
+            config,
+            profile,
+            request,
+            code,
+            acp,
+        })
     }
+
+    pub(crate) fn launch(self, shared: &Shared) -> Result<AssistantRow> {
+        let Self {
+            config,
+            profile,
+            request,
+            code,
+            acp,
+        } = self;
+        if acp {
+            let name = profile.as_deref().context("missing ACP start profile")?;
+            return start_acp(shared, &config, &request, name, code);
+        }
+        let profile = profile
+            .as_deref()
+            .map(|name| config.resolve_profile(name))
+            .transpose()?;
+        start_pi(shared, &config, &request, profile.as_ref(), code)
+    }
+}
+
+fn start_pi(
+    shared: &Shared,
+    config: &Config,
+    request: &BuildStart,
+    profile: Option<&ResolvedProfile>,
+    code: bool,
+) -> Result<AssistantRow> {
     if request.acp_mode.is_some() {
         return Err(refuse(
             "Select an ACP workspace profile before setting ACP mode",
@@ -80,9 +175,7 @@ fn start_host(shared: &Shared, request: BuildStart, code: bool) -> Result<Assist
         ));
     }
     let cwd = if let Some(project) = &request.project {
-        shared
-            .root()
-            .join(shared.engine()?.config.effective_project(project)?.path)
+        shared.root().join(config.effective_project(project)?.path)
     } else {
         shared.root().to_owned()
     };
@@ -93,23 +186,29 @@ fn start_host(shared: &Shared, request: BuildStart, code: bool) -> Result<Assist
     let data_root = shared.build_data_root()?;
     let (id, dir) = reserve(&data_root.join("build"))?;
     let socket_root = shared.private_chat_sockets();
-    let launch = BuildLaunch {
-        workspace: shared.root(),
-        cwd: &cwd,
-        data_root: &data_root,
-        socket_root: socket_root.as_deref(),
-        recorded_socket: None,
-        id: &id,
-        resume: false,
-        project: request.project.as_deref(),
-        name: request.name.as_deref(),
-        here: request.here,
-        profile: request.profile.as_deref(),
-        model: request.model.as_deref(),
-        effort: request.effort.as_deref(),
-        fallback: &request.fallback,
-    };
-    let session = match launch_host(shared, launch, code) {
+    let started = (|| {
+        let profile_file = profile
+            .map(|profile| write_profile_file(&dir, profile))
+            .transpose()?;
+        let launch = BuildLaunch {
+            workspace: shared.root(),
+            cwd: &cwd,
+            data_root: &data_root,
+            socket_root: socket_root.as_deref(),
+            recorded_socket: None,
+            id: &id,
+            resume: false,
+            project: request.project.as_deref(),
+            name: request.name.as_deref(),
+            here: request.here,
+            profile_file: profile_file.as_deref(),
+            model: request.model.as_deref(),
+            effort: request.effort.as_deref(),
+            fallback: &request.fallback,
+        };
+        launch_host(shared, launch, code)
+    })();
+    let session = match started {
         Ok(started) => started,
         Err(error) => {
             let error = launch_error(&dir, 0, error);
@@ -129,15 +228,13 @@ fn start_host(shared: &Shared, request: BuildStart, code: bool) -> Result<Assist
 
 fn start_acp(
     shared: &Shared,
+    config: &Config,
     request: &BuildStart,
     profile: &str,
     code: bool,
 ) -> Result<AssistantRow> {
-    if request.profile.is_some() || !request.fallback.is_empty() {
-        return Err(refuse(
-            "An ACP start cannot select a Pi build profile or fallback",
-            vec![],
-        ));
+    if !request.fallback.is_empty() {
+        return Err(refuse("An ACP start cannot select a Pi fallback", vec![]));
     }
     if [
         request.acp_mode.as_deref(),
@@ -157,19 +254,6 @@ fn start_acp(
         .build_ops
         .lock()
         .unwrap_or_else(|err| err.into_inner());
-    // Read one saved snapshot for project resolution and host startup. Do not expose
-    // configuration parser diagnostics: they may quote credential-bearing argv.
-    let config = Config::load(&shared.root().join(crate::STATE_DIR).join("corral.toml"))
-        .map_err(|_| refuse("ACP start requires valid saved workspace configuration; check Settings → Configuration", vec![]))?;
-    if config
-        .resolved(profile)
-        .is_none_or(|resolved| resolved.kind != HarnessKind::Acp)
-    {
-        return Err(refuse(
-            "Select a configured ACP workspace profile in Settings → Configuration",
-            vec![],
-        ));
-    }
     let cwd = if let Some(project) = &request.project {
         let project = config
             .effective_project(project)
@@ -211,9 +295,9 @@ fn start_acp(
         acp_mode: request.acp_mode.as_deref(),
     };
     let started = if code {
-        launcher::start_code_with_host(&config, launch, &host)
+        launcher::start_code_with_host(config, launch, &host)
     } else {
-        launcher::start_build_with_host(&config, launch, &host)
+        launcher::start_build_with_host(config, launch, &host)
     };
     // ACP startup may have made a checkout and durable record even on error.
     // Do not consume raw host logs, delete records, or attempt a Pi launch.
@@ -341,7 +425,7 @@ fn restart_host(shared: &Shared, id: &str, code: bool) -> Result<SessionRelaunch
             project: None,
             name: None,
             here: false,
-            profile: None,
+            profile_file: None,
             model: None,
             effort: None,
             fallback: &[],
@@ -599,13 +683,13 @@ fn discard_reservation(dir: &Path) -> Result<()> {
         let entry = entry.context("read build reservation entry")?;
         if !matches!(
             entry.file_name().to_str(),
-            Some("session.log" | "exit_code")
+            Some("session.log" | "exit_code" | "profile.json")
         ) {
             return Ok(());
         }
     }
     // Only retire the daemon's own staging artifacts, never transcripts or host data.
-    for file in ["session.log", "exit_code"] {
+    for file in ["session.log", "exit_code", "profile.json"] {
         let path = dir.join(file);
         match fs::remove_file(&path) {
             Ok(()) => {}

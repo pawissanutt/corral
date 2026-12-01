@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use corral_engine::{
-    refuse,
+    Config, refuse,
     runner::pi::{Client, Hello, build_session, build_socket},
 };
 use corral_protocol::{
@@ -34,7 +34,7 @@ use operations::oversized_status;
 #[cfg(test)]
 pub(crate) use operations::remove_with;
 pub(crate) use operations::{
-    acp_host_available, relaunch, remove, resume_code, start, start_code, terminate,
+    StartPlan, acp_host_available, relaunch, remove, resume_code, start, start_code, terminate,
 };
 pub(crate) use watch::{WatchRings, WatchedRings, resolve_watch};
 
@@ -76,6 +76,9 @@ struct Record {
     socket: Option<PathBuf>,
     harness: Option<String>,
     harness_profile: Option<String>,
+    profile: Option<String>,
+    #[serde(rename = "profile_digest")]
+    profile_digest: Option<String>,
     route: Option<Route>,
     exit: Option<SavedExit>,
 }
@@ -304,7 +307,8 @@ impl Build {
     }
 
     fn row(self, shared: &Shared, live: Option<&SessionRef>) -> AssistantRow {
-        self.row_with_cards(shared, live).0
+        self.row_with_cards(shared, live, profile_config(shared).as_ref())
+            .0
     }
 
     /// The row and every card its host holds now, for the Inbox.
@@ -312,6 +316,7 @@ impl Build {
         self,
         shared: &Shared,
         live: Option<&SessionRef>,
+        config: Option<&Config>,
     ) -> (AssistantRow, HeldCards) {
         let acp_session = self.acp_session();
         let acp = acp_session
@@ -545,7 +550,14 @@ impl Build {
             title,
             state,
             live_in,
-            profile: acp.and(record.harness_profile),
+            profile_changed: record.profile.as_deref().is_some_and(|name| {
+                crate::views::rows::profile_digest_changed(
+                    config,
+                    name,
+                    record.profile_digest.as_deref(),
+                )
+            }),
+            profile: acp.and(record.harness_profile).or(record.profile),
             connection: None,
             focus: None,
             pending: page.as_ref().map_or(0, |s| s.queue_total),
@@ -660,6 +672,11 @@ pub(crate) fn rows(shared: &Shared) -> Result<Vec<AssistantRow>> {
         .collect())
 }
 
+fn profile_config(shared: &Shared) -> Option<Config> {
+    let state = shared.root().join(crate::STATE_DIR);
+    Config::load(&state.join("corral.toml")).ok()
+}
+
 /// Every build's row and the cards its host holds now.
 pub(crate) fn rows_with_cards(shared: &Shared) -> Result<Vec<(AssistantRow, HeldCards)>> {
     let root = shared.build_data_root()?.join("build");
@@ -681,6 +698,11 @@ pub(crate) fn rows_with_cards(shared: &Shared) -> Result<Vec<(AssistantRow, Held
         (&right.record.updated, &right.record.id).cmp(&(&left.record.updated, &left.record.id))
     });
     records.truncate(MAX_ROWS);
+    let config = records
+        .iter()
+        .any(|build| build.record.profile_digest.is_some())
+        .then(|| profile_config(shared))
+        .flatten();
     Ok(records
         .into_iter()
         .map(|build| {
@@ -689,7 +711,11 @@ pub(crate) fn rows_with_cards(shared: &Shared) -> Result<Vec<(AssistantRow, Held
             } else {
                 build.live(shared).ok().flatten()
             };
-            build.row_with_cards(shared, live.as_ref().map(|(session, _)| session))
+            build.row_with_cards(
+                shared,
+                live.as_ref().map(|(session, _)| session),
+                config.as_ref(),
+            )
         })
         .collect())
 }

@@ -14,6 +14,9 @@ pub struct TaskRow {
     pub task: Task,
     #[schemars(with = "Option<crate::schema_types::Run>")]
     pub run: Option<Run>,
+    /// The recorded launch profile no longer matches the saved profile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub profile_changed: bool,
     #[schemars(with = "Option<crate::schema_types::Check>")]
     pub gate: Option<Check>,
     /// Latest observed attempt, independent of the task status and of the retained check.
@@ -129,6 +132,9 @@ pub struct EffectiveProjectSettings {
 pub struct AgentRow {
     #[schemars(with = "crate::schema_types::Run")]
     pub run: Run,
+    /// The recorded launch profile no longer matches the saved profile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub profile_changed: bool,
     #[schemars(with = "crate::schema_types::SessionStatus")]
     pub status: SessionStatus,
     /// The live Pi host's pause flag, absent when there is no host state.
@@ -154,6 +160,9 @@ pub struct AssistantRow {
     pub state: AssistantState,
     pub live_in: AssistantLocation,
     pub profile: Option<String>,
+    /// The recorded launch profile no longer matches the saved profile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub profile_changed: bool,
     /// Frozen host billing/auth route, not inferred from mutable profile configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
@@ -347,10 +356,10 @@ pub enum HarnessStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PiConfigFacts {
-    /// Absolute path on the daemon host.
+    /// Absolute path to the main workspace config on the daemon host.
     pub path: String,
     pub status: PiConfigStatus,
-    /// Named entries in `[build.profiles]`; does not assert launch eligibility.
+    /// Named delegation children, grouped by their parent config.
     pub child_profiles: Vec<PiChildProfile>,
 }
 
@@ -366,7 +375,10 @@ pub enum PiConfigStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PiChildProfile {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub config: String,
     pub name: String,
+    /// Empty when the child leaves the model unspecified.
     pub model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,

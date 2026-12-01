@@ -2,7 +2,7 @@
 use std::{
     fs::{self, DirBuilder},
     io::{ErrorKind, Write},
-    os::unix::fs::DirBuilderExt,
+    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::PathBuf,
     sync::Mutex,
     time::Duration,
@@ -11,9 +11,10 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use corral_engine::{
     Config, Runner,
-    config::HarnessKind,
-    pi_startup, refuse,
+    config::{HarnessKind, Profile, ResolvedProfile},
+    refuse,
     runner::pi::{self, ChatLaunch, Client, PiRunner},
+    write_profile_file,
 };
 use corral_protocol::{
     assistant::*,
@@ -23,13 +24,16 @@ use corral_protocol::{
 };
 use corral_types::SessionRef;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::inbox_cards::{HeldCards, PendingCard};
 use crate::{builds, sessions, state::Shared, views::NotFound};
 
 pub(crate) mod attachments;
 pub(crate) mod automation;
+mod profiles;
+pub(crate) use profiles::{config, configured, configured_in, default_profile, profile};
+use profiles::{load_config, resolve_chat_profile, snapshot};
 
 #[derive(Default)]
 pub(crate) struct Service {
@@ -42,6 +46,8 @@ pub(crate) struct Service {
 struct Meta {
     quick: bool,
     profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profile_snapshot: Option<Value>,
     task: Option<String>,
     ended: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -203,7 +209,43 @@ impl Chat {
     fn start(&self, shared: &Shared, config: &Config) -> Result<SessionRef> {
         ensure!(!self.meta.ended, "chat has ended");
         let automation = automation::launch_policy(self, config)?;
-        let (harness, profile) = profile(config, &self.meta.profile)?;
+        let snapshot: ResolvedProfile = if let Some(recorded) = &self.meta.profile_snapshot {
+            serde_json::from_value(recorded.clone()).context("decode recorded chat profile")?
+        } else {
+            resolve_chat_profile(config, &self.meta.profile)?
+        };
+        let harness = config
+            .harnesses
+            .get(&snapshot.harness)
+            .filter(|harness| harness.kind(&snapshot.harness) == HarnessKind::Pi)
+            .ok_or_else(|| {
+                refuse(
+                    "The recorded chat profile's Pi harness is unavailable",
+                    vec![],
+                )
+            })?;
+        ensure!(
+            snapshot.kind == HarnessKind::Pi && snapshot.name == self.meta.profile,
+            "invalid recorded chat profile"
+        );
+        // Check the retained directory before writing: the runner's own check happens
+        // after it receives the already-written file.
+        let metadata =
+            fs::symlink_metadata(&self.dir).context("inspect private Pi chat directory")?;
+        ensure!(
+            metadata.is_dir()
+                && metadata.permissions().mode() & 0o777 == 0o700
+                && metadata.uid() == rustix::process::getuid().as_raw(),
+            "Pi chat directory must be owned by this user and have mode 0700"
+        );
+        let profile_file = write_profile_file(&self.dir, &snapshot)?;
+        let profile = Profile {
+            model: snapshot.model,
+            effort: snapshot.effort,
+            args: snapshot.args,
+            fallback: snapshot.fallback,
+            ..Profile::default()
+        };
         let project = self
             .meta
             .task
@@ -217,7 +259,8 @@ impl Chat {
                 dir: &self.dir,
                 socket_root: socket_root(shared).as_deref(),
                 harness,
-                profile,
+                profile: &profile,
+                profile_file: Some(&profile_file),
                 task: self.meta.task.as_deref(),
                 project: project.as_deref(),
                 automation,
@@ -268,135 +311,13 @@ pub(crate) fn resolve(shared: &Shared, scope: &str) -> Result<sessions::Session>
     }
 }
 
-/// Built-ins alone are not an opt-in. A native Pi harness override or named native Pi
-/// profile in corral.toml enables owner chat, independent of automation.
-pub(crate) fn configured(shared: &Shared) -> Result<bool> {
-    configured_toml(&crate::config::get(shared)?.toml)
-}
-
-pub(crate) fn configured_toml(text: &str) -> Result<bool> {
-    let doc: toml::Table = toml::from_str(text).context("parse chat configuration")?;
-    let harness = doc
-        .get("harnesses")
-        .and_then(toml::Value::as_table)
-        .and_then(|harnesses| harnesses.get("pi"));
-    if harness
-        .and_then(toml::Value::as_table)
-        .is_some_and(|harness| harness.contains_key("acp_argv"))
-    {
-        return Ok(false);
-    }
-    let profiles = doc.get("profiles").and_then(toml::Value::as_table);
-    Ok(harness.is_some()
-        || profiles.is_some_and(|profiles| {
-            profiles.values().any(|profile| {
-                profile.as_table().is_some_and(|profile| {
-                    !profile.contains_key("acp_mode")
-                        && profile.get("harness").and_then(toml::Value::as_str) == Some("pi")
-                })
-            })
-        })
-        || (doc
-            .get("defaults")
-            .and_then(toml::Value::as_table)
-            .and_then(|defaults| defaults.get("profile"))
-            .and_then(toml::Value::as_str)
-            == Some("pi")
-            && profiles
-                .and_then(|profiles| profiles.get("pi"))
-                .and_then(toml::Value::as_table)
-                .is_none_or(|profile| !profile.contains_key("acp_mode"))))
-}
-
-fn load_config(shared: &Shared) -> Result<Config> {
-    Config::load(&shared.root().join(crate::STATE_DIR).join("corral.toml"))
-}
-
 fn owner_config(shared: &Shared, scope: &str) -> Result<Config> {
-    if lookup(shared, scope)?.is_some_and(|chat| chat.meta.automation.is_some()) {
+    if lookup(shared, scope)?
+        .is_some_and(|chat| chat.meta.automation.is_some() || chat.meta.profile_snapshot.is_some())
+    {
         return load_config(shared);
     }
     config(shared)
-}
-
-pub(crate) fn config(shared: &Shared) -> Result<Config> {
-    if !configured(shared)? {
-        return Err(refuse(
-            "chat requires a configured Pi harness or profile in corral.toml",
-            vec![],
-        ));
-    }
-    load_config(shared)
-}
-
-pub(crate) fn profile<'a>(
-    config: &'a Config,
-    name: &str,
-) -> Result<(
-    &'a corral_engine::config::Harness,
-    &'a corral_engine::config::Profile,
-)> {
-    let resolved = config
-        .profiles
-        .get_key_value(name)
-        .and_then(|(name, _)| config.resolved(name));
-    match resolved {
-        Some(resolved) if resolved.kind == HarnessKind::Pi => {
-            Ok((resolved.harness, resolved.profile))
-        }
-        Some(resolved) if resolved.kind == HarnessKind::Acp => {
-            Err(refuse("ACP chat profiles are not supported", vec![]))
-        }
-        _ => Err(refuse(
-            format!("chat profile {name:?} must use the Pi harness"),
-            vec![],
-        )),
-    }
-}
-
-fn legacy_default_profile(config: &Config) -> &str {
-    let is_pi = |name: &str| {
-        config
-            .resolved(name)
-            .is_some_and(|resolved| resolved.kind == HarnessKind::Pi)
-    };
-    if let Some(name) = config
-        .defaults
-        .profile
-        .as_deref()
-        .filter(|name| is_pi(name))
-    {
-        name
-    } else {
-        config
-            .profiles
-            .iter()
-            .find(|(name, p)| {
-                is_pi(name)
-                    && (*name != "pi"
-                        || p.model.is_some()
-                        || p.effort.is_some()
-                        || !p.args.is_empty()
-                        || p.fallback
-                            .as_ref()
-                            .is_some_and(|fallback| !fallback.is_empty()))
-            })
-            .map_or("pi", |(name, _)| name.as_str())
-    }
-}
-
-fn saved_default_profile<'a>(shared: &Shared, config: &'a Config) -> Option<&'a str> {
-    let name = pi_startup::read_ask_profile(shared.root()).ok().flatten()?;
-    // A deleted or repurposed profile must not strand new conversations.
-    profile(config, &name).ok()?;
-    config
-        .profiles
-        .get_key_value(&name)
-        .map(|(name, _)| name.as_str())
-}
-
-pub(crate) fn default_profile<'a>(shared: &Shared, config: &'a Config) -> &'a str {
-    saved_default_profile(shared, config).unwrap_or_else(|| legacy_default_profile(config))
 }
 
 fn create(
@@ -404,6 +325,7 @@ fn create(
     quick: bool,
     task: Option<String>,
     profile: String,
+    profile_snapshot: Value,
     automation: Option<automation::Binding>,
 ) -> Result<Chat> {
     if let Some(task) = &task {
@@ -423,6 +345,7 @@ fn create(
                     meta: Meta {
                         quick,
                         profile,
+                        profile_snapshot: Some(profile_snapshot),
                         task,
                         ended: false,
                         automation,
@@ -451,7 +374,18 @@ fn current_on(shared: &Shared, config: &Config, scope: &str, chosen: Option<&str
         ensure_new_quick(scope)?;
         profile(config, choice)?;
     }
-    let start = || chosen.map_or_else(|| default_profile(shared, config).into(), str::to_owned);
+    let start = || chosen.unwrap_or_else(|| default_profile(shared, config));
+    let create_on = |quick, task| {
+        let name = start();
+        create(
+            shared,
+            quick,
+            task,
+            name.into(),
+            snapshot(config, name)?,
+            None,
+        )
+    };
     match lookup(shared, scope)? {
         Some(mut chat) if !chat.meta.ended => match chosen {
             Some(_) if !chat.fresh()? => Err(refuse(
@@ -463,7 +397,8 @@ fn current_on(shared: &Shared, config: &Config, scope: &str, chosen: Option<&str
             _ if chat.fresh()? => {
                 let target = start();
                 if chat.meta.profile != target {
-                    chat.meta.profile = target;
+                    chat.meta.profile_snapshot = Some(snapshot(config, target)?);
+                    chat.meta.profile = target.into();
                     chat.save()?;
                     shared.publish();
                 }
@@ -476,8 +411,8 @@ fn current_on(shared: &Shared, config: &Config, scope: &str, chosen: Option<&str
             vec![],
         )),
         // End starts a new thread, so its profile comes from the workspace, not the ended chat.
-        Some(chat) => create(shared, chat.meta.quick, chat.meta.task, start(), None),
-        None if scope == QUICK_THREAD => create(shared, true, None, start(), None),
+        Some(chat) => create_on(chat.meta.quick, chat.meta.task),
+        None if scope == QUICK_THREAD => create_on(true, None),
         None => Err(NotFound("chat session not found").into()),
     }
 }
@@ -494,11 +429,16 @@ fn ensure_new_quick(scope: &str) -> Result<()> {
 
 impl Chat {
     fn row(self, shared: &Shared) -> Result<AssistantRow> {
-        self.row_with_cards(shared).map(|(row, _)| row)
+        self.row_with_cards(shared, load_config(shared).ok().as_ref())
+            .map(|(row, _)| row)
     }
 
     /// The row and every question card its host holds now, for the Inbox.
-    fn row_with_cards(self, shared: &Shared) -> Result<(AssistantRow, HeldCards)> {
+    fn row_with_cards(
+        self,
+        shared: &Shared,
+        config: Option<&Config>,
+    ) -> Result<(AssistantRow, HeldCards)> {
         let chat = self;
         let fresh = chat.fresh()?;
         let resolved = chat.resolve(shared)?;
@@ -621,6 +561,11 @@ impl Chat {
                 },
                 state,
                 live_in,
+                profile_changed: crate::views::rows::profile_changed(
+                    config,
+                    &chat.meta.profile,
+                    chat.meta.profile_snapshot.as_ref(),
+                ),
                 profile: Some(chat.meta.profile),
                 connection: None,
                 focus: chat.meta.task,
@@ -644,9 +589,10 @@ impl Chat {
 }
 
 pub(crate) fn rows(shared: &Shared, include_builds: bool) -> Result<Vec<AssistantRow>> {
+    let config = load_config(shared).ok();
     let mut rows = records(shared)?
         .into_iter()
-        .map(|chat| chat.row_with_cards(shared))
+        .map(|chat| chat.row_with_cards(shared, config.as_ref()))
         .collect::<Result<Vec<_>>>()?;
     if include_builds {
         rows.extend(builds::rows_with_cards(shared)?);
@@ -738,8 +684,8 @@ pub(crate) fn session(shared: &Shared, operation: AssistantSessionOp) -> Result<
                 .unwrap_or_else(|error| error.into_inner());
             let config = config(shared)?;
             let choice = choice.unwrap_or_else(|| default_profile(shared, &config).into());
-            profile(&config, &choice)?;
-            let chat = create(shared, false, task, choice, None)?;
+            let recorded = snapshot(&config, &choice)?;
+            let chat = create(shared, false, task, choice, recorded, None)?;
             chat.start(shared, &config)?;
             chat.row(shared)
         }
@@ -766,7 +712,7 @@ pub(crate) fn session(shared: &Shared, operation: AssistantSessionOp) -> Result<
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
             let config = owner_config(shared, &thread)?;
-            profile(&config, &choice)?;
+            let recorded = snapshot(&config, &choice)?;
             let mut chat = current(shared, &config, &thread)?;
             if chat.meta.profile != choice {
                 if chat.meta.automation.is_some() {
@@ -792,6 +738,7 @@ pub(crate) fn session(shared: &Shared, operation: AssistantSessionOp) -> Result<
                     }
                 }
                 chat.meta.profile = choice;
+                chat.meta.profile_snapshot = Some(recorded);
                 chat.save()?;
                 if restart {
                     chat.start(shared, &config)?;
