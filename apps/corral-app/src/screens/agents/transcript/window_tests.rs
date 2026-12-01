@@ -238,6 +238,23 @@ fn KeptFixture() -> impl IntoElement {
                     message("b", MessageKind::Agent, vec![picture()]),
                     message("x", MessageKind::Agent, vec![prose(FENCE)]),
                     message("y", MessageKind::Agent, vec![prose(FENCE)]),
+                    // An owner's bubble has no recorded item keys; an older page adds an
+                    // identical image to the front of its record.
+                    Message {
+                        keys: Vec::new(),
+                        ..message(
+                            "o",
+                            MessageKind::Bubble,
+                            if older.get() {
+                                vec![picture(), picture()]
+                            } else {
+                                vec![picture()]
+                            },
+                        )
+                    },
+                    // Two legacy messages with the same anchor and the same fence.
+                    message("dup", MessageKind::Agent, vec![prose(FENCE)]),
+                    message("dup", MessageKind::Agent, vec![prose(FENCE)]),
                 ])
                 .collect(),
         )
@@ -304,6 +321,51 @@ fn a_full_size_image_stays_with_its_item_when_older_rows_arrive() {
     app.settle();
     assert!((width(&mut app, "btn-image-1") - full).abs() < 0.5);
     assert!(width(&mut app, "btn-image-0") <= 480.5);
+}
+
+/// An unkeyed item is known by what it shows and its place among its message's items counted
+/// from the end: an identical image added before it in the same record does not take its state.
+#[test]
+fn an_unkeyed_full_size_image_keeps_its_state_when_an_identical_one_arrives_before_it() {
+    let mut app = start_kept();
+    let small = width(&mut app, "btn-image-3");
+    app.press("id:btn-image-3").unwrap();
+    app.settle();
+    let full = width(&mut app, "btn-image-3");
+    assert!(
+        full > small + 1.0,
+        "pressed, the bubble's image grows ({small} → {full} pt)"
+    );
+    app.press("id:older").unwrap();
+    app.wait_for("id:btn-image-5").unwrap();
+    app.settle();
+    assert!(
+        (width(&mut app, "btn-image-5") - full).abs() < 0.5,
+        "the pressed image stays full size"
+    );
+    assert!(
+        (width(&mut app, "btn-image-4") - small).abs() < 0.5,
+        "the new one is small"
+    );
+}
+
+/// Messages sharing a legacy anchor are told apart by their occurrence among the rows.
+#[test]
+fn a_mermaid_source_opened_in_one_of_two_same_anchor_messages_stays_there_alone() {
+    let mut app = start_kept();
+    app.press("id:btn-mermaid-source >> nth=3").unwrap();
+    app.wait_for("id:mermaid-code").unwrap();
+    for _ in 0..2 {
+        app.press("id:remount").unwrap();
+        app.settle();
+    }
+    app.wait_for("id:mermaid-diagram >> nth=3").unwrap();
+    app.settle();
+    assert_eq!(app.screen().count("id:mermaid-code").unwrap(), 1);
+    assert_eq!(
+        app.screen().count("id:item-5 >> id:mermaid-code").unwrap(),
+        1
+    );
 }
 
 #[test]

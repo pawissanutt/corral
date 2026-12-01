@@ -254,6 +254,7 @@ impl Reader {
                 reader.window.set(None);
                 reader.pinned.set(None);
             });
+            reader.kept.clear();
             if let Some(old) = reader.bound.replace(id) {
                 untracked(|| reader.app.transcript_step(old));
             }

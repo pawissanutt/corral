@@ -240,8 +240,9 @@ pub(super) fn render(
                         })
                     });
                     let key = row.with_untracked(|r| r.key.clone());
+                    let at = key.2;
                     windowed(&geometry, &scope, &anchor, key, keyboard, move |scope| {
-                        message_row(app, scope, message.clone(), shown, cut)
+                        message_row(app, scope, at, message.clone(), shown, cut)
                     })
                 }
             };
@@ -281,9 +282,11 @@ pub(super) fn render(
     }
 }
 
+/// `at` is the message's occurrence among rows sharing its anchor (`rows`).
 fn message_row(
     app: AppState,
     scope: String,
+    at: usize,
     message: Message,
     shown: Memo<Option<(Message, usize)>>,
     cut: Memo<Vec<String>>,
@@ -295,7 +298,16 @@ fn message_row(
         Some(key) => part(&scope, &anchor, key, None, items),
         None => items,
     };
-    let items = || item_list(app, shown, scope.clone(), anchor.clone(), column.clone());
+    let items = || {
+        item_list(
+            app,
+            shown,
+            scope.clone(),
+            anchor.clone(),
+            at,
+            column.clone(),
+        )
+    };
     let footer = move || {
         let shown = computed(move || {
             shown.with(|row| {
@@ -329,7 +341,7 @@ fn message_row(
                             app,
                             &m,
                             vec![
-                                item_list(app, shown, scope.clone(), anchor.clone(), None),
+                                item_list(app, shown, scope.clone(), anchor.clone(), at, None),
                                 footer(),
                             ],
                         )
@@ -449,6 +461,23 @@ struct ItemRow {
     key: (ItemKey, usize),
     number: usize,
     body: MessageItem,
+    /// What an unkeyed item shows, hashed, and its occurrence among the message's items
+    /// showing the same: unchanged when items arrive before or after it (`kept`).
+    shows: (u64, usize),
+}
+
+/// What an unkeyed item shows that something can be opened in, hashed: its words or its
+/// image; its kind for the rest, which keep nothing opened (`kept`).
+fn shows(item: &MessageItem) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    std::mem::discriminant(item).hash(&mut hash);
+    match item {
+        MessageItem::Prose(prose) => prose.markdown.hash(&mut hash),
+        MessageItem::Picture(picture) => (&picture.label, &picture.uri).hash(&mut hash),
+        _ => {}
+    }
+    hash.finish()
 }
 
 fn item_list(
@@ -456,6 +485,7 @@ fn item_list(
     shown: Memo<Option<(Message, usize)>>,
     scope: String,
     anchor: String,
+    at: usize,
     column: Option<String>,
 ) -> AnyElement {
     let listing = computed(move || {
@@ -465,6 +495,20 @@ fn item_list(
             };
             let keyed = message.keys.len() == message.items.len();
             let mut counts = HashMap::new();
+            // Counted from the end: older pages add items to the front of a split record.
+            let mut same = HashMap::new();
+            let mut shown: Vec<(u64, usize)> = message
+                .items
+                .iter()
+                .rev()
+                .map(|item| {
+                    let hash = if keyed { 0 } else { shows(item) };
+                    let count = same.entry(hash).or_insert(0);
+                    *count += 1;
+                    (hash, *count - 1)
+                })
+                .collect();
+            shown.reverse();
             message
                 .items
                 .iter()
@@ -491,6 +535,7 @@ fn item_list(
                         key: (key, *count),
                         number: first + i,
                         body: item.clone(),
+                        shows: shown[i],
                     };
                     *count += 1;
                     row
@@ -508,17 +553,24 @@ fn item_list(
             });
             // What is opened in this item is kept by its place in its message, not by the
             // number rows above it give it (`kept`).
-            let identity = row.with_untracked(|row| {
-                let (key, count) = &row.key;
-                let key = match key {
-                    ItemKey::Recorded(key) => key.clone(),
-                    ItemKey::Fallback(i, _, call) => {
-                        format!("#{i}:{}", call.as_deref().unwrap_or(""))
+            let (in_scope, in_anchor, in_key) = (scope.clone(), anchor.clone(), key.clone());
+            let identity = computed(move || {
+                row.with(|row| {
+                    let (content, count) = match &row.key {
+                        (ItemKey::Recorded(_), count) => (0, *count),
+                        (ItemKey::Fallback(..), _) => row.shows,
+                    };
+                    crate::screens::kept::Item {
+                        scope: in_scope.clone(),
+                        anchor: in_anchor.clone(),
+                        row: at,
+                        key: in_key.clone(),
+                        content,
+                        count,
                     }
-                };
-                format!("{scope}\u{1f}{anchor}\u{1f}{key}\u{1f}{count}")
+                })
             });
-            provide_context(crate::screens::kept::Item(identity));
+            provide_context(crate::screens::kept::Placed(identity));
             let number = computed(move || row.with(|row| row.number));
             // A beat of a reply being written changes only its words. They are drawn in a
             // view that stays; the item is made again only when something else about it
@@ -573,6 +625,8 @@ fn item_list(
                 }
                 // Numbered test IDs are static in NSH; renumber only this inner region on prepend.
                 let number = number.get();
+                // Made again when this row comes to draw another item (`kept::Placed`).
+                identity.with(|_| ());
                 numbered(number, body(app, item, number, place, None))
             });
             match key {
