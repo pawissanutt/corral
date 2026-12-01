@@ -573,7 +573,8 @@ fn migrate_profiles_preserves_model_settings_and_attaches_mcp() {
         startup,
         serde_json::json!({
             "profile": "startup-openai-codex-startup-model",
-            "build_profile": "",
+            // A cleared Build model keeps the migrated settings through model-free `pi`.
+            "build_profile": "pi",
             "ask_profile": "worker",
         })
     );

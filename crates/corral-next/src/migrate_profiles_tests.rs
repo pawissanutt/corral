@@ -67,6 +67,57 @@ fn default_launch_keeps_legacy_settings_without_a_startup_model() {
 }
 
 #[test]
+fn default_launch_does_not_adopt_an_authored_pi_profiles_model() {
+    let files = [ConfigFile {
+        name: MAIN.into(),
+        text: "[profiles.pi]\nharness = \"pi\"\nmodel = \"openai-codex/costly\"\n".into(),
+    }];
+    let mut docs = Documents::read(&files).unwrap();
+    let before = set::parse(&files).unwrap();
+    let legacy = "[bash_rules]\ndeny = [\"rm -rf\"]\n"
+        .parse::<DocumentMut>()
+        .unwrap();
+    migrate_pi(&mut docs, &legacy, &before, None, &mut Plan::default()).unwrap();
+    let after = set::parse(&docs.snapshot(&files).unwrap()).unwrap();
+    let name = after
+        .startup
+        .profile
+        .clone()
+        .expect("a default launch profile");
+    let resolved = after.resolve_profile(&name).unwrap();
+    assert_eq!(resolved.model, None, "{name} adopted a model");
+    let config = resolved.config.expect("the default profile names a config");
+    assert!(config.settings.contains_key("bash_rules"), "{config:?}");
+}
+
+#[test]
+fn cleared_build_model_still_launches_build_with_migrated_settings() {
+    let files = [ConfigFile {
+        name: MAIN.into(),
+        text: String::new(),
+    }];
+    let mut docs = Documents::read(&files).unwrap();
+    let before = set::parse(&files).unwrap();
+    let legacy = "[startup]\nmodel = \"openai-codex/chat\"\nbuild_model = \"\"\n\n[bash_rules]\ndeny = [\"rm -rf\"]\n"
+        .parse::<DocumentMut>()
+        .unwrap();
+    migrate_pi(&mut docs, &legacy, &before, None, &mut Plan::default()).unwrap();
+    let after = set::parse(&docs.snapshot(&files).unwrap()).unwrap();
+    // The daemon's Build default: build_profile, else profile; an empty name means none.
+    let build = after
+        .startup
+        .build_profile
+        .as_deref()
+        .or(after.startup.profile.as_deref())
+        .filter(|name| !name.is_empty())
+        .expect("a Build launch profile");
+    let resolved = after.resolve_profile(build).unwrap();
+    assert_eq!(resolved.model, None, "the cleared Build model came back");
+    let config = resolved.config.expect("Build launches with a config");
+    assert!(config.settings.contains_key("bash_rules"), "{config:?}");
+}
+
+#[test]
 fn migration_rejects_zero_build_parallelism_without_writing_files() {
     let root = tempfile::tempdir().unwrap();
     let state = root.path().join(".corral-next");

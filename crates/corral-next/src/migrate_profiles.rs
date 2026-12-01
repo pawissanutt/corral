@@ -603,7 +603,7 @@ fn add_research(
     matches: &str,
 ) -> Result<()> {
     let name = format!("{kind}-{}", slug(model));
-    add_generated(docs, &name, model, Some("off"))?;
+    add_generated(docs, &name, Some(model), Some("off"))?;
     children.push(name.clone());
     let mut route = Table::new();
     route.insert("match", value(matches));
@@ -625,15 +625,16 @@ fn add_research(
 
 fn migrate_startup(docs: &mut Documents, raw: &dyn TableLike, before: &Config) -> Result<()> {
     // Before migration every default launch read pi.toml. Without a saved startup model,
-    // keep that by defaulting to the built-in `pi` profile, which now carries `main`.
+    // keep that with a model-free Pi profile that now carries `main`.
     let legacy_model = optional_table(raw, "startup")?
         .map(|startup| string(startup, "model"))
         .transpose()?
         .flatten();
     if legacy_model.is_none() && before.startup.profile.is_none() {
+        let name = model_free_main(docs, before)?;
         docs.put(
             &["startup", "profile"],
-            Item::Value(Value::from("pi")),
+            Item::Value(Value::from(name)),
             false,
         )?;
     }
@@ -646,22 +647,13 @@ fn migrate_startup(docs: &mut Documents, raw: &dyn TableLike, before: &Config) -
             continue;
         };
         let name = if old == "build_model" && model.is_empty() {
-            String::new()
-        } else if let Some(name) = before.profiles.keys().find(|name| {
-            before.resolved(name).is_some_and(|resolved| {
-                let profile = resolved.profile;
-                resolved.harness_name == "pi"
-                    && resolved.kind == HarnessKind::Pi
-                    && profile.model.as_deref() == Some(model)
-                    && profile.effort.is_none()
-                    && profile.args.is_empty()
-                    && profile.fallback.is_none()
-                    && profile.service_tier.is_none()
-                    && profile.acp_mode.is_none()
-                    // An unconfigured legacy Pi profile gains main during migration.
-                    && matches!(profile.config.as_deref(), None | Some("main"))
-            })
-        }) {
+            // A cleared Build model chose no model, not no settings: Build still read pi.toml.
+            model_free_main(docs, before)?
+        } else if let Some(name) = before
+            .profiles
+            .keys()
+            .find(|name| plain_pi(before, name, Some(model)))
+        {
             name.clone()
         } else {
             ensure!(
@@ -673,7 +665,7 @@ fn migrate_startup(docs: &mut Documents, raw: &dyn TableLike, before: &Config) -
                 !before.profiles.contains_key(&name),
                 "profiles.{name} already exists and differs from the generated Pi startup profile (model={model:?})"
             );
-            add_generated(docs, &name, model, None)?;
+            add_generated(docs, &name, Some(model), None)?;
             name
         };
         copy(startup, old, &mut selected, new);
@@ -691,10 +683,37 @@ fn migrate_startup(docs: &mut Documents, raw: &dyn TableLike, before: &Config) -
     Ok(())
 }
 
+/// Whether a profile launches exactly as plain Pi with `model` would: the `pi` harness and
+/// nothing else that changes the route, login or billing.
+fn plain_pi(before: &Config, name: &str, model: Option<&str>) -> bool {
+    before.resolved(name).is_some_and(|resolved| {
+        let profile = resolved.profile;
+        resolved.harness_name == "pi"
+            && resolved.kind == HarnessKind::Pi
+            && profile.model.as_deref() == model
+            && profile.effort.is_none()
+            && profile.args.is_empty()
+            && profile.fallback.is_none()
+            && profile.service_tier.is_none()
+            && profile.acp_mode.is_none()
+            // An unconfigured legacy Pi profile gains main during migration.
+            && matches!(profile.config.as_deref(), None | Some("main"))
+    })
+}
+
+/// The model-free Pi profile carrying `main`: `pi` when it is still plain, else `pi-main`.
+fn model_free_main(docs: &mut Documents, before: &Config) -> Result<String> {
+    if plain_pi(before, "pi", None) {
+        return Ok("pi".into());
+    }
+    add_generated(docs, "pi-main", None, None)?;
+    Ok("pi-main".into())
+}
+
 fn add_generated(
     docs: &mut Documents,
     name: &str,
-    model: &str,
+    model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<()> {
     if docs.find(&["profiles", name]).is_some() {
@@ -704,7 +723,7 @@ fn add_generated(
         };
         ensure!(
             get("harness") == Some("pi")
-                && get("model") == Some(model)
+                && get("model") == model
                 && get("effort") == effort
                 && get("config") == Some("main")
                 && get("mode").is_none(),
@@ -714,7 +733,9 @@ fn add_generated(
     }
     let table = docs.table(MAIN, &["profiles", name])?;
     table.insert("harness", value("pi"));
-    table.insert("model", value(model));
+    if let Some(model) = model {
+        table.insert("model", value(model));
+    }
     if let Some(effort) = effort {
         table.insert("effort", value(effort));
     }
