@@ -2,13 +2,13 @@ use corral_protocol::config::{PiAppStartupChange, PiAppStartupRequest};
 use nsh_base::{menu, menu_item};
 use nsh_core::prelude::*;
 
-use super::{AppState, Token, button_row, cell, entry, panel as boxed, space};
+use super::{AppState, Token, button_row, cell, panel as boxed, space};
 use crate::client::requests::{self, ClientRequest};
 use crate::model::{
     Id,
     settings::pi_app_startup::{
         ASK_NOTE, ASK_UNAVAILABLE, BUILD_NOTE, Editor, Slot, ask_available, ask_label, ask_options,
-        effective_ask, unavailable,
+        build_label, build_options, effective_ask, unavailable,
     },
 };
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with, menu_trigger};
@@ -80,7 +80,7 @@ pub(super) fn panel(app: AppState) -> AnyElement {
             return boxed(
                 app,
                 vec![
-                    h3_flush(app, "App startup defaults", Some("pi.toml".into())),
+                    h3_flush(app, "App startup defaults", Some("[startup]".into())),
                     cell(app, reason, Token::Ink3, false).into_element(),
                 ],
             );
@@ -230,7 +230,11 @@ fn ask_section(app: AppState, editor: Signal<Editor>) -> AnyElement {
     boxed(
         app,
         vec![
-            h3_flush(app, "Ask and Chat default", Some("pi.toml".into())),
+            h3_flush(
+                app,
+                "Ask and Chat default",
+                Some("startup.ask_profile".into()),
+            ),
             cell(app, ASK_NOTE, Token::Ink3, false).into_element(),
             control.into_element(),
             effective.into_element(),
@@ -246,26 +250,59 @@ fn ask_section(app: AppState, editor: Signal<Editor>) -> AnyElement {
     )
 }
 
+/// The Build default: a profile that can run a Build session, or none.
 fn build_section(app: AppState, editor: Signal<Editor>) -> AnyElement {
     let loaded = computed(move || editor.with(|editor| editor.saved.is_some()));
     let field = dynamic(move || {
         if !loaded.get() {
             return view().into_element();
         }
+        let draft = editor.with(|editor| editor.build.clone());
+        let options = app.feed.with(build_options);
+        let label = build_label(&options, &draft);
         untracked(|| {
-            entry(
-                app,
-                "field-pi-app-startup-build-model".into(),
-                "Build startup model (provider/model)",
-                move || editor.with(|editor| editor.build.clone()),
-                move |draft| editor.update(|editor| editor.build = draft),
-            )
+            let mut picker = menu()
+                .popup_style(|s| {
+                    s.bg(crate::ui::tokens::color(Token::Surface))
+                        .border_1()
+                        .border_color(crate::ui::tokens::color(Token::Rule2))
+                })
+                .on_open_change(counted(app))
+                .trigger(menu_trigger(
+                    app,
+                    label.clone(),
+                    format!("Build profile: {label}"),
+                    "btn-pi-app-startup-build-profile",
+                ));
+            for (profile, text) in options {
+                let suffix = profile.clone().unwrap_or_else(|| "none".into());
+                picker = picker.child(
+                    menu_item()
+                        .accessibility_label(text.clone())
+                        .on_select(move || {
+                            editor.update(|state| state.build = profile.clone().unwrap_or_default())
+                        })
+                        .cursor_pointer()
+                        .hover(|s| s.bg(crate::ui::tokens::color(Token::Hover)))
+                        .focus(|s| s.bg(crate::ui::tokens::color(Token::Hover)))
+                        .child(
+                            view()
+                                .test_id(&format!("seg-pi-app-startup-build-{suffix}"))
+                                .child(cell(app, text, Token::Ink, false)),
+                        ),
+                );
+            }
+            picker.into_element()
         })
     });
     boxed(
         app,
         vec![
-            h3_flush(app, "Build default (app-managed)", Some("pi.toml".into())),
+            h3_flush(
+                app,
+                "Build default (app-managed)",
+                Some("startup.build_profile".into()),
+            ),
             cell(app, BUILD_NOTE, Token::Ink3, false).into_element(),
             field.into_element(),
             status(app, editor, Slot::Build),

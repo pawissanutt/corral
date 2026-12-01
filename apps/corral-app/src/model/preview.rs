@@ -162,6 +162,7 @@ fn base(now: u64, date: String, clock: String, time_zone: Option<jiff::tz::TimeZ
         USAGE_V1,
         corral_protocol::config::PI_HOSTED_TOOLS_V1,
         corral_protocol::config::PI_SKILLS_V1,
+        corral_protocol::config::CONFIG_CONFIGS_V1,
         SETTINGS_V1,
         ASSISTANT_V1,
         CLOSED_V1,

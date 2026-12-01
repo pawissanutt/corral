@@ -7,6 +7,7 @@ use corral_protocol::{
     config::{PI_APP_STARTUP_V2, PiAppStartupChange, PiAppStartupConfig, PiAppStartupSelection},
 };
 
+use super::kinds::{Catalog, Job};
 use crate::model::{
     Id,
     assistant::{self as live, ModelChoice},
@@ -14,7 +15,8 @@ use crate::model::{
 };
 
 pub const ASK_NOTE: &str = "Used for a new app Ask or Chat only. A chat that already exists, or a profile picked for one chat, keeps its own model and effort. Clear it to fall back to the daemon's default Pi profile.";
-pub const BUILD_NOTE: &str = "Used for new app-managed Build sessions only. Until saved here, Build inherits the terminal startup profile. Clear the field and save to use the built-in default. A model chosen at launch still wins.";
+pub const BUILD_NOTE: &str = "Used for new app-managed Build sessions only, among the profiles that can run a Build session. Until saved here, Build inherits the terminal startup profile. Choose None and save to start Build without a saved profile. A profile chosen at launch still wins.";
+pub const BUILD_CLEAR: &str = "None (no saved Build profile)";
 pub const ASK_CLEAR: &str = "Default Pi profile (not set)";
 pub const ASK_UNAVAILABLE: &str = "App Ask and Chat need a configured Pi harness or profile.";
 
@@ -79,6 +81,40 @@ pub fn ask_label(options: &[(Option<String>, String)], draft: Option<&str>) -> S
         .find(|(name, _)| name.as_deref() == draft)
         .map_or_else(
             || format!("{} — not an eligible Pi profile", draft.unwrap_or_default()),
+            |(_, label)| label.clone(),
+        )
+}
+
+/// The Build choices: none, then every profile whose kind runs a Build session (Pi or ACP),
+/// each with its model and effort as corrald serves them.
+pub fn build_options(feed: &Feed) -> Vec<(Option<String>, String)> {
+    let profiles = feed
+        .settings
+        .as_ref()
+        .and_then(|settings| settings.config.get("profiles"));
+    let fact = |name: &str, key: &str| profiles?.get(name)?.get(key)?.as_str().map(str::to_owned);
+    let mut options = vec![(None, BUILD_CLEAR.to_owned())];
+    for name in Catalog::served(feed).running(Job::Session) {
+        let label = match (fact(&name, "model"), fact(&name, "effort")) {
+            (Some(model), Some(effort)) => format!("{name} — {model} · {effort} effort"),
+            (Some(model), None) => format!("{name} — {model}"),
+            _ => name.clone(),
+        };
+        options.push((Some(name), label));
+    }
+    options
+}
+
+/// The Build selector's words for the draft; a saved profile that can no longer run a Build
+/// session stays visible as the current selection, not as an option.
+pub fn build_label(options: &[(Option<String>, String)], draft: &str) -> String {
+    let draft = draft.trim();
+    let wanted = (!draft.is_empty()).then_some(draft);
+    options
+        .iter()
+        .find(|(name, _)| name.as_deref() == wanted)
+        .map_or_else(
+            || format!("{draft} — cannot run a Build session"),
             |(_, label)| label.clone(),
         )
 }
@@ -242,7 +278,7 @@ impl Editor {
                 } else {
                     "Saved"
                 },
-                saved.build_profile.as_deref().unwrap_or("built-in default")
+                saved.build_profile.as_deref().unwrap_or("none")
             ),
         };
         let line = if self.dirty(slot) {

@@ -1,4 +1,5 @@
-//! Source-bound skill requests and replies, independent of the mounted Settings tab.
+//! Source-bound skill requests and replies, independent of the mounted Settings tab. Every
+//! request names the config Settings › Configuration › Configs shows.
 use super::AppState;
 use crate::client::requests::{self, ClientRequest};
 use crate::model::{
@@ -8,14 +9,15 @@ use crate::model::{
         skills::{self, Context, Editor, Request},
     },
 };
-use corral_protocol::config::{PiSkillGet, PiSkillPut, PiSkillToggle, PiSkillsRequest};
 use nsh_core::prelude::*;
 
+/// The store, the project in scope and the saved config the Configs part shows; none until all
+/// three are known.
 pub(crate) fn context(app: AppState) -> Option<Context> {
-    let store = app.feed.with(|feed| feed.store.clone())?;
+    let store = app.feed.with(|feed| feed.store.clone());
     let project = app.project_scope().project().map(ToString::to_string);
-    let config = app.settings.with(|state| state.agent_config.clone());
-    Some((store, project, config))
+    app.settings
+        .with(|state| skills::context(store, project, &state.config))
 }
 
 pub(crate) fn edit(app: AppState, ctx: &Context, update: impl FnOnce(&mut Editor)) {
@@ -27,7 +29,7 @@ fn send(app: AppState, ctx: &Context, action: impl FnOnce(&mut Editor) -> Option
     if untracked(|| context(app).as_ref() != Some(ctx))
         || app
             .settings
-            .with_untracked(|state| state.config.part != Part::Skills)
+            .with_untracked(|state| state.config.part != Part::Configs)
         || app.feed.with_untracked(skills::unavailable).is_some()
     {
         return;
@@ -52,6 +54,7 @@ fn send(app: AppState, ctx: &Context, action: impl FnOnce(&mut Editor) -> Option
         editor.problem = None;
         editor.pending = Some((Id::from(&request_id), request.clone()));
         if fixture {
+            // The sample's switches live beside its file, which therefore stays as read.
             editor.settle(state.skill_fixture.reply(&request));
         } else if !requests::send(ClientRequest::PiSkills {
             request_id,
@@ -62,74 +65,26 @@ fn send(app: AppState, ctx: &Context, action: impl FnOnce(&mut Editor) -> Option
     });
 }
 
+/// A switched skill changed the configuration set: the editor reads it again unless it holds
+/// unsaved edits, which then hear that the file changed elsewhere.
+fn reread_config(app: AppState) {
+    app.act(app.settings, |state, _| state.reload_config());
+}
+
 pub(crate) fn list(app: AppState, ctx: &Context) {
-    send(app, ctx, |editor| {
-        (!editor.dirty()).then(|| {
-            Request::List(PiSkillsRequest {
-                config: ctx.2.clone(),
-                project: ctx.1.clone(),
-            })
-        })
-    });
+    send(app, ctx, |editor| editor.list(ctx));
 }
 
 pub(crate) fn get(app: AppState, ctx: &Context, id: &str) {
-    send(app, ctx, |editor| {
-        if editor.dirty()
-            || !editor
-                .catalog
-                .as_ref()?
-                .skills
-                .iter()
-                .any(|row| row.id == id)
-        {
-            return None;
-        }
-        if editor.selected.as_deref() != Some(id) {
-            editor.close();
-            editor.selected = Some(id.to_owned());
-        }
-        Some(Request::Get(PiSkillGet {
-            config: ctx.2.clone(),
-            project: ctx.1.clone(),
-            id: id.to_owned(),
-        }))
-    });
+    send(app, ctx, |editor| editor.get(ctx, id));
 }
 
 pub(crate) fn save(app: AppState, ctx: &Context) {
-    send(app, ctx, |editor| {
-        let row = editor.row()?;
-        let saved = editor.saved.as_ref()?;
-        (skills::editable(row) && editor.dirty()).then(|| {
-            Request::Put(PiSkillPut {
-                config: ctx.2.clone(),
-                project: ctx.1.clone(),
-                id: row.id.clone(),
-                text: editor.draft.clone(),
-                revision: saved.revision.clone(),
-            })
-        })
-    });
+    send(app, ctx, |editor| editor.save(ctx));
 }
 
 pub(crate) fn toggle(app: AppState, ctx: &Context) {
-    send(app, ctx, |editor| {
-        let row = editor.row()?;
-        (!editor.dirty() && !row.required && !row.shadowed).then(|| {
-            Request::Toggle(PiSkillToggle {
-                config: ctx.2.clone(),
-                project: ctx.1.clone(),
-                name: row.name.clone(),
-                enabled: !row.enabled,
-                revision: editor
-                    .catalog
-                    .as_ref()
-                    .map(|list| list.revision.clone())
-                    .unwrap_or_default(),
-            })
-        })
-    });
+    send(app, ctx, |editor| editor.toggle(ctx));
 }
 
 pub(super) fn settle(app: AppState) {
@@ -139,23 +94,34 @@ pub(super) fn settle(app: AppState) {
             state
                 .skills
                 .iter()
-                .filter_map(|(ctx, editor)| Some((ctx.clone(), editor.pending.as_ref()?.0.clone())))
+                .filter_map(|(ctx, editor)| {
+                    let (key, request) = editor.pending.as_ref()?;
+                    Some((
+                        ctx.clone(),
+                        key.clone(),
+                        matches!(request, Request::Toggle(_)),
+                    ))
+                })
                 .collect()
         });
         let replies = app.feed.with(|feed| {
             pending
                 .into_iter()
-                .map(|(ctx, key)| {
+                .map(|(ctx, key, toggle)| {
                     let reply = feed.operations.get(&key).filter(|op| !op.loading).cloned();
-                    (ctx, reply)
+                    (ctx, reply, toggle)
                 })
                 .collect::<Vec<_>>()
         });
         let unavailable = reason.get();
         untracked(|| {
-            for (ctx, reply) in replies {
+            for (ctx, reply, toggle) in replies {
                 if let Some(reply) = reply {
+                    let switched = toggle && reply.error.is_none();
                     edit(app, &ctx, |editor| editor.settle(reply));
+                    if switched {
+                        reread_config(app);
+                    }
                 } else if unavailable.is_some() {
                     edit(app, &ctx, |editor| {
                         editor.failed("Connection interrupted. Read again before retrying; unsaved Markdown is kept.".into())

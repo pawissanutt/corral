@@ -1,16 +1,26 @@
-//! The hosted tools selection is saved independently of the corral.toml draft.
-use corral_protocol::config::{PI_HOSTED_TOOLS_V1, PiHostedToolsChange, PiHostedToolsConfig};
+//! One config's hosted tools (`[configs.<name>.hosted_tools]`), saved independently of the
+//! configuration draft through `config.pi_hosted_tools`, which names the config.
+use corral_protocol::config::{
+    CONFIG_CONFIGS_V1, PI_HOSTED_TOOLS_V1, PiHostedToolsChange, PiHostedToolsConfig,
+};
 
 use crate::model::{
     Id,
     daemon::{Feed, Operation},
 };
 
-pub const NOTE: &str = "Takes effect when a host starts or resumes.";
+pub const NOTE: &str = "For sessions of the profiles that use this config. Takes effect when a host starts or resumes.";
+
+/// Where the routes are saved, beside the panel's heading.
+pub fn table(config: &str) -> String {
+    format!("configs.{config}.hosted_tools")
+}
 
 pub fn unavailable(feed: &Feed) -> Option<&'static str> {
     if !feed.ready() {
         Some("Connect to a supported daemon to edit this setting.")
+    } else if !feed.capable(CONFIG_CONFIGS_V1) {
+        Some("This daemon is too old for per-config hosted tools. Update corrald.")
     } else if !feed.capable(PI_HOSTED_TOOLS_V1) {
         Some("This daemon does not expose the Pi hosted tools settings.")
     } else {
@@ -49,6 +59,11 @@ impl Editor {
 
     pub fn pending(&self) -> Option<&Id> {
         self.waiting.as_ref().map(|waiting| &waiting.key)
+    }
+
+    /// The last reply accepted a save, which changed the configuration set.
+    pub fn just_saved(&self) -> bool {
+        self.just_saved
     }
 
     pub fn change(&self) -> Option<PiHostedToolsChange> {
@@ -91,16 +106,21 @@ impl Editor {
             self.just_saved = waiting.saving;
         } else {
             let message = match reply.error.as_ref().map(|error| error.message.as_str()) {
-                Some("pi.toml changed; reload the hosted tools settings before saving") => {
-                    "pi.toml changed. Reload before saving."
+                Some("Saved configuration changed. Reload it before saving.") => {
+                    "The configuration changed. Reload before saving."
+                }
+                Some("Choose a config") => "Choose a saved config.",
+                Some("Check Settings → Configuration") => {
+                    "The configuration does not pass its check. Fix it in Configuration, then reload."
                 }
                 Some(
-                    "pi.toml contains invalid TOML"
-                    | "pi.toml hosted_tools must be a table"
-                    | "pi.toml hosted_tools contains an unknown field"
-                    | "pi.toml hosted_tools.web_search must be off or a search provider/model selector"
-                    | "pi.toml hosted_tools.image_gen must be off or an image provider/model selector",
-                ) => "Invalid hosted tools configuration. Check pi.toml on the host and reload.",
+                    "hosted_tools must be a table"
+                    | "hosted_tools contains an unknown field"
+                    | "hosted_tools.web_search must be off or a search provider/model selector"
+                    | "hosted_tools.image_gen must be off or an image provider/model selector",
+                ) => {
+                    "Invalid hosted tools in this config. Fix its hosted_tools in File and reload."
+                }
                 _ if waiting.saving => "Could not save hosted tools. Reload and try again.",
                 _ => "Could not read hosted tools. Check the daemon connection and reload.",
             };
@@ -124,7 +144,7 @@ impl Editor {
         } else if self.just_saved {
             ("Hosted tools saved.".into(), false)
         } else if self.saved.is_some() {
-            ("Loaded from workspace preferences.".into(), false)
+            ("Loaded from this config.".into(), false)
         } else {
             (String::new(), false)
         }
@@ -319,7 +339,7 @@ mod tests {
             None,
             Some(ClientError {
                 code: "invalid_params".into(),
-                message: "pi.toml changed; reload the hosted tools settings before saving".into(),
+                message: "Saved configuration changed. Reload it before saving.".into(),
             }),
         ));
         assert!(editor.status().1);

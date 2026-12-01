@@ -31,7 +31,8 @@ pub enum Part {
     Artifacts,
     Extensions,
     Automations,
-    Skills,
+    /// `[configs.<name>]`, with the chosen config's skills and hosted tools.
+    Configs,
     /// The whole file as text, for anything the form does not cover.
     File,
 }
@@ -47,7 +48,7 @@ impl Part {
         Part::Extensions,
         Part::File,
         Part::Automations,
-        Part::Skills,
+        Part::Configs,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -61,7 +62,7 @@ impl Part {
             Part::Extensions => "Extensions",
             Part::File => "File",
             Part::Automations => "Automations",
-            Part::Skills => "Skills",
+            Part::Configs => "Configs",
         }
     }
 
@@ -72,6 +73,7 @@ impl Part {
             Part::Profiles => Some("profiles"),
             Part::Harnesses => Some("harnesses"),
             Part::Extensions => Some("extensions"),
+            Part::Configs => Some(super::configs::ROOT),
             _ => None,
         }
     }
@@ -122,6 +124,8 @@ pub enum Edit {
     },
     RemoveEntry(Part, String),
     Rules(RuleEdit),
+    /// Adds or removes one delegation route of the named config.
+    Route(String, super::configs::RouteEdit),
     Automation(super::automation::Change),
     /// The whole file, from the plain-text view.
     File(String),
@@ -322,6 +326,7 @@ impl Editor {
                 document::edit_rules(&mut doc, edit);
                 self.rule_layout(edit, before, document::rule_count(&doc));
             }
+            Edit::Route(name, edit) => self.route(&mut doc, name, edit),
             Edit::Automation(change) => super::automation::apply(&mut doc, change),
             Edit::File(_) => {}
         }
@@ -378,6 +383,29 @@ impl Editor {
             .collect();
         self.reasons
             .retain_mut(|reason| reason.at.as_mut().is_none_or(relocate));
+    }
+
+    /// A config's routes are addressed by position: a new one takes the focus on its text, and
+    /// removing one drops the typed text and reasons held on that config's routes, whose places
+    /// moved.
+    fn route(&mut self, doc: &mut DocumentMut, name: &str, edit: &super::configs::RouteEdit) {
+        use super::configs::{RouteEdit, edit_routes, route, route_count};
+        edit_routes(doc, name, edit);
+        match edit {
+            RouteEdit::Add => {
+                let last = route_count(doc, name).saturating_sub(1);
+                self.added = Some(route(name, last, "match"));
+            }
+            RouteEdit::Remove(_) => {
+                // `configs.<name>.delegation.routes`, without a route's place and key.
+                let routes = route(name, 0, "match").0[..4].to_vec();
+                let under = |path: &Path| path.0.starts_with(&routes);
+                self.raw.retain(|path, _| !under(path));
+                self.invalid.retain(|path| !under(path));
+                self.reasons
+                    .retain(|reason| !reason.at.as_ref().is_some_and(under));
+            }
+        }
     }
 
     fn typed(&mut self, doc: &mut DocumentMut, path: &Path, typed: Typed, text: &str) {
@@ -488,6 +516,7 @@ fn entry_first_key(part: Part) -> &'static str {
     match part {
         Part::Projects => "path",
         Part::Profiles => "harness",
+        Part::Configs => "extends",
         _ => "command",
     }
 }

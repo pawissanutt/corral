@@ -1,4 +1,4 @@
-//! Workspace Pi settings for the explicit local fixture, independent of `corral.toml`.
+//! Per-config hosted tools for the explicit local fixture, kept beside the sample file.
 use corral_protocol::config::{PI_HOSTED_TOOLS, PiHostedToolsConfig, PiHostedToolsRequest};
 
 use crate::model::{
@@ -33,15 +33,26 @@ fn valid(selector: Option<&str>, providers: &[&str]) -> bool {
     })
 }
 
+/// Answers as corrald does for the sample's configs: each `[configs.<name>]` keeps its own
+/// routes, and a request naming no config of the sample file is refused.
 pub fn pi_hosted_tools(feed: &mut Feed, key: Id, request: PiHostedToolsRequest) {
+    let known = feed.settings.as_ref().is_some_and(|settings| {
+        settings
+            .config
+            .get("configs")
+            .and_then(|configs| configs.get(&request.config))
+            .is_some()
+    });
     let current = feed
         .sample_pi_hosted_tools
-        .clone()
+        .get(&request.config)
+        .cloned()
         .unwrap_or_else(|| preferences(None, None));
     let result = match request.change {
+        _ if request.config.is_empty() || !known => Err("Choose a config"),
         None => Ok(current),
         Some(change) if change.revision != current.revision => {
-            Err("pi.toml changed; reload the hosted tools settings before saving")
+            Err("Saved configuration changed. Reload it before saving.")
         }
         Some(change)
             if !valid(
@@ -49,14 +60,15 @@ pub fn pi_hosted_tools(feed: &mut Feed, key: Id, request: PiHostedToolsRequest) 
                 &["openai-codex", "openai", "anthropic", "anthropic-api"],
             ) =>
         {
-            Err("pi.toml hosted_tools.web_search must be off or a search provider/model selector")
+            Err("hosted_tools.web_search must be off or a search provider/model selector")
         }
         Some(change) if !valid(change.image_gen.as_deref(), &["openai", "openai-codex"]) => {
-            Err("pi.toml hosted_tools.image_gen must be off or an image provider/model selector")
+            Err("hosted_tools.image_gen must be off or an image provider/model selector")
         }
         Some(change) => {
             let saved = preferences(change.web_search, change.image_gen);
-            feed.sample_pi_hosted_tools = Some(saved.clone());
+            feed.sample_pi_hosted_tools
+                .insert(request.config.clone(), saved.clone());
             Ok(saved)
         }
     };
@@ -95,7 +107,7 @@ mod tests {
                 &mut feed,
                 key.clone(),
                 PiHostedToolsRequest {
-                    config: String::new(),
+                    config: "coding".into(),
                     change,
                 },
             );

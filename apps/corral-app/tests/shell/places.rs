@@ -189,9 +189,8 @@ fn pi_hosted_tools_form_saves_and_reopens_both_routes() {
     let mut app = preview(phone(), &[]);
     app.press("id:nav-settings").unwrap();
     app.press("id:settings-config").unwrap();
-    app.press("id:tab-config-3").unwrap();
-    let pi = "id:seg-config-harnesses-pi";
-    app.press(pi).unwrap();
+    // Hosted tools belong to a config: the Configs tab shows the first, coding.
+    app.press("id:tab-config-9").unwrap();
     for (tool, provider, model) in [
         ("web-search", "openai-codex", "gpt-6.1-sol"),
         ("image-gen", "openai", "gpt-image-1"),
@@ -207,8 +206,7 @@ fn pi_hosted_tools_form_saves_and_reopens_both_routes() {
     app.wait_for("text:Hosted tools saved.").unwrap();
     app.back().unwrap();
     app.press("id:settings-config").unwrap();
-    app.press("id:tab-config-3").unwrap();
-    app.press(pi).unwrap();
+    app.press("id:tab-config-9").unwrap();
     for (tool, expected) in [("web-search", "gpt-6.1-sol"), ("image-gen", "gpt-image-1")] {
         let id = format!("id:field-pi-hosted-tools-{tool}-model");
         app.wait_for(&id).unwrap();
@@ -422,10 +420,10 @@ fn timeline_keyboard_focus_survives_folding_a_plan_and_selecting_a_lane() {
     app.wait_for("id:task-page").unwrap();
 }
 
-/// Configuration's ten tabs are wider than a phone: swiping the strip brings Skills, the last,
+/// Configuration's ten tabs are wider than a phone: swiping the strip brings Configs, the last,
 /// into view, so a finger can reach it.
 #[test]
-fn phone_config_tabs_scroll_to_skills() {
+fn phone_config_tabs_scroll_to_configs() {
     let config = phone();
     let width = config.viewport.width.0;
     let mut app = preview(config, &[]);
@@ -437,12 +435,12 @@ fn phone_config_tabs_scroll_to_skills() {
         let tab = nodes
             .iter()
             .find(|node| node.test_id.as_deref() == Some("tab-config-9"))
-            .expect("the Skills tab");
+            .expect("the Configs tab");
         tab.bounds.origin.x.0 + tab.bounds.size.width.0
     };
     assert!(right(&mut app) > width, "the strip outgrows the phone");
     app.scroll("id:tab-config-0", Points(2000.0)).unwrap();
-    assert!(right(&mut app) <= width, "Skills scrolls into view");
+    assert!(right(&mut app) <= width, "Configs scrolls into view");
 }
 
 #[test]
@@ -455,7 +453,7 @@ fn skills_fixture_keeps_markdown_drafts_and_switches_read_only_builtins() {
     app.wait_for("id:field-pi-skill-markdown").unwrap();
     assert_eq!(app.screen().count("id:btn-pi-skill-save").unwrap(), 0);
     app.press("id:btn-pi-skill-toggle").unwrap();
-    app.wait_for("text:Enable in workspace").unwrap();
+    app.wait_for("text:Enable in this config").unwrap();
     app.press("id:btn-pi-skill-back").unwrap();
 
     app.press("id:btn-pi-skill-9").unwrap();

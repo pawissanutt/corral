@@ -1,6 +1,7 @@
 //! Settings › Configuration: the `corral.toml` editor. The page reads the file once it opens,
 //! shows one part at a time (Workspace, Projects, Profiles, Harnesses, Routing, Artifacts,
-//! Extensions, Automations, or the whole File as text), and keeps a save bar pinned under it: what is unsaved, Save,
+//! Extensions, Automations, Configs with the chosen config's skills and hosted tools, or the
+//! whole File as text), and keeps a save bar pinned under it: what is unsaved, Save,
 //! Discard and Read again. A refused save leaves the draft and lists its reasons at the top, each
 //! naming a field a button to it (a syntax error's to File), and on the field itself. Over them
 //! the page says when the file changed elsewhere since it was read (with Read again) and when
@@ -16,6 +17,7 @@ use super::{config_profiles, config_routing};
 
 pub(super) mod acp;
 mod automations;
+mod configs;
 mod extensions;
 mod harnesses;
 mod skills;
@@ -44,7 +46,7 @@ const PARTS: [(Part, &str); 10] = [
     (Part::Extensions, "Extensions"),
     (Part::File, "File"),
     (Part::Automations, "Automations"),
-    (Part::Skills, "Skills"),
+    (Part::Configs, "Configs"),
 ];
 
 /// The save bar's measure: the section's, with the 24 pt the bar and the body each pad their
@@ -57,16 +59,7 @@ pub fn screen(app: AppState) -> AnyElement {
         .flex_1()
         .min_h(px(0.0))
         .child(body(app, "settings-body", content(app)))
-        .child(dynamic(move || {
-            let shown = app.settings.with(|s| s.config.part != Part::Skills);
-            untracked(|| {
-                if shown {
-                    save_bar(app)
-                } else {
-                    view().into_element()
-                }
-            })
-        }))
+        .child(save_bar(app))
         .into_element()
 }
 
@@ -77,10 +70,7 @@ pub fn phone(app: AppState) -> PhonePage {
         body: content(app),
         trailing: None,
         bar: Some(PhoneBar {
-            shown: computed(move || {
-                app.settings
-                    .with(|state| state.config.part != Part::Skills && state.config.saved.is_some())
-            }),
+            shown: computed(move || app.settings.with(|state| state.config.saved.is_some())),
             view: save_bar(app),
         }),
         ask: false,
@@ -145,8 +135,13 @@ fn content(app: AppState) -> AnyElement {
             dynamic(move || {
                 let part = selected.get();
                 untracked(|| {
-                    if part == Part::Skills {
-                        skills::panel(app)
+                    if part == Part::Configs {
+                        // The panels stay mounted while the form's shape changes.
+                        view()
+                            .min_w(px(0.0))
+                            .child(document(app, part))
+                            .child(configs::panels(app))
+                            .into_element()
                     } else {
                         document(app, part)
                     }
@@ -330,6 +325,11 @@ fn part(app: AppState, selected: Part, shape: Shape, live: Memo<Live>) -> AnyEle
                 && let Some(listed) = &listed
             {
                 return extensions::part(app, listed, groups, live);
+            }
+            if selected == Part::Configs
+                && let Some(listed) = &listed
+            {
+                return configs::part(app, listed, groups, live);
             }
             let mut parts = Vec::new();
             if let Some(note) = note {

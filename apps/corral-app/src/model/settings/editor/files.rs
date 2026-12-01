@@ -151,6 +151,7 @@ impl Editor {
             Edit::DuplicateProfile { from, .. } => key(&["profiles", from]),
             Edit::RemoveEntry(part, name) => key(&[part.root().unwrap_or_default(), name]),
             Edit::Rules(_) => key(&["routing"]),
+            Edit::Route(name, _) => key(&["configs", name, "delegation"]),
             Edit::Automation(_) => key(&["automation"]),
         };
         self.holder(&path)

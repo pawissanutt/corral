@@ -4,6 +4,7 @@
 pub mod acp;
 pub mod acp_choices;
 pub mod automation;
+pub mod configs;
 pub mod connect;
 pub mod document;
 pub mod editor;
@@ -36,7 +37,4 @@ pub struct State {
     pub acp_probe: acp::Probe,
     pub skills: skills::Editors,
     pub skill_fixture: skills::Fixture,
-    /// The `[configs.<name>]` the per-config panels (skills, hosted tools) act on; empty
-    /// until one is chosen, which corrald refuses.
-    pub agent_config: String,
 }

@@ -11,7 +11,7 @@ use super::acp_choices::Setting;
 use super::document::{self, Path};
 use super::editor::{Editor, Part, Typed};
 use super::kinds::{Catalog, KIND_KEYS, Kind as HarnessKind};
-use super::{extensions, harnesses};
+use super::{configs, extensions, harnesses};
 use crate::model::daemon::Feed;
 
 /// What a field edits.
@@ -248,6 +248,7 @@ pub fn shape(editor: &Editor, feed: &Feed) -> Shape {
                 .as_deref()
                 .map(|name| match part {
                     Part::Extensions => extensions::groups(&doc, name),
+                    Part::Configs => configs::groups(&doc, name),
                     _ => vec![entry(&doc, feed, part, name, &profiles)],
                 })
                 .unwrap_or_default();
@@ -255,6 +256,7 @@ pub fn shape(editor: &Editor, feed: &Feed) -> Shape {
                 Part::Projects => (None, Some("No projects: corral manages no repository yet.")),
                 Part::Profiles => (None, Some("No profiles: dispatch has nothing to run.")),
                 Part::Extensions => (Some(extensions::NOTE), Some(extensions::EMPTY)),
+                Part::Configs => (Some(configs::NOTE), Some(configs::EMPTY)),
                 _ => (None, None),
             };
             (note, Some(entries), groups, empty)
@@ -336,6 +338,7 @@ fn listed(editor: &Editor, doc: &DocumentMut, part: Part) -> Entries {
             Part::Projects => "project",
             Part::Profiles => "profile",
             Part::Extensions => "extension",
+            Part::Configs => "config",
             _ => "harness",
         },
     }
@@ -575,6 +578,7 @@ pub fn anchors(doc: &DocumentMut) -> Vec<Path> {
         anchors.extend(RULE_KEYS.iter().map(|key| Path::rule(index, key)));
     }
     anchors.extend(extensions::anchors(doc));
+    anchors.extend(configs::anchors(doc));
     for (section, keys) in [
         ("agents", &super::automation::AGENT_KEYS[..]),
         ("rules", &super::automation::RULE_KEYS[..]),
@@ -595,6 +599,9 @@ pub fn locate(path: &Path) -> Option<(Part, Option<String>, Option<&'static str>
     let keys: Vec<&Seg> = path.0.iter().collect();
     if matches!(keys.first(), Some(Seg::Key(root)) if root == "extensions") {
         return extensions::locate(&keys);
+    }
+    if matches!(keys.first(), Some(Seg::Key(root)) if root == configs::ROOT) {
+        return configs::locate(&keys);
     }
     match keys.as_slice() {
         [Seg::Key(root), Seg::Key(section), Seg::Key(id), ..] if root == "automation" => {

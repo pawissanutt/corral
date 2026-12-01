@@ -1,15 +1,18 @@
 use super::*;
 use crate::model::daemon::ClientError;
 
+/// The sample's skills: each config switches skills on and off on its own; Markdown files are
+/// shared, as user and project files are.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Fixture {
-    switches: BTreeMap<String, bool>,
+    /// By config, then skill name.
+    switches: BTreeMap<(String, String), bool>,
     files: BTreeMap<String, PiSkillDetail>,
     serial: u64,
 }
 
 impl Fixture {
-    fn catalog(&self, project: Option<&str>) -> PiSkillsCatalog {
+    fn catalog(&self, config: &str, project: Option<&str>) -> PiSkillsCatalog {
         use PiSkillSource::*;
         let mut rows = Vec::new();
         let mut add = |name: &str, source, root: &str| {
@@ -20,7 +23,11 @@ impl Fixture {
                 source,
                 path,
                 editable: matches!(source, User | Project),
-                enabled: self.switches.get(name).copied().unwrap_or(true),
+                enabled: self
+                    .switches
+                    .get(&(config.to_owned(), name.to_owned()))
+                    .copied()
+                    .unwrap_or(true),
                 required: source == Role,
                 shadowed: false,
             });
@@ -84,17 +91,27 @@ impl Fixture {
 
     fn answer(&mut self, request: &Request) -> Result<serde_json::Value, &'static str> {
         use serde_json::json;
+        let config = match request {
+            Request::List(req) => &req.config,
+            Request::Get(req) => &req.config,
+            Request::Put(req) => &req.config,
+            Request::Toggle(req) => &req.config,
+        };
+        // corrald's words for a request that names no config.
+        if config.is_empty() {
+            return Err("Choose a config");
+        }
         match request {
-            Request::List(req) => Ok(json!(self.catalog(req.project.as_deref()))),
+            Request::List(req) => Ok(json!(self.catalog(config, req.project.as_deref()))),
             Request::Get(req) => self
-                .catalog(req.project.as_deref())
+                .catalog(config, req.project.as_deref())
                 .skills
                 .iter()
                 .find(|row| row.id == req.id)
                 .map(|row| json!(self.detail(row)))
                 .ok_or("Skill not found."),
             Request::Put(req) => {
-                let catalog = self.catalog(req.project.as_deref());
+                let catalog = self.catalog(config, req.project.as_deref());
                 let row = catalog
                     .skills
                     .iter()
@@ -114,7 +131,7 @@ impl Fixture {
                 Ok(json!(detail))
             }
             Request::Toggle(req) => {
-                let catalog = self.catalog(req.project.as_deref());
+                let catalog = self.catalog(config, req.project.as_deref());
                 if catalog.revision != req.revision {
                     return Err("The skill catalog changed; reload before switching.");
                 }
@@ -126,8 +143,9 @@ impl Fixture {
                     return Err("This skill cannot be switched.");
                 }
                 self.serial += 1;
-                self.switches.insert(req.name.clone(), req.enabled);
-                Ok(json!(self.catalog(req.project.as_deref())))
+                self.switches
+                    .insert((config.clone(), req.name.clone()), req.enabled);
+                Ok(json!(self.catalog(config, req.project.as_deref())))
             }
         }
     }

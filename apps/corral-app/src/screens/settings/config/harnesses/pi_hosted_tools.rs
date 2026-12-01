@@ -7,7 +7,7 @@ use crate::client::requests;
 use crate::model::{
     Id,
     settings::pi_hosted_tool_models::listable,
-    settings::pi_hosted_tools::{Editor, NOTE, Tool, unavailable},
+    settings::pi_hosted_tools::{Editor, NOTE, Tool, table, unavailable},
 };
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with};
 use crate::ui::kit::text::h3_flush;
@@ -28,8 +28,11 @@ fn send(app: AppState, editor: Signal<Editor>, change: Option<PiHostedToolsChang
     editor.update(|editor| editor.sent(key, saving, sent));
 }
 
-pub(super) fn panel(app: AppState) -> AnyElement {
-    let editor = signal(Editor::default());
+/// The hosted tools of the saved config `config`, which every request names; mounted again
+/// for another config.
+pub(in crate::screens::settings::config) fn panel(app: AppState, config: String) -> AnyElement {
+    let heading = table(&config);
+    let editor = signal(Editor::for_config(config.clone()));
     let reason = computed(move || app.feed.with(unavailable));
     // Another source, store, enrolment or capability set starts over: a draft or a list read
     // from one daemon never reaches another, and replies to the old one are dropped.
@@ -50,10 +53,7 @@ pub(super) fn panel(app: AppState) -> AnyElement {
     effect(move || {
         let ready = source.with(|source| source.1.is_none());
         untracked(|| {
-            let config = app
-                .settings
-                .with_untracked(|state| state.agent_config.clone());
-            editor.set(Editor::for_config(config));
+            editor.set(Editor::for_config(config.clone()));
             if ready {
                 send(app, editor, None);
             }
@@ -68,6 +68,11 @@ pub(super) fn panel(app: AppState) -> AnyElement {
             .with(|feed| feed.operations.get(&key).filter(|op| !op.loading).cloned());
         if let Some(reply) = reply {
             editor.update(|editor| editor.settle(reply));
+            // A save changed the configuration set: the editor reads it again unless it
+            // holds unsaved edits, which then hear that the file changed elsewhere.
+            if !app.automation_preview() && editor.with_untracked(Editor::just_saved) {
+                untracked(|| app.act(app.settings, |state, _| state.reload_config()));
+            }
         }
     });
     models::settle(app, editor);
@@ -147,7 +152,7 @@ pub(super) fn panel(app: AppState) -> AnyElement {
     boxed(
         app,
         vec![
-            h3_flush(app, "Hosted tools", Some("pi.toml".into())),
+            h3_flush(app, "Hosted tools", Some(heading.into())),
             cell(app, NOTE, Token::Ink3, false).into_element(),
             body.into_element(),
         ],

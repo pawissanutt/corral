@@ -1,4 +1,4 @@
-//! The catalog and one complete SKILL.md, with the daemon's exact save target.
+//! One config's skill catalog and one complete SKILL.md, with the daemon's exact save target.
 use corral_protocol::config::{PiSkillRow, PiSkillSource};
 use nsh_core::prelude::*;
 
@@ -27,9 +27,13 @@ pub(super) fn panel(app: AppState) -> AnyElement {
         let reason = reason.get();
         untracked(|| match (ctx, reason) {
             (_, Some(reason)) => cell(app, reason, Token::Ink3, false).into_element(),
-            (None, _) => {
-                cell(app, "Waiting for workspace identity…", Token::Ink3, false).into_element()
-            }
+            (None, _) => cell(
+                app,
+                "Waiting for the workspace and a saved config…",
+                Token::Ink3,
+                false,
+            )
+            .into_element(),
             (Some(ctx), None) => workspace(app, ctx),
         })
     })
@@ -292,7 +296,7 @@ fn detail(
             if dirty {
                 panel = panel.child(cell(
                     app,
-                    "Unsaved Markdown · save or discard before changing workspace availability",
+                    "Unsaved Markdown · save or discard before switching it in this config",
                     Token::Held,
                     false,
                 ));
@@ -322,21 +326,20 @@ fn detail(
         parts.push(
             cell(
                 app,
-                "This workspace only · affects new Pi sessions, not running ones.",
+                "This config only · affects new Pi sessions of the profiles that use it, not running ones.",
                 Token::Ink3,
                 false,
             )
             .into_element(),
         );
-        let policy = if app.automation_preview() {
-            "/preview/corral/.corral-next/pi.toml".to_owned()
-        } else {
-            format!("{}/pi.toml", ctx.0.trim_end_matches('/'))
-        };
         parts.push(
-            mono_cell(app, format!("Workspace policy: {policy}"), Token::Ink3)
-                .test_id("pi-skill-policy-path")
-                .into_element(),
+            mono_cell(
+                app,
+                format!("Config policy: configs.{}.skills", ctx.2),
+                Token::Ink3,
+            )
+            .test_id("pi-skill-policy-path")
+            .into_element(),
         );
         parts.push(
             dynamic(move || {
@@ -345,9 +348,9 @@ fn detail(
                 inline(control(
                     app,
                     if row.enabled {
-                        "Disable in workspace"
+                        "Disable in this config"
                     } else {
-                        "Enable in workspace"
+                        "Enable in this config"
                     },
                     "btn-pi-skill-toggle",
                     blocked,

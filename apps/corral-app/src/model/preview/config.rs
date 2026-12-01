@@ -73,6 +73,27 @@ model = "terra"
 harness = "pi"
 model = "luna"
 effort = "medium"
+config = "coding"            # what its sessions use: [configs.coding]
+
+[mcp.servers.docs]
+command = "docs-mcp"
+
+[configs.coding]
+mcp = ["docs"]
+
+[configs.coding.delegation]
+children = ["pi-luna"]
+review_child = "pi-luna"
+
+[[configs.coding.delegation.routes]]
+match = "Bounded read-only codebase exploration"
+kind = "explore"
+profile = "pi-luna"
+strategy = "prefer_child"
+
+[configs.scout]
+extends = "coding"
+mcp = []                     # no MCP server
 "#;
 
 const PROJECTS: &str = r#"
@@ -454,6 +475,7 @@ fn check(text: &str) -> Result<(), Vec<ConfigProblem>> {
         }
     }
     problems.extend(crate::model::settings::automation::preview_problems(&root));
+    problems.extend(crate::model::settings::configs::preview_problems(&root));
     if problems.is_empty() {
         Ok(())
     } else {

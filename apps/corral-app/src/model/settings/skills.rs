@@ -42,9 +42,21 @@ impl Request {
 pub type Context = (String, Option<String>, String);
 pub type Editors = BTreeMap<Context, Editor>;
 
+/// The skills of the config Settings › Configuration › Configs shows, once corrald has it
+/// saved: every request names that config.
+pub fn context(
+    store: Option<String>,
+    project: Option<String>,
+    config: &super::editor::Editor,
+) -> Option<Context> {
+    Some((store?, project, super::configs::saved_choice(config)?))
+}
+
 pub fn unavailable(feed: &Feed) -> Option<&'static str> {
     if !feed.ready() {
         Some("Connect to the daemon, or open Preview to try Skills.")
+    } else if !feed.capable(CONFIG_CONFIGS_V1) {
+        Some("This daemon is too old for per-config skills. Update corrald.")
     } else if !feed.capable(PI_SKILLS_V1) {
         Some("This daemon does not support Pi skill management.")
     } else {
@@ -77,6 +89,65 @@ impl Editor {
         self.saved
             .as_ref()
             .is_some_and(|saved| saved.text != self.draft)
+    }
+
+    /// Reads the catalog again, unless Markdown is unsaved.
+    pub fn list(&self, ctx: &Context) -> Option<Request> {
+        (!self.dirty()).then(|| {
+            Request::List(PiSkillsRequest {
+                config: ctx.2.clone(),
+                project: ctx.1.clone(),
+            })
+        })
+    }
+
+    /// Opens one listed skill's Markdown.
+    pub fn get(&mut self, ctx: &Context, id: &str) -> Option<Request> {
+        if self.dirty() || !self.catalog.as_ref()?.skills.iter().any(|row| row.id == id) {
+            return None;
+        }
+        if self.selected.as_deref() != Some(id) {
+            self.close();
+            self.selected = Some(id.to_owned());
+        }
+        Some(Request::Get(PiSkillGet {
+            config: ctx.2.clone(),
+            project: ctx.1.clone(),
+            id: id.to_owned(),
+        }))
+    }
+
+    /// Saves the open skill's edited Markdown under the revision it was read at.
+    pub fn save(&self, ctx: &Context) -> Option<Request> {
+        let row = self.row()?;
+        let saved = self.saved.as_ref()?;
+        (editable(row) && self.dirty()).then(|| {
+            Request::Put(PiSkillPut {
+                config: ctx.2.clone(),
+                project: ctx.1.clone(),
+                id: row.id.clone(),
+                text: self.draft.clone(),
+                revision: saved.revision.clone(),
+            })
+        })
+    }
+
+    /// Turns the open skill on or off in the config.
+    pub fn toggle(&self, ctx: &Context) -> Option<Request> {
+        let row = self.row()?;
+        (!self.dirty() && !row.required && !row.shadowed).then(|| {
+            Request::Toggle(PiSkillToggle {
+                config: ctx.2.clone(),
+                project: ctx.1.clone(),
+                name: row.name.clone(),
+                enabled: !row.enabled,
+                revision: self
+                    .catalog
+                    .as_ref()
+                    .map(|list| list.revision.clone())
+                    .unwrap_or_default(),
+            })
+        })
     }
 
     pub fn close(&mut self) {
@@ -151,7 +222,7 @@ pub fn status(row: &PiSkillRow) -> &'static str {
     } else if row.shadowed {
         "Shadowed"
     } else if row.enabled && row.source == PiSkillSource::Project {
-        "Allowed by workspace · session resolves project files"
+        "Allowed by this config · session resolves project files"
     } else if row.enabled {
         "Enabled"
     } else {
@@ -167,11 +238,39 @@ pub fn editable(row: &PiSkillRow) -> bool {
 mod tests {
     use super::*;
 
+    /// Skills act on one `[configs.<name>]`: corrald refuses a request without its name, so
+    /// every request the panel sends names the config chosen in the Configs tab.
+    #[test]
+    fn skills_requests_name_the_config_chosen_in_the_configs_tab() {
+        use crate::model::settings::editor::{self, Part};
+        let text = "[configs.main]\n\n[configs.scout]\nextends = \"main\"\n";
+        let mut config = editor::Editor {
+            saved: Some(text.into()),
+            draft: text.into(),
+            ..Default::default()
+        };
+        config.chosen.insert(Part::Configs, "scout".into());
+        let ctx = context(Some("store".into()), None, &config).unwrap();
+        assert_eq!(ctx.2, "scout");
+
+        let mut fixture = Fixture::default();
+        let mut panel = Editor::default();
+        let list = panel.list(&ctx).unwrap();
+        panel.pending = Some((Id::from("list"), list.clone()));
+        panel.settle(fixture.reply(&list));
+        let id = panel.catalog.as_ref().unwrap().skills[0].id.clone();
+        let get = panel.get(&ctx, &id).unwrap();
+        let toggle = panel.toggle(&ctx).unwrap();
+        for request in [list, get, toggle] {
+            assert_eq!(request.wire().1["config"], "scout", "{request:?}");
+        }
+    }
+
     #[test]
     fn stale_shared_file_write_leaves_the_draft_and_original_revision_intact() {
         let mut fixture = Fixture::default();
         let list = Request::List(PiSkillsRequest {
-            config: String::new(),
+            config: "main".into(),
             project: None,
         });
         let catalog = fixture.reply(&list).decode::<PiSkillsCatalog>().unwrap();
@@ -182,14 +281,14 @@ mod tests {
             .unwrap();
         let id = row.id.clone();
         let get = Request::Get(PiSkillGet {
-            config: String::new(),
+            config: "main".into(),
             project: None,
             id: id.clone(),
         });
         let saved = fixture.reply(&get).decode::<PiSkillDetail>().unwrap();
         let put = |project, text| {
             Request::Put(PiSkillPut {
-                config: String::new(),
+                config: "main".into(),
                 project,
                 id: id.clone(),
                 text,
