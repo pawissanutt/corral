@@ -225,9 +225,10 @@ fn valid_profile(name: &str) -> bool {
     !name.is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
 }
 
+/// Check the whole saved file set: profiles may name configs defined only in fragments.
 fn load(root: &Path) -> Option<Config> {
-    let doc = super::get_at(root).ok()?;
-    Config::check(root, &doc.toml).ok()
+    let files = corral_engine::config::set::read(&root.join(crate::STATE_DIR)).ok()?;
+    Config::check_files(root, &files).ok()
 }
 
 fn finish(
@@ -493,6 +494,25 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn acp_probe_loads_config_whose_main_file_needs_a_fragment() {
+        let fixture = crate::tests::Fixture::new();
+        let state = fixture.root().join(crate::STATE_DIR);
+        fs::write(
+            state.join("corral.toml"),
+            format!("{CONFIG}[defaults]\nprofile = 'split'\n"),
+        )
+        .unwrap();
+        fs::create_dir(state.join("config")).unwrap();
+        fs::write(
+            state.join("config/x.toml"),
+            "[profiles.split]\nharness = 'pi'\n",
+        )
+        .unwrap();
+        let config = load(fixture.root()).expect("saved file set is valid");
+        assert!(Effective::get(&config, "fixture").is_some());
     }
 
     #[test]
