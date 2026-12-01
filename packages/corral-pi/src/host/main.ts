@@ -49,6 +49,8 @@ interface HostOverrides {
   publishResume?: () => void;
   onHandover?: () => void;
   build?: BuildContext;
+  /** The command herdr runs to reopen this session in its pane after herdr restarts. */
+  herdrResume?: readonly string[];
 }
 
 export async function runHost(config: HostConfig, overrides: HostOverrides = {}): Promise<void> {
@@ -264,7 +266,8 @@ async function runSession(config: HostConfig, overrides: HostOverrides, events: 
     ...(childProfiles ? { childProfiles } : {}),
     modules, client, events, network,
     ...(overrides.build ? { build: overrides.build } : {}),
-    ...(pane ? herdrLifecycle(process.env, pane, config.identity, events, config.local?.headless || headlessEnabled(config.capabilities)) : {}),
+    ...(pane ? herdrLifecycle(process.env, pane, config.identity, events, config.local?.headless || headlessEnabled(config.capabilities),
+      overrides.herdrResume) : {}),
     sessionManager,
     ...(codeHandoff ? { codeHandoff } : {}),
   });

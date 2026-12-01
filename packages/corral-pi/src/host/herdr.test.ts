@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { EventLog } from "../bridge/events.ts";
 import type { HostIdentity } from "../roles/types.ts";
 import {
-  AGENT, HerdrLifecycle, SEQ_SHIFT, SOURCE, TOKENS, herdrLifecycle, herdrTarget,
+  AGENT, HerdrLifecycle, SEQ_SHIFT, SOURCE, TOKENS, herdrLifecycle, herdrResumeArgv, herdrTarget,
 } from "./herdr.ts";
 import { nextEvent } from "../../test/support/wait.ts";
 
@@ -294,4 +294,25 @@ test("a host bound at a later time is not overwritten by an earlier host's repor
   await model.until(5);
   await first.close();
   expect(model.shown()).toEqual([AGENT, "idle", "corral-pi worker T-7/R2"]);
+});
+
+test("state reports end with the resume command after --seq; release carries none", async () => {
+  const herdr = new GatedHerdr();
+  const resume = ["corral-pi", "code", "--resume", "C-1", "--data-dir", "/d/a b"];
+  const adapter = new HerdrLifecycle({ bin: "/opt/herdr", pane: "w1:p4" }, WORKER, () => {}, herdr.run, resume);
+  bind(adapter);
+  await herdr.drain(2);
+  expect(herdr.calls[1]?.slice(-9)).toEqual(["--seq", `${BASE + 2n}`, "--", ...resume]);
+  expect(herdr.calls[0]).not.toContain("--");
+
+  const closed = adapter.close();
+  await herdr.drain(4);
+  await closed;
+  expect(herdr.calls.slice(2).some((call) => call.includes("--"))).toBeFalse();
+});
+
+test("a resume command herdr would refuse is not offered", () => {
+  expect(herdrResumeArgv(["corral-pi", "build", "--resume", "B-1"])).toHaveLength(4);
+  expect(herdrResumeArgv(["corral-pi", "build", "--data-dir", "/home/o'neil"])).toEqual([]);
+  expect(herdrResumeArgv(["/abs/corral-pi", "build"])).toEqual([]);
 });

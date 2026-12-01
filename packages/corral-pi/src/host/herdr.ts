@@ -45,13 +45,25 @@ export function herdrTarget(env: NodeJS.ProcessEnv, pane: string): HerdrTarget |
  */
 export function herdrLifecycle(
   env: NodeJS.ProcessEnv, pane: string, identity: HostIdentity, events: EventLog, headless: boolean,
+  resume: readonly string[] = [],
 ): { herdr?: HerdrLifecycle } {
   const target = headless ? "headless" : herdrTarget(env, pane);
   if (typeof target === "string") {
     events.emit("herdr_reporting_off", { reason: target });
     return {};
   }
-  return { herdr: new HerdrLifecycle(target, identity, (kind, data) => events.emit(kind, data)) };
+  const accepted = herdrResumeArgv(resume);
+  if (resume.length > 0 && !accepted.length) events.emit("herdr_resume_off", { reason: "unsupported_argument" });
+  return { herdr: new HerdrLifecycle(target, identity, (kind, data) => events.emit(kind, data), runHerdr, accepted) };
+}
+
+/**
+ * The command herdr types into the restored pane after it restarts. Herdr 0.9.5 refuses an argv
+ * with an apostrophe and then drops the whole state report, so such a command is not offered.
+ */
+export function herdrResumeArgv(argv: readonly string[]): readonly string[] {
+  if (!argv.length || !/^[A-Za-z0-9._-]+$/.test(argv[0] ?? "")) return [];
+  return argv.some((arg) => arg.includes("'") || /[\0\n\r]/.test(arg)) ? [] : argv;
 }
 
 export const runHerdr: HerdrRunner = (bin, args) => new Promise((resolve, reject) => {
@@ -74,6 +86,8 @@ type Call = {
   readonly state?: HerdrState;
   /** A state call's state and message as sent. */
   readonly signature?: string;
+  /** Herdr's resume argv; it follows `--`, after every option including `--seq`. */
+  readonly resume?: readonly string[];
 };
 
 export class HerdrLifecycle {
@@ -97,6 +111,8 @@ export class HerdrLifecycle {
     private readonly identity: HostIdentity,
     private readonly emit: (kind: string, data: Record<string, unknown>) => void,
     private readonly run: HerdrRunner = runHerdr,
+    /** Sent with each state report; herdr keeps it until `release-agent`, so a graceful exit is not resumed. */
+    private readonly resume: readonly string[] = [],
   ) {}
 
   bind(binding: HerdrBinding): void {
@@ -205,7 +221,7 @@ export class HerdrLifecycle {
     const message = this.message(state);
     return { op: "state", state, signature, args: ["pane", "report-agent", this.target.pane, "--source", SOURCE, "--agent", AGENT,
       "--state", state, "--agent-session-id", binding.sessionId, "--agent-session-path", binding.sessionFile,
-      ...(message ? ["--message", message] : [])] };
+      ...(message ? ["--message", message] : [])], ...(this.resume.length ? { resume: this.resume } : {}) };
   }
 
   private identityCall(sessionId: string): Call {
@@ -226,7 +242,7 @@ export class HerdrLifecycle {
     const seq = (binding.base + ++this.used).toString();
     this.stats.calls++;
     try {
-      await this.run(this.target.bin, [...call.args, "--seq", seq]);
+      await this.run(this.target.bin, [...call.args, "--seq", seq, ...(call.resume ? ["--", ...call.resume] : [])]);
     } catch (error) {
       this.failed(call.op, error instanceof Error ? error.message : String(error));
       return false;

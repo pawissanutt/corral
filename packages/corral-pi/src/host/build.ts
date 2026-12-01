@@ -354,7 +354,11 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
       } finally { closeWriters(); }
     });
     cleanupOwnsLock = true;
-    await runHost(config, { build, publishResume, codeBootstrap: bootstrap, prepareHandoff, commitHandoff: async next => {
+    // After a herdr restart, the restored pane reopens this session as the owner would.
+    const herdrResume = ["corral-pi", command, "--resume", record.id, "--data-dir", launch.dataRoot,
+      ...(launch.corral && launch.corral !== "corral-next" ? ["--corral", launch.corral] : []),
+      ...(config.noFallback ? ["--no-fallback"] : [])];
+    await runHost(config, { build, publishResume, codeBootstrap: bootstrap, prepareHandoff, herdrResume, commitHandoff: async next => {
       await sendCodeLaunch(next);
       handingOff = true;
     }, onHandover: () => { handingOff = true; } });
