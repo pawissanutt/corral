@@ -2,8 +2,12 @@ import { ScrollView, matchesKey, truncateToWidth, visibleWidth, type TuiMouseEve
 import type { BoardPlan, BoardTaskStatus } from "../build/types.ts";
 import { renderBoard, type BoardAction } from "./build/board-view.ts";
 import { keyCap, spinner } from "./frame.ts";
-import { planStepDetail, STEP_GLYPH, WAIT_GLYPH, type PlanSource } from "./plan-detail.ts";
+import { planWaitsByStep, STEP_GLYPH, WAIT_GLYPH, type PlanSource } from "./plan-detail.ts";
 import { plainLabel, PANEL_BG, PANEL_BLUE, PANEL_MUTED, PANEL_SELECTED, PANEL_SUCCESS, PANEL_TEXT, PANEL_WARNING, RESET } from "./panels-view.ts";
+import { RowMemo } from "./row-memo.ts";
+
+/** Formatted rows of recent paints: an unchanged row is reused, a spinner or changed row is formatted again. */
+const ROWS = new RowMemo();
 
 export type PlanDocument = { readonly phase: "off" | "planning" }
   | { readonly phase: "review" | "approved"; readonly title: string; readonly revision: number };
@@ -38,8 +42,11 @@ export function renderPlanPage(data: PlanPageData, key: string | undefined, widt
     const active = target !== undefined && target.key === selected?.key && !cap, base = (active ? PANEL_SELECTED : PANEL_BG) + PANEL_TEXT;
     if (target) hits.set(lines.length, [{ target }]);
     if (active) selectedRow = lines.length;
-    const content = truncateToWidth((active ? (options.focused ? PANEL_BLUE : PANEL_MUTED) + "▌" : " ") + text, width, "…");
-    lines.push(base + content.replaceAll(RESET, RESET + base) + " ".repeat(Math.max(0, width - visibleWidth(content))) + RESET);
+    const bar = active ? (options.focused ? PANEL_BLUE : PANEL_MUTED) + "▌" : " ";
+    lines.push(ROWS.get(`${width}\0${base}\0${bar}${text}`, () => {
+      const content = truncateToWidth(bar + text, width, "…");
+      return base + content.replaceAll(RESET, RESET + base) + " ".repeat(Math.max(0, width - visibleWidth(content))) + RESET;
+    }));
   };
   const heading = (text: string, meta = "") => { if (lines.length && !options.short) push(""); push(`\x1b[1m${text}\x1b[22m${meta}`); };
   const document = data.document;
@@ -57,6 +64,7 @@ export function renderPlanPage(data: PlanPageData, key: string | undefined, widt
   if (!progress) push(` ${PANEL_MUTED}No steps yet.`);
   else {
     let running = 0;
+    const waits = planWaitsByStep(progress);
     for (const phase of progress.phases) {
       push(` ${PANEL_MUTED}${plainLabel(phase.label)}`);
       for (const step of phase.steps) {
@@ -64,7 +72,7 @@ export function renderPlanPage(data: PlanPageData, key: string | undefined, widt
         const color = state === "done" ? PANEL_SUCCESS : state === "in_progress" ? PANEL_BLUE : PANEL_MUTED;
         const label = state === "done" || state === "dropped" ? PANEL_MUTED : PANEL_TEXT;
         push(`   ${color}${glyph} ${label}${plainLabel(step.label)}`, stepTarget(step.id));
-        for (const wait of planStepDetail(progress, step.id)?.waits ?? []) {
+        for (const wait of waits.get(step.id) ?? []) {
           const lead = wait.kind === "owner" ? `${PANEL_WARNING}${WAIT_GLYPH.owner} waits for you: ` : `${PANEL_MUTED}${WAIT_GLYPH.event} waits for `;
           push(`     ${lead}${wait.text}`);
         }

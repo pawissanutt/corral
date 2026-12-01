@@ -47,6 +47,8 @@ const PLACE: OverlayOptions = { width: "96%", maxHeight: "96%", anchor: "center"
 /** Unchanged lines kept around a change, and the rows from which the options take a row each. */
 const CONTEXT = 2, FULL_ROWS = 24;
 const LABEL = 32;
+/** Layouts kept for widths and modes drawn recently. */
+const LAYOUTS = 3;
 
 const sectionName = (section: PlanSection) => plainLabel(section.title) || "Introduction";
 /** Styled text clipped to `width` cells and padded to it. */
@@ -81,6 +83,10 @@ export class PlanView implements Component {
   private readonly removed: readonly PlanSection[];
   private mode: Mode = "read";
   private built: Built | undefined;
+  /** Recently drawn layouts by mode and width, so a resize back to a width reuses its rows. */
+  private readonly layouts = new Map<string, Built>();
+  /** Each section's Markdown, created on first draw; it keeps the section's parsed tokens across widths. */
+  private drawers: Markdown[] = [];
   /** The drawn document no longer matches what it shows (a mark, the theme): the next frame draws it again. */
   private stale = false;
   /** The section `[`, `]` or a click went to; scrolling by rows gives the place back to the rows on screen. */
@@ -130,8 +136,20 @@ export class PlanView implements Component {
     const was = this.built, at = was ? this.current(was) : undefined, began = at === undefined ? undefined : was?.starts[at];
     const into = began === undefined ? 0 : Math.max(0, this.top - began);
     this.stale = false;
+    const key = `${this.mode}:${width}`;
+    this.built = this.layouts.get(key) ?? this.draw(width);
+    // Most recently used last; a resize back and forth between a few widths keeps each one's rows.
+    this.layouts.delete(key); this.layouts.set(key, this.built);
+    for (const old of this.layouts.keys()) { if (this.layouts.size <= LAYOUTS) break; this.layouts.delete(old); }
+    const start = at === undefined ? undefined : this.built.starts[at];
+    if (was) this.top = start === undefined ? 0 : start + into;
+    return this.built;
+  }
+  /** The document's rows for one width in the current mode. */
+  private draw(width: number): Built {
     const rows: string[] = [], starts: (number | undefined)[] = this.sections.map(() => undefined);
-    const drawn = (text: string) => new Markdown(text, 0, 0, this.theme()).render(width);
+    // One Markdown per section keeps its parsed tokens, so another width styles and wraps again but does not parse.
+    const drawn = (index: number) => (this.drawers[index] ??= new Markdown(this.sections[index]!.text, 0, 0, this.theme())).render(width);
     // One at a time: a long section draws more rows than a call takes arguments.
     const add = (more: readonly string[]) => { for (const row of more) rows.push(row); };
     const head = (mark: string, color: string, section: PlanSection, note: string) =>
@@ -145,7 +163,7 @@ export class PlanView implements Component {
         if (rows.length) rows.push("");
         starts[index] = rows.length;
         if (this.quoted.has(index)) rows.push(PANEL_BLUE + "✎ marked for your feedback" + PANEL_TEXT);
-        add(drawn(section.text));
+        add(drawn(index));
       });
     } else {
       this.sections.forEach((section, index) => {
@@ -153,16 +171,13 @@ export class PlanView implements Component {
         if (change === "same") return;
         if (rows.length) rows.push("");
         starts[index] = rows.length;
-        if (change === "added" || !old) { rows.push(head("+", PANEL_SUCCESS, section, "new section")); add(drawn(section.text)); }
+        if (change === "added" || !old) { rows.push(head("+", PANEL_SUCCESS, section, "new section")); add(drawn(index)); }
         else { rows.push(head("~", PANEL_WARNING, section, "changed")); add(diffRows(old.text, section.text, width)); }
       });
       for (const gone of this.removed) rows.push(...(rows.length ? [""] : []), head("-", PANEL_ERROR, gone, "removed"));
       if (!rows.length) rows.push(PANEL_MUTED + `Nothing changed since revision ${this.input.revision - 1}.` + PANEL_TEXT);
     }
-    this.built = { width, mode: this.mode, rows, starts };
-    const start = at === undefined ? undefined : starts[at];
-    if (was) this.top = start === undefined ? 0 : start + into;
-    return this.built;
+    return { width, mode: this.mode, rows, starts };
   }
   /** The section being read: the one a jump went to, else the last shown one that starts at or above the view's first row. */
   private current(built: Built): number | undefined {
@@ -378,7 +393,7 @@ export class PlanView implements Component {
       if (at === undefined) return;
       if (!this.quoted.delete(at)) this.quoted.add(at);
       // The mark is a row of the document: it is drawn again, and the reader stays in the section.
-      this.stale = true;
+      this.layouts.clear(); this.stale = true;
       this.changed();
     }
   }
@@ -412,7 +427,8 @@ export class PlanView implements Component {
     }
     return { handled: true };
   }
-  invalidate(): void { this.stale = true; }
+  /** The theme may have changed: every section is styled again. */
+  invalidate(): void { this.drawers = []; this.layouts.clear(); this.stale = true; }
 }
 
 /**

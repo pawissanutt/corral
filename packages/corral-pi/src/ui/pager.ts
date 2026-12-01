@@ -38,6 +38,8 @@ export interface PagerInput {
 
 /** Share of the terminal's rows the frame may take; the overlay itself allows 85%. */
 const SHARE = 0.8;
+/** Drawn widths each line set keeps. */
+const LAYOUTS = 3;
 export const PAGER_PLACE: OverlayOptions = { width: "90%", maxHeight: "85%", anchor: "center" };
 const RESET = "\x1b[0m";
 /** The key `d` presses when `raw` is set; Esc's own cap. */
@@ -60,6 +62,8 @@ interface Sheet {
   readonly wrap: boolean;
   rows: readonly Row[];
   builtFor: number;
+  /** Rows drawn for recent inner widths; the source never changes, so a resize back to a width reuses its rows. */
+  readonly layouts: Map<number, readonly Row[]>;
   /** The source line at the top (`source.length` = pinned to the end), so the place survives a resize. */
   anchor: number;
   /** The wanted top row; drawn clamped to the current height, so shrinking and growing back keeps it. */
@@ -149,8 +153,8 @@ export class PagerView implements Component {
   constructor(private readonly input: PagerInput, private readonly terminalRows: () => number,
     private readonly changed: () => void, private readonly done: (key?: string) => void) {
     const blank = { rows: [], builtFor: -1, offset: 0, top: 0, max: 0, page: 1 };
-    this.readable = { ...blank, source: lines(input.lines, false), exact: false, wrap: input.wrap === true, anchor: Math.max(0, Math.trunc(input.start ?? 0)) };
-    this.exact = input.raw ? { ...blank, source: lines(input.raw, true), exact: true, wrap: true, anchor: 0 } : undefined;
+    this.readable = { ...blank, layouts: new Map(), source: lines(input.lines, false), exact: false, wrap: input.wrap === true, anchor: Math.max(0, Math.trunc(input.start ?? 0)) };
+    this.exact = input.raw ? { ...blank, layouts: new Map(), source: lines(input.raw, true), exact: true, wrap: true, anchor: 0 } : undefined;
     this.shown = this.readable;
     // An action never shadows closing, `d` while there are exact records, or a scroll key; the first of a key wins.
     const seen = new Set<string>();
@@ -167,6 +171,14 @@ export class PagerView implements Component {
    * cells with its continuations indented under them (plain wrap when the frame is too narrow to hang), else clipped.
    */
   private build(target: Sheet, inner: number): void {
+    const rows = target.layouts.get(inner) ?? this.wrapped(target, inner);
+    target.layouts.delete(inner); target.layouts.set(inner, rows);
+    for (const old of target.layouts.keys()) { if (target.layouts.size <= LAYOUTS) break; target.layouts.delete(old); }
+    target.rows = rows;
+    const first = target.anchor >= target.source.length ? -1 : rows.findIndex(row => row.line >= target.anchor);
+    target.offset = first < 0 ? rows.length : first;
+  }
+  private wrapped(target: Sheet, inner: number): readonly Row[] {
     const rows: Row[] = [];
     target.source.forEach((line, index) => {
       const total = visibleWidth(line.text), hang = line.hanging;
@@ -181,9 +193,7 @@ export class PagerView implements Component {
       } else parts = wrapTextWithAnsi(line.text, inner);
       for (const part of parts.length ? parts : [""]) rows.push({ text: part, heading: line.heading, line: index });
     });
-    target.rows = rows;
-    const first = target.anchor >= target.source.length ? -1 : rows.findIndex(row => row.line >= target.anchor);
-    target.offset = first < 0 ? rows.length : first;
+    return rows;
   }
   render(width: number): string[] {
     if (width < 8) { this.caps = []; this.height = 0; return []; }

@@ -7,6 +7,7 @@ import { agentDensity } from "../agents-view.ts";
 import { keyCap, spinner } from "../frame.ts";
 import { plainLabel, PANEL_BG, PANEL_BLUE, PANEL_MUTED, PANEL_SELECTED, PANEL_TEXT, PANEL_WARNING, RESET } from "../panels-view.ts";
 import type { BuildTone } from "./contract.ts";
+import { RowMemo } from "../row-memo.ts";
 
 export type BoardAction = "details" | "refresh" | "plan" | "review";
 export interface BoardStage { readonly glyph: string; readonly tone: BuildTone; readonly word: string; readonly now: string }
@@ -22,9 +23,13 @@ const ROW_ACTIONS: Readonly<Record<"details" | "refresh", { readonly key: string
 /** Styled text clipped to exactly `width` cells; resets inside the clip restore `base` so the row keeps its surface. */
 function cell(text: string, width: number, base: string): string {
   if (width <= 0) return "";
-  const clipped = truncateToWidth(text, width, "…");
-  return clipped.replaceAll(RESET, RESET + base) + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
+  return CELLS.get(`${width}\0${base}\0${text}`, () => {
+    const clipped = truncateToWidth(text, width, "…");
+    return clipped.replaceAll(RESET, RESET + base) + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
+  });
 }
+/** Formatted cells of recent paints: an unchanged task row formats nothing again. */
+const CELLS = new RowMemo();
 function fill(text: string, width: number, surface = PANEL_BG): string {
   const base = surface + PANEL_TEXT;
   return base + cell(text, width, base) + RESET;
@@ -38,12 +43,16 @@ function wrapped(text: string, color: string, width: number, cap: number): strin
 
 /** The glyph, tone, word and `now` text of a task's stage; `tasks` tells which of its dependencies landed. */
 export function boardStage(task: BoardTaskStatus, tasks: readonly BoardTaskStatus[]): BoardStage {
+  return stageOf(task, new Set(tasks.filter(other => other.phase === "landed").map(other => other.id)));
+}
+/** {@link boardStage} with the landed task ids read once for a whole board. */
+function stageOf(task: BoardTaskStatus, landed: ReadonlySet<string>): BoardStage {
   const detail = task.detail === undefined ? undefined : plainLabel(task.detail) || undefined;
   switch (task.phase) {
     case "backlog": return { glyph: "○", tone: "muted", word: "backlog", now: "filed, not started" };
     case "waiting": {
       // A dependency this session did not file is unknown here, so it still counts as waited for.
-      const waits = task.depends.filter(id => tasks.find(other => other.id === id)?.phase !== "landed").map(plainLabel);
+      const waits = task.depends.filter(id => !landed.has(id)).map(plainLabel);
       return { glyph: "○", tone: "muted", word: "waiting", now: waits.length ? "waits " + waits.join(", ") : detail ?? "waits for its dependencies" };
     }
     case "queued": return { glyph: "○", tone: "muted", word: "queued", now: "waits for a slot" };
@@ -156,10 +165,11 @@ export function renderBoard(tasks: readonly BoardTaskStatus[], proposed: BoardPl
     push(fill(PANEL_MUTED + " " + GAP + cell("task", idWidth, base) + GAP + cell("title", titleWidth, base) + GAP + cell("stage", STAGE, base)
       + GAP + cell("now", nowWidth, base), width));
   }
+  const landed = new Set(tasks.filter(task => task.phase === "landed").map(task => task.id));
   tasks.forEach((task, index) => {
     const isSelected = task.id === shown?.id, surface = isSelected ? PANEL_SELECTED : PANEL_BG, base = surface + PANEL_TEXT;
     if (isSelected) selectedRow = lines.length;
-    const stage = boardStage(task, tasks), color = toneColor(stage.tone);
+    const stage = stageOf(task, landed), color = toneColor(stage.tone);
     // A task an agent, the gate or a review is working on shows the spinner.
     const glyph = stage.tone === "accent" ? spinner(options.now, index) : stage.glyph;
     const lead = (isSelected ? (options.focused === false ? PANEL_MUTED : PANEL_BLUE) + "▌" : " ") + GAP + BOLD + PANEL_TEXT + cell(plainLabel(task.id), idWidth, base) + UNBOLD;

@@ -37,6 +37,17 @@ export const WAIT_GLYPH: Readonly<Record<PlanWait["kind"], string>> = { owner: "
 const waitsOf = (progress: TodoProgress, step: string): PlanWait[] => (progress.waits ?? []).filter(wait => wait.step === step)
   .map((wait): PlanWait => wait.on.kind === "owner" ? { kind: "owner", text: plainLabel(wait.on.question) } : { kind: "event", text: plainLabel(wait.on.event) });
 
+/** Every step's waits, in the ledger's order, read in one pass for drawing a whole plan. */
+export function planWaitsByStep(progress: TodoProgress): ReadonlyMap<string, readonly PlanWait[]> {
+  const waits = new Map<string, PlanWait[]>();
+  for (const wait of progress.waits ?? []) {
+    const shown: PlanWait = wait.on.kind === "owner" ? { kind: "owner", text: plainLabel(wait.on.question) } : { kind: "event", text: plainLabel(wait.on.event) };
+    const list = waits.get(wait.step);
+    if (list) list.push(shown); else waits.set(wait.step, [shown]);
+  }
+  return waits;
+}
+
 function detail(progress: TodoProgress, phase: string, step: Step): PlanStepDetail {
   return {
     id: plainLabel(step.id), label: plainLabel(step.label), phase: plainLabel(phase), state: step.status.state,
