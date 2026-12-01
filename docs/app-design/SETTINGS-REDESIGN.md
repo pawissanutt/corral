@@ -1,9 +1,10 @@
 # Settings redesign
 
-Status: **proposal**, not built. Mockup: [`mockup/settings.html`](mockup/settings.html)
-(open from `file://`; no daemon, sample data). This document proposes the target; the
-current behaviour is described in `apps/corral-app/AGENTS.md` and the
-[configuration guide](../guide/configuration.md).
+Status: **accepted and built** (all four phases; see [Implementation notes](#implementation-notes)).
+Mockup: [`mockup/settings.html`](mockup/settings.html) (open from `file://`; no daemon,
+sample data). The app's behaviour is described in `apps/corral-app/AGENTS.md` and the
+[configuration guide](../guide/configuration.md); where they differ from this document,
+they win.
 
 ## Why
 
@@ -210,3 +211,20 @@ Each phase lands alone; phase 1 removes the ten-tab strip and is the largest sin
   (`config.route_preview`), as above.
 - Should routing labels (`[routing_labels.<label>]`) get their own editor under Task routing? Today
   only the board shows them.
+
+## Implementation notes
+
+Where the build differs from the text above:
+
+- Desktop search hits replace the sidebar's section list rather than opening a popover;
+  the phone searches from a row atop the grouped list.
+- The routing tester asks corrald (`config.route_preview`); the sample preview answers
+  with the app's routing mirror, whose title patterns match plain words only.
+- Review in a terminal uses buttons and Tab; `r`, `s`, `d`, `n` and `p` are not bound,
+  because `r` and `s` are global place keys.
+- Remove lists a profile's uses but does not offer to point them at another profile.
+- The Overview badge appears once the file has been read.
+- Skills for an unsaved capability set are listed against a saved config with the same
+  skill folders; with none, the draft's switched-off skills are listed with Turn on.
+- Who runs what's Build review row also adds the reviewer to the set's `children`, as the
+  configuration guide requires.

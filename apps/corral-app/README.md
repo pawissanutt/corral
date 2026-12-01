@@ -34,7 +34,7 @@ Usage and Settings are offered. The palette offers **Preview: no projects** for 
 
 One trusted local owner: a paired browser or Windows desktop app, an enrolled Unix app and the owner CLI have the same authority. There are no authority classes, previews or proofs; an enrolled or paired device is the owner. Every engine operation is offered for every task, in its More menu, and the engine decides what is allowed. See [Actions, refusals and confirmation](#actions-refusals-and-confirmation).
 
-Disconnected screens offer **Connect** and **Preview with sample data**; see [Sample preview](#sample-preview). Settings › General › **This device** exposes local preferences even without a connection, and its **Appearance** editor previews palettes, Markdown style, review cues and personal phrases on a sample review before **Apply** stores them (**Cancel** restores the prior look).
+Disconnected screens offer **Connect** and **Preview with sample data**; see [Sample preview](#sample-preview). Settings › **This device** (General, Appearance) exposes local preferences even without a connection, and its **Appearance** editor previews palettes, Markdown style, review cues and personal phrases on a sample review before **Apply** stores them (**Cancel** restores the prior look).
 
 The app lives in the corral repository as `apps/corral-app/`. It is its own Cargo workspace with its own toolchain, not a member of corral's workspace. The [design handoff](../../docs/app-design/README.md) contains the requirements, architecture proposal and runnable mockup, with their authority and implementation-status caveats.
 
@@ -509,7 +509,7 @@ Ctrl-C in the staging terminal stops the daemon and deletes the workspace.
 | `/` | Open Ask; on Home (desktop and terminal) focus the docked composer |
 | `Ctrl K` or `?` | Open palette (`Ctrl K` also on the phone layout with a hardware keyboard) |
 | `Ctrl B` | Toggle sidebar; narrow windows fold it to a rail, not remove it |
-| `Ctrl S` in Settings › Configuration | Save the `corral.toml` draft (one `config.put`), from any field |
+| `Ctrl S` in a Settings Workspace section | Save the `corral.toml` draft (one `config.put`), from any field |
 | `Alt B` on a session page | Show or hide Details |
 | `Ctrl Shift M` | On a session page, its model picker; elsewhere cycle Ask's model |
 | `Esc` | Close the newest sheet, menu or overlay; leave Home's docked composer; on a session page return a view to the conversation, then stop the working turn; then go back (a task page to Tasks, a session page to Sessions) |
