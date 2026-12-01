@@ -53,9 +53,45 @@ fn a_track_ends_at_now_and_tells_an_empty_record_from_none_yet() {
     let (lanes, _) = super::lanes(&feed, &Scope::All);
     assert!(lanes.iter().all(|lane| lane.track == Track::Loading));
 
-    let target = lanes_request(&feed).unwrap();
+    load(&mut feed, vec![run("T-1", "2026-11-15T00:05:00Z")]);
+    let (lanes, from) = super::lanes(&feed, &Scope::All);
+    assert_eq!(
+        from.as_deref().map(|from| from.ends_with("00:00")),
+        Some(true)
+    );
+    let run = lanes[0].track.segments()[0].clone();
+    assert_eq!((run.kind, run.from, run.to), (Kind::Run, 0.25, 1.0));
+    assert_eq!(lanes[1].track, Track::Recorded(Vec::new()));
+
+    // A stale read held T-1's run open; drawn, it ran on with the clock as if still observed.
+    for cache in feed.details.values_mut() {
+        cache.stale = true;
+    }
+    let (lanes, from) = super::lanes(&feed, &Scope::All);
+    assert_eq!(from, None);
+    assert!(lanes.iter().all(|lane| lane.track == Track::Unavailable));
+}
+
+/// The plot counts whole minutes, so at 00:01:01 a run open since 00:00:59 spanned minute 0 to
+/// minute 1: the whole track, for two seconds of the sixty-one shown.
+#[test]
+fn a_span_just_across_a_minute_keeps_its_seconds() {
+    let mut feed = Feed {
+        now: at("2026-11-15T00:01:01Z").as_second() as u64,
+        time_zone: Some(jiff::tz::TimeZone::UTC),
+        ..Feed::default()
+    };
+    feed.board.apply_batch(1, vec![running("T-1")], &[]);
+    load(&mut feed, vec![run("T-1", "2026-11-15T00:00:59Z")]);
+    let (lanes, _) = super::lanes(&feed, &Scope::All);
+    let run = lanes[0].track.segments()[0].clone();
+    assert_eq!((run.from, run.to), (59.0 / 61.0, 1.0));
+}
+
+fn load(feed: &mut Feed, runs: Vec<Run>) {
+    let target = lanes_request(feed).unwrap();
     let page = TimelinePage {
-        runs: vec![run("T-1", "2026-11-15T00:05:00Z")],
+        runs,
         events: Vec::new(),
         tasks: Vec::new(),
     };
@@ -71,20 +107,4 @@ fn a_track_ends_at_now_and_tells_an_empty_record_from_none_yet() {
             merged: Some(DetailBody::Timeline(page)),
         },
     );
-    let (lanes, from) = super::lanes(&feed, &Scope::All);
-    assert_eq!(
-        from.as_deref().map(|from| from.ends_with("00:00")),
-        Some(true)
-    );
-    let run = lanes[0].track.segments()[0].clone();
-    assert_eq!((run.kind, run.from, run.to), (Kind::Run, 0.25, 1.0));
-    assert_eq!(lanes[1].track, Track::Recorded(Vec::new()));
-
-    // A stale read still draws what it held, but no longer vouches for what it lacks.
-    for cache in feed.details.values_mut() {
-        cache.stale = true;
-    }
-    let (lanes, _) = super::lanes(&feed, &Scope::All);
-    assert_eq!(lanes[0].track.segments().len(), 1);
-    assert_eq!(lanes[1].track, Track::Unavailable);
 }

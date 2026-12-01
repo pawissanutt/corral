@@ -237,6 +237,14 @@ impl Clock<'_> {
             format!("{from_words} · {state} · {}", duration(end - start))
         });
         let began = self.window.minutes(from);
+        let origin = self.window.from.as_second();
+        let clock = self.window.now.as_second() - origin;
+        let first = (from.as_second() - origin).clamp(0, clock);
+        let seconds = (
+            first,
+            to.map_or(clock, |to| to.as_second() - origin)
+                .clamp(first, clock),
+        );
         let Some(lane) = self.lanes.get_mut(id) else {
             return;
         };
@@ -250,6 +258,7 @@ impl Clock<'_> {
             what: what.to_owned(),
             open: to.is_none(),
             began,
+            seconds,
         });
     }
 

@@ -26,6 +26,7 @@ fn span(kind: Kind, start: i64, end: i64, what: &str) -> PlotSegment {
         what: what.into(),
         open: false,
         began: start,
+        seconds: (start * 60, end * 60),
     }
 }
 

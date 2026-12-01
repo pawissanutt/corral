@@ -77,7 +77,10 @@ impl Track {
     pub fn words(&self) -> String {
         match self {
             Self::Loading => "Today's timeline is loading.".to_owned(),
-            Self::Unavailable => "Today's timeline is not available now.".to_owned(),
+            Self::Unavailable => {
+                "Today's timeline could not be read or is out of date; nothing earlier is shown."
+                    .to_owned()
+            }
             Self::Untracked => "corrald keeps no timeline for chats and builds.".to_owned(),
             Self::Recorded(segments) if segments.is_empty() => {
                 "No span recorded in the plotted range.".to_owned()
@@ -113,14 +116,40 @@ pub struct Lane {
     pub age: String,
 }
 
-/// The phases the lanes draw, in the Timeline's legend order, and whether any lasting span is
-/// too short to scale: what Working's key names.
-pub fn legend(lanes: &[Lane]) -> (Vec<Kind>, bool) {
-    let segments = lanes.iter().flat_map(|lane| lane.track.segments());
-    let mut kinds: Vec<Kind> = segments.clone().map(|segment| segment.kind).collect();
-    kinds.sort();
-    kinds.dedup();
-    (kinds, segments.clone().any(Segment::brief))
+/// What Working's key names: exactly the marks the lanes draw, each list in the Timeline's
+/// legend order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Key {
+    /// Phases drawn as bars at their length.
+    pub bars: Vec<Kind>,
+    /// Phases drawn as a mark because a span of theirs is too short to scale.
+    pub brief: Vec<Kind>,
+    /// The instants drawn: checks, landings, drops, reopenings.
+    pub instants: Vec<Kind>,
+}
+
+impl Key {
+    pub fn is_empty(&self) -> bool {
+        self.bars.is_empty() && self.brief.is_empty() && self.instants.is_empty()
+    }
+}
+
+pub fn legend(lanes: &[Lane]) -> Key {
+    let segments = || lanes.iter().flat_map(|lane| lane.track.segments());
+    let kinds = |keep: fn(&Segment) -> bool| {
+        let mut kinds: Vec<Kind> = segments()
+            .filter(|segment| keep(segment))
+            .map(|segment| segment.kind)
+            .collect();
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    };
+    Key {
+        bars: kinds(|segment| !segment.instant() && !segment.brief()),
+        brief: kinds(Segment::brief),
+        instants: kinds(Segment::instant),
+    }
 }
 
 /// The Timeline detail the lanes read: today, by task; none before the clock is known.
@@ -134,28 +163,37 @@ fn window(feed: &Feed) -> Option<timeline::Window> {
     timeline::window(Range::Today, feed.now / 60 * 60, &zone)
 }
 
-/// The working things in scope as lanes, with the clock the tracks start at (`06:00`) once the
-/// day's spans are loaded. A track ends at now, as its head says.
+/// The working things in scope as lanes, with the clock the tracks start at (`06:00`) once a
+/// current read of the day's spans is loaded. A track ends at now, as its head says.
 pub fn lanes(feed: &Feed, scope: &Scope) -> (Vec<Lane>, Option<String>) {
     let read = window(feed).and_then(|window| {
         let request = timeline::request(&timeline::State::default(), &window);
         feed.detail(&request).map(|cache| (cache, window))
     });
-    // A read that failed, or one marked stale, keeps what it held; that still draws, but a lane
-    // it lacks is not known to have nothing recorded.
+    // A read that failed or went stale keeps what it held, but that no longer says what is
+    // recorded up to now (an open run in it may have ended since), so the track draws none of it.
     let current = read
         .as_ref()
         .is_some_and(|(cache, _)| !cache.stale && cache.error.is_none());
-    let failed = read
-        .as_ref()
-        .is_some_and(|(cache, _)| cache.error.is_some());
-    let plot = read.and_then(|(cache, window)| match cache.body()? {
-        DetailBody::Timeline(page) => Some((
-            timeline::live_plot(page, &window, Grouping::ByTask, feed),
-            window,
-        )),
-        _ => None,
-    });
+    let unavailable = read.is_some() && !current;
+    // The request's window is kept to the minute; the plot takes the exact clock, so a span's
+    // seconds and the track's end are this second's.
+    let exact = |window: timeline::Window| timeline::Window {
+        now: jiff::Timestamp::from_second(feed.now as i64).unwrap_or(window.now),
+        ..window
+    };
+    let plot = read
+        .filter(|_| current)
+        .and_then(|(cache, window)| match cache.body()? {
+            DetailBody::Timeline(page) => {
+                let window = exact(window);
+                Some((
+                    timeline::live_plot(page, &window, Grouping::ByTask, feed),
+                    window,
+                ))
+            }
+            _ => None,
+        });
     let from = plot.as_ref().map(|(plot, window)| {
         let at = window.from.as_second() + plot.start * 60;
         jiff::Timestamp::from_second(at)
@@ -165,8 +203,12 @@ pub fn lanes(feed: &Feed, scope: &Scope) -> (Vec<Lane>, Option<String>) {
     let lanes = working(feed, scope)
         .into_iter()
         .filter_map(|id| {
-            let Some((plot, _)) = plot.as_ref() else {
-                let track = if failed {
+            // Only tasks have recorded spans; a session's lane never has one to find.
+            if feed.board.task(&id).is_none() {
+                return lane(feed, id, Track::Untracked);
+            }
+            let Some((plot, window)) = plot.as_ref() else {
+                let track = if unavailable {
                     Track::Unavailable
                 } else {
                     Track::Loading
@@ -174,26 +216,21 @@ pub fn lanes(feed: &Feed, scope: &Scope) -> (Vec<Lane>, Option<String>) {
                 return lane(feed, id, track);
             };
             let Some(lane_plot) = plot.lanes.iter().find(|lane| lane.id == id.as_str()) else {
-                // Only tasks have recorded spans; a session's lane never has one to find.
-                let track = if feed.board.task(&id).is_none() {
-                    Track::Untracked
-                } else if current {
-                    Track::Recorded(Vec::new())
-                } else {
-                    Track::Unavailable
-                };
-                return lane(feed, id, track);
+                return lane(feed, id, Track::Recorded(Vec::new()));
             };
-            // The plot keeps an hour's room after a start just past the hour; Home's track ends
-            // at now, so it never draws time that has not happened.
-            let span = (plot.now.at - plot.start).max(1) as f32;
-            let at = |minute: i64| ((minute - plot.start) as f32 / span).clamp(0.0, 1.0);
+            // In seconds, not the plot's whole minutes: just after a minute turns, one minute can
+            // be the whole track. The plot keeps an hour's room after a start just past the hour;
+            // Home's track ends at now, so it never draws time that has not happened.
+            let origin = plot.start * 60;
+            let clock = window.now.as_second() - window.from.as_second();
+            let span = (clock - origin).max(1) as f32;
+            let at = |second: i64| ((second - origin) as f32 / span).clamp(0.0, 1.0);
             let segments = lane_plot
                 .segments
                 .iter()
                 .map(|segment| Segment {
-                    from: at(segment.start),
-                    to: at(segment.end),
+                    from: at(segment.seconds.0),
+                    to: at(segment.seconds.1),
                     kind: segment.kind,
                     label: segment.label.clone(),
                 })

@@ -69,7 +69,7 @@ pub(super) fn working(app: AppState, scope: Memo<Scope>) -> AnyElement {
         let body = if lanes.is_empty() {
             empty(app, "Nothing is working.")
         } else {
-            let (kinds, brief) = home::legend(&lanes);
+            let key = home::legend(&lanes);
             view()
                 .children(
                     lanes
@@ -77,8 +77,8 @@ pub(super) fn working(app: AppState, scope: Memo<Scope>) -> AnyElement {
                         .map(|lane| lane_row(app, lane))
                         .collect::<Vec<_>>(),
                 )
-                .when(app.form != Form::Terminal && !kinds.is_empty(), |body| {
-                    body.child(legend(app.form, &kinds, brief))
+                .when(app.form != Form::Terminal && !key.is_empty(), |body| {
+                    body.child(legend(app.form, &key))
                 })
                 .into_element()
         };
@@ -138,9 +138,9 @@ const BAND_INSET: f32 = 4.0;
 
 /// A lane's track over the plotted part of today, from its start to now. Each phase has its own
 /// shape as well as its hue: a run fills the band, a review is a narrower bar, an idle stretch a
-/// thin line, a wait an outlined box (dashed while awaiting acceptance), and an instant or a span
-/// too short to show its length a mark taller than the band at its start, never a longer bar.
-/// A track without spans says why in words.
+/// thin line, a wait an outlined box (dashed while awaiting acceptance), and an instant a mark
+/// taller than the band. A span too short to show its length is a mark of its own phase at its
+/// start, never a longer bar. A track without spans says why in words.
 fn track(form: Form, track: &home::Track) -> AnyElement {
     if form == Form::Terminal {
         return cell_track(track);
@@ -196,17 +196,28 @@ fn span(segment: &home::Segment) -> AnyElement {
     let ink = hue_ink(segment.hue());
     let (inset, fill, outline) = phase_shape(segment.kind);
     if segment.instant() || segment.brief() {
-        // An instant stands taller than the band; a brief span keeps its phase's height.
-        let inset = if segment.instant() { 1.0 } else { inset };
-        let mark = view()
-            .absolute()
-            .top(px(inset))
-            .bottom(px(inset))
-            .w(px(2.0))
-            .bg(match fill {
-                Fill::Quiet => color(Token::Ink3),
-                Fill::Ink | Fill::Ground => ink,
-            });
+        let mark = view().absolute();
+        let mark = if segment.instant() {
+            // Taller than the band.
+            mark.top(px(1.0)).bottom(px(1.0)).w(px(2.0)).bg(ink)
+        } else {
+            // A brief span keeps its phase's height; a wait, too narrow for its outline to
+            // tell solid from dashed, is a small box when blocked and a pair of bars when
+            // awaiting acceptance.
+            let mark = mark.top(px(inset)).bottom(px(inset));
+            match segment.kind {
+                Kind::Ask => mark
+                    .w(px(6.0))
+                    .bg(hue_fill(segment.hue()))
+                    .border_1()
+                    .border_color(ink),
+                Kind::Held => mark.w(px(5.0)).border_l_1().border_r_1().border_color(ink),
+                _ => mark.w(px(2.0)).bg(match fill {
+                    Fill::Quiet => color(Token::Ink3),
+                    Fill::Ink | Fill::Ground => ink,
+                }),
+            }
+        };
         // Past the middle the mark ends at its instant, so one at now stays inside the track.
         return if segment.from > 0.5 {
             mark.right(relative(1.0 - segment.from))
@@ -260,9 +271,9 @@ fn phase_shape(kind: Kind) -> (f32, Fill, Outline) {
     }
 }
 
-/// Working's key: each phase the lanes draw, in its shape, with its name.
-fn legend(form: Form, kinds: &[Kind], brief: bool) -> AnyElement {
-    let swatch = |segment: home::Segment, words_said: &'static str| {
+/// Working's key: each mark the lanes draw, in its shape, with its name.
+fn legend(form: Form, key: &home::Key) -> AnyElement {
+    let swatch = |segment: home::Segment, words_said: String| {
         view()
             .flex_row()
             .items_center()
@@ -289,16 +300,20 @@ fn legend(form: Form, kinds: &[Kind], brief: bool) -> AnyElement {
         to: 0.5,
         ..whole(kind)
     };
-    let mut keys: Vec<AnyElement> = kinds
+    let mut keys: Vec<AnyElement> = key
+        .bars
         .iter()
-        .filter(|kind| !mark(**kind).instant())
-        .map(|kind| swatch(whole(*kind), kind.label()))
+        .map(|kind| swatch(whole(*kind), kind.label().to_owned()))
+        .chain(
+            key.brief
+                .iter()
+                .map(|kind| swatch(mark(*kind), format!("brief {}", kind.label()))),
+        )
         .collect();
-    if kinds.iter().any(|kind| mark(*kind).instant()) {
-        keys.push(swatch(mark(Kind::Gate), "check or landing"));
-    }
-    if brief {
-        keys.push(swatch(mark(Kind::Run), "too short to scale"));
+    // Every instant has one shape, so the key names exactly the instants drawn.
+    if let Some(first) = key.instants.first() {
+        let names: Vec<&str> = key.instants.iter().map(|kind| kind.label()).collect();
+        keys.push(swatch(mark(*first), names.join(" or ")));
     }
     view()
         .test_id("working-key")
