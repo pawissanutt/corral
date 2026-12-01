@@ -50,7 +50,7 @@ fn journey(config: EngineConfig, view: &str) {
     app.press("id:tab-config-8").unwrap();
     app.wait_for(&format!("id:{view}")).unwrap();
     // Next week lies wholly ahead of now, whenever the test runs.
-    let this_week = joined(app.screen(), "schedule-range");
+    let this_week = settled(&mut app, "schedule-range", |range| !range.is_empty());
     app.press("id:btn-schedule-later").unwrap();
     settled(&mut app, "schedule-range", |range| range != this_week);
     let saved = slots(app.screen());
