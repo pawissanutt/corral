@@ -1,22 +1,27 @@
 //! The last transcripts built, kept with exactly what their replay read: a feed write elsewhere
-//! (a board row, a host's figures, a topic's status, the clock between the times it shows) or a
-//! draft keystroke returns the transcript already built instead of replaying every record.
+//! (a board row, a host's figures, a topic's status, another session's stream, the clock between
+//! the times it shows) or a draft keystroke returns the transcript already built instead of
+//! replaying every record.
 //!
 //! The key lists every input of `replay` (see `replay.rs` and the helpers it calls): the
-//! session's UI fields it reads; the detail caches, item continuations and live sessions by
-//! revision; the small feed maps it reads by value; the one board fact it reads (the session's
-//! file origin); the clock fields; and, for `now`, the instant its words may first change
-//! (`model::horizon`). A replay that starts reading another feed field must add it here.
+//! session's UI fields it reads; the detail caches, item continuations and live sessions it
+//! read, each by its entry's revision as `model::entries` recorded them during the build; the
+//! small feed maps it reads by value; the one board fact it reads (the session's file origin);
+//! the clock fields; the last sync time only while the stale notice can show it; and, for `now`,
+//! the instant its words may first change (`model::horizon`). A replay that starts reading
+//! another feed field must add it here.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use corral_protocol::app::AppSession;
+use corral_protocol::detail::DetailRef;
 use corral_protocol::rows::{AgentRow, AssistantRow};
 
 use crate::model::Id;
-use crate::model::daemon::{DetailCache, Feed, Operation};
+use crate::model::daemon::{DetailCache, Feed, Operation, detail_key};
 use crate::model::devices::{DeviceLink, DeviceRow};
+use crate::model::entries::{self, Map, Read};
 use crate::model::files::mention::Origin;
 use crate::model::session::Ui;
 use crate::model::session::echo::Sent;
@@ -36,9 +41,8 @@ struct Key {
     echoes: Vec<Sent>,
     /// Whether the feed's own cache for `id` was passed.
     cache: bool,
-    details: u64,
-    items: u64,
-    live: u64,
+    /// The detail, item and live entries the build read, with their revisions.
+    reads: Vec<Read>,
     capabilities: BTreeSet<String>,
     agents: BTreeMap<Id, AgentRow>,
     assistants: BTreeMap<Id, AssistantRow>,
@@ -53,6 +57,7 @@ struct Key {
     date: String,
     clock: String,
     time_zone: Option<jiff::tz::TimeZone>,
+    /// The last sync time, only while the passed cache is stale and its notice shows it.
     synced: Option<String>,
 }
 
@@ -63,14 +68,14 @@ struct Probe<'a> {
     cache: bool,
     feed: &'a Feed,
     origin: Option<Origin>,
+    synced: Option<&'a String>,
 }
 
 impl<'a> Probe<'a> {
     /// None for a cache the feed does not hold, whose contents no revision follows.
     fn new(id: &'a Id, ui: &'a Ui, cache: Option<&DetailCache>, feed: &'a Feed) -> Option<Self> {
         if let Some(cache) = cache {
-            let own =
-                feed.detail(&corral_protocol::detail::DetailRef::Session { id: id.to_string() });
+            let own = feed.detail(&DetailRef::Session { id: id.to_string() });
             if !own.is_some_and(|own| std::ptr::eq(own, cache)) {
                 return None;
             }
@@ -81,16 +86,21 @@ impl<'a> Probe<'a> {
             cache: cache.is_some(),
             feed,
             origin: crate::model::files::mention::session_origin(feed, id.as_str()),
+            // `replay`'s stale note; the cache's flags are in its entry's revision.
+            synced: cache
+                .filter(|cache| cache.stale && !cache.loading)
+                .and(feed.synced.as_ref()),
         })
     }
 
     fn matches(&self, key: &Key) -> bool {
         let (ui, feed) = (self.ui, self.feed);
-        key.details == feed.details.revision()
-            && key.items == feed.items.revision()
-            && key.live == feed.live.revision()
-            && key.cache == self.cache
+        key.cache == self.cache
             && &key.id == self.id
+            && key
+                .reads
+                .iter()
+                .all(|read| current(feed, read) == read.revision)
             && key.hide_thinking == ui.hide_thinking
             && key.raw_tools == ui.raw_tools
             && key.expanded == ui.expanded
@@ -108,7 +118,7 @@ impl<'a> Probe<'a> {
             && key.date == feed.date
             && key.clock == feed.clock
             && key.time_zone == feed.time_zone
-            && key.synced == feed.synced
+            && key.synced.as_ref() == self.synced
     }
 
     fn worktree(&self) -> Option<&'a std::ffi::OsStr> {
@@ -116,7 +126,7 @@ impl<'a> Probe<'a> {
         Some(row.run.worktree.as_os_str())
     }
 
-    fn key(self) -> Key {
+    fn key(self, reads: Vec<Read>) -> Key {
         let (ui, feed) = (self.ui, self.feed);
         Key {
             id: self.id.clone(),
@@ -126,9 +136,7 @@ impl<'a> Probe<'a> {
             reading: ui.reading.clone(),
             echoes: ui.echoes.clone(),
             cache: self.cache,
-            details: feed.details.revision(),
-            items: feed.items.revision(),
-            live: feed.live.revision(),
+            reads,
             capabilities: feed.capabilities.clone(),
             agents: feed.agents.clone(),
             assistants: feed.assistants.clone(),
@@ -141,8 +149,20 @@ impl<'a> Probe<'a> {
             date: feed.date.clone(),
             clock: feed.clock.clone(),
             time_zone: feed.time_zone.clone(),
-            synced: feed.synced.clone(),
+            synced: self.synced.cloned(),
         }
+    }
+}
+
+/// The revision `read` would record now.
+fn current(feed: &Feed, read: &Read) -> u64 {
+    match (read.map, read.key.as_deref()) {
+        (Map::Details, Some(key)) => feed.details.revision_of(key),
+        (Map::Details, None) => feed.details.revision(),
+        (Map::Items, Some(key)) => feed.items.revision_of(key),
+        (Map::Items, None) => feed.items.revision(),
+        (Map::Live, Some(key)) => feed.live.revision_of(key),
+        (Map::Live, None) => feed.live.revision(),
     }
 }
 
@@ -191,21 +211,27 @@ fn kept(
                 && probe.matches(&entry.key)
         })?;
         let entry = kept.remove(at);
+        // What a kept build read still bounds whatever includes it.
+        entries::renote(&entry.key.reads);
         let found = (entry.transcript.clone(), entry.until);
         kept.insert(0, entry);
         Some(found)
     });
     if let Some((transcript, until)) = hit {
-        // The clock a kept build read still bounds whatever includes it.
         if let Some(until) = until {
             crate::model::horizon::note(until);
         }
         return transcript;
     }
-    let (transcript, until) = crate::model::horizon::watch(build);
+    // The passed cache is the feed's own entry, which replay reads without the map.
+    let own = detail_key(&DetailRef::Session { id: id.to_string() });
+    let ((transcript, until), reads) = entries::watch(|| {
+        let _ = feed.details.get(&own);
+        crate::model::horizon::watch(build)
+    });
     let transcript = Rc::new(transcript);
     let entry = Kept {
-        key: probe.key(),
+        key: probe.key(reads),
         built: now,
         until,
         transcript: transcript.clone(),
@@ -219,32 +245,5 @@ fn kept(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::shared_transcript;
-    use crate::model::Id;
-    use crate::model::daemon::Feed;
-    use crate::model::session::Ui;
-    use std::rc::Rc;
-
-    #[test]
-    fn a_write_the_replay_does_not_read_keeps_the_build_and_one_it_reads_replays() {
-        let id = Id::from("memo-test");
-        let mut ui = Ui::default();
-        let mut feed = Feed::default();
-        let first = shared_transcript(&id, &ui, None, &feed);
-        feed.daemon_host_at = Some(7);
-        ui.draft = "typing".into();
-        assert!(Rc::ptr_eq(
-            &first,
-            &shared_transcript(&id, &ui, None, &feed)
-        ));
-        let _ = feed.details.get_mut("absent");
-        let second = shared_transcript(&id, &ui, None, &feed);
-        assert!(!Rc::ptr_eq(&first, &second), "a detail write replays");
-        ui.expanded.insert("call:c1".into());
-        assert!(!Rc::ptr_eq(
-            &second,
-            &shared_transcript(&id, &ui, None, &feed)
-        ));
-    }
-}
+#[path = "memo_tests.rs"]
+mod tests;

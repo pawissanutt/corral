@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "daemon_board.rs"]
 mod board;
-pub use crate::model::revised::Revised;
+pub use crate::model::entries::Entries;
 pub use board::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -191,13 +191,13 @@ pub struct Feed {
     /// `now` when the last host page arrived, by this device's clock.
     pub daemon_host_at: Option<u64>,
     pub topics: BTreeMap<String, TopicState>,
-    pub details: Revised<BTreeMap<String, DetailCache>>,
+    pub details: Entries<String, DetailCache>,
     pub transcript_windows: BTreeMap<u64, ReaderPage>,
     /// Transcript item continuations, by continuation token.
-    pub items: Revised<BTreeMap<String, crate::model::session::transcript::ItemFetch>>,
+    pub items: Entries<String, crate::model::session::transcript::ItemFetch>,
     /// What each watched session streams (its open turn, fleet, host state and input
     /// admissions), by session scope.
-    pub live: Revised<BTreeMap<Id, crate::model::session::transcript::LiveSession>>,
+    pub live: Entries<Id, crate::model::session::transcript::LiveSession>,
     pub commands: BTreeMap<Id, CommandState>,
     pub operations: BTreeMap<Id, Operation>,
     /// Upload metadata only; file bytes never enter the model or persistent storage.

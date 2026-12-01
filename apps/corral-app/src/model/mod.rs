@@ -31,6 +31,7 @@ pub mod dock;
 pub mod documents;
 /// Reducer effects and environment switches.
 pub mod effect;
+pub mod entries;
 /// A project file at an exact version, opened over the page it was opened from.
 pub mod files;
 /// A task's observed gate attempt and its bounded, followed log.
@@ -72,7 +73,6 @@ pub mod provenance;
 pub mod reading;
 /// Independent review and candidate evidence.
 pub mod review;
-pub mod revised;
 /// The one session page every role opens in: header, tabs, transcript, dock, composer.
 pub mod session;
 /// Sessions: every session, grouped by state.
