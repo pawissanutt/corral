@@ -15,7 +15,7 @@ use super::editor::{Editor, MAIN};
 
 /// Lines of unchanged text kept around each change.
 const CONTEXT: usize = 2;
-/// Above this many cells the diff gives up on matching and replaces the middle whole.
+/// Cap for quadratic matching in the line diff and rule counts.
 const MAX_CELLS: usize = 4_000_000;
 
 /// How much the draft changes, over every file of the set.
@@ -208,8 +208,7 @@ fn count(a: Option<&Json>, b: Option<&Json>, depth: usize) -> usize {
     }
 }
 
-/// Unchanged rules anchor the comparison. Between anchors pair edited rows in order, and
-/// count each remaining unpaired row once as an addition or removal.
+/// Unchanged rules anchor the comparison. Pair similar rows only within the gaps.
 fn count_rows(a: &[Json], b: &[Json], depth: usize) -> usize {
     let anchors = diff_items(a, b).into_iter().filter_map(|op| match op {
         Op::Same(i, j) => Some((i, j)),
@@ -218,14 +217,79 @@ fn count_rows(a: &[Json], b: &[Json], depth: usize) -> usize {
     let (mut i, mut j) = (0, 0);
     let mut total = 0;
     for (end_i, end_j) in anchors.chain(std::iter::once((a.len(), b.len()))) {
-        let (old, new) = (&a[i..end_i], &b[j..end_j]);
-        total += old.len().abs_diff(new.len());
-        total += old
-            .iter()
-            .zip(new)
-            .map(|(old, new)| count(Some(old), Some(new), depth))
-            .sum::<usize>();
+        total += count_row_gap(&a[i..end_i], &b[j..end_j], depth);
         (i, j) = (end_i + 1, end_j + 1);
+    }
+    total
+}
+
+fn shared_keys(a: &Json, b: &Json) -> usize {
+    match (a.as_object(), b.as_object()) {
+        (Some(a), Some(b)) => a
+            .iter()
+            .filter(|(key, val)| b.get(*key) == Some(*val))
+            .count(),
+        _ => 0,
+    }
+}
+
+fn count_row_gap(old: &[Json], new: &[Json], depth: usize) -> usize {
+    let (n, m) = (old.len(), new.len());
+    if n == 0 || m == 0 {
+        return n + m;
+    }
+    if n.saturating_mul(m) > MAX_CELLS {
+        // Keep the linear positional fallback for large gaps, without treating replacements as edits.
+        return n.abs_diff(m)
+            + old
+                .iter()
+                .zip(new)
+                .map(|(a, b)| {
+                    if a == b {
+                        0
+                    } else if shared_keys(a, b) != 0 {
+                        count(Some(a), Some(b), depth)
+                    } else {
+                        2
+                    }
+                })
+                .sum::<usize>();
+    }
+
+    // Maximize the total equal keys across ordered pairs of the two suffixes at (i, j).
+    let width = m + 1;
+    let mut best = vec![0; (n + 1) * width];
+    for (i, a) in old.iter().enumerate().rev() {
+        for (j, b) in new.iter().enumerate().rev() {
+            let at = i * width + j;
+            best[at] = best[at + 1]
+                .max(best[at + width])
+                .max(shared_keys(a, b) + best[at + width + 1]);
+        }
+    }
+
+    // Start with whole additions/removals. In a tie take the earliest pair that still
+    // achieves the best remaining score; a pair with no shared keys is not an edit.
+    let (mut next, mut remaining) = (0, best[0]);
+    let mut total = n + m;
+    for (i, a) in old.iter().enumerate() {
+        if remaining == 0 {
+            break;
+        }
+        for (j, b) in new.iter().enumerate().skip(next) {
+            let at = i * width + j;
+            if best[at] < remaining {
+                break;
+            }
+            let shared = shared_keys(a, b);
+            let suffix = best[at + width + 1];
+            if shared != 0 && shared + suffix == remaining {
+                total = total - 2 + count(Some(a), Some(b), depth);
+                remaining = suffix;
+                next = j + 1;
+                break;
+            }
+        }
     }
     total
 }

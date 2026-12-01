@@ -48,10 +48,54 @@ fn removing_the_first_rule_counts_once() {
 }
 
 #[test]
-fn changing_two_keys_in_one_rule_counts_twice() {
-    let saved = "[[routing]]\nprofile = 'a'\nkind = ['bug']\n";
-    let draft = "[[routing]]\nprofile = 'b'\nkind = ['feature']\n";
+fn removing_a_rule_and_editing_the_next_counts_twice() {
+    let saved = "\
+[[routing]]
+profile = 'a'
+kind = ['bug']
+
+[[routing]]
+profile = 'b'
+kind = ['chore']
+
+[[routing]]
+profile = 'c'
+";
+    let draft = "\
+[[routing]]
+profile = 'b'
+kind = ['feature']
+
+[[routing]]
+profile = 'c'
+";
     assert_eq!(changes(saved, draft), Some(2));
+
+    let saved = "\
+[configs.main.delegation]
+routes = [
+    { profile = 'a', kind = 'explore', match = 'Find docs' },
+    { profile = 'b', kind = 'slice', match = 'Update docs' },
+    { profile = 'c', kind = 'slice', match = 'Update UI' },
+]
+";
+    let draft = saved
+        .replace(
+            "    { profile = 'a', kind = 'explore', match = 'Find docs' },\n",
+            "",
+        )
+        .replace("Update docs", "Update tests");
+    assert_eq!(changes(saved, &draft), Some(2));
+}
+
+#[test]
+fn changing_two_keys_in_one_rule_counts_twice() {
+    let saved = "[[routing]]\nprofile = 'a'\nkind = ['bug']\nproject = 'docs'\n";
+    let draft = "[[routing]]\nprofile = 'b'\nkind = ['feature']\nproject = 'docs'\n";
+    assert_eq!(changes(saved, draft), Some(2));
+
+    // Changing all three keys leaves no shared key/value; the rule was replaced.
+    assert_eq!(changes(saved, &draft.replace("docs", "ui")), Some(2));
 }
 
 /// A key changed in a split file counts in that file, and corral.toml (unchanged) is no file
