@@ -7,6 +7,7 @@ or restart/replay evidence. Run inside the repo's isolated test-herdr subshell.
 """
 import argparse
 import codecs
+from contextlib import ExitStack
 import errno
 import fcntl
 import json
@@ -130,18 +131,24 @@ class Terminal:
         self.scenes = []
 
     def launch(self, argv, cwd, env):
-        self.master, slave = pty.openpty()
+        # Defer cancellation until close() owns both the PTY and the detached child.
+        prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
         try:
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 46, 140, 0, 0))
+            self.master, slave = pty.openpty()
+            try:
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 46, 140, 0, 0))
 
-            def setup():
-                os.setsid()
-                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+                def setup():
+                    os.setsid()
+                    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+                    signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
 
-            self.proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave, preexec_fn=setup)
+                self.proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave, preexec_fn=setup)
+            finally:
+                os.close(slave)
+            self.selector.register(self.master, selectors.EVENT_READ)
         finally:
-            os.close(slave)
-        self.selector.register(self.master, selectors.EVENT_READ)
+            signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
 
     def pump(self, timeout):
         for key, _ in self.selector.select(timeout):
@@ -478,16 +485,28 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     result_path = args.output / 'result.json'
     result_path.unlink(missing_ok=True)
+    cancelling = False
+
     def interrupted(signum, _frame):
-        raise SystemExit(128 + signum)  # Still run the owned host and directory cleanup on SIGTERM.
+        nonlocal cancelling
+        if not cancelling:
+            cancelling = True  # Further TERM signals cannot interrupt cleanup.
+            raise SystemExit(128 + signum)
 
     signal.signal(signal.SIGTERM, interrupted)
-    with tempfile.TemporaryDirectory(prefix='cpn-', dir='/tmp') as temporary:
-        terminal = Terminal(args.output)
+    with ExitStack() as cleanup:
         try:
+            # TemporaryDirectory must own its path before TERM can unwind the driver.
+            prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+            try:
+                temporary = cleanup.enter_context(tempfile.TemporaryDirectory(prefix='cpn-', dir='/tmp'))
+                terminal = Terminal(args.output)
+                cleanup.callback(terminal.close)
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
             result = proof(Path(temporary), terminal, args.activity_only)
         finally:
-            terminal.close()
+            cancelling = True  # Also protect normal teardown before ExitStack closes both resources.
     rendered = json.dumps(result, indent=2) + '\n'
     result_path.write_text(rendered)
     print(rendered, end='')
