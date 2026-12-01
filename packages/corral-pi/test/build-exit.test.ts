@@ -14,6 +14,7 @@ import { verifyBuild } from "../src/build/gate.ts";
 import { saveSession, sessionDir } from "../src/build/session-store.ts";
 import { prepareWorktree } from "../src/build/worktree.ts";
 import { buildWriterLease } from "../src/host/build-writer.ts";
+import { writeConfigEngine } from "./support/fake-engine.ts";
 import { within } from "./support/wait.ts";
 import type { BuildContext, ChildSnapshot, ExitPolicy, ExitRecord, FleetSnapshot } from "../src/build/types.ts";
 
@@ -44,7 +45,8 @@ function fixture(settings: { policy?: ExitPolicy; conflict?: boolean; dirtyBase?
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "build-exit-")));
   const start = context(settings.policy);
   const checkout = settings.taskDestination ? join(dir, ".worktrees", "T-1") : "/primary";
-  const ctx = { ...start, dir, corral: settings.taskDestination ? join(dir, "corral") : start.corral,
+  const configEngine = writeConfigEngine(dir);
+  const ctx = { ...start, dir, corral: settings.taskDestination ? join(dir, "corral") : configEngine,
     session: { ...start.session, workspaceRoot: dir, worktree: dir } };
   if (settings.taskDestination) mkdirSync(checkout, { recursive: true });
   mkdirSync(join(dir, ".corral-next"));
@@ -92,7 +94,8 @@ function fixture(settings: { policy?: ExitPolicy; conflict?: boolean; dirtyBase?
     control.open(candidate ?? null);
     return control.options().find(option => option.choice === "land")?.authorization;
   };
-  return { ctx, journal, control, run, offer, repo, setGate, calls, checkout, close() { control.close(); rmSync(dir, { recursive: true, force: true }); } };
+  return { ctx, journal, control, run, offer, repo, setGate, calls, checkout, configEngine,
+    close() { control.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 function child(id = "parser", kind: ChildSnapshot["kind"] = "slice"): ChildSnapshot {
   return { id, kind, call: "call", title: "Parser", brief: "Build parser", owns: ["src/parser.ts"], after: [], profile: "default", model: "provider/model",
@@ -127,7 +130,8 @@ describe("build exits", () => {
       await git(repo, "commit", "--allow-empty", "-m", "base advanced");
       const baseTip = (await git(repo, "rev-parse", "HEAD")).trim();
       const initial = context();
-      const ctx = { ...initial, dir: join(dir, "session"), session: { ...initial.session, repoRoot: repo, workspaceRoot: dir, ...checkout } };
+      const ctx = { ...initial, dir: join(dir, "session"), corral: writeConfigEngine(dir),
+        session: { ...initial.session, repoRoot: repo, workspaceRoot: dir, ...checkout } };
       const commands = ["test \"$PWD\" = \"$BUILD_WORKTREE\" && printf 'worktree verified\\n'", "grep -x verified code.txt"];
       writeFileSync(join(dir, ".corral-next", "corral.toml"), `[projects.app]\npath = "repo"\nbase = "release"\ngate = ${JSON.stringify(commands)}\nenv = { BUILD_WORKTREE = ${JSON.stringify(checkout.worktree)} }\n`);
       const journal = createJournal({ context: ctx, git: run, fleet: () => fleet });
@@ -176,7 +180,13 @@ describe("build exits", () => {
   test("Land cannot start a fast-forward when writer admission denies the exact task checkout", async () => {
     const f = fixture({ taskDestination: true });
     try {
-      writeFileSync(f.ctx.corral, '#!/bin/sh\nprintf "%s\\n" "$@" > admitted-args\nexit 1\n', { mode: 0o700 });
+      writeFileSync(f.ctx.corral, `#!/bin/sh
+if [ "$4" = takeover-writer-lock ]; then
+  printf '%s\\n' "$@" > admitted-args
+  exit 1
+fi
+exec ${JSON.stringify(f.configEngine)} "$@"
+`, { mode: 0o700 });
       const authorization = await f.offer();
       expect(authorization).toBeDefined();
       const at = f.calls.length;
@@ -333,9 +343,10 @@ describe("build exits", () => {
     try {
       mkdirSync(join(dir, ".corral-next"));
       writeFileSync(join(dir, ".corral-next", "corral.toml"), "[projects.app]\nbase = \"main\"\n");
+      const corral = writeConfigEngine(dir);
       for (const variant of ["outside", "project", "none", "empty", "dirty", "live", "base", "detached"] as const) {
         const initial = context(variant === "none" ? "none" : "gate");
-        const ctx = { ...initial, dir, session: { ...initial.session, here: true,
+        const ctx = { ...initial, dir, corral, session: { ...initial.session, here: true,
           workspaceRoot: variant === "outside" ? undefined : dir, ...(variant === "project" ? { project: undefined } : {}) } };
         const snapshot = variant === "live" ? { ...fleet, children: [{ ...child(), state: "running" as const }] } : fleet;
         const gitRun = git(variant === "dirty", variant === "empty" ? 0 : 2, [], variant === "base" ? "main" : variant === "detached" ? null : "build/parser");
