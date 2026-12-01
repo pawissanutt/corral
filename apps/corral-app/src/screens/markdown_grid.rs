@@ -9,6 +9,8 @@
 //! artifact's text view as [`table`]; its cells are text views of their own, so emphasis, code,
 //! links and citations read as the artifact wrote them.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use nsh_base::text_view::{
@@ -23,6 +25,8 @@ use crate::ui::tokens::{Token, color};
 pub(super) const TABLE: &str = "corral-table";
 /// The attribute holding the table's place among the lifted tables.
 const AT: &str = "at";
+/// The attribute holding a digest of the table's content.
+const VERSION: &str = "v";
 /// A cell's padding on each side, and the room it takes of a column, in rem.
 const PAD_X: f32 = 12.0;
 const PADDING: f32 = 2.0 * PAD_X / 16.0;
@@ -33,6 +37,9 @@ const WORD_LEAST: f32 = 4.0;
 const WORD_MOST: f32 = 10.0;
 /// The most share of the spare width one column asks for, in ems of its widest line.
 const SHARE_MOST: f32 = 60.0;
+/// The narrowest a long column reads comfortably at in a chat message's grid, in ems: about
+/// four words a line at the chat's type.
+const COMFORT: f32 = 11.0;
 
 /// The tables of `document` (in its blocks, quotes, lists, disclosures and footnotes) lifted
 /// out, each in its place a [`TABLE`] node naming its index in what is returned.
@@ -50,8 +57,16 @@ fn lift_blocks(blocks: &mut [Block], tables: &mut Vec<Table>) {
         match block {
             Block::Table(table) => {
                 let at = tables.len();
+                // The table's content in the node, so a text view that keeps unchanged blocks
+                // draws a table again when a streamed row or a resolved link changes it.
+                let mut hash = DefaultHasher::new();
+                format!("{table:?}").hash(&mut hash);
                 tables.push(std::mem::take(table));
-                *block = Block::Custom(CustomNode::new(TABLE).with_attribute(AT, at.to_string()));
+                *block = Block::Custom(
+                    CustomNode::new(TABLE)
+                        .with_attribute(AT, at.to_string())
+                        .with_attribute(VERSION, format!("{:x}", hash.finish())),
+                );
             }
             Block::Blockquote { children, .. } | Block::Details { children, .. } => {
                 lift_blocks(children, tables);
@@ -157,6 +172,49 @@ pub(super) fn table(
 /// to its longest word (within [`WORD_LEAST`] to [`WORD_MOST`]). Past their least, the columns
 /// share the width by the length of their widest lines, so prose columns take most of it.
 fn tracks(table: &Table) -> (String, f32) {
+    let (line, word) = measured(table);
+    let mut least_sum = 0.0;
+    let tracks = line
+        .iter()
+        .zip(&word)
+        .map(|(&line, &word)| {
+            let least = if line <= SHORT {
+                line
+            } else {
+                word.clamp(WORD_LEAST, WORD_MOST)
+            } + PADDING;
+            least_sum += least;
+            let share = line.clamp(1.0, SHARE_MOST);
+            format!("minmax({least:.2}rem, {share:.2}fr)")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    (tracks, least_sum)
+}
+
+/// The width in points at which [`table`]'s grid reads comfortably: a short column whole on one
+/// line, a longer one at least [`COMFORT`] ems (or its longest word, when wider), each with its
+/// padding, plus the outer rules. Never less than the grid's least width, so a grid given this
+/// width never scrolls; a chat message shows its table as records below it.
+pub(super) fn comfortable(table: &Table) -> f32 {
+    let (line, word) = measured(table);
+    let rem: f32 = line
+        .iter()
+        .zip(&word)
+        .map(|(&line, &word)| {
+            let comfort = if line <= SHORT {
+                line
+            } else {
+                word.clamp(WORD_LEAST, WORD_MOST).max(COMFORT)
+            };
+            comfort + PADDING
+        })
+        .sum();
+    (rem * REM_SIZE.0).ceil() + 2.0
+}
+
+/// Each column's widest line and widest word, in ems.
+fn measured(table: &Table) -> (Vec<f32>, Vec<f32>) {
     let columns = table.columns();
     let mut line = vec![0.0f32; columns];
     let mut word = vec![0.0f32; columns];
@@ -179,23 +237,7 @@ fn tracks(table: &Table) -> (String, f32) {
             col += cell.span().max(1);
         }
     }
-    let mut least_sum = 0.0;
-    let tracks = line
-        .iter()
-        .zip(&word)
-        .map(|(&line, &word)| {
-            let least = if line <= SHORT {
-                line
-            } else {
-                word.clamp(WORD_LEAST, WORD_MOST)
-            } + PADDING;
-            least_sum += least;
-            let share = line.clamp(1.0, SHARE_MOST);
-            format!("minmax({least:.2}rem, {share:.2}fr)")
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    (tracks, least_sum)
+    (line, word)
 }
 
 /// The ems of `text` as NSH estimates them: wide characters an em, spaces 0.3, the rest 0.6.

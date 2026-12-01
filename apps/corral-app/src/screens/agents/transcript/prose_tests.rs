@@ -563,3 +563,141 @@ fn chat_table_last_column_is_visible_in_a_narrow_conversation() {
         }
     }
 }
+
+/// T-2256's reply: a three-column comparison of prose, which NSH's column floors (over 1000
+/// points) never fitted a 700-point reply.
+const THREE_COLUMNS: &str = "Before the table.\n\n\
+    | Technique | Best for | Main tradeoff |\n|---|---|---|\n\
+    | **Skill / runbook** | Teaching a workflow: “inspect, propose, report the receipt; don’t edit protected config.” | Cheap and works with the existing shell. But skills drift, consume context, and can describe the wrong installed version. Keep them short and procedural. |\n\
+    | **Versioned guides + local search** | “What is a Placement?” “Where do I change theme?” | The quickest win. Ship the guides with the release and make them searchable from app and CLI. Start with full-text search and aliases; semantic search can help later. Neither can answer what happened in this session. |\n\
+    | **Schema and command introspection** | “What triggers does this daemon accept?” “Which fields can I propose?” | Accurate and machine-readable when generated from the actual command parser or config schema. But a schema can say `cron: string` without explaining why odd calendar dates aren’t every 48 hours. It needs examples and semantic validation. |\n\n\
+    After the table, an ordinary paragraph long enough to wrap at the reply's reading measure rather than run the whole width of a wide conversation pane on and on.";
+
+#[component]
+fn ThreeColumnFixture() -> impl IntoElement {
+    let app = AppState::install(Form::Desktop);
+    crate::screens::markdown::provide_styles(app);
+    let width = signal(1000.0f32);
+    let words = Prose {
+        markdown: THREE_COLUMNS.into(),
+        more: More::Whole,
+        streaming: false,
+    };
+    view()
+        .w(move || px(width.get()))
+        .child(
+            view()
+                .flex_row()
+                .gap(px(12.0))
+                .child(
+                    view()
+                        .test_id("dock")
+                        .on_press(move || width.set(420.0))
+                        .child(text("Dock")),
+                )
+                .child(
+                    view()
+                        .test_id("wide")
+                        .on_press(move || width.set(1000.0))
+                        .child(text("Wide")),
+                ),
+        )
+        .child(
+            view()
+                .test_id("pane")
+                .child(prose(app, &words, "three", None)),
+        )
+}
+
+/// T-2256: the reply's table read as bullets at every width. A roomy reply aligns its three
+/// prose columns under one header row; narrowed to a dock it is records, all inside the pane;
+/// widened again it is the grid once more.
+#[test]
+fn a_roomy_reply_aligns_three_prose_columns_and_a_narrow_one_keeps_records() {
+    let mut config = EngineConfig::new(nsh_testing::root::windowed_root::<ThreeColumnFixture>());
+    config.viewport = Size::new(px(1400.0), px(1400.0));
+    config.environment.os = Os::Web;
+    config.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:pane").unwrap();
+    let text_of = |nodes: &[LayoutNode], part: &str| {
+        nodes
+            .iter()
+            .find(|n| {
+                n.text
+                    .as_ref()
+                    .is_some_and(|t| t.text.text.starts_with(part))
+            })
+            .unwrap_or_else(|| panic!("missing {part:?}"))
+            .bounds
+    };
+    let grid = |nodes: &[LayoutNode]| {
+        let pane = region(nodes, "pane").bounds;
+        let head = ["Technique", "Best for", "Main tradeoff"].map(|h| text_of(nodes, h));
+        assert!(
+            head.iter().all(|h| h.top() == head[0].top()),
+            "one header row"
+        );
+        assert!(head[0].right() <= head[1].left() && head[1].right() <= head[2].left());
+        let mut previous = head[0].top();
+        for (label, fit, tradeoff) in [
+            ("Skill / runbook", "Teaching a workflow", "Cheap and works"),
+            (
+                "Versioned guides",
+                "“What is a Placement",
+                "The quickest win",
+            ),
+            (
+                "Schema and command",
+                "“What triggers",
+                "Accurate and machine",
+            ),
+        ] {
+            let row = [label, fit, tradeoff].map(|c| text_of(nodes, c));
+            for (cell, column) in row.iter().zip(&head) {
+                assert_eq!(cell.left(), column.left(), "{label}: aligned column");
+                assert_eq!(cell.top(), row[0].top(), "{label}: one row");
+                assert!(cell.right() <= pane.right(), "{label}: inside the pane");
+            }
+            assert!(row[0].top() > previous);
+            previous = row[0].top();
+        }
+        let tradeoff = text_of(nodes, "Cheap and works");
+        assert!(tradeoff.size.height > px(40.0), "prose wraps in its column");
+        let paragraph = text_of(nodes, "After the table");
+        eprintln!(
+            "pane {:?} wide; table {:?}..{:?}; paragraph {:?} wide; renderer: grid",
+            pane.size.width,
+            head[0].left(),
+            head[2].right(),
+            paragraph.size.width,
+        );
+        assert!(
+            paragraph.size.width <= px(PROSE_MEASURE),
+            "paragraphs keep their measure"
+        );
+    };
+    grid(&app.screen().layout_nodes());
+
+    app.press("id:dock").unwrap();
+    let narrow = app.screen().layout_nodes();
+    let pane = region(&narrow, "pane").bounds;
+    let records: Vec<_> = narrow
+        .iter()
+        .filter(|n| {
+            n.text.as_ref().is_some_and(|t| {
+                t.text.text.contains("Technique") && t.text.text.contains("Main tradeoff")
+            })
+        })
+        .collect();
+    assert_eq!(records.len(), 3, "a record per row in a narrow dock");
+    assert!(
+        records
+            .iter()
+            .all(|r| !r.hidden && r.bounds.right() <= pane.right())
+    );
+    eprintln!("pane {:?} wide; renderer: records", pane.size.width);
+
+    app.press("id:wide").unwrap();
+    grid(&app.screen().layout_nodes());
+}

@@ -1,11 +1,12 @@
 //! Words as the terminal UI renders them, laid out by NSH's Markdown `TextView` in the app's
 //! type: headings, paragraphs, lists, block quotes, inline bold, italic, code and links, tables,
 //! and code blocks with a muted language label and no fence characters. Narrow tables become
-//! records (`header  cell` rows), so their contents can wrap; a chat message's tables are NSH's
-//! grid where the message's own measured width holds them whole, and records otherwise
+//! records (`header  cell` rows), so their contents can wrap; a chat message's tables are the app's
+//! grid where the message's own measured width holds them comfortably, and records otherwise
 //! (`markdown_tables.rs`). Shared by every transcript that shows written Markdown: a watched
 //! session's and the assistant's.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use nsh_base::text_view::document::TableCell;
@@ -44,6 +45,10 @@ mod marks;
 #[path = "markdown_tables.rs"]
 mod tables;
 use tables::Measure;
+
+/// The tables a text view's document lifted out (`grid::lift`), drawn as the app's grid; a
+/// chat message's document replaces them each time it is built.
+type Lifted = Rc<RefCell<Rc<[Table]>>>;
 
 /// Below this page width the existing non-chat table layout uses records.
 const TABLE_CELLS: f32 = 54.0;
@@ -410,8 +415,8 @@ pub(crate) fn markdown(app: AppState, markdown: &str, streaming: bool) -> AnyEle
     cited(app, markdown, streaming, true, false)
 }
 
-/// A chat message's words: each table is NSH's grid where the width this message really has
-/// holds it whole, and records otherwise (and before it is first laid out), as
+/// A chat message's words: each table is the app's grid, its prose columns wrapping, where the
+/// width this message really has holds it comfortably, and records otherwise (and before it is first laid out), as
 /// [`chat_markdown_streaming`]'s are. A terminal's are records at every width.
 pub(crate) fn chat_markdown(app: AppState, markdown: &str, streaming: bool) -> AnyElement {
     let markdown = markdown.to_owned();
@@ -561,6 +566,8 @@ pub(crate) fn chat_markdown_streaming(
     // when a table changes presentation, the words change, or a link resolves.
     let measure = Measure::new();
     let plan = computed(move || minimums.with(|widths| measure.plan(widths)));
+    let lifted = Lifted::default();
+    let drawn = lifted.clone();
     let words = shown(
         app,
         text_view().document(move || {
@@ -587,9 +594,13 @@ pub(crate) fn chat_markdown_streaming(
                 fence::reopen(&mut document, &open, DIAGRAM);
             }
             tables::apply(&mut document, &plan.get());
+            // The tables kept as grids are the app's, their prose columns wrapping.
+            if !terminal {
+                *drawn.borrow_mut() = grid::lift(&mut document);
+            }
             document
         }),
-        None,
+        Some(lifted),
         origin,
         false,
     );
@@ -649,6 +660,7 @@ fn laid_out(
     } else {
         Rc::from([])
     };
+    let tables = Rc::new(RefCell::new(tables));
     shown(
         app,
         text_view().document(document),
@@ -751,7 +763,7 @@ fn diagram_or_code(
 fn shown(
     app: AppState,
     words: TextViewElement,
-    artifact: Option<Rc<[Table]>>,
+    artifact: Option<Lifted>,
     origin: Option<Memo<Option<Origin>>>,
     guide: bool,
 ) -> AnyElement {
@@ -817,6 +829,7 @@ fn shown(
         words
             .render_code_block(move |code: &CodeBlock| code_block(app, code))
             .render_custom(move |node: &CustomNode| {
+                let tables = tables.borrow().clone();
                 if node.name == grid::TABLE
                     && let Some(table) = grid::table(&tables, node, |document, classes| {
                         grid::cell(app, document, classes, origin)

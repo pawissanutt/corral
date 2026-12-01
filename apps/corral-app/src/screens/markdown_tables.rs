@@ -2,7 +2,8 @@
 //!
 //! The width that matters is the one the message really has (not the window's, not the form's):
 //! the message's wrapper reports it after layout, and each table is judged against it. A table
-//! is a grid only when NSH would draw it whole, with no sideways scroll; anything else, and
+//! is a grid (the app's, `markdown_grid.rs`, its prose columns wrapping) only where the width
+//! holds each column at a comfortable measure, so it never scrolls sideways; anything else, and
 //! every table before the first layout, is records: one bullet per row, each field on its own
 //! line behind its bold header, wrapping in whatever width there is, so no cell is clipped or
 //! reachable only by scrolling (T-2056). Only the layout changes: no cell is edited, so
@@ -16,7 +17,7 @@
 
 use nsh_base::text_view::document::ListItem;
 use nsh_base::text_view::{Block, Document, Inline, Table};
-use nsh_core::{geometry::REM_SIZE, prelude::*};
+use nsh_core::prelude::*;
 
 use super::{record_blocks, record_row};
 /// What a list item, a quote and a disclosure take of the message's width, in points.
@@ -154,8 +155,9 @@ fn records(table: &Table) -> Vec<Block> {
     }]
 }
 
-/// NSH 0.6.1's column floors (`TextView::table_grid`): half the widest line, between 10 and
-/// 30 rem, or the line plus padding when that is less. Below their sum the grid scrolls.
+/// The width the app's grid (`markdown_grid.rs`) reads comfortably at, its columns wrapping
+/// their prose: NSH's own grid kept a prose column at half its widest line, up to 30 rem, so a
+/// three-column comparison asked over 1000 points and never fitted a 700-point reply (T-2256).
 fn grid_width(table: &Table) -> f32 {
     if table.head.is_empty() {
         return f32::INFINITY;
@@ -168,25 +170,7 @@ fn grid_width(table: &Table) -> f32 {
     {
         return f32::INFINITY;
     }
-    let columns = table.columns();
-    let mut line = vec![0.0f32; columns];
-    for row in rows() {
-        for (at, cell) in row.iter().enumerate().take(columns) {
-            let text: String = cell
-                .content
-                .iter()
-                .map(|inline| inline.plain_text())
-                .collect();
-            for part in text.lines() {
-                line[at] = line[at].max(ems(part));
-            }
-        }
-    }
-    // Include the left rule and room for rounding the tracks and the measured width.
-    2.0 + line
-        .iter()
-        .map(|line| ((line + 2.0).min((line / 2.0).clamp(10.0, 30.0)) * REM_SIZE.0).ceil())
-        .sum::<f32>()
+    super::grid::comfortable(table)
 }
 
 fn has_image(inline: &Inline) -> bool {
@@ -203,23 +187,4 @@ fn has_image(inline: &Inline) -> bool {
         | Inline::Link { content, .. } => content.iter().any(has_image),
         _ => false,
     }
-}
-
-/// The ems of `text` as NSH estimates them: wide characters an em, spaces 0.3, the rest 0.6.
-fn ems(text: &str) -> f32 {
-    text.chars()
-        .map(|c| match c as u32 {
-            0x20 => 0.3,
-            0x1100..=0x115f
-            | 0x2e80..=0xa4cf
-            | 0xac00..=0xd7a3
-            | 0xf900..=0xfaff
-            | 0xfe30..=0xfe4f
-            | 0xff00..=0xff60
-            | 0xffe0..=0xffe6
-            | 0x1f300..=0x1faff
-            | 0x20000..=0x3fffd => 1.0,
-            _ => 0.6,
-        })
-        .sum()
 }
