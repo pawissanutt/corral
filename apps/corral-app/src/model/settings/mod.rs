@@ -3,6 +3,7 @@
 
 pub mod acp;
 pub mod acp_choices;
+pub mod attention;
 pub mod automation;
 pub mod configs;
 pub mod connect;
@@ -14,6 +15,7 @@ pub mod form;
 pub mod harnesses;
 pub mod inherit;
 pub mod kinds;
+pub mod labels;
 pub mod live;
 pub mod pi_app_startup;
 pub mod pi_hosted_tool_models;
@@ -21,9 +23,13 @@ pub mod pi_hosted_tools;
 pub mod profiles;
 pub mod push;
 pub mod qr;
+pub mod resolved;
 pub mod routing;
 pub mod schedule;
+pub mod search;
 pub mod skills;
+pub mod used_by;
+pub mod who_runs;
 
 pub use edits::{Edits, Pending, device_slot};
 pub use live::daemon_connection_details;
