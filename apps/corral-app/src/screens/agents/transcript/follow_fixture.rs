@@ -55,7 +55,6 @@ fn FollowFixture() -> impl IntoElement {
     });
     let reader = Reader::new(app);
     let content = transcript(app, &reader, shown);
-    let revealer = reader.clone();
     view()
         .w(px(400.0))
         .h(px(240.0))
@@ -64,14 +63,6 @@ fn FollowFixture() -> impl IntoElement {
                 .test_id("advance")
                 .on_press(move || step.update(|n| *n += 1))
                 .child(text("Advance")),
-        )
-        .child(
-            view()
-                .test_id("reveal-first")
-                .on_press(move || {
-                    revealer.reveal("follow-fixture", "one", Some("one#0"));
-                })
-                .child(text("Reveal")),
         )
         .child(jump::follow(
             app,
@@ -129,45 +120,17 @@ fn following_keeps_the_last_wrapped_line_visible() {
     );
 }
 
-/// T-2224: a message far above the view is retired to a spacer; revealing an item in it
-/// (find) must mount it again and scroll to the item, not stop at the spacer.
-#[test]
-fn revealing_an_item_of_a_retired_row_mounts_and_shows_it() {
-    let mut app = start();
-    app.wheel("id:transcript", nsh_core::Point::new(px(0.0), px(-80.0)))
-        .unwrap();
-    app.wait_for("id:btn-jump-latest").unwrap();
-    assert!(
-        !app.screen()
-            .layout_nodes()
-            .iter()
-            .any(|node| node.test_id.as_deref() == Some("item-0")),
-        "the first message is retired while the reader is far below it"
-    );
-    app.press("id:reveal-first").unwrap();
-    app.wait_for("id:item-0").unwrap();
-    app.settle();
-    let item = bounds(&mut app, "item-0");
-    let view = bounds(&mut app, "transcript");
-    assert!(
-        item.origin.y >= view.origin.y && item.origin.y < view.bottom(),
-        "the revealed item is in view"
-    );
-}
-
 #[test]
 fn wheel_up_holds_the_reading_offset_during_stream_growth() {
     let mut app = start();
-    // The reader stays in the streaming item: rows a view or more above it are retired, so
-    // its own top is what must hold while it grows below.
-    let before = bounds(&mut app, "item-2").origin.y.0;
+    let before = bounds(&mut app, "item-0").origin.y.0;
     app.wheel("id:transcript", nsh_core::Point::new(px(0.0), px(-80.0)))
         .unwrap();
     app.wait_for("id:btn-jump-latest").unwrap();
-    let held = bounds(&mut app, "item-2").origin.y.0;
+    let held = bounds(&mut app, "item-0").origin.y.0;
     assert!(held > before, "wheel must scroll toward older content");
     grow(&mut app);
-    let after = bounds(&mut app, "item-2").origin.y.0;
+    let after = bounds(&mut app, "item-0").origin.y.0;
     assert!(
         (after - held).abs() <= 0.5,
         "held content moved from {held} to {after} pt"

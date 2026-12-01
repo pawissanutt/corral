@@ -726,7 +726,8 @@ fn shown(
     provide_context(MarkdownPlugins::new().with(marks::Painter {
         terminal: app.form == Form::Terminal,
     }));
-    let opened = use_context::<super::mermaid::Kept>().map_or_else(Default::default, |kept| kept.0);
+    // In a transcript's item, the choice outlives the item's view (`kept`).
+    let opened = super::kept::opened("mermaid").unwrap_or_default();
     let also = opened.clone();
     let pressed = origin;
     let words = words

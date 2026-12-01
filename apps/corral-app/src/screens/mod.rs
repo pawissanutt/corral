@@ -19,6 +19,7 @@ pub mod home;
 pub mod host;
 pub mod inbox;
 pub mod landing;
+pub(crate) mod kept;
 pub(crate) mod markdown;
 mod markdown_fence;
 mod markdown_links;

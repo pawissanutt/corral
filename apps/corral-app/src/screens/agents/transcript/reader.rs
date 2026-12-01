@@ -32,6 +32,9 @@ pub(crate) struct Reader {
     pub(super) window: Signal<Option<(f32, f32)>>,
     /// A retired row a reveal asked for, mounted until the next reveal.
     pub(super) pinned: Signal<Option<String>>,
+    /// What the owner opened in this view's items, by scope, message and item: rows away from
+    /// the reader are unmounted, and the transcript may be drawn again in the same view.
+    pub(super) kept: crate::screens::kept::Kept,
 }
 
 impl Reader {
@@ -55,6 +58,7 @@ impl Reader {
             back: signal(0),
             window: signal(None),
             pinned: signal(None),
+            kept: Default::default(),
         }
     }
 

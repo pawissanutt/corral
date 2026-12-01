@@ -3,10 +3,6 @@
 //! second press returns it to its place. A terminal names it in one row (`▣ image/png · 34
 //! KB`). Until its complete bytes are here it is named, with a control to fetch it.
 
-use std::cell::RefCell;
-use std::collections::BTreeSet;
-use std::rc::Rc;
-
 use nsh_core::prelude::*;
 
 use crate::model::Form;
@@ -22,11 +18,8 @@ use super::parts::{small, state};
 /// has loaded.
 const PICTURE_MAX: f32 = 480.0;
 const PICTURE_RATIO: f32 = 4.0 / 3.0;
-
-/// The images of a whole reader shown full size, by their control's id, provided around it:
-/// a row off screen is unmounted and drawn again, and the choice outlives that.
-#[derive(Clone, Default)]
-pub(super) struct Full(Rc<RefCell<BTreeSet<String>>>);
+/// What an item's kept choices hold while its image shows full size.
+const FULL: &str = "full";
 
 pub(super) fn picture(app: AppState, picture: &Picture, id: &str) -> AnyElement {
     let form = app.form;
@@ -61,15 +54,16 @@ pub(super) fn picture(app: AppState, picture: &Picture, id: &str) -> AnyElement 
             let ratio = signal(PICTURE_RATIO);
             let label = picture.label.clone();
             let test = format!("btn-image-{id}");
-            let kept = use_context::<Full>();
-            let full = signal(kept.as_ref().is_some_and(|k| k.0.borrow().contains(&test)));
-            if let Some(Full(kept)) = kept {
-                let test = test.clone();
+            // In a transcript's item, full size outlives the item's view (`kept`), whatever
+            // number rows added above give it.
+            let kept = crate::screens::kept::opened("image");
+            let full = signal(kept.as_ref().is_some_and(|k| k.borrow().contains(FULL)));
+            if let Some(kept) = kept {
                 effect(move || {
                     if full.get() {
-                        kept.borrow_mut().insert(test.clone());
+                        kept.borrow_mut().insert(FULL.to_owned());
                     } else {
-                        kept.borrow_mut().remove(&test);
+                        kept.borrow_mut().remove(FULL);
                     }
                 });
             }

@@ -40,6 +40,9 @@ mod retained_tests;
 mod rows;
 mod tool;
 mod watch;
+mod window;
+#[cfg(test)]
+mod window_tests;
 
 use nsh_core::prelude::*;
 

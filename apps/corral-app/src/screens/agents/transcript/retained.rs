@@ -4,6 +4,8 @@ use crate::model::session::Echo;
 use crate::model::session::transcript::{Prose, Thinking};
 use std::collections::HashMap;
 
+use super::window::{Keyboard, windowed};
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Source {
     Message(String),
@@ -53,6 +55,30 @@ fn rows(page: &Transcript) -> Vec<Row> {
     rows
 }
 
+/// Whether a row surely holds a stop of the keyboard focus: a settled reply with words offers
+/// Copy reply (`Message::reply`), and a tool row that opens is a button. Other rows may hold
+/// stops too (links), but only these end what Tab can reach (`window::reachable`).
+fn stop(row: &Row) -> bool {
+    let Body::Message(message, _) = &row.body else {
+        return false;
+    };
+    let prose = || {
+        message.items.iter().filter_map(|item| match item {
+            MessageItem::Prose(prose) => Some(prose),
+            _ => None,
+        })
+    };
+    let reply = message.kind == MessageKind::Agent
+        && !message.live
+        && prose().all(|p| !p.streaming)
+        && prose().any(|p| !p.markdown.trim().is_empty());
+    let tool = message
+        .items
+        .iter()
+        .any(|item| matches!(item, MessageItem::Tool(tool) if tool.action.is_some()));
+    reply || tool
+}
+
 fn bind<T: Clone + PartialEq + 'static, E: IntoElements>(
     shown: Memo<Option<Shared<Transcript>>>,
     project: impl Fn(&Transcript) -> T + 'static,
@@ -74,9 +100,8 @@ pub(super) fn render(
     shown: Memo<Option<Shared<Transcript>>>,
 ) -> AnyElement {
     provide_styles(app);
-    // Rows away from the reader are unmounted: what a reader opened in them is kept here.
-    provide_context(image::Full::default());
-    provide_context(crate::screens::mermaid::Kept::default());
+    // Rows away from the reader are unmounted: what the owner opened in them is kept here.
+    provide_context(reader.kept.clone());
     let terminal = app.form == Form::Terminal;
     let sides = if app.form == Form::Phone { 16.0 } else { 24.0 };
     let edge = move |content| view().flex_row().px(px(sides)).py(px(4.0)).child(content);
@@ -190,6 +215,9 @@ pub(super) fn render(
     let cut = computed(move || shown.with(|p| p.as_ref().map_or_else(Vec::new, |p| p.cut.clone())));
     let geometry = reader.clone();
     let listing = computed(move || shown.with(|p| p.as_ref().map_or_else(Vec::new, |p| rows(p))));
+    let keyboard = Keyboard::new(move || {
+        listing.with(|rows| rows.iter().map(|r| (r.key.clone(), stop(r))).collect())
+    });
     let messages = each(
         listing,
         |row| row.key.clone(),
@@ -211,7 +239,8 @@ pub(super) fn render(
                             Body::Echo(_) => None,
                         })
                     });
-                    windowed(&geometry, &scope, &anchor, move |scope| {
+                    let key = row.with_untracked(|r| r.key.clone());
+                    windowed(&geometry, &scope, &anchor, key, keyboard, move |scope| {
                         message_row(app, scope, message.clone(), shown, cut)
                     })
                 }
@@ -223,8 +252,11 @@ pub(super) fn render(
             }
         },
     );
+    let holder = element_ref();
+    keyboard.leaves(holder);
     let column = view()
         .test_id("session-transcript-items")
+        .element_ref(&holder)
         .child(stale)
         .child(older)
         .child(fill)
@@ -247,65 +279,6 @@ pub(super) fn render(
             )
             .into_element()
     }
-}
-
-/// Message `anchor`'s row, placed among the transcript's rows by its anchor so the reading
-/// position can hold on to it. While the reader is within a view of it, it is drawn; further
-/// away it is an empty view of the height it was last laid out at, so rows off screen are
-/// neither mounted nor measured (expanding, folding or a new width) and the scroll content
-/// keeps its length. Whether it is near is read from this row's own place, as laid out now:
-/// a fold or a new width that moves it into view mounts it without a scroll. It keeps its key,
-/// so it is mounted again as the reader nears it, with its disclosures as they are then.
-fn windowed(
-    reader: &Reader,
-    scope: &str,
-    anchor: &str,
-    row: impl Fn(String) -> AnyElement + 'static,
-) -> AnyElement {
-    let (reader, scope, anchor) = (reader.clone(), scope.to_owned(), anchor.to_owned());
-    let token = anchors::token();
-    {
-        let (scope, anchor) = (scope.clone(), anchor.clone());
-        cleanup(move || anchors::forget(&scope, &anchor, token));
-    }
-    // Top in the transcript and height, as this row was last laid out.
-    let place = signal(None::<(f32, f32)>);
-    let near = {
-        let (reader, scope, anchor) = (reader.clone(), scope.clone(), anchor.clone());
-        let drawn = std::cell::Cell::new(true);
-        computed(move || {
-            let extent = place
-                .get()
-                .map(|(top, height)| (anchors::prefix(&scope) + top, height));
-            let near = reader.near(&anchor, extent, drawn.get());
-            drawn.set(near);
-            near
-        })
-    };
-    let drawn = {
-        let scope = scope.clone();
-        dynamic(move || {
-            if near.get() {
-                return untracked(|| row(scope.clone()));
-            }
-            let height = place.get_untracked().map_or(0.0, |(_, height)| height);
-            view().min_w(px(0.0)).h(px(height)).into_element()
-        })
-    };
-    view()
-        .min_w(px(0.0))
-        .on_layout(move |frame: &Bounds<Points>| {
-            let (top, height) = (frame.origin.y.0, frame.size.height.0);
-            anchors::placed(&scope, &anchor, token, top, height);
-            let moved = place.with_untracked(|was| {
-                was.is_none_or(|(t, h)| (t - top).abs() > 0.5 || (h - height).abs() > 0.5)
-            });
-            if moved {
-                place.set(Some((top, height)));
-            }
-        })
-        .child(drawn)
-        .into_element()
 }
 
 fn message_row(
@@ -533,6 +506,19 @@ fn item_list(
                 ItemKey::Recorded(key) => Some(key.clone()),
                 ItemKey::Fallback(..) => None,
             });
+            // What is opened in this item is kept by its place in its message, not by the
+            // number rows above it give it (`kept`).
+            let identity = row.with_untracked(|row| {
+                let (key, count) = &row.key;
+                let key = match key {
+                    ItemKey::Recorded(key) => key.clone(),
+                    ItemKey::Fallback(i, _, call) => {
+                        format!("#{i}:{}", call.as_deref().unwrap_or(""))
+                    }
+                };
+                format!("{scope}\u{1f}{anchor}\u{1f}{key}\u{1f}{count}")
+            });
+            provide_context(crate::screens::kept::Item(identity));
             let number = computed(move || row.with(|row| row.number));
             // A beat of a reply being written changes only its words. They are drawn in a
             // view that stays; the item is made again only when something else about it
