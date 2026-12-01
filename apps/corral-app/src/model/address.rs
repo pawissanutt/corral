@@ -6,6 +6,7 @@
 use crate::model::files::{self, FileTarget};
 use crate::model::nav::{Area, TaskTab};
 use crate::model::review::impact;
+use crate::model::settings::editor::Part;
 use crate::model::system::View;
 use crate::model::{Destination, Form, Id, Live, NavState, Route, SettingsSection};
 
@@ -28,8 +29,10 @@ pub enum Place {
     /// Activity's or Insight's list of pages: the phone's tab root (`/activity`, `/insight`).
     /// Elsewhere the place opens at its page last shown.
     List(Area),
-    /// A Settings section.
-    Settings(SettingsSection),
+    /// A Settings section, at one of its parts for a section with several
+    /// (`settings/agents/profiles`); without one the section opens at the part it showed last,
+    /// and on the phone at the list of its parts.
+    Settings(SettingsSection, Option<Part>),
     /// A task's page at one of its tabs.
     Task(Id, TaskTab),
     /// A task's Changes tab showing Impact, at a particular place on its map.
@@ -80,11 +83,17 @@ impl Place {
             return Place::List(area);
         }
         match nav.destination {
-            // The phone lists the sections first; which one is open is its shell's.
-            Destination::Settings if form == Form::Phone => shown
-                .phone_section
-                .map_or(Place::Destination(Destination::Settings), Place::Settings),
-            Destination::Settings => Place::Settings(nav.settings),
+            // The phone lists the sections first; which one is open is its shell's, and a
+            // section's part only once the shell pushed it (`NavState::part`).
+            Destination::Settings if form == Form::Phone => {
+                shown.phone_section.map_or(
+                    Place::Destination(Destination::Settings),
+                    |section| Place::Settings(section, sub_part(section, nav.part)),
+                )
+            }
+            Destination::Settings => {
+                Place::Settings(nav.settings, sub_part(nav.settings, nav.settings_part()))
+            }
             destination => Place::Destination(destination),
         }
     }
@@ -144,8 +153,12 @@ impl Place {
             }
             Place::Destination(destination) => destination.slug().to_owned(),
             Place::List(area) => area.slug().to_owned(),
-            Place::Settings(section) => {
-                format!("{}/{}", Destination::Settings.slug(), section.slug())
+            Place::Settings(section, part) => {
+                let settings = Destination::Settings.slug();
+                match part {
+                    Some(part) => format!("{settings}/{}/{}", section.slug(), part.sub_slug()),
+                    None => format!("{settings}/{}", section.slug()),
+                }
             }
             Place::Task(id, TaskTab::Overview) => format!("{TASK}/{}", escape(id.as_str())),
             Place::Task(id, tab) => format!("{TASK}/{}/{}", escape(id.as_str()), tab.slug()),
@@ -243,7 +256,14 @@ impl Place {
         // The former destinations' record paths: `now/T-1`, `plans/T-1`, `review/T-1`,
         // `agents/B-1`.
         let record = match (destination, first) {
-            (Destination::Settings, _) => SettingsSection::from_slug(rest).map(Place::Settings),
+            (Destination::Settings, _) => {
+                // A part this section lacks (or a field's key after it) opens the section.
+                let (section, sub) = rest.split_once('/').unwrap_or((rest, ""));
+                SettingsSection::from_slug(section).map(|section| {
+                    let sub = sub.split('/').next().unwrap_or_default();
+                    Place::Settings(section, Part::from_sub_slug(section, sub))
+                })
+            }
             (Destination::Home, "now") | (Destination::Tasks, "plans" | "review") => {
                 id(rest).map(|id| Place::Task(id, TaskTab::Overview))
             }
@@ -260,7 +280,7 @@ impl Place {
             Place::Destination(destination) => nav.go(destination),
             // The phone's shell shows the list itself (`AppState::phone_lists`).
             Place::List(area) => nav.go(nav.page_of(area)),
-            Place::Settings(section) => nav.go_settings(section),
+            Place::Settings(section, part) => nav.go_settings_at(section, part),
             Place::Task(id, tab) => open_task(nav, id, tab),
             Place::TaskImpact(id, _) => open_task(nav, id, TaskTab::Changes),
             Place::Session(id) => {
@@ -287,6 +307,8 @@ impl Place {
                 )
             )
             || matches!((self, other), (Place::Document(p, d, _), Place::Document(q, e, _)) if p == q && d == e)
+            // A section's sub-tab, as a task page's tab, is not a step of its own.
+            || matches!((self, other), (Place::Settings(a, _), Place::Settings(b, _)) if a == b)
             || matches!((self.task(), other.task()), (Some(a), Some(b)) if a == b)
     }
 
@@ -296,6 +318,12 @@ impl Place {
             _ => None,
         }
     }
+}
+
+/// The part an address names under its section: only a section with several has a segment for
+/// it.
+fn sub_part(section: SettingsSection, part: Option<Part>) -> Option<Part> {
+    part.filter(|part| part.section() == section && Part::of(section).len() > 1)
 }
 
 fn open_task(nav: &mut NavState, id: Id, tab: TaskTab) {
@@ -493,11 +521,44 @@ mod tests {
             );
         }
         let mut nav = NavState::new(Form::Desktop);
-        nav.go_settings(SettingsSection::Config);
+        nav.go_settings(SettingsSection::Agents);
+        nav.show_part(Part::Profiles);
         assert_eq!(
             reloaded(&nav, Form::Desktop),
-            Place::Settings(SettingsSection::Config)
+            Place::Settings(SettingsSection::Agents, Some(Part::Profiles))
         );
+    }
+
+    /// A stored preference or a link from before the grouped sections named Configuration
+    /// (`settings/config`), and a part's link names its section first: each has to open where
+    /// that lives now, never nothing.
+    #[test]
+    fn settings_links_open_their_section_and_part() {
+        let settings = |section, part| Some(Place::Settings(section, part));
+        for (path, place) in [
+            ("settings/config", settings(SettingsSection::Overview, None)),
+            ("settings/general", settings(SettingsSection::General, None)),
+            (
+                "settings/agents/profiles",
+                settings(SettingsSection::Agents, Some(Part::Profiles)),
+            ),
+            (
+                "settings/advanced/limits",
+                settings(SettingsSection::Advanced, Some(Part::Workspace)),
+            ),
+            (
+                "settings/agents/caps/coding",
+                settings(SettingsSection::Agents, Some(Part::Configs)),
+            ),
+            // Advanced has no Profiles: the section opens at its own part.
+            ("settings/advanced/profiles", settings(SettingsSection::Advanced, None)),
+            ("settings/projects", settings(SettingsSection::Projects, None)),
+        ] {
+            assert_eq!(Place::parse(path), place, "{path}");
+        }
+        let mut nav = NavState::new(Form::Desktop);
+        Place::Settings(SettingsSection::Agents, Some(Part::Routing)).open(&mut nav);
+        assert_eq!(nav.settings_part(), Some(Part::Routing));
     }
 
     /// The phone's open section was only "Settings" in the address, so a reload there showed
@@ -506,11 +567,11 @@ mod tests {
     #[test]
     fn a_phone_reload_inside_a_settings_section_opens_it_again() {
         let mut nav = NavState::new(Form::Phone);
-        nav.go_settings(SettingsSection::Config);
+        nav.go_settings(SettingsSection::Projects);
         let list = Place::of(&nav, Form::Phone, SHOWN);
         assert_eq!(list, Place::Destination(Destination::Settings));
         let open = Shown {
-            phone_section: Some(SettingsSection::Config),
+            phone_section: Some(SettingsSection::Projects),
             phone_list: None,
         };
         let section = Place::of(&nav, Form::Phone, open);
@@ -521,7 +582,7 @@ mod tests {
             .open(&mut fresh);
         assert_eq!(
             (fresh.settings, fresh.section_opens),
-            (SettingsSection::Config, 1)
+            (SettingsSection::Projects, 1)
         );
     }
 

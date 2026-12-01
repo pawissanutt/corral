@@ -242,7 +242,7 @@ impl AppState {
         if let Some(view) = nav.destination.system_view() {
             launch_system.view = view;
         }
-        let open_section = (nav.section_opens > 0).then_some(nav.settings);
+        let open_section = (nav.section_opens > 0).then_some((nav.settings, nav.part));
         let identity = crate::client::requests::new_id();
         let namespace = identity
             .strip_prefix("app-")
@@ -393,10 +393,11 @@ impl AppState {
             key_focus: signal(keys::KeyFocus::default()),
         };
         app.follow_browser_pairing();
-        if let Some(section) = open_section {
-            // Phone sections are pushed by a navigation intent after the shell starts.
+        if let Some((section, part)) = open_section {
+            // Phone sections (and a part an address names) are pushed by a navigation intent
+            // after the shell starts.
             set_timeout(Duration::ZERO, move || {
-                app.go_settings(section);
+                app.change(|nav| nav.go_settings_at(section, part));
             });
         }
         app.persist();
@@ -771,6 +772,7 @@ impl AppState {
                 Effect::Toast(text) => self.toast(text),
                 Effect::Go(destination) => self.go(destination),
                 Effect::GoSettings(section) => self.go_settings(section),
+                Effect::ShowPart(part) => self.show_part(part),
                 Effect::Back => self.back(),
                 Effect::CloseAsk => self.close(Overlay::Ask),
                 Effect::FindArtifacts(task) => self.find_artifacts(task),
@@ -829,6 +831,7 @@ impl AppState {
         if let Some(view) = nav.destination.system_view() {
             self.system_act(system::Action::View(view));
         }
+        self.follow_part(&nav);
         self.nav.set(nav);
     }
 

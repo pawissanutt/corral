@@ -12,7 +12,7 @@ use nsh_core::prelude::*;
 use crate::model::agents::switcher::{AGENTS_KEY, AGENTS_LABEL};
 use crate::model::commands::area_key;
 use crate::model::nav::{PALETTE_HINT, PALETTE_KEY, SIGNS_AS, THIS_DEVICE};
-use crate::model::{Area, Destination, SettingsSection, Workspace, dock};
+use crate::model::{Area, Destination, SettingsGroup, SettingsSection, Workspace, dock};
 use crate::screens;
 use crate::shell::{
     area_pages, confirmation, current_area, has_pages, places, section_short, sidebar_collapsed,
@@ -449,40 +449,59 @@ fn rail_pages(app: AppState, area: Area) -> AnyElement {
 }
 
 /// The Settings sections in the rail, each its short name under its full one for assistive
-/// technology.
+/// technology, a rule between groups.
 fn rail_sections(app: AppState) -> AnyElement {
     view()
         .items_center()
         .gap(px(2.0))
         .children(SettingsSection::ALL.map(|section| {
-            let selected = move || {
-                app.nav
-                    .with(|nav| nav.destination == Destination::Settings && nav.settings == section)
-            };
-            let name = section.label();
-            rail_button(
-                app,
-                Hint { name, key: None },
-                move || SharedString::from(name),
-                format!("settings-{}", section.slug()),
-                selected,
-                move || app.go_settings(section),
-            )
-            .h(px(control_height(row_height(app.form))))
-            .child(
-                text(section_short(section))
-                    .text_size(px(text_size(app.form) - 2.5))
-                    .text_color(move || {
-                        if selected() {
-                            color(Token::ShellInk)
-                        } else {
-                            color(Token::ShellInk2)
-                        }
-                    }),
-            )
-            .into_element()
+            let first = SettingsGroup::ALL
+                .iter()
+                .any(|group| group.sections().next() == Some(section));
+            let rule = (first && section != SettingsSection::ALL[0]).then(|| {
+                view()
+                    .w(px(RAIL_BUTTON - 12.0))
+                    .h(px(1.0))
+                    .my(px(3.0))
+                    .bg(color(Token::ShellRule))
+            });
+            view()
+                .items_center()
+                .gap(px(2.0))
+                .children(rule)
+                .child(rail_section(app, section))
+                .into_element()
         }))
         .into_element()
+}
+
+fn rail_section(app: AppState, section: SettingsSection) -> AnyElement {
+    let selected = move || {
+        app.nav
+            .with(|nav| nav.destination == Destination::Settings && nav.settings == section)
+    };
+    let name = section.label();
+    rail_button(
+        app,
+        Hint { name, key: None },
+        move || SharedString::from(name),
+        format!("settings-{}", section.slug()),
+        selected,
+        move || app.go_settings(section),
+    )
+    .h(px(control_height(row_height(app.form))))
+    .child(
+        text(section_short(section))
+            .text_size(px(text_size(app.form) - 2.5))
+            .text_color(move || {
+                if selected() {
+                    color(Token::ShellInk)
+                } else {
+                    color(Token::ShellInk2)
+                }
+            }),
+    )
+    .into_element()
 }
 
 /// What a rail control's hint shows: its full name and, where it has one, its key.
@@ -714,23 +733,41 @@ fn page_rows(app: AppState, area: Area) -> AnyElement {
     })
 }
 
+/// The Settings sections under their groups' headings (Workspace, This device, Access).
 fn settings_sections(app: AppState) -> AnyElement {
     view()
         .pl(px(SECTION_INDENT))
         .gap(px(2.0))
-        .children(SettingsSection::ALL.map(|section| {
-            nav_row(
-                app,
-                section.label(),
-                format!("settings-{}", section.slug()),
-                move || {
-                    app.nav.with(|nav| {
-                        nav.destination == Destination::Settings && nav.settings == section
-                    })
-                },
-                None,
-                move || app.go_settings(section),
-            )
+        .children(SettingsGroup::ALL.map(|group| {
+            view()
+                .gap(px(2.0))
+                .child(
+                    text(group.label())
+                        .role(AccessibilityRole::Header)
+                        .number_of_lines(1u32)
+                        .text_size(px(text_size(app.form) - 2.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(Token::ShellInk2))
+                        .pt(px(6.0))
+                        .pb(px(2.0))
+                        .px(px(8.0)),
+                )
+                .children(group.sections().map(|section| {
+                    nav_row(
+                        app,
+                        section.label(),
+                        format!("settings-{}", section.slug()),
+                        move || {
+                            app.nav.with(|nav| {
+                                nav.destination == Destination::Settings
+                                    && nav.settings == section
+                            })
+                        },
+                        None,
+                        move || app.go_settings(section),
+                    )
+                }))
+                .into_element()
         }))
         .into_element()
 }

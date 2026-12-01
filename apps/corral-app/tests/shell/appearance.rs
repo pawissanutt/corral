@@ -1,4 +1,4 @@
-//! Settings › General's appearance editor: a change shows at once, Cancel puts back the prior
+//! Settings › Appearance's editor: a change shows at once, Cancel puts back the prior
 //! look and words, Apply stores them, and a restart draws what was applied.
 
 use super::*;
@@ -33,7 +33,7 @@ fn settle(app: &mut Headless) {
 fn appearance_cancel_restores_and_apply_survives_a_restart() {
     let storage = MemoryStorage::new([
         ("corral.destination".to_owned(), "settings".to_owned()),
-        ("corral.settings".to_owned(), "general".to_owned()),
+        ("corral.settings".to_owned(), "appearance".to_owned()),
         ("corral.theme".to_owned(), "dark".to_owned()),
     ]);
     let start = || {
@@ -54,8 +54,6 @@ fn appearance_cancel_restores_and_apply_survives_a_restart() {
                 .map(|style| format!("{:?}", style.color))
         })
     };
-    // The editor sits under This device's rows, below the fold of a desktop window.
-    app.scroll("id:appearance-editor", Points(300.0)).unwrap();
     let original = fill(app.screen());
     assert!(original.iter().all(Option::is_some), "{original:?}");
     let edit = |app: &mut Headless| {
@@ -112,7 +110,7 @@ fn appearance_cancel_restores_and_apply_survives_a_restart() {
 }
 
 /// A palette redraws the phone without taking it back to the root of its tab: Settings ›
-/// General, where the palette was picked, stays open over the Settings list, and Apply there
+/// Appearance, where the palette was picked, stays open over the Settings list, and Apply there
 /// stores it.
 #[test]
 fn a_palette_picked_on_the_phone_keeps_its_page_open() {
@@ -120,7 +118,7 @@ fn a_palette_picked_on_the_phone_keeps_its_page_open() {
     let mut config = phone();
     config.storage = Some(storage.clone());
     let mut app = Headless::start(config).unwrap();
-    open_general_on_the_phone(&mut app);
+    open_appearance_on_the_phone(&mut app);
     scroll_to_the_editor(&mut app);
     for selector in ["text:Dracula Dark", "id:btn-appearance-apply"] {
         app.wait_for(selector).unwrap();
@@ -141,7 +139,7 @@ fn a_palette_picked_on_the_phone_keeps_its_page_open() {
 fn a_palette_change_keeps_the_keyboard_on_its_option() {
     let storage = MemoryStorage::new([
         ("corral.destination".to_owned(), "settings".to_owned()),
-        ("corral.settings".to_owned(), "general".to_owned()),
+        ("corral.settings".to_owned(), "appearance".to_owned()),
         ("corral.theme".to_owned(), "dark".to_owned()),
     ]);
     let mut config = desktop();
@@ -149,7 +147,6 @@ fn a_palette_change_keeps_the_keyboard_on_its_option() {
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:seg-palette-dark-0").unwrap();
     settle(&mut app);
-    app.scroll("id:appearance-editor", Points(300.0)).unwrap();
     app.press("text:Dracula Dark").unwrap();
     app.wait_for("id:btn-appearance-apply").unwrap();
     let mocha = |screen: &nsh_testing::Screen| {
@@ -187,7 +184,7 @@ fn a_palette_change_keeps_the_keyboard_on_its_option() {
 fn either_slot_previews_from_system_and_cancel_keeps_the_theme() {
     let storage = MemoryStorage::new([
         ("corral.destination".to_owned(), "settings".to_owned()),
-        ("corral.settings".to_owned(), "general".to_owned()),
+        ("corral.settings".to_owned(), "appearance".to_owned()),
     ]);
     let mut config = desktop();
     config.storage = Some(storage.clone());
@@ -205,7 +202,6 @@ fn either_slot_previews_from_system_and_cancel_keeps_the_theme() {
         let group = format!("role:group[{name}] >> role:toolbar");
         app.wait_for(&group).unwrap();
     }
-    app.scroll("id:appearance-editor", Points(300.0)).unwrap();
     let fill = |screen: &nsh_testing::Screen| {
         screen
             .span_style("text:Light palette")
@@ -258,7 +254,7 @@ fn either_slot_previews_from_system_and_cancel_keeps_the_theme() {
     // The live Theme is System again: its option draws in the pressed ink it had at launch.
     assert_eq!(system(app.screen()), pressed_system);
 
-    // A slot shown alone, then General left: the slot ends with it, and nothing is unapplied.
+    // A slot shown alone, then Appearance left: the slot ends with it, and nothing is unapplied.
     app.press("id:seg-preview-slot-2").unwrap();
     app.wait_for("id:btn-appearance-apply").unwrap();
     app.press("id:nav-home").unwrap();
@@ -285,7 +281,7 @@ fn a_phone_palette_redraw_keeps_its_place_and_rows_apart() {
     config.viewport = Size::new(Points(390.0), Points(844.0));
     config.storage = Some(storage);
     let mut app = Headless::start(config).unwrap();
-    open_general_on_the_phone(&mut app);
+    open_appearance_on_the_phone(&mut app);
     let top = |app: &Headless, id: &str| {
         app.screen()
             .layout_nodes()
@@ -325,7 +321,7 @@ fn a_phone_palette_redraw_keeps_its_place_and_rows_apart() {
     );
 }
 
-/// Scrolls the phone's General 400 pt down, to the editor, as a finger does before choosing.
+/// Scrolls the phone's Appearance 400 pt down, to the editor, as a finger does before choosing.
 /// A loaded host can still be building the page at launch, which starts it at the top again,
 /// so the scroll is repeated until it holds.
 fn scroll_to_the_editor(app: &mut Headless) {
@@ -353,20 +349,20 @@ fn scroll_to_the_editor(app: &mut Headless) {
             }
         }
     }
-    panic!("the phone's General never held its scroll");
+    panic!("the phone's Appearance never held its scroll");
 }
 
-/// Opens Settings › General on the phone. A press landing while Settings is still being
+/// Opens Settings › Appearance on the phone. A press landing while Settings is still being
 /// pushed can be lost (also before this editor), so the section is pressed until it shows.
-fn open_general_on_the_phone(app: &mut Headless) {
+fn open_appearance_on_the_phone(app: &mut Headless) {
     app.wait_for("id:nav-settings").unwrap();
     app.press("id:nav-settings").unwrap();
-    app.wait_for("id:settings-general").unwrap();
-    let general = |screen: &nsh_testing::Screen| screen.shows("Raw tool details");
+    app.wait_for("id:settings-appearance").unwrap();
+    let appearance = |screen: &nsh_testing::Screen| screen.shows("Light palette");
     for _ in 0..3 {
-        app.press("id:settings-general").unwrap();
+        app.press("id:settings-appearance").unwrap();
         if app
-            .wait_until("General", Duration::from_secs(1), general)
+            .wait_until("Appearance", Duration::from_secs(1), appearance)
             .is_ok()
         {
             break;

@@ -22,8 +22,8 @@ use self::nav::{Entry, Nav};
 use super::{area_pages, confirmation, lock, refusal, stale, toast};
 use crate::{
     model::{
-        Area, Availability, DataState, Destination, Live, PhoneTab, Route, SettingsSection,
-        agents::switcher::AGENTS_LABEL, nav::phone_tabs,
+        Area, Availability, DataState, Destination, Live, PhoneTab, Route,
+        agents::switcher::AGENTS_LABEL, nav::phone_tabs, settings::editor::Part,
     },
     screens::{self, PhoneBar, PhonePage, settings},
     state::AppState,
@@ -247,6 +247,7 @@ fn page_of(app: AppState, entry: Entry) -> (PhonePage, bool) {
         Entry::Page(route) => destination_page(app, route.owner()),
         Entry::Destination(destination) => destination_page(app, destination),
         Entry::Section(section) => pushed(settings::section_phone(app, section)),
+        Entry::Part(part) => pushed(settings::part_phone(app, part)),
     }
 }
 
@@ -288,12 +289,15 @@ fn pushed_page(nav: Nav, depth: usize, entry: Entry) -> Screen {
     cleanup(move || unmounted.set(false));
     let position = depth + 1;
     let title: Reactive<SharedString> = SharedString::from(title).into_reactive();
-    // Configuration stays on a back press or swipe while a profile shows alone, which returns
-    // to the profile list, and with unsaved edits until the confirm sheet has asked; every
-    // other page pops at once.
-    let config = matches!(entry, Entry::Section(SettingsSection::Config));
+    // Profiles stays on a back press or swipe while a profile shows alone, which returns to the
+    // profile list; a Workspace section stays with unsaved edits until the confirm sheet has
+    // asked, since going back from it leaves the Workspace sections. Moving back from a part to
+    // its section's list stays among them and never asks; every other page pops at once.
+    let profiles = matches!(entry, Entry::Part(Part::Profiles));
+    let workspace = matches!(entry, Entry::Section(section) if section.is_workspace());
     let holds = computed(move || {
-        config && (app.profile_alone() || app.settings.with(|state| state.config.dirty()))
+        (profiles && app.profile_alone())
+            || (workspace && app.settings.with(|state| state.config.dirty()))
     });
     let page = nav_page()
         .title(title.clone())
@@ -311,7 +315,9 @@ fn pushed_page(nav: Nav, depth: usize, entry: Entry) -> Screen {
             if !holds.get_untracked() {
                 nav.uncover(depth);
                 nav.leave(depth);
-            } else if !app.back_to_profiles() {
+            } else if profiles {
+                app.back_to_profiles();
+            } else {
                 app.asks_before_leaving_config();
             }
         })

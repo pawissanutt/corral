@@ -1,13 +1,16 @@
-//! Settings › Configuration: the `corral.toml` editor. The page reads the file once it opens,
-//! shows one part at a time (Workspace, Projects, Profiles, Harnesses, Routing, Artifacts,
-//! Extensions, Automations, Configs with the chosen config's skills and hosted tools, or the
-//! whole File as text), and keeps a save bar pinned under it: what is unsaved, Save,
-//! Discard and Read again. A refused save leaves the draft and lists its reasons at the top, each
-//! naming a field a button to it (a syntax error's to File), and on the field itself. Over them
-//! the page says when the file changed elsewhere since it was read (with Read again) and when
-//! the file on disk does not parse (opening File). IDs: `tab-config-<n>` for the parts,
-//! `seg-config-<part>-<name>` for an entry, `btn-config-save`, `btn-config-discard`,
-//! `btn-config-reload`, `btn-config-reread`, `btn-config-reason-<n>`, `field-config-file`.
+//! Settings' Workspace sections: the configuration set's editor, one draft for every section.
+//! Overview lands; Agents (Who runs what, Profiles, Capability sets, Runtimes, Task routing)
+//! and Advanced (Limits and defaults, Artifacts, the File as text) choose a part with a sub-tab
+//! strip (the phone pushes a list of them, then the part); Projects, Automations and
+//! Extensions show their one part. A save bar is pinned under every Workspace section: what is
+//! unsaved, Save, Discard and Read again. A refused save leaves the draft and lists its reasons
+//! at the top, each naming a field a button to it (in its section and part; a syntax error's
+//! to File), and on the field itself. Over them the page says when the file changed elsewhere
+//! since it was read (with Read again) and when the file on disk does not parse (opening File).
+//! IDs: `tab-<agents|advanced>-<n>` for a section's parts, `settings-part-<sub>` for the
+//! phone's rows of them, `seg-config-<part>-<name>` for an entry, `btn-config-save`,
+//! `btn-config-discard`, `btn-config-reload`, `btn-config-reread`, `btn-config-reason-<n>`,
+//! `field-config-file`.
 
 use nsh_core::prelude::*;
 
@@ -22,66 +25,82 @@ mod configs;
 mod extensions;
 mod harnesses;
 mod skills;
-use crate::model::Form;
 use crate::model::settings::document::Path;
 use crate::model::settings::editor::{self, Edit, Part};
 use crate::model::settings::form::{self, Entries, Group, Live, Shape};
 use crate::model::text::span;
+use crate::model::{Form, SettingsSection};
 use crate::screens::{PhoneBar, PhonePage};
 use crate::state::AppState;
 use crate::ui::composer::copyable_input;
+use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with, tab_strip};
 use crate::ui::kit::notice::error;
-use crate::ui::kit::page::{body, measured_bar};
+use crate::ui::kit::page::{body, measure, measured_bar, pane};
+use crate::ui::kit::rows::list_row;
 use crate::ui::kit::text::h3;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_MONO, MEASURE_FORM, Token, color};
-
-const PARTS: [(Part, &str); 10] = [
-    (Part::Workspace, "Workspace"),
-    (Part::Projects, "Projects"),
-    (Part::Profiles, "Profiles"),
-    (Part::Harnesses, "Harnesses"),
-    (Part::Routing, "Routing"),
-    (Part::Artifacts, "Artifacts"),
-    (Part::Extensions, "Extensions"),
-    (Part::File, "File"),
-    (Part::Automations, "Automations"),
-    (Part::Configs, "Configs"),
-];
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, MEASURE_FORM, Token, color};
 
 /// The save bar's measure: the section's, with the 24 pt the bar and the body each pad their
 /// sides with, so Save stands under the section's left edge.
 const BAR_MEASURE: f32 = MEASURE_FORM + 2.0 * 24.0;
 
-/// Desktop and terminal: the scrolling editor over its pinned save bar.
-pub fn screen(app: AppState) -> AnyElement {
+/// Desktop and terminal: a Workspace section, scrolling over the save bar pinned under it.
+pub fn screen(app: AppState, section: SettingsSection) -> AnyElement {
+    open(app);
+    let content = match section {
+        SettingsSection::Overview => super::overview::page(app),
+        section if Part::of(section).len() > 1 => view()
+            .min_w(px(0.0))
+            .child(sub_tabs(app, section))
+            .child(shown_part(app, section))
+            .into_element(),
+        section => frame(app, section.label(), 12.0, vec![shown_part(app, section)]),
+    };
     view()
         .flex_1()
         .min_h(px(0.0))
-        .child(body(app, "settings-body", content(app)))
+        .child(body(app, "settings-body", content))
         .child(save_bar(app))
         .into_element()
 }
 
-/// The phone's pushed Configuration page, its save bar in place of the tabs.
-pub fn phone(app: AppState) -> PhonePage {
+/// The phone's pushed Workspace section, its save bar in place of the tabs: Overview, the list
+/// of Agents' or Advanced's parts (each pushed in turn, `part_phone`), or the section's one part.
+pub fn phone(app: AppState, section: SettingsSection) -> PhonePage {
+    open(app);
+    let (body, scroll) = match section {
+        SettingsSection::Overview => (super::overview::page(app), true),
+        section if Part::of(section).len() > 1 => (part_list(app, section), false),
+        section => (shown_part(app, section), true),
+    };
+    phone_page(app, section.label(), body, scroll)
+}
+
+/// The phone's pushed part of Agents or Advanced, over the list of the section's parts.
+pub fn part_phone(app: AppState, part: Part) -> PhonePage {
+    open(app);
+    phone_page(app, part.label(), shown_part(app, part.section()), true)
+}
+
+fn phone_page(app: AppState, title: &str, body: AnyElement, scroll: bool) -> PhonePage {
     PhonePage {
-        title: "Configuration".into(),
-        body: content(app),
+        title: title.to_owned(),
+        body,
         trailing: None,
         bar: Some(PhoneBar {
             shown: computed(move || app.settings.with(|state| state.config.saved.is_some())),
             view: save_bar(app),
         }),
         ask: false,
-        scroll: true,
+        scroll,
     }
 }
 
 /// Reads the file whenever the editor has none, is not reading it, and has no problem to show;
-/// after a failure, Read again asks once more. A file on disk that newly fails to parse opens
-/// the plain-text view.
+/// after a failure, Read again asks once more. The editor shows the part the navigation shows,
+/// also after the data source changed under it.
 fn open(app: AppState) {
     let wanted = computed(move || {
         app.settings.with(|state| {
@@ -94,6 +113,20 @@ fn open(app: AppState) {
             untracked(|| app.act(app.settings, |state, _| state.open_config()));
         }
     });
+    let part = computed(move || app.nav.with(|nav| nav.settings_part()));
+    effect(move || {
+        let _source = app.data.get();
+        if let Some(part) = part.get()
+            && untracked(|| app.settings.with(|state| state.config.part != part))
+        {
+            untracked(|| app.act(app.settings, move |state, _| state.config_part(part)));
+        }
+    });
+}
+
+/// A file on disk that newly fails to parse opens the plain-text view (Advanced › File), while
+/// a form part shows.
+fn follow_disk(app: AppState) {
     let disk = computed(move || {
         app.feed
             .with(|feed| feed.settings.as_ref().and_then(|s| s.problem.clone()))
@@ -104,57 +137,113 @@ fn open(app: AppState) {
     });
 }
 
-fn content(app: AppState) -> AnyElement {
-    let selected = computed(move || app.settings.with(|state| state.config.part));
-    frame(
+/// Agents' or Advanced's sub-tabs: only that section's parts, `tab-<section>-<n>`. A narrow
+/// phone or terminal scrolls the strip sideways; where it fits it fills the row (its hairline
+/// full width). The 1 pt under it keeps the selected tab's underline, which hangs 1 pt below,
+/// inside the scroll.
+fn sub_tabs(app: AppState, section: SettingsSection) -> AnyElement {
+    let options: Vec<(Part, &'static str)> = Part::of(section)
+        .iter()
+        .map(|part| (*part, part.label()))
+        .collect();
+    let first = options.first().map_or(Part::Workspace, |(part, _)| *part);
+    let selected = computed(move || app.nav.with(|nav| nav.settings_part()).unwrap_or(first));
+    let strip = scroll()
+        .horizontal()
+        .w_full()
+        .child(
+            view()
+                .flex_shrink_0()
+                .min_w(relative(1.0))
+                .pb(px(1.0))
+                .child(tab_strip(
+                    app,
+                    &options,
+                    move || selected.get(),
+                    move |part| app.show_part(part),
+                    &format!("tab-{}", section.slug()),
+                )),
+        )
+        .into_element();
+    let strip = match app.form {
+        Form::Desktop => view().pt(px(16.0)).pb(px(4.0)).child(strip).into_element(),
+        _ => strip,
+    };
+    measure(app, MEASURE_FORM, strip)
+}
+
+/// The part of `section` the editor shows, in its frame titled by the part (by the section for
+/// one of a single part); Who runs what draws its own page. Nothing while the editor has not yet
+/// followed the navigation into the section.
+fn shown_part(app: AppState, section: SettingsSection) -> AnyElement {
+    let selected = computed(move || {
+        app.settings
+            .with(|state| Some(state.config.part).filter(|part| part.section() == section))
+    });
+    let single = Part::of(section).len() == 1;
+    dynamic(move || {
+        let part = selected.get()?;
+        Some(untracked(|| {
+            if part == Part::Who {
+                return super::who_runs::page(app);
+            }
+            let content = if part == Part::Configs {
+                // The panels stay mounted while the form's shape changes.
+                view()
+                    .min_w(px(0.0))
+                    .child(document(app, part))
+                    .child(configs::panels(app))
+                    .into_element()
+            } else {
+                document(app, part)
+            };
+            if single && app.form != Form::Phone {
+                // The section's frame holds it already.
+                return content;
+            }
+            frame(app, part.label(), 12.0, vec![content])
+        }))
+    })
+    .into_element()
+}
+
+/// The phone's list of Agents' or Advanced's parts, each row pushing its part.
+fn part_list(app: AppState, section: SettingsSection) -> AnyElement {
+    let rows = Part::of(section)
+        .iter()
+        .copied()
+        .map(|part| {
+            let words = text(part.label())
+                .flex_1()
+                .min_w(px(0.0))
+                .font_family(FONT_TEXT)
+                .text_size(px(16.0))
+                .text_color(color(Token::Ink))
+                .into_element();
+            list_row(
+                app,
+                part.label(),
+                format!("settings-part-{}", part.sub_slug()),
+                || false,
+                move || app.show_part(part),
+                vec![words, icon(Icon::Chevron, 16.0, color(Token::Ink3))],
+            )
+        })
+        .collect::<Vec<_>>();
+    pane(
         app,
-        "Configuration",
-        12.0,
-        vec![
-            // Ten tabs outgrow a phone or an 80-column terminal: the strip scrolls sideways
-            // there, and fills the row (its hairline full width) where it fits. The 1 pt under
-            // it keeps the selected tab's underline, which hangs 1 pt below, inside the scroll.
-            scroll()
-                .horizontal()
-                .w_full()
-                .child(
-                    view()
-                        .flex_shrink_0()
-                        .min_w(relative(1.0))
-                        .pb(px(1.0))
-                        .child(tab_strip(
-                            app,
-                            &PARTS,
-                            move || selected.get(),
-                            move |part| {
-                                app.act(app.settings, move |state, _| state.config_part(part))
-                            },
-                            "tab-config",
-                        )),
-                )
-                .into_element(),
-            dynamic(move || {
-                let part = selected.get();
-                untracked(|| {
-                    if part == Part::Configs {
-                        // The panels stay mounted while the form's shape changes.
-                        view()
-                            .min_w(px(0.0))
-                            .child(document(app, part))
-                            .child(configs::panels(app))
-                            .into_element()
-                    } else {
-                        document(app, part)
-                    }
-                })
-            })
+        "settings-parts",
+        view()
+            .mt(px(8.0))
+            .border_t_1()
+            .border_t_color(color(Token::Rule))
+            .children(rows)
             .into_element(),
-        ],
     )
 }
 
 fn document(app: AppState, selected: Part) -> AnyElement {
-    open(app);
+    follow_disk(app);
     let live = computed(move || app.settings.with(|state| Live::of(&state.config)));
     let shape = computed(move || {
         app.settings.with(|state| {
@@ -273,12 +362,9 @@ fn reason_button(app: AppState, at: usize, path: Option<Path>, line: String) -> 
             label,
             ButtonKind::Quiet,
             format!("btn-config-reason-{at}"),
-            move || {
-                let path = path.clone();
-                app.act(app.settings, move |state, _| match &path {
-                    Some(path) => state.show_config(path),
-                    None => state.config_part(Part::File),
-                });
+            move || match path.clone() {
+                Some(path) => app.act(app.settings, move |state, _| state.show_config(&path)),
+                None => app.show_part(Part::File),
             },
         ))
         .into_element()
@@ -302,9 +388,7 @@ fn part(app: AppState, selected: Part, shape: Shape, live: Memo<Live>) -> AnyEle
                     "Open File",
                     ButtonKind::Ghost,
                     "btn-config-file",
-                    move || {
-                        app.act(app.settings, |state, _| state.config_part(Part::File));
-                    },
+                    move || app.show_part(Part::File),
                 )),
             ))
             .into_element(),
@@ -358,7 +442,7 @@ fn part(app: AppState, selected: Part, shape: Shape, live: Memo<Live>) -> AnyEle
 /// a refusal's reasons about the shown entry itself.
 fn entries(app: AppState, listed: &Entries) -> AnyElement {
     let part = listed.part;
-    let slug = part.label().to_lowercase();
+    let slug = part.slug();
     let mut buttons: Vec<AnyElement> = listed
         .names
         .iter()

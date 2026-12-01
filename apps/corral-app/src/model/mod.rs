@@ -107,7 +107,8 @@ pub use hue::Hue;
 pub use id::Id;
 pub use live::{Live, LiveKind, Route, Selection};
 pub use nav::{
-    Area, Destination, Form, NavState, Overlay, PhoneTab, SettingsSection, SidebarPref, TaskTab,
+    Area, Destination, Form, NavState, Overlay, PhoneTab, SettingsGroup, SettingsSection,
+    SidebarPref, TaskTab,
     ThemeChoice,
 };
 pub use projects::{ProjectFilter, WorkspaceMode};

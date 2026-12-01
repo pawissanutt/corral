@@ -1,7 +1,6 @@
-//! Settings › General in every data state: this device's own preferences (theme, the sidebar
-//! on desktop and terminal, raw tool details, where its data comes from, and the appearance
-//! editor's palettes and reading choices), which need no connection. The daemon's facts live
-//! in This daemon.
+//! Settings › General in every data state: how the app behaves on this device (the sidebar on
+//! desktop and terminal, raw tool details, where its data comes from), which needs no
+//! connection. The look lives in Appearance, the daemon's facts in This daemon.
 
 use nsh_core::prelude::*;
 
@@ -18,29 +17,14 @@ pub fn page(app: AppState) -> AnyElement {
         app,
         "General",
         12.0,
-        vec![
-            first_heading(app, "This device", None),
-            local(app),
-            super::appearance::editor(app),
-        ],
+        vec![first_heading(app, "This device", None), local(app)],
     )
 }
 
 /// The preferences kept on this device alone.
 fn local(app: AppState) -> AnyElement {
     let form = app.form;
-    let mut rows = vec![row(
-        app,
-        "Theme",
-        seg(
-            app,
-            &connect::THEMES,
-            move || app.theme.get(),
-            move |choice| app.set_theme(choice),
-            "seg-theme",
-        ),
-        None,
-    )];
+    let mut rows = Vec::new();
     if form != Form::Phone {
         rows.push(row(
             app,

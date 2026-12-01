@@ -46,6 +46,9 @@ pub enum Effect {
     Toast(String),
     Go(Destination),
     GoSettings(SettingsSection),
+    /// Show a part of a Workspace section (`NavState::show_part`): the configuration editor
+    /// moved to it, to a refused key's field or to the File.
+    ShowPart(crate::model::settings::editor::Part),
     /// Leave the current page for the one below it.
     Back,
     CloseAsk,

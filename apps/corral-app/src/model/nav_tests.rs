@@ -177,6 +177,87 @@ fn an_assistant_only_workspace_offers_home_sessions_usage_host_and_settings() {
     );
 }
 
+/// A stored `corral.settings` or a link from before the grouped sections named `config`: it has
+/// to open the Workspace landing, a fresh device too, and every section's slug has to come
+/// back to it, or a restart drops the owner somewhere else.
+#[test]
+fn settings_slugs_round_trip_and_the_former_config_opens_overview() {
+    for section in SettingsSection::ALL {
+        assert_eq!(SettingsSection::from_slug(section.slug()), Some(section));
+    }
+    assert_eq!(
+        SettingsSection::from_slug("config"),
+        Some(SettingsSection::Overview)
+    );
+    assert_eq!(SettingsSection::from_slug("nowhere"), None);
+    assert_eq!(
+        NavState::new(Form::Desktop).settings,
+        SettingsSection::Overview
+    );
+}
+
+/// A part no section lists would be unreachable, and a part listed under another section
+/// would show beside that section's tabs.
+#[test]
+fn every_part_is_listed_by_its_own_section_only() {
+    use crate::model::settings::editor::Part;
+    for section in SettingsSection::ALL {
+        for part in Part::of(section) {
+            assert_eq!(part.section(), section, "{part:?}");
+            assert!(section.is_workspace(), "{section:?} lists {part:?}");
+            assert_eq!(Part::from_sub_slug(section, part.sub_slug()), Some(*part));
+        }
+    }
+    assert_eq!(Part::of(SettingsSection::Agents).len(), 5);
+    assert_eq!(Part::of(SettingsSection::Advanced).len(), 3);
+}
+
+/// Agents opened again from another section has to come back at the part the owner left it
+/// on, and a part shown from elsewhere (a refused key's field) opens its own section.
+#[test]
+fn a_section_reopens_at_its_last_part_and_a_part_opens_its_section() {
+    use crate::model::settings::editor::Part;
+    let mut nav = NavState::new(Form::Desktop);
+    nav.go_settings(SettingsSection::Agents);
+    assert_eq!(nav.settings_part(), Some(Part::Who));
+    nav.show_part(Part::Routing);
+    nav.go_settings(SettingsSection::Advanced);
+    assert_eq!(nav.settings_part(), Some(Part::Workspace));
+    nav.go_settings(SettingsSection::Agents);
+    assert_eq!(nav.settings_part(), Some(Part::Routing));
+
+    nav.go(Destination::Home);
+    nav.show_part(Part::File);
+    assert_eq!(nav.destination, Destination::Settings);
+    assert_eq!(
+        (nav.settings, nav.settings_part()),
+        (SettingsSection::Advanced, Some(Part::File))
+    );
+}
+
+/// A refused save's reason on a profile's key has to open Agents at Profiles with that profile,
+/// wherever the owner was among the Workspace sections.
+#[test]
+fn a_refused_profile_key_opens_agents_at_profiles() {
+    use crate::model::effect::Effect;
+    use crate::model::settings::document::Path;
+    use crate::model::settings::editor::Part;
+    let mut state = crate::model::settings::State::default();
+    let effects = state.show_config(&Path::of(&["profiles", "worker", "model"]));
+    assert_eq!(effects, [Effect::ShowPart(Part::Profiles)]);
+    assert_eq!(
+        state.config.chosen.get(&Part::Profiles).map(String::as_str),
+        Some("worker")
+    );
+    let mut nav = NavState::new(Form::Desktop);
+    nav.go_settings(SettingsSection::Advanced);
+    nav.show_part(Part::Profiles);
+    assert_eq!(
+        (nav.settings, nav.settings_part()),
+        (SettingsSection::Agents, Some(Part::Profiles))
+    );
+}
+
 #[test]
 fn repeated_settings_section_opens_remain_observable() {
     let mut nav = NavState::new(Form::Phone);

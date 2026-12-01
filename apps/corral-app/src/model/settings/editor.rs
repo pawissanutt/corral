@@ -1,5 +1,5 @@
-//! Settings › Configuration's editor: `corral.toml` as `config.get` returned it, and the draft
-//! the owner changes. Every change edits the draft document in place (see `document`), the
+//! The editor every Workspace section of Settings shares: `corral.toml` as `config.get`
+//! returned it, and the one draft the owner changes. Every change edits the draft document in place (see `document`), the
 //! form and the plain-text view alike; Save sends the whole draft in one `config.put`. corrald
 //! checks it with the engine and either replaces the file or refuses with its problems, each
 //! naming the key it is about or, for a syntax error, its line and column; a refusal leaves the
@@ -18,52 +18,122 @@ use super::harnesses::{self, Template};
 use crate::model::Id;
 use crate::model::daemon::Feed;
 use crate::model::effect::Effect;
+use crate::model::nav::SettingsSection;
 
-/// The parts of the editor, one shown at a time.
+/// The parts of the editor, one shown at a time, each in its Workspace section
+/// ([`Part::section`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum Part {
+    /// Limits and board defaults: `[limits]` and `[defaults]`.
     #[default]
     Workspace,
     Projects,
     Profiles,
+    /// The runtimes a profile names (`[harnesses.*]`).
     Harnesses,
+    /// Task routing: the board's `[[routing]]` rules.
     Routing,
     Artifacts,
     Extensions,
     Automations,
-    /// `[configs.<name>]`, with the chosen config's skills and hosted tools.
+    /// Capability sets: `[configs.<name>]`, with the chosen config's skills and hosted tools.
     Configs,
     /// The whole file as text, for anything the form does not cover.
     File,
+    /// Who runs what: which profile each job uses.
+    Who,
 }
 
 impl Part {
-    pub const ALL: [Part; 10] = [
-        Part::Workspace,
-        Part::Projects,
+    /// Agents' parts, in the order its sub-tabs list them.
+    const AGENTS: [Part; 5] = [
+        Part::Who,
         Part::Profiles,
+        Part::Configs,
         Part::Harnesses,
         Part::Routing,
-        Part::Artifacts,
-        Part::Extensions,
-        Part::File,
-        Part::Automations,
-        Part::Configs,
     ];
+    /// Advanced's parts, in the order its sub-tabs list them.
+    const ADVANCED: [Part; 3] = [Part::Workspace, Part::Artifacts, Part::File];
 
+    /// The words the sub-tabs, the phone's lists and a refusal's place use.
     pub const fn label(self) -> &'static str {
         match self {
-            Part::Workspace => "Workspace",
+            Part::Workspace => "Limits and defaults",
             Part::Projects => "Projects",
             Part::Profiles => "Profiles",
-            Part::Harnesses => "Harnesses",
-            Part::Routing => "Routing",
+            Part::Harnesses => "Runtimes",
+            Part::Routing => "Task routing",
             Part::Artifacts => "Artifacts",
             Part::Extensions => "Extensions",
             Part::File => "File",
             Part::Automations => "Automations",
-            Part::Configs => "Configs",
+            Part::Configs => "Capability sets",
+            Part::Who => "Who runs what",
         }
+    }
+
+    /// The part's identifier word, which entry controls carry (`seg-config-<slug>-<name>`,
+    /// `btn-config-add-<slug>`): the TOML table's, so the identifiers do not follow the words.
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Part::Workspace => "workspace",
+            Part::Projects => "projects",
+            Part::Profiles => "profiles",
+            Part::Harnesses => "harnesses",
+            Part::Routing => "routing",
+            Part::Artifacts => "artifacts",
+            Part::Extensions => "extensions",
+            Part::File => "file",
+            Part::Automations => "automations",
+            Part::Configs => "configs",
+            Part::Who => "who",
+        }
+    }
+
+    /// The part's address segment under its section (`settings/agents/<sub>`).
+    pub const fn sub_slug(self) -> &'static str {
+        match self {
+            Part::Workspace => "limits",
+            Part::Configs => "caps",
+            Part::Harnesses => "runtimes",
+            part => part.slug(),
+        }
+    }
+
+    /// The Workspace section the part shows in.
+    pub const fn section(self) -> SettingsSection {
+        match self {
+            Part::Who | Part::Profiles | Part::Configs | Part::Harnesses | Part::Routing => {
+                SettingsSection::Agents
+            }
+            Part::Workspace | Part::Artifacts | Part::File => SettingsSection::Advanced,
+            Part::Projects => SettingsSection::Projects,
+            Part::Automations => SettingsSection::Automations,
+            Part::Extensions => SettingsSection::Extensions,
+        }
+    }
+
+    /// A section's parts in order: Agents' five and Advanced's three, which a sub-tab strip (a
+    /// pushed list on the phone) chooses between; the one of Projects, Automations and
+    /// Extensions; none for Overview and the device and access sections.
+    pub const fn of(section: SettingsSection) -> &'static [Part] {
+        match section {
+            SettingsSection::Agents => &Self::AGENTS,
+            SettingsSection::Advanced => &Self::ADVANCED,
+            SettingsSection::Projects => &[Part::Projects],
+            SettingsSection::Automations => &[Part::Automations],
+            SettingsSection::Extensions => &[Part::Extensions],
+            _ => &[],
+        }
+    }
+
+    /// The part a section's address segment names.
+    pub fn from_sub_slug(section: SettingsSection, slug: &str) -> Option<Part> {
+        Self::of(section)
+            .iter()
+            .copied()
+            .find(|part| part.sub_slug() == slug)
     }
 
     /// The root table whose entries this part lists, for the parts that list entries.
@@ -530,7 +600,7 @@ fn entry_first_key(part: Part) -> &'static str {
 }
 
 impl State {
-    /// Reads `corral.toml` once the Configuration section opens, unless it is read or being read.
+    /// Reads `corral.toml` once a Workspace section opens, unless it is read or being read.
     pub fn open_config(&mut self) -> Vec<Effect> {
         if self.config.saved.is_some() || self.config.waiting.is_some() {
             return Vec::new();
@@ -556,14 +626,17 @@ impl State {
         self.request_config(None)
     }
 
-    /// Opens the plain-text view once for each problem the file on disk newly has, since the
-    /// form cannot read a file that does not parse; forgets it once the file parses again.
+    /// Opens the plain-text view (Advanced › File) once for each problem the file on disk newly
+    /// has, since the form cannot read a file that does not parse; forgets it once the file
+    /// parses again.
     pub fn disk_problem(&mut self, problem: Option<ConfigProblem>) -> Vec<Effect> {
-        if problem.is_some() && problem != self.config.disk {
-            self.config.part = Part::File;
-        }
+        let opens = problem.is_some() && problem != self.config.disk;
         self.config.disk = problem;
-        Vec::new()
+        if !opens {
+            return Vec::new();
+        }
+        self.config_part(Part::File);
+        vec![Effect::ShowPart(Part::File)]
     }
 
     fn request_config(&mut self, put: Option<String>) -> Vec<Effect> {
@@ -582,6 +655,8 @@ impl State {
         vec![Effect::Config { key, put, files }]
     }
 
+    /// Shows `part`: the navigation moved to it (`NavState::settings_part`), which the editor
+    /// follows. Moving to another part drops the focus asked for in the one left.
     pub fn config_part(&mut self, part: Part) -> Vec<Effect> {
         if part != self.config.part {
             self.config.added = None;
@@ -592,15 +667,23 @@ impl State {
         Vec::new()
     }
 
+    /// Chooses the entry a listing part shows; a profile chosen from another part (a rule's, a
+    /// runtime's) shows it in Profiles, which the navigation follows.
     pub fn choose_entry(&mut self, part: Part, name: String) -> Vec<Effect> {
         self.config.added = None;
         self.config.focus_path = None;
         self.config.chosen.insert(part, name);
-        if part == Part::Profiles {
-            self.config.part = part;
-            self.config.profile_focus = true;
+        if part != Part::Profiles {
+            return Vec::new();
         }
-        Vec::new()
+        let moved = self.config.part != part;
+        self.config.part = part;
+        self.config.profile_focus = true;
+        if moved {
+            vec![Effect::ShowPart(part)]
+        } else {
+            Vec::new()
+        }
     }
 
     /// Applies one change to the draft; the reasons on the changed key are now out of date.
@@ -644,23 +727,25 @@ impl State {
         self.request_config(Some(draft))
     }
 
-    /// Shows the part, and the entry, a reason is about.
+    /// Shows the part, and the entry, a reason is about, in its section: the navigation goes
+    /// there too (`Effect::ShowPart`).
     pub fn show_config(&mut self, path: &Path) -> Vec<Effect> {
-        if let Some((part, entry, _)) = super::form::locate(path) {
-            self.config.part = part;
-            self.config.profile_focus = part == Part::Profiles;
-            if let [Seg::Key(root), Seg::Index(index), ..] = path.0.as_slice()
-                && root == "routing"
-            {
-                self.config.open_rule = Some(*index);
-            }
-            self.config.added = Some(path.clone());
-            self.config.focus_path = Some(path.clone());
-            if let (Some(entry), Some(_)) = (entry, part.root()) {
-                self.config.chosen.insert(part, entry);
-            }
+        let Some((part, entry, _)) = super::form::locate(path) else {
+            return Vec::new();
+        };
+        self.config.part = part;
+        self.config.profile_focus = part == Part::Profiles;
+        if let [Seg::Key(root), Seg::Index(index), ..] = path.0.as_slice()
+            && root == "routing"
+        {
+            self.config.open_rule = Some(*index);
         }
-        Vec::new()
+        self.config.added = Some(path.clone());
+        self.config.focus_path = Some(path.clone());
+        if let (Some(entry), Some(_)) = (entry, part.root()) {
+            self.config.chosen.insert(part, entry);
+        }
+        vec![Effect::ShowPart(part)]
     }
 
     /// The request never left this device; the draft stays as it is.

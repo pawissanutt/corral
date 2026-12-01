@@ -1,6 +1,7 @@
-//! Settings › Configuration's requests and its one question: `config.get` and `config.put` go
+//! The Workspace sections' requests and their one question: `config.get` and `config.put` go
 //! to corrald (or the sample preview's engine) under the editor's key, the answer settles the
-//! editor, and leaving the section with unsaved edits asks once before they are dropped.
+//! editor, the editor shows the part the navigation shows, and leaving the Workspace sections
+//! with unsaved edits asks once before they are dropped.
 
 use nsh_core::prelude::*;
 
@@ -190,8 +191,37 @@ impl AppState {
         });
     }
 
-    /// Whether `next` leaves Configuration, where the owner is, while it holds unsaved edits;
-    /// if so the confirm sheet asks first and holds where the owner was going.
+    /// Shows a part of a Workspace section: a sub-tab, the phone's push of it, or the editor
+    /// moving to a refused key's field. Moving between Workspace sections never asks.
+    pub fn show_part(&self, part: Part) {
+        self.change(|nav| nav.show_part(part));
+    }
+
+    /// Opens a Settings section at the list of its parts: the phone's root row, whose pushed
+    /// page lists Agents' or Advanced's parts before one is pushed.
+    pub fn go_settings_list(&self, section: SettingsSection) {
+        self.change(|nav| nav.go_settings_at(section, None));
+    }
+
+    /// The editor shows the part the navigation is about to show, so the part's form is built
+    /// for it from the first draw.
+    pub(super) fn follow_part(&self, nav: &NavState) {
+        if nav.destination != Destination::Settings {
+            return;
+        }
+        let Some(part) = nav.settings_part() else {
+            return;
+        };
+        if self
+            .settings
+            .with_untracked(|state| state.config.part != part)
+        {
+            self.act(self.settings, move |state, _| state.config_part(part));
+        }
+    }
+
+    /// Whether `next` leaves the Workspace sections, where the owner is, while they hold
+    /// unsaved edits; if so the confirm sheet asks first and holds where the owner was going.
     pub(super) fn asks_to_leave(&self, next: &NavState) -> bool {
         if on_config(next) || !self.settings.with_untracked(|state| state.config.dirty()) {
             return false;
@@ -203,9 +233,9 @@ impl AppState {
         true
     }
 
-    /// The phone's back from its pushed Configuration page, whose leaving the model's
-    /// navigation does not see: with unsaved edits the confirm sheet asks first, and its
-    /// Discard lands on the Settings list (a `go`, which the phone's stack follows).
+    /// The phone's back from a pushed Workspace section to the Settings list, whose leaving the
+    /// model's navigation does not see: with unsaved edits the confirm sheet asks first, and
+    /// its Discard lands on the Settings list (a `go`, which the phone's stack follows).
     pub fn asks_before_leaving_config(&self) -> bool {
         if !self.settings.with_untracked(|state| state.config.dirty()) {
             return false;
@@ -237,7 +267,7 @@ impl AppState {
         true
     }
 
-    /// Escape on Configuration with a profile shown alone, once nothing stands over the page (a
+    /// Escape on Agents › Profiles with a profile shown alone, once nothing stands over the page (a
     /// sheet, an overlay, a menu, the sidebar's labels): back to the list; whether it did.
     pub(super) fn escape_profile(&self) -> bool {
         let covered = untracked(|| self.sheet_open() || self.dock_overlays_page())
@@ -249,13 +279,18 @@ impl AppState {
         !covered
             && self
                 .nav
-                .with_untracked(|nav| nav.pages.is_empty() && on_config(nav))
+                .with_untracked(|nav| {
+                    nav.pages.is_empty()
+                        && on_config(nav)
+                        && nav.settings_part() == Some(Part::Profiles)
+                })
             && self.back_to_profiles()
     }
 }
 
+/// Whether the navigation shows a Workspace section, which share the one draft.
 pub(super) fn on_config(nav: &NavState) -> bool {
-    nav.destination == Destination::Settings && nav.settings == SettingsSection::Config
+    nav.destination == Destination::Settings && nav.settings.is_workspace()
 }
 
 /// The Profiles part shows the chosen profile without its list: it is open, the screen has no

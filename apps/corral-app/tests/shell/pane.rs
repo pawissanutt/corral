@@ -137,19 +137,19 @@ fn a_pane_set_aside_does_not_send_its_hidden_answer() {
     );
 }
 
-/// Escape on Configuration with a profile shown alone goes back to the profile list while Ask's
+/// Escape on Agents › Profiles with a profile shown alone goes back to the profile list while Ask's
 /// narrow pane is set aside: held, hidden, it does not stand over the page.
 #[test]
 fn escape_returns_to_the_profile_list_while_the_pane_is_aside() {
     // Narrow enough that the page, even with the pane aside, has no room for the profile list
-    // beside a profile (Configuration's split wants 640 points).
+    // beside a profile (Profiles' split wants 640 points).
     let mut config = desktop();
     config.viewport = Size::new(Points(640.0), Points(900.0));
     let mut app = preview(
         config,
         &[
             ("corral.destination", "settings"),
-            ("corral.settings", "config"),
+            ("corral.settings", "agents"),
         ],
     );
     app.press("id:side-pane-open-bar").unwrap();
@@ -157,10 +157,10 @@ fn escape_returns_to_the_profile_list_while_the_pane_is_aside() {
     app.press("id:side-pane >> id:cite-T-14").unwrap();
     app.wait_for("id:task-page >> id:more-T-14").unwrap();
     app.press("id:nav-settings").unwrap();
-    app.wait_for("id:tab-config-2").unwrap();
+    app.wait_for("id:tab-agents-1").unwrap();
     assert_eq!(app.screen().count("id:pane-back").unwrap(), 1);
 
-    app.press("id:tab-config-2").unwrap();
+    app.press("id:tab-agents-1").unwrap();
     let row = "id:seg-config-profiles-pi-luna";
     let model = "id:field-config-profiles.pi-luna.model";
     app.press(row).unwrap();
@@ -171,7 +171,7 @@ fn escape_returns_to_the_profile_list_while_the_pane_is_aside() {
     app.press_key("escape").unwrap();
     app.wait_for(row).unwrap();
     assert_eq!(app.screen().count(model).unwrap(), 0);
-    assert_eq!(app.screen().count("id:tab-config-2").unwrap(), 1);
+    assert_eq!(app.screen().count("id:tab-agents-1").unwrap(), 1);
     assert_eq!(app.screen().count("id:pane-back").unwrap(), 1);
 }
 
@@ -205,7 +205,7 @@ fn a_citation_pressed_in_the_page_leaves_a_narrow_pane_over_it() {
     );
 }
 
-/// A citation pressed in a narrow pane over Configuration with an unsaved edit asks first. The
+/// A citation pressed in a narrow pane over Agents with an unsaved edit asks first. The
 /// pane stays over the page while the sheet asks and after Cancel (the edit kept), and steps
 /// aside only once Discard has left for the cited page.
 #[test]
@@ -216,10 +216,10 @@ fn a_pane_citation_from_unsaved_configuration_steps_aside_only_once_it_leaves() 
         config,
         &[
             ("corral.destination", "settings"),
-            ("corral.settings", "config"),
+            ("corral.settings", "agents"),
         ],
     );
-    app.press("id:tab-config-2").unwrap();
+    app.press("id:tab-agents-1").unwrap();
     let model = "id:field-config-profiles.pi-luna.model";
     app.press("id:seg-config-profiles-pi-luna").unwrap();
     app.type_text(model, "-custom").unwrap();
@@ -361,7 +361,8 @@ fn the_switcher_opens_a_code_session_in_the_side_pane() {
     app.wait_for("id:list-tasks").unwrap();
 }
 
-/// A full pane still opens the just-started session through Configuration's leave guard.
+/// A full pane still opens the just-started session through the Workspace sections' leave
+/// guard.
 #[test]
 fn full_pane_start_from_dirty_configuration_opens_the_exact_session() {
     let mut config = desktop();
@@ -370,10 +371,10 @@ fn full_pane_start_from_dirty_configuration_opens_the_exact_session() {
         config,
         &[
             ("corral.destination", "settings"),
-            ("corral.settings", "config"),
+            ("corral.settings", "agents"),
         ],
     );
-    app.press("id:tab-config-2").unwrap();
+    app.press("id:tab-agents-1").unwrap();
     app.press("id:seg-config-profiles-pi-luna").unwrap();
     let model = "id:field-config-profiles.pi-luna.model";
     app.type_text(model, "-custom").unwrap();

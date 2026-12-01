@@ -1,8 +1,8 @@
-//! Settings › General's appearance editor (`model::appearance`, `state::appearance`): the
-//! palette of each appearance slot, Quiet or Colorful Markdown, review cues and personal
-//! phrases, with a review drawn beside the controls (under them when narrow) in what they
-//! choose. Every change shows across the app at once; Apply stores it on this device, Cancel
-//! puts back what showed before, Reset proposes the defaults. Needs no connection.
+//! Settings › Appearance (`model::appearance`, `state::appearance`): the theme, the palette of
+//! each appearance slot, Quiet or Colorful Markdown, review cues and personal phrases, with a
+//! review drawn beside the controls (under them when narrow) in what they choose. Every change
+//! shows across the app at once; Apply stores it on this device, Cancel puts back what showed
+//! before, Reset proposes the defaults. Needs no connection.
 
 use nsh_core::LiveRegion;
 use nsh_core::prelude::*;
@@ -19,11 +19,10 @@ use crate::model::{Form, Hue};
 use crate::screens::markdown::artifact_markdown;
 use crate::state::AppState;
 use crate::ui::composer::copyable_input;
-use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with, seg_named};
+use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with, seg, seg_named};
 use crate::ui::kit::entry;
 use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::refocus;
-use crate::ui::kit::text::h3;
 use crate::ui::term;
 use crate::ui::tokens::{Token, color};
 
@@ -33,7 +32,12 @@ const BESIDE: f32 = 880.0;
 const BESIDE_CELLS: f32 = 120.0;
 const RESET: &str = "btn-appearance-reset";
 
-pub fn editor(app: AppState) -> AnyElement {
+/// The section's page, in every data state.
+pub fn page(app: AppState) -> AnyElement {
+    super::parts::frame(app, "Appearance", 12.0, vec![editor(app)])
+}
+
+fn editor(app: AppState) -> AnyElement {
     let shown = app.appearance.shown;
     untracked(|| shown.update(|count| *count += 1));
     cleanup(move || {
@@ -88,7 +92,6 @@ fn built(app: AppState) -> AnyElement {
                 room.set(width);
             }
         })
-        .child(h3(app, "Appearance", None))
         .child(body)
         .child(actions(app))
         .into_element()
@@ -107,6 +110,18 @@ fn controls(app: AppState) -> AnyElement {
     view()
         .min_w(px(0.0))
         .gap(gap(form))
+        .child(row(
+            app,
+            "Theme",
+            seg(
+                app,
+                &connect::THEMES,
+                move || app.theme.get(),
+                move |choice| app.set_theme(choice),
+                "seg-theme",
+            ),
+            None,
+        ))
         .child(row(
             app,
             "Light palette",

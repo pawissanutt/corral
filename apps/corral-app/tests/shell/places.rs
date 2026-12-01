@@ -168,7 +168,7 @@ fn phone_system_lists_the_map_and_the_picked_nodes_edges() {
 }
 
 /// Settings has no tab: the gear in the head opens it over the tab in view, and its sections
-/// push their pages.
+/// push their pages; Agents pushes the list of its parts, each part pushed in turn.
 #[test]
 fn phone_settings_open_from_the_gear_and_their_sections_push_their_pages() {
     let mut app = preview(phone(), &[]);
@@ -176,21 +176,30 @@ fn phone_settings_open_from_the_gear_and_their_sections_push_their_pages() {
     app.press("id:nav-settings").unwrap();
     assert_text(&mut app, "page-title", "Settings");
     app.wait_for("id:settings-devices").unwrap();
-    app.press("id:settings-config").unwrap();
-    assert_text(&mut app, "page-title", "Configuration");
+    app.press("id:settings-agents").unwrap();
+    assert_text(&mut app, "page-title", "Agents");
+    app.press("id:settings-part-profiles").unwrap();
+    assert_text(&mut app, "page-title", "Profiles");
+    app.back().unwrap();
+    assert_text(&mut app, "page-title", "Agents");
     app.back().unwrap();
     assert_text(&mut app, "page-title", "Settings");
     app.back().unwrap();
     assert_text(&mut app, "page-title", "Tasks");
 }
 
+/// Opens Agents › Capability sets on the phone: the list of Agents' parts, then the part.
+fn open_capability_sets(app: &mut Headless) {
+    app.press("id:settings-agents").unwrap();
+    app.press("id:settings-part-caps").unwrap();
+}
+
 #[test]
 fn pi_hosted_tools_form_saves_and_reopens_both_routes() {
     let mut app = preview(phone(), &[]);
     app.press("id:nav-settings").unwrap();
-    app.press("id:settings-config").unwrap();
-    // Hosted tools belong to a config: the Configs tab shows the first, coding.
-    app.press("id:tab-config-9").unwrap();
+    // Hosted tools belong to a config: Capability sets shows the first, coding.
+    open_capability_sets(&mut app);
     for (tool, provider, model) in [
         ("web-search", "openai-codex", "gpt-6.1-sol"),
         ("image-gen", "openai", "gpt-image-1"),
@@ -205,8 +214,8 @@ fn pi_hosted_tools_form_saves_and_reopens_both_routes() {
     app.press("id:btn-pi-hosted-tools-save").unwrap();
     app.wait_for("text:Hosted tools saved.").unwrap();
     app.back().unwrap();
-    app.press("id:settings-config").unwrap();
-    app.press("id:tab-config-9").unwrap();
+    app.back().unwrap();
+    open_capability_sets(&mut app);
     for (tool, expected) in [("web-search", "gpt-6.1-sol"), ("image-gen", "gpt-image-1")] {
         let id = format!("id:field-pi-hosted-tools-{tool}-model");
         app.wait_for(&id).unwrap();
@@ -214,35 +223,74 @@ fn pi_hosted_tools_form_saves_and_reopens_both_routes() {
     }
 }
 
+/// The draft is the Workspace sections' one: going from a profile back to its list, to Task
+/// routing and to Projects keeps the edit and never asks; only leaving the Workspace sections
+/// for the Settings list asks first.
 #[test]
-fn phone_profile_edits_survive_returning_to_the_list_and_switching_tabs() {
+fn phone_profile_edits_survive_moving_between_workspace_parts_and_sections() {
     let mut app = preview(phone(), &[]);
     app.press("id:nav-settings").unwrap();
-    app.press("id:settings-config").unwrap();
-    app.press("id:tab-config-2").unwrap();
+    app.press("id:settings-agents").unwrap();
+    app.press("id:settings-part-profiles").unwrap();
     let row = "id:seg-config-profiles-pi-luna";
     let model = "id:field-config-profiles.pi-luna.model";
     app.press(row).unwrap();
     app.type_text(model, "-custom").unwrap();
     let drafted = app.screen().input_text(model).unwrap().unwrap().to_owned();
     assert_ne!(drafted, "luna");
-    // The standard Back returns to the list without asking to leave Configuration.
+    // The standard Back returns to the profile list, then to Agents' parts, without asking.
     app.back().unwrap();
     app.wait_for_gone(model, Duration::from_secs(5)).unwrap();
     app.wait_for(row).unwrap();
+    app.back().unwrap();
+    app.wait_for("id:settings-part-routing").unwrap();
     assert_eq!(app.screen().count("id:confirm").unwrap(), 0);
-    app.press("id:tab-config-4").unwrap();
+    app.press("id:settings-part-routing").unwrap();
     app.wait_for("id:btn-config-rule-add").unwrap();
-    app.press("id:tab-config-2").unwrap();
+    app.back().unwrap();
+    app.press("id:settings-part-profiles").unwrap();
     app.press(row).unwrap();
     assert_eq!(
         app.screen().input_text(model).unwrap(),
         Some(drafted.as_str())
     );
-    // From the list, Back leaves Configuration, which asks first for the unsaved edit.
+    // From Agents' parts, Back leaves the Workspace sections, which asks first.
     app.back().unwrap();
     app.wait_for(row).unwrap();
     app.back().unwrap();
+    app.wait_for("id:settings-part-routing").unwrap();
+    app.back().unwrap();
+    app.wait_for("id:confirm").unwrap();
+}
+
+/// On the desktop the Workspace sections share the draft and its save bar: moving from Agents
+/// to Advanced and back keeps an unsaved edit, never asks, and the save bar still holds it;
+/// leaving for a device section asks once.
+#[test]
+fn desktop_workspace_sections_share_the_draft_without_asking() {
+    let mut app = preview(desktop(), &[("corral.destination", "settings")]);
+    app.press("id:settings-agents").unwrap();
+    app.press("id:tab-agents-1").unwrap();
+    let row = "id:seg-config-profiles-pi-luna";
+    let model = "id:field-config-profiles.pi-luna.model";
+    app.press(row).unwrap();
+    app.type_text(model, "-custom").unwrap();
+    let drafted = app.screen().input_text(model).unwrap().unwrap().to_owned();
+    app.press("id:settings-advanced").unwrap();
+    app.wait_for("id:tab-advanced-0").unwrap();
+    assert_eq!(app.screen().count("id:confirm").unwrap(), 0);
+    assert!(
+        app.screen().enabled("id:btn-config-save").unwrap(),
+        "the save bar holds the edit made in Agents"
+    );
+    // Agents opens again at Profiles, the part it showed last, the edit still there.
+    app.press("id:settings-agents").unwrap();
+    app.wait_for(model).unwrap();
+    assert_eq!(
+        app.screen().input_text(model).unwrap(),
+        Some(drafted.as_str())
+    );
+    app.press("id:settings-general").unwrap();
     app.wait_for("id:confirm").unwrap();
 }
 
@@ -420,35 +468,37 @@ fn timeline_keyboard_focus_survives_folding_a_plan_and_selecting_a_lane() {
     app.wait_for("id:task-page").unwrap();
 }
 
-/// Configuration's ten tabs are wider than a phone: swiping the strip brings Configs, the last,
-/// into view, so a finger can reach it.
+/// An 80 × 24 terminal reaches every part of Agents and Advanced: each sub-tab is in the strip,
+/// and pressing it shows that part, titled by it.
 #[test]
-fn phone_config_tabs_scroll_to_configs() {
-    let config = phone();
-    let width = config.viewport.width.0;
-    let mut app = preview(config, &[]);
-    app.press("id:nav-settings").unwrap();
-    app.press("id:settings-config").unwrap();
-    app.wait_for("id:tab-config-9").unwrap();
-    let right = |app: &mut Headless| {
-        let nodes = app.screen().layout_nodes();
-        let tab = nodes
-            .iter()
-            .find(|node| node.test_id.as_deref() == Some("tab-config-9"))
-            .expect("the Configs tab");
-        tab.bounds.origin.x.0 + tab.bounds.size.width.0
-    };
-    assert!(right(&mut app) > width, "the strip outgrows the phone");
-    app.scroll("id:tab-config-0", Points(2000.0)).unwrap();
-    assert!(right(&mut app) <= width, "Configs scrolls into view");
+fn terminal_80_columns_reaches_every_workspace_part() {
+    let mut app = preview(terminal_80(), &[("corral.destination", "settings")]);
+    for (section, parts) in [
+        (
+            "agents",
+            &[
+                "Who runs what",
+                "Profiles",
+                "Capability sets",
+                "Runtimes",
+                "Task routing",
+            ][..],
+        ),
+        ("advanced", &["Limits and defaults", "Artifacts", "File"][..]),
+    ] {
+        app.press(&format!("id:settings-{section}")).unwrap();
+        for (at, title) in parts.iter().enumerate() {
+            app.press(&format!("id:tab-{section}-{at}")).unwrap();
+            assert_text(&mut app, "page-title", title);
+        }
+    }
 }
 
 #[test]
 fn skills_fixture_keeps_markdown_drafts_and_switches_read_only_builtins() {
     let mut app = preview(phone(), &[]);
     app.press("id:nav-settings").unwrap();
-    app.press("id:settings-config").unwrap();
-    app.press("id:tab-config-9").unwrap();
+    open_capability_sets(&mut app);
     app.press("id:btn-pi-skill-0").unwrap();
     app.wait_for("id:field-pi-skill-markdown").unwrap();
     assert_eq!(app.screen().count("id:btn-pi-skill-save").unwrap(), 0);
@@ -466,8 +516,11 @@ fn skills_fixture_keeps_markdown_drafts_and_switches_read_only_builtins() {
     app.type_text(field, "Draft note").unwrap();
     let draft = app.screen().input_text(field).unwrap().unwrap().to_owned();
     assert!(draft.contains("Draft note"));
-    app.press("id:tab-config-0").unwrap();
-    app.press("id:tab-config-9").unwrap();
+    // Another part and back: the skill's unsaved words are still there.
+    app.back().unwrap();
+    app.press("id:settings-part-who").unwrap();
+    app.back().unwrap();
+    app.press("id:settings-part-caps").unwrap();
     app.wait_for(field).unwrap();
     assert_eq!(
         app.screen().input_text(field).unwrap(),

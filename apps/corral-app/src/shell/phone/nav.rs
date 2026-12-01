@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use nsh_core::{platform::Os, prelude::*};
 
+use crate::model::settings::editor::Part;
 use crate::model::{Destination, NavState, Overlay, PhoneTab, Route, SettingsSection};
 use crate::state::AppState;
 use crate::ui::kit::page_phone::{PageScroll, page_scroll};
@@ -26,6 +27,8 @@ pub(super) enum Entry {
     Destination(Destination),
     /// A Settings section opened from the Settings list.
     Section(SettingsSection),
+    /// A part of Agents or Advanced, opened from its section's list (`NavState::part`).
+    Part(Part),
 }
 
 /// What the shell follows in the model's navigation.
@@ -33,6 +36,7 @@ pub(super) enum Entry {
 struct Seen {
     destination: Destination,
     settings: SettingsSection,
+    part: Option<Part>,
     section_opens: u32,
     goes: u32,
     pages: Vec<Route>,
@@ -44,6 +48,7 @@ impl Seen {
         Seen {
             destination: nav.destination,
             settings: nav.settings,
+            part: nav.part,
             section_opens: nav.section_opens,
             goes: nav.goes,
             pages: nav.pages.clone(),
@@ -155,7 +160,7 @@ impl Nav {
             let section = self.stack.with(|s| {
                 s[..shown].iter().rev().find_map(|entry| match entry {
                     Entry::Section(section) => Some(*section),
-                    Entry::Page(_) | Entry::Destination(_) => None,
+                    Entry::Page(_) | Entry::Destination(_) | Entry::Part(_) => None,
                 })
             });
             self.app.phone_section.set(section);
@@ -197,13 +202,12 @@ impl Nav {
         // Settings has no tab of its own: it opens over the tab in view.
         let here = self.tab.get_untracked();
         if now.section_opens != was.section_opens {
-            self.land(
-                here,
-                vec![
-                    Entry::Destination(Destination::Settings),
-                    Entry::Section(now.settings),
-                ],
-            );
+            let mut entries = vec![
+                Entry::Destination(Destination::Settings),
+                Entry::Section(now.settings),
+            ];
+            entries.extend(listed_part(now.settings, now.part).map(Entry::Part));
+            self.land(here, entries);
             return;
         }
         if now.goes != was.goes {
@@ -211,6 +215,10 @@ impl Nav {
                 now.destination.phone_tab().unwrap_or(here),
                 entries_of(now.destination),
             );
+            return;
+        }
+        if now.part != was.part && now.destination == Destination::Settings {
+            self.follow_part(now.settings, now.part);
             return;
         }
         if now.pages == was.pages || now.pages == pages_of(&self.visible()) {
@@ -227,6 +235,25 @@ impl Nav {
                 self.stack.update(|stack| follow_pages(stack, &now.pages));
             }
         }
+    }
+
+    /// Follows the part the model shows within the section open: pushed over the section's list
+    /// of parts, in the place of the part shown before, or gone back to the list.
+    fn follow_part(self, section: SettingsSection, part: Option<Part>) {
+        let shown = listed_part(section, part).map(Entry::Part);
+        let top = self.stack.with_untracked(|s| s.last().cloned());
+        if top.is_some() && top == shown {
+            return;
+        }
+        self.release();
+        self.stack.update(|stack| {
+            if matches!(stack.last(), Some(Entry::Part(_))) {
+                stack.pop();
+            }
+            if stack.last() == Some(&Entry::Section(section)) {
+                stack.extend(shown);
+            }
+        });
     }
 
     /// Tracked: how many entries show, without one that slides out after the browser's back.
@@ -364,8 +391,8 @@ impl Nav {
     /// Leaves the page at `depth` and those above it (the header's back, the swipe, Android's
     /// back, the browser's): the model's pages among them go too, in one change. Going back
     /// twice to the same depth does nothing the second time. Over a profile shown alone,
-    /// Configuration stays and its profile list shows again; leaving Configuration with unsaved
-    /// edits asks first, as leaving it any other way does.
+    /// Profiles stays and its profile list shows again; leaving the Workspace sections for the
+    /// Settings list with unsaved edits asks first, as leaving them any other way does.
     pub fn back_to(self, depth: usize) {
         // The dismissal of a page the browser's back already left: the model went back then.
         if let Some(at) = self.leaving.get_untracked()
@@ -379,14 +406,21 @@ impl Nav {
         }
         // A page above still sliding out left the model already: only those shown go now.
         let visible = self.visible();
-        let Some((pages, config)) = (self.stack.with_untracked(Vec::len) > depth).then(|| {
-            let going = visible.get(depth..).unwrap_or_default();
-            let config = going.contains(&Entry::Section(SettingsSection::Config));
-            (pages_of(going).len(), config)
-        }) else {
+        let Some((pages, profiles, workspace)) =
+            (self.stack.with_untracked(Vec::len) > depth).then(|| {
+                let going = visible.get(depth..).unwrap_or_default();
+                let profiles = going.last() == Some(&Entry::Part(Part::Profiles));
+                let workspace = going
+                    .iter()
+                    .any(|entry| matches!(entry, Entry::Section(s) if s.is_workspace()));
+                (pages_of(going).len(), profiles, workspace)
+            })
+        else {
             return;
         };
-        if config && (self.app.back_to_profiles() || self.app.asks_before_leaving_config()) {
+        if (profiles && self.app.back_to_profiles())
+            || (workspace && self.app.asks_before_leaving_config())
+        {
             return;
         }
         self.stack.update(|s| s.truncate(depth));
@@ -397,6 +431,14 @@ impl Nav {
     /// The model follows a back past `pages` of its pages: they go, and the destination is
     /// what shows again.
     fn went_back(self, pages: usize) {
+        // A part that went leaves its section's list, which shows no part.
+        let listed = !self
+            .visible()
+            .iter()
+            .any(|entry| matches!(entry, Entry::Part(_)));
+        if listed && self.app.nav.with_untracked(|n| n.part.is_some()) {
+            self.app.nav.update(|n| n.part = None);
+        }
         if pages > 0 {
             self.app.nav.update(|n| {
                 for _ in 0..pages {
@@ -575,7 +617,7 @@ fn pages_of(entries: &[Entry]) -> Vec<Route> {
         .iter()
         .filter_map(|entry| match entry {
             Entry::Page(page) => Some(page.clone()),
-            Entry::Destination(_) | Entry::Section(_) => None,
+            Entry::Destination(_) | Entry::Section(_) | Entry::Part(_) => None,
         })
         .collect()
 }
@@ -584,8 +626,13 @@ fn pages_of(entries: &[Entry]) -> Vec<Route> {
 fn stacked(entries: &[Entry]) -> Option<Destination> {
     entries.iter().rev().find_map(|e| match e {
         Entry::Destination(d) => Some(*d),
-        Entry::Page(_) | Entry::Section(_) => None,
+        Entry::Page(_) | Entry::Section(_) | Entry::Part(_) => None,
     })
+}
+
+/// The part pushed over a section's list of parts: only Agents and Advanced list theirs.
+fn listed_part(section: SettingsSection, part: Option<Part>) -> Option<Part> {
+    part.filter(|part| part.section() == section && Part::of(section).len() > 1)
 }
 
 /// A stack page's key: its depth and route, so the same route pushed twice is two pages.

@@ -102,15 +102,7 @@ pub fn sidebar_collapsed(app: AppState) -> bool {
 
 /// A Settings section's short name in the folded sidebar.
 pub const fn section_short(section: SettingsSection) -> &'static str {
-    match section {
-        SettingsSection::Devices => "Dev",
-        SettingsSection::Daemon => "Dmn",
-        SettingsSection::Connection => "Conn",
-        SettingsSection::Notifications => "Notif",
-        SettingsSection::Config => "Conf",
-        SettingsSection::General => "Gen",
-        SettingsSection::Help => "Help",
-    }
+    section.short()
 }
 
 /// The toast over `app.toast`, leaving after 3.4 s or when the next one replaces it.

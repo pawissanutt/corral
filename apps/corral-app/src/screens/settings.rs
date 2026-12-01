@@ -1,10 +1,12 @@
 //! Settings. Desktop and terminal: the section selected in the navigation (the sidebar lists
-//! the sections), in a scrolling body. Phone: the root list of sections, and each section as a
-//! pushed page. A served feed — corrald's, or the explicitly chosen synthetic preview — draws
-//! each section from its settings (`live_*`): the configuration editor (`config`), this
-//! daemon, devices, pairing and push. Without a connection, Connection says how to connect,
-//! General keeps this device's preferences, Help reads the guides built into the app, and every
-//! other section says why it waits and leads to Connection.
+//! the sections under their groups), in a scrolling body. Phone: the root list of sections in
+//! their groups, and each section as a pushed page (Agents and Advanced a list of their parts,
+//! each pushed in turn). A served feed — corrald's, or the explicitly chosen synthetic preview
+//! — draws each section from its settings (`live_*`): the Workspace sections' editor of the
+//! configuration set (`config`), this daemon, devices, pairing and push. Without a connection,
+//! Connection says how to connect, General and Appearance keep this device's preferences,
+//! Help reads the guides built into the app, and every other section says why it waits and
+//! leads to Connection.
 
 mod appearance;
 mod config;
@@ -18,13 +20,16 @@ mod guide;
 mod help;
 mod live_devices;
 mod live_sections;
+mod overview;
 mod parts;
 mod qr;
+mod who_runs;
 
 use nsh_core::prelude::*;
 
+use crate::model::settings::editor::Part;
 use crate::model::settings::live;
-use crate::model::{DataState, Destination, Form, SettingsSection};
+use crate::model::{DataState, Destination, Form, SettingsGroup, SettingsSection};
 use crate::screens::PhonePage;
 use crate::state::AppState;
 use crate::ui::icons::{Icon, icon};
@@ -34,7 +39,7 @@ use crate::ui::tokens::{FONT_TEXT, Token, color};
 
 /// The Settings destination. Desktop and terminal: the selected section, drawn again when the
 /// selection changes, scrolling inside itself. Phone: the root list of sections; a row opens
-/// its section (`app.go_settings`).
+/// its section (`app.go_settings_list`).
 pub fn screen(app: AppState) -> AnyElement {
     if app.form == Form::Phone {
         return root(app);
@@ -50,14 +55,14 @@ pub fn screen(app: AppState) -> AnyElement {
             let section = section.get();
             let data = app.data.get();
             untracked(move || {
-                if section == SettingsSection::Config && data != DataState::Disconnected {
-                    return config::screen(app);
+                if section.is_workspace() && data != DataState::Disconnected {
+                    return config::screen(app, section);
                 }
                 if section == SettingsSection::Help {
                     return help::page(app);
                 }
                 let content = page(app, section, data);
-                if section == SettingsSection::General {
+                if section == SettingsSection::Appearance {
                     let kept = app.appearance;
                     return body_kept(app, "settings-body", content, kept.offset, kept.restore);
                 }
@@ -71,8 +76,8 @@ pub fn screen(app: AppState) -> AnyElement {
 /// it and keeps the Ask button over it. Drawn again when the data state changes, so pairing or
 /// choosing the preview replaces a waiting section with its content.
 pub fn section_phone(app: AppState, section: SettingsSection) -> PhonePage {
-    if section == SettingsSection::Config && untracked(|| app.daemon()) {
-        return config::phone(app);
+    if section.is_workspace() && untracked(|| app.daemon()) {
+        return config::phone(app, section);
     }
     let data = computed(move || app.data.get());
     let body = dynamic(move || {
@@ -80,8 +85,8 @@ pub fn section_phone(app: AppState, section: SettingsSection) -> PhonePage {
         untracked(move || page(app, section, data))
     })
     .into_element();
-    // General scrolls itself, so a palette that builds the page again keeps its place.
-    let kept = section == SettingsSection::General;
+    // Appearance scrolls itself, so a palette that builds the page again keeps its place.
+    let kept = section == SettingsSection::Appearance;
     let body = if kept {
         let editor = app.appearance;
         body_kept(app, "settings-body", body, editor.offset, editor.restore)
@@ -98,18 +103,31 @@ pub fn section_phone(app: AppState, section: SettingsSection) -> PhonePage {
     }
 }
 
-/// The section's content on the current form: Connection, General and Help in every data
-/// state, the rest from the served feed or waiting for one.
+/// A part of Agents or Advanced as the phone pushes it over the list of the section's parts.
+/// Without a connection it is the section's waiting page.
+pub fn part_phone(app: AppState, part: Part) -> PhonePage {
+    if untracked(|| app.daemon()) {
+        return config::part_phone(app, part);
+    }
+    let mut page = section_phone(app, part.section());
+    page.title = part.label().to_owned();
+    page
+}
+
+/// The section's content on the current form: Connection, General, Appearance and Help in
+/// every data state, the rest from the served feed or waiting for one.
 fn page(app: AppState, section: SettingsSection, data: DataState) -> AnyElement {
     match section {
         SettingsSection::Connection => connection::page(app),
         SettingsSection::General => general::page(app),
+        SettingsSection::Appearance => appearance::page(app),
         SettingsSection::Help => help::page(app),
         other if data == DataState::Disconnected => waiting(app, other),
         SettingsSection::Devices => live_devices::page(app),
         SettingsSection::Daemon => live_sections::daemon(app),
         SettingsSection::Notifications => live_sections::notifications(app),
-        SettingsSection::Config => config::screen(app),
+        // Drawn with the save bar by `screen`; here only a section's own content is asked.
+        workspace => config::screen(app, workspace),
     }
 }
 
@@ -124,62 +142,89 @@ fn waiting(app: AppState, section: SettingsSection) -> AnyElement {
     )
 }
 
-/// The phone's Settings root: one row per section with what the served feed says of it (or
-/// what waits for a connection) and a chevron; a row opens its section. It scrolls itself,
-/// the Ask clearance under it.
+/// The phone's Settings root: the sections under their groups' headings, each row with what
+/// the served feed says of it (or what waits for a connection) and a chevron; a row opens its
+/// section. It scrolls itself, the Ask clearance under it.
 fn root(app: AppState) -> AnyElement {
-    let rows = SettingsSection::ALL
+    let groups = SettingsGroup::ALL
         .into_iter()
-        .map(|section| {
-            let subtitle = move || {
-                if !app.daemon() {
-                    return app
-                        .feed
-                        .with(|feed| live::disconnected_subtitle(feed, section).to_owned());
-                }
-                if section == SettingsSection::Connection
-                    && let Some(reach) = app.snapshot().health.reach
-                {
-                    return reach.into_owned();
-                }
-                app.feed.with(|feed| live::phone_subtitle(feed, section))
-            };
-            let words = view()
-                .flex_1()
-                .min_w(px(0.0))
-                .gap(px(2.0))
+        .map(|group| {
+            view()
+                .child(group_heading(group))
                 .child(
-                    text(section.label())
-                        .font_family(FONT_TEXT)
-                        .text_size(px(16.0))
-                        .text_color(color(Token::Ink)),
+                    view()
+                        .border_t_1()
+                        .border_t_color(color(Token::Rule))
+                        .children(group.sections().map(|section| root_row(app, section))),
                 )
-                .child(
-                    text(subtitle)
-                        .font_family(FONT_TEXT)
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
-                        .text_color(color(Token::Ink3)),
-                )
-                .into_element();
-            list_row(
-                app,
-                section.label(),
-                format!("settings-{}", section.slug()),
-                || false,
-                move || app.go_settings(section),
-                vec![words, icon(Icon::Chevron, 16.0, color(Token::Ink3))],
-            )
+                .into_element()
         })
         .collect::<Vec<_>>();
     pane(
         app,
         "settings-root",
-        view()
-            .mt(px(8.0))
-            .border_t_1()
-            .border_t_color(color(Token::Rule))
-            .children(rows)
-            .into_element(),
+        view().mt(px(8.0)).children(groups).into_element(),
+    )
+}
+
+/// A group's heading over its rows on the phone's root.
+fn group_heading(group: SettingsGroup) -> AnyElement {
+    let id = match group {
+        SettingsGroup::Workspace => "settings-group-workspace",
+        SettingsGroup::Device => "settings-group-device",
+        SettingsGroup::Access => "settings-group-access",
+    };
+    text(group.label().to_uppercase())
+        .test_id(id)
+        .role(AccessibilityRole::Header)
+        .font_family(FONT_TEXT)
+        .text_size(px(12.0))
+        .letter_spacing(px(0.4))
+        .text_color(color(Token::Ink3))
+        .px(px(18.0))
+        .pt(px(18.0))
+        .pb(px(6.0))
+        .into_element()
+}
+
+fn root_row(app: AppState, section: SettingsSection) -> AnyElement {
+    let subtitle = move || {
+        if !app.daemon() {
+            return app
+                .feed
+                .with(|feed| live::disconnected_subtitle(feed, section).to_owned());
+        }
+        if section == SettingsSection::Connection
+            && let Some(reach) = app.snapshot().health.reach
+        {
+            return reach.into_owned();
+        }
+        app.feed.with(|feed| live::phone_subtitle(feed, section))
+    };
+    let words = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(px(2.0))
+        .child(
+            text(section.label())
+                .font_family(FONT_TEXT)
+                .text_size(px(16.0))
+                .text_color(color(Token::Ink)),
+        )
+        .child(
+            text(subtitle)
+                .font_family(FONT_TEXT)
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .text_color(color(Token::Ink3)),
+        )
+        .into_element();
+    list_row(
+        app,
+        section.label(),
+        format!("settings-{}", section.slug()),
+        || false,
+        move || app.go_settings_list(section),
+        vec![words, icon(Icon::Chevron, 16.0, color(Token::Ink3))],
     )
 }

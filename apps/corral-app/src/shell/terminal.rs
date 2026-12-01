@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 
 use crate::{
     model::{
-        Area, Overlay, SettingsSection, Workspace,
+        Area, Overlay, SettingsGroup, Workspace,
         agents::switcher::{AGENTS_CHORD, AGENTS_LABEL},
         commands::area_key,
         nav::{PALETTE_LABEL, THIS_DEVICE},
@@ -287,17 +287,23 @@ fn rail(app: AppState, current: Memo<Area>, shown: Memo<Vec<Area>>) -> AnyElemen
         let shown = shown.get();
         untracked(move || view().children(shown.into_iter().map(place)).into_element())
     });
+    // The sections by short name, a rule over each group but the first.
     let sections = move || {
         view()
-            .children(SettingsSection::ALL.into_iter().map(move |section| {
-                atoms::nav_row(
-                    app,
-                    section_short(section),
-                    format!("settings-{}", section.slug()),
-                    move || app.nav.with(|nav| nav.settings == section),
-                    None,
-                    move || app.go_settings(section),
-                )
+            .children(SettingsGroup::ALL.into_iter().enumerate().map(move |(at, group)| {
+                view()
+                    .children((at > 0).then(term::hrule))
+                    .children(group.sections().map(move |section| {
+                        atoms::nav_row(
+                            app,
+                            section_short(section),
+                            format!("settings-{}", section.slug()),
+                            move || app.nav.with(|nav| nav.settings == section),
+                            None,
+                            move || app.go_settings(section),
+                        )
+                    }))
+                    .into_element()
             }))
             .into_element()
     };
@@ -489,8 +495,8 @@ fn trailing(count: Option<AnyElement>, key: String) -> AnyElement {
         .into_element()
 }
 
-/// The seven Settings sections, two Cells in under Settings. The indent is a column of its own:
-/// padding on a terminal box of rows can come out as one Cell.
+/// The Settings sections under their groups' names, two Cells in under Settings. The indent is
+/// a column of its own: padding on a terminal box of rows can come out as one Cell.
 fn settings_sections(app: AppState) -> AnyElement {
     view()
         .flex_row()
@@ -499,15 +505,22 @@ fn settings_sections(app: AppState) -> AnyElement {
             view()
                 .flex_1()
                 .min_w(px(0.0))
-                .children(SettingsSection::ALL.into_iter().map(move |section| {
-                    atoms::nav_row(
-                        app,
-                        section.label(),
-                        format!("settings-{}", section.slug()),
-                        move || app.nav.with(|nav| nav.settings == section),
-                        None,
-                        move || app.go_settings(section),
-                    )
+                .children(SettingsGroup::ALL.into_iter().flat_map(move |group| {
+                    let heading = text(group.label())
+                        .role(AccessibilityRole::Header)
+                        .number_of_lines(1u32)
+                        .text_color(color(Token::ShellInk2))
+                        .into_element();
+                    std::iter::once(heading).chain(group.sections().map(move |section| {
+                        atoms::nav_row(
+                            app,
+                            section.label(),
+                            format!("settings-{}", section.slug()),
+                            move || app.nav.with(|nav| nav.settings == section),
+                            None,
+                            move || app.go_settings(section),
+                        )
+                    }))
                 })),
         )
         .into_element()

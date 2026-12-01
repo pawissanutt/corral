@@ -217,6 +217,8 @@ pub fn shape(editor: &Editor, feed: &Feed) -> Shape {
     let profiles = document::names(&doc, "profiles");
     let (note, entries, groups, empty) = match editor.part {
         Part::Workspace => (None, None, workspace(&profiles), None),
+        // Who runs what draws its own page (`screens/settings/who_runs.rs`), not a form.
+        Part::Who => (None, None, Vec::new(), None),
         Part::Artifacts => (
             Some("Files the artifact finder lists, matched from each project's root."),
             None,
@@ -642,10 +644,12 @@ pub fn locate(path: &Path) -> Option<(Part, Option<String>, Option<&'static str>
     }
 }
 
-/// Where a reason is, in the owner's words: "Projects › site › Worker profile".
+/// Where a reason is, in the owner's words: "Projects › site › Worker profile", "Agents ›
+/// Profiles › worker › Model" (a part of a section with several names its section first).
 pub fn place(path: &Path) -> String {
     match locate(path) {
         Some((part, entry, label)) => [
+            (Part::of(part.section()).len() > 1).then(|| part.section().label().to_owned()),
             Some(part.label().to_owned()),
             entry,
             label.map(str::to_owned),

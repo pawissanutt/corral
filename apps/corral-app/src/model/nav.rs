@@ -1,7 +1,13 @@
 //! The four places, their pages and overlays shared by every shell.
 
+use std::collections::BTreeMap;
+
 use crate::model::live::{Live, Route, Selection};
+use crate::model::settings::editor::Part;
 use crate::model::system::View;
+
+mod settings;
+pub use settings::{SettingsGroup, SettingsSection};
 
 /// Phone floating action label for the Ask composer.
 pub const ASK_LABEL: &str = "Ask";
@@ -339,65 +345,6 @@ impl TaskTab {
     }
 }
 
-/// A section of settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SettingsSection {
-    /// Device settings.
-    Devices,
-    /// This daemon: its host, listener and workspace.
-    Daemon,
-    /// Connection settings.
-    Connection,
-    /// Notification settings.
-    Notifications,
-    /// The `corral.toml` editor.
-    Config,
-    /// General settings.
-    General,
-    /// Corral's guides, searched and read on this device.
-    Help,
-}
-impl SettingsSection {
-    /// Settings sections in navigation order.
-    pub const ALL: [SettingsSection; 7] = [
-        Self::Devices,
-        Self::Daemon,
-        Self::Connection,
-        Self::Notifications,
-        Self::Config,
-        Self::General,
-        Self::Help,
-    ];
-    /// The display label.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Devices => "Devices",
-            Self::Daemon => "This daemon",
-            Self::Connection => "Connection",
-            Self::Notifications => "Notifications",
-            Self::Config => "Configuration",
-            Self::General => "General",
-            Self::Help => "Help",
-        }
-    }
-    /// The storage and identifier slug.
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::Devices => "devices",
-            Self::Daemon => "daemon",
-            Self::Connection => "connection",
-            Self::Notifications => "notifications",
-            Self::Config => "config",
-            Self::General => "general",
-            Self::Help => "help",
-        }
-    }
-    /// Finds a section by its slug.
-    pub fn from_slug(slug: &str) -> Option<SettingsSection> {
-        Self::ALL.into_iter().find(|item| item.slug() == slug)
-    }
-}
-
 /// A phone navigation tab: one per place. Settings opens from the gear in the head.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PhoneTab {
@@ -565,6 +512,11 @@ pub struct NavState {
     pub insight: Destination,
     /// The current settings section.
     pub settings: SettingsSection,
+    /// The part of the current section that shows, for a section with several (Agents,
+    /// Advanced); none for the phone's list of them, or where the section's last part shows.
+    pub part: Option<Part>,
+    /// The part each section with several showed last, which the section opens at again.
+    pub parts: BTreeMap<SettingsSection, Part>,
     /// Counts explicit section-opening intents, including a repeated opening of the same section.
     pub section_opens: u32,
     /// Grows by one (wrapping) on every `go`, `go_settings` included, so a shell can tell a
@@ -586,7 +538,9 @@ impl NavState {
             destination: form.home(),
             activity: Destination::Feed,
             insight: Destination::Structure,
-            settings: SettingsSection::Devices,
+            settings: SettingsSection::default(),
+            part: None,
+            parts: BTreeMap::new(),
             section_opens: 0,
             goes: 0,
             overlays: Vec::new(),
@@ -626,11 +580,50 @@ impl NavState {
             _ => Area::from_key(key).map(|area| self.page_of(area)),
         }
     }
-    /// Navigates to a settings section and closes the palette.
+    /// Navigates to a settings section and closes the palette. A section with several parts
+    /// shows the one it showed last (the phone lists them first).
     pub fn go_settings(&mut self, section: SettingsSection) {
+        self.go_settings_at(section, None);
+    }
+    /// Navigates to a settings section at one of its parts (none: the part it showed last, or
+    /// on the phone the list of its parts) and closes the palette.
+    pub fn go_settings_at(&mut self, section: SettingsSection, part: Option<Part>) {
         self.settings = section;
+        self.part = part.filter(|part| part.section() == section);
+        self.remember_part();
         self.section_opens = self.section_opens.wrapping_add(1);
         self.go(Destination::Settings);
+    }
+    /// Shows one part of a Workspace section: within the section shown, the part alone changes
+    /// (a sub-tab, or the phone's push of it); from anywhere else its section opens at it.
+    pub fn show_part(&mut self, part: Part) {
+        let section = part.section();
+        if self.destination == Destination::Settings
+            && self.settings == section
+            && self.pages.is_empty()
+        {
+            self.part = Some(part);
+            self.remember_part();
+        } else {
+            self.go_settings_at(section, Some(part));
+        }
+    }
+    /// The part of the Settings section in view that shows: the one asked for, else the one
+    /// the section showed last, else its first; none for a section without parts (Overview, a
+    /// device or access section).
+    pub fn settings_part(&self) -> Option<Part> {
+        let parts = Part::of(self.settings);
+        self.part
+            .filter(|part| parts.contains(part))
+            .or_else(|| self.parts.get(&self.settings).copied())
+            .or_else(|| parts.first().copied())
+    }
+    fn remember_part(&mut self) {
+        if let Some(part) = self.part
+            && Part::of(self.settings).len() > 1
+        {
+            self.parts.insert(self.settings, part);
+        }
     }
     /// Selects a live record and pushes its page: a session's, or the task's for a task, a
     /// plan (a task with children) and a review candidate (a task in Review) alike.

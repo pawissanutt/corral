@@ -184,7 +184,7 @@ pub fn daemon_facts(feed: &Feed, settings: &SettingsSnapshot) -> Vec<Fact> {
 }
 
 /// Why the listener is not edited here.
-pub const LISTENER_NOTE: &str = "The listener comes from [daemon] in corral.toml and is read when corrald starts: change it in Configuration › File, then restart the daemon.";
+pub const LISTENER_NOTE: &str = "The listener comes from [daemon] in corral.toml and is read when corrald starts: change it in Advanced › File, then restart the daemon.";
 
 /// Help's subtitle in every data state: the guides are the app's own.
 const HELP_SUBTITLE: &str = "search and read Corral's guides";
@@ -215,17 +215,24 @@ pub fn phone_subtitle(feed: &Feed, section: SettingsSection) -> String {
             Link::Down => "not connected".into(),
         },
         SettingsSection::Notifications => super::push::subtitle(feed).into(),
-        SettingsSection::Config => snapshot(feed).map_or_else(String::new, |settings| {
+        SettingsSection::Overview => snapshot(feed).map_or_else(String::new, |settings| {
             super::form::subtitle(&settings.config)
         }),
-        SettingsSection::General => "theme and data on this device".into(),
+        SettingsSection::Agents => "who runs what, profiles and task routing".into(),
+        SettingsSection::Projects => "the repositories corral manages".into(),
+        SettingsSection::Automations => "scheduled agent runs".into(),
+        SettingsSection::Extensions => "integrations that feed or follow the board".into(),
+        SettingsSection::Advanced => "limits, artifacts and the files".into(),
+        SettingsSection::General | SettingsSection::Appearance => {
+            disconnected_subtitle(feed, section).into()
+        }
         SettingsSection::Help => HELP_SUBTITLE.into(),
     }
 }
 
 /// The phone root list's subtitle for a section without a connection: Connection names how far
-/// this browser's pairing got, General holds this device's own preferences, and every other
-/// section waits for corrald.
+/// this browser's pairing got, General and Appearance hold this device's own preferences, and
+/// every other section waits for corrald.
 pub fn disconnected_subtitle(feed: &Feed, section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::Connection => match feed.browser_pairing {
@@ -236,7 +243,8 @@ pub fn disconnected_subtitle(feed: &Feed, section: SettingsSection) -> &'static 
             BrowserPairing::Failed(_) => "pairing failed",
             BrowserPairing::Blocked(_) => "pairing link blocked",
         },
-        SettingsSection::General => "theme and data on this device",
+        SettingsSection::General => "data and tools on this device",
+        SettingsSection::Appearance => "theme, palettes and reading on this device",
         SettingsSection::Help => HELP_SUBTITLE,
         _ => "needs a connection to corrald",
     }
