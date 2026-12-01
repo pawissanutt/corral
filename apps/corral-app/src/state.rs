@@ -23,6 +23,7 @@ mod pane;
 mod preview;
 mod projects;
 mod reading;
+mod route_preview;
 mod selection;
 mod sidebar;
 pub(crate) mod skills;

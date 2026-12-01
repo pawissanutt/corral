@@ -24,6 +24,7 @@ pub mod profiles;
 pub mod push;
 pub mod qr;
 pub mod resolved;
+pub mod route_preview;
 pub mod routing;
 pub mod schedule;
 pub mod search;

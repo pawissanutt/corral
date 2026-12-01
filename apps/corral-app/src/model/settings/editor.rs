@@ -861,6 +861,7 @@ pub fn on_disk(problem: &ConfigProblem) -> String {
 }
 
 mod files;
+mod rename;
 pub use files::{MAIN, SetFile};
 
 #[cfg(test)]
