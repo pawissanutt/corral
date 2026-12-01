@@ -47,6 +47,9 @@ struct Key {
     device: DeviceLink,
     devices: Vec<DeviceRow>,
     origin: Option<Origin>,
+    /// The run's worktree as spelled: `PathBuf` equality ignores `.` components a tool row's
+    /// path prefix does not.
+    worktree: Option<std::ffi::OsString>,
     date: String,
     clock: String,
     time_zone: Option<jiff::tz::TimeZone>,
@@ -101,10 +104,16 @@ impl<'a> Probe<'a> {
             && key.device == feed.device
             && key.devices == feed.devices
             && key.origin == self.origin
+            && key.worktree.as_deref() == self.worktree()
             && key.date == feed.date
             && key.clock == feed.clock
             && key.time_zone == feed.time_zone
             && key.synced == feed.synced
+    }
+
+    fn worktree(&self) -> Option<&'a std::ffi::OsStr> {
+        let row = self.feed.agents.get(self.id.as_str())?;
+        Some(row.run.worktree.as_os_str())
     }
 
     fn key(self) -> Key {
@@ -127,6 +136,7 @@ impl<'a> Probe<'a> {
             session: feed.session.clone(),
             device: feed.device.clone(),
             devices: feed.devices.clone(),
+            worktree: self.worktree().map(ToOwned::to_owned),
             origin: self.origin,
             date: feed.date.clone(),
             clock: feed.clock.clone(),
