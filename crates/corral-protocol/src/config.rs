@@ -1,5 +1,7 @@
 //! The owner reads and edits the TOML file set; the daemon validates it before writing.
+mod change_sets;
 mod skills;
+pub use change_sets::*;
 pub use skills::*;
 
 use schemars::JsonSchema;

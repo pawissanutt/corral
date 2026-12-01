@@ -18,6 +18,21 @@ pub(super) struct Manifest {
     pub(super) rules: BTreeMap<String, Activation>,
 }
 
+/// The save generation for a live revision, without recovering or modifying activation.
+/// Read pending first so a concurrent promotion cannot make both reads miss it.
+pub(crate) fn saved_generation(state_dir: &Path, digest: [u8; 32]) -> Result<u64> {
+    let dir = state_dir.join("automation");
+    let pending = read::<Manifest>(&dir.join(".activation-pending"), LIMIT)?;
+    let committed = read::<Manifest>(&dir.join(".activation"), LIMIT)?;
+    Ok(pending
+        .filter(|manifest| manifest.digest == Some(digest))
+        .into_iter()
+        .chain(committed)
+        .map(|manifest| manifest.generation)
+        .max()
+        .unwrap_or_default())
+}
+
 fn recover(fence: &Fence, digest: [u8; 32]) -> Result<Option<Manifest>> {
     let dir = &fence.dir;
     let pending = dir.join(".activation-pending");

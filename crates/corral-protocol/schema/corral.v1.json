@@ -1035,6 +1035,41 @@
         ],
         "type": "object"
       },
+      "AutomationTrigger": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "blocked",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Numeric five-field cron using UTC, with no historical catch-up.",
+            "properties": {
+              "expression": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "utc_cron",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "expression"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "BoardBrief": {
         "properties": {
           "blocked": {
@@ -2157,6 +2192,336 @@
         ],
         "type": "object"
       },
+      "ChangeCatalog": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeCatalogField"
+            },
+            "type": "array"
+          },
+          "max_edit_bytes": {
+            "description": "Maximum bytes in the compact JSON serialization of the edit array.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_edits": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_instructions_bytes": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "max_edits",
+          "max_edit_bytes",
+          "max_instructions_bytes",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "ChangeCatalogField": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "field": {
+            "$ref": "#/components/schemas/ChangeField"
+          },
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeOperation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "field",
+          "operations",
+          "description"
+        ],
+        "type": "object"
+      },
+      "ChangeCatalogRequest": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "ChangeDiff": {
+        "description": "The exact authored changes; an automation create has no previous entry.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "$ref": "#/components/schemas/RunningValue"
+              },
+              "before": {
+                "$ref": "#/components/schemas/RunningValue"
+              },
+              "field": {
+                "$ref": "#/components/schemas/ChangeField"
+              },
+              "kind": {
+                "const": "limits_running",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "field",
+              "before",
+              "after"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "$ref": "#/components/schemas/ChangeField"
+              },
+              "id": {
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "create_agent",
+                "type": "string"
+              },
+              "profile": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "field",
+              "id",
+              "profile",
+              "instructions"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "field": {
+                "$ref": "#/components/schemas/ChangeField"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "create_rule",
+                "type": "string"
+              },
+              "trigger": {
+                "$ref": "#/components/schemas/AutomationTrigger"
+              }
+            },
+            "required": [
+              "kind",
+              "field",
+              "id",
+              "agent",
+              "enabled",
+              "trigger"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ChangeEdit": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "const": "limits.running",
+                "type": "string"
+              },
+              "value": {
+                "description": "A positive running limit, or explicit null to remove the saved override.",
+                "format": "uint",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "field",
+              "value"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "const": "automation.agents",
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^[a-z][a-z0-9_-]{0,39}$",
+                "type": "string"
+              },
+              "instructions": {
+                "description": "Full instructions; rendered as text for owner review, not a policy boundary.",
+                "maxLength": 8192,
+                "minLength": 1,
+                "type": "string"
+              },
+              "profile": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "field",
+              "id",
+              "profile",
+              "instructions"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "pattern": "^[a-z][a-z0-9_-]{0,39}$",
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "field": {
+                "const": "automation.rules",
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^[a-z][a-z0-9_-]{0,39}$",
+                "type": "string"
+              },
+              "trigger": {
+                "$ref": "#/components/schemas/AutomationTrigger"
+              }
+            },
+            "required": [
+              "field",
+              "id",
+              "agent",
+              "enabled",
+              "trigger"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ChangeEffects": {
+        "additionalProperties": false,
+        "properties": {
+          "automation_historical_catch_up": {
+            "type": "boolean"
+          },
+          "automation_may_schedule_after_save": {
+            "description": "An enabled proposed rule can schedule, but only after saving.",
+            "type": "boolean"
+          },
+          "existing_facts_providers_may_run_after_save": {
+            "description": "The save can also cause already configured Facts providers to run.",
+            "type": "boolean"
+          },
+          "instruction_scope_enforced": {
+            "description": "Instruction text does not enforce scope or permissions.",
+            "type": "boolean"
+          },
+          "running_limit_after": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "running_limit_before": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sync_nudged_after_save": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "running_limit_before",
+          "running_limit_after",
+          "automation_may_schedule_after_save",
+          "automation_historical_catch_up",
+          "instruction_scope_enforced",
+          "sync_nudged_after_save",
+          "existing_facts_providers_may_run_after_save"
+        ],
+        "type": "object"
+      },
+      "ChangeField": {
+        "enum": [
+          "limits.running",
+          "automation.agents",
+          "automation.rules"
+        ],
+        "type": "string"
+      },
+      "ChangeOperation": {
+        "enum": [
+          "set",
+          "remove",
+          "create"
+        ],
+        "type": "string"
+      },
+      "ChangePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "diff": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeDiff"
+            },
+            "type": "array"
+          },
+          "effects": {
+            "$ref": "#/components/schemas/ChangeEffects"
+          },
+          "file": {
+            "description": "The one file changed, relative to the saved configuration directory.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "diff",
+          "effects"
+        ],
+        "type": "object"
+      },
       "ChangeScope": {
         "properties": {
           "id": {
@@ -2169,6 +2534,30 @@
         "required": [
           "id",
           "label"
+        ],
+        "type": "object"
+      },
+      "ChangeSet": {
+        "additionalProperties": false,
+        "properties": {
+          "edits": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeEdit"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          },
+          "version": {
+            "format": "uint8",
+            "maximum": 1,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "edits"
         ],
         "type": "object"
       },
@@ -2931,6 +3320,22 @@
           "other"
         ],
         "type": "string"
+      },
+      "DecideChangeSet": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/OwnerDecision"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "decision"
+        ],
+        "type": "object"
       },
       "DependencyStatus": {
         "properties": {
@@ -7560,6 +7965,13 @@
         ],
         "type": "object"
       },
+      "OwnerDecision": {
+        "enum": [
+          "apply",
+          "reject"
+        ],
+        "type": "string"
+      },
       "PairBegin": {
         "type": "object"
       },
@@ -8809,6 +9221,23 @@
       "Pong": {
         "type": "object"
       },
+      "PrepareChangeSet": {
+        "additionalProperties": false,
+        "properties": {
+          "change_set": {
+            "$ref": "#/components/schemas/ChangeSet"
+          },
+          "submission": {
+            "description": "Client-supplied submission identifier, used for retrying the same proposal.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submission",
+          "change_set"
+        ],
+        "type": "object"
+      },
       "ProjectAdd": {
         "additionalProperties": false,
         "description": "Register one existing Git checkout on the workspace bound to the local owner socket.",
@@ -8990,6 +9419,79 @@
           "id",
           "config",
           "open"
+        ],
+        "type": "object"
+      },
+      "ProposalReview": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "type": "string"
+          },
+          "candidate_revision": {
+            "type": "string"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/ChangePreview"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProposalStatus"
+          }
+        },
+        "required": [
+          "status",
+          "base_revision",
+          "candidate_revision",
+          "preview"
+        ],
+        "type": "object"
+      },
+      "ProposalState": {
+        "enum": [
+          "pending",
+          "saved",
+          "rejected",
+          "stale",
+          "expired"
+        ],
+        "type": "string"
+      },
+      "ProposalStatus": {
+        "additionalProperties": false,
+        "description": "The only proposal result exposed outside owner review.",
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "saved_revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProposalState"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "ProposalTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       },
@@ -9765,6 +10267,48 @@
       "Run": {
         "type": "object",
         "x-rust-type": "corral_types::Run"
+      },
+      "RunningValue": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "effective": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "source": {
+                "const": "inherited",
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "effective"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "const": "explicit",
+                "type": "string"
+              },
+              "value": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "source",
+              "value"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "SeenAdvance": {
         "properties": {
@@ -15644,6 +16188,229 @@
         {
           "code": "conflict",
           "message": "conflict"
+        },
+        {
+          "code": "internal",
+          "message": "internal"
+        }
+      ]
+    },
+    {
+      "name": "config.change_catalog",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ChangeCatalog"
+        }
+      },
+      "x-notification": false,
+      "x-params-schema": {
+        "$ref": "#/components/schemas/ChangeCatalogRequest"
+      },
+      "x-wire-errors": [
+        {
+          "code": "invalid_params",
+          "message": "invalid_params"
+        },
+        {
+          "code": "unauthenticated",
+          "message": "unauthenticated"
+        },
+        {
+          "code": "internal",
+          "message": "internal"
+        }
+      ]
+    },
+    {
+      "name": "config.change_prepare",
+      "params": [
+        {
+          "name": "change_set",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ChangeSet"
+          }
+        },
+        {
+          "name": "submission",
+          "required": true,
+          "schema": {
+            "description": "Client-supplied submission identifier, used for retrying the same proposal.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ProposalStatus"
+        }
+      },
+      "x-notification": false,
+      "x-params-schema": {
+        "$ref": "#/components/schemas/PrepareChangeSet"
+      },
+      "x-wire-errors": [
+        {
+          "code": "invalid_params",
+          "message": "invalid_params"
+        },
+        {
+          "code": "unauthenticated",
+          "message": "unauthenticated"
+        },
+        {
+          "code": "refused",
+          "message": "refused"
+        },
+        {
+          "code": "unavailable",
+          "message": "unavailable"
+        },
+        {
+          "code": "internal",
+          "message": "internal"
+        }
+      ]
+    },
+    {
+      "name": "config.change_status",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ProposalStatus"
+        }
+      },
+      "x-notification": false,
+      "x-params-schema": {
+        "$ref": "#/components/schemas/ProposalTarget"
+      },
+      "x-wire-errors": [
+        {
+          "code": "invalid_params",
+          "message": "invalid_params"
+        },
+        {
+          "code": "unauthenticated",
+          "message": "unauthenticated"
+        },
+        {
+          "code": "not_found",
+          "message": "not_found"
+        },
+        {
+          "code": "unavailable",
+          "message": "unavailable"
+        },
+        {
+          "code": "internal",
+          "message": "internal"
+        }
+      ]
+    },
+    {
+      "name": "config.change_review",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ProposalReview"
+        }
+      },
+      "x-notification": false,
+      "x-params-schema": {
+        "$ref": "#/components/schemas/ProposalTarget"
+      },
+      "x-wire-errors": [
+        {
+          "code": "invalid_params",
+          "message": "invalid_params"
+        },
+        {
+          "code": "unauthenticated",
+          "message": "unauthenticated"
+        },
+        {
+          "code": "not_found",
+          "message": "not_found"
+        },
+        {
+          "code": "unavailable",
+          "message": "unavailable"
+        },
+        {
+          "code": "internal",
+          "message": "internal"
+        }
+      ]
+    },
+    {
+      "name": "config.change_decide",
+      "params": [
+        {
+          "name": "decision",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/OwnerDecision"
+          }
+        },
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ProposalStatus"
+        }
+      },
+      "x-notification": false,
+      "x-params-schema": {
+        "$ref": "#/components/schemas/DecideChangeSet"
+      },
+      "x-wire-errors": [
+        {
+          "code": "invalid_params",
+          "message": "invalid_params"
+        },
+        {
+          "code": "unauthenticated",
+          "message": "unauthenticated"
+        },
+        {
+          "code": "not_found",
+          "message": "not_found"
+        },
+        {
+          "code": "refused",
+          "message": "refused"
+        },
+        {
+          "code": "unavailable",
+          "message": "unavailable"
         },
         {
           "code": "internal",

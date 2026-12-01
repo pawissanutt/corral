@@ -26,6 +26,7 @@ use crate::{server, state::Shared};
 
 mod acp_launch;
 mod attachments;
+mod config_proposals;
 mod diagram;
 mod diagram_compare;
 pub(crate) mod fake_host;

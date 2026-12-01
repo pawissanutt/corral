@@ -202,7 +202,7 @@ fn event_input(id: &str, event: &Event) -> String {
 }
 
 mod activation;
-pub(crate) use activation::stage;
+pub(crate) use activation::{saved_generation, stage};
 
 pub(crate) struct Fence {
     dir: std::path::PathBuf,

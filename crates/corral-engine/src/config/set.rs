@@ -15,6 +15,12 @@ use toml::{Table, Value};
 
 use super::{Config, parse_problem, problem, removed};
 
+mod publication;
+pub use publication::{
+    ProposalBase, PublicationWitness, discard_proposal_temp, proposal_published,
+    read_proposal_base, write_proposal,
+};
+
 const MAIN: &str = "corral.toml";
 const MAX_FILES: usize = 64;
 const MAX_BYTES: usize = 256 * 1024;
@@ -525,23 +531,19 @@ fn read_text(file: std::fs::File, name: &str) -> Result<String> {
 mod disk {
     use std::{
         fs::{File, Metadata, TryLockError},
-        io::Write,
         os::unix::fs::MetadataExt,
     };
 
     use rustix::{
-        fs::{
-            AtFlags, Dir, FileType, Mode, OFlags, mkdirat, open, openat, renameat, statat, unlinkat,
-        },
+        fs::{AtFlags, Dir, FileType, Mode, OFlags, mkdirat, openat, renameat, statat, unlinkat},
         io::Errno,
     };
 
-    use super::*;
+    use super::{
+        publication::{Candidate, Proposal, open_fragments, open_state},
+        *,
+    };
 
-    const DIR: OFlags = OFlags::RDONLY
-        .union(OFlags::DIRECTORY)
-        .union(OFlags::CLOEXEC)
-        .union(OFlags::NOFOLLOW);
     const PRIVATE_DIR: Mode = Mode::RUSR.union(Mode::WUSR).union(Mode::XUSR);
 
     pub(super) fn read(state_dir: &Path, main: impl AsRef<Path>) -> Result<Vec<ConfigFile>> {
@@ -549,28 +551,14 @@ mod disk {
         Ok(Snapshot::read(&state, main.as_ref())?.files)
     }
 
-    fn open_state(state_dir: &Path) -> Result<File> {
-        open(state_dir, DIR, Mode::empty())
-            .map(File::from)
-            .with_context(|| format!("open configuration directory {}", state_dir.display()))
-    }
-
-    fn open_fragments(state: &File) -> Result<Option<File>> {
-        match openat(state, "config", DIR, Mode::empty()) {
-            Ok(fd) => Ok(Some(File::from(fd))),
-            Err(Errno::NOENT) => Ok(None),
-            Err(error) => Err(error).context("open config/ as a real directory"),
-        }
-    }
-
-    struct Snapshot {
-        files: Vec<ConfigFile>,
-        metadata: Vec<Metadata>,
-        fragments: Option<File>,
+    pub(super) struct Snapshot {
+        pub(super) files: Vec<ConfigFile>,
+        pub(super) metadata: Vec<Metadata>,
+        pub(super) fragments: Option<File>,
     }
 
     impl Snapshot {
-        fn read(state: &File, main: &Path) -> Result<Self> {
+        pub(super) fn read(state: &File, main: &Path) -> Result<Self> {
             let mut snapshot = Self {
                 files: Vec::new(),
                 metadata: Vec::new(),
@@ -667,6 +655,16 @@ mod disk {
         changes: &[FileChange],
         legacy_text: Option<&str>,
     ) -> Result<String> {
+        save(state_dir, expected_revision, changes, legacy_text, None)
+    }
+
+    pub(super) fn save(
+        state_dir: &Path,
+        expected_revision: &str,
+        changes: &[FileChange],
+        legacy_text: Option<&str>,
+        proposal: Option<Proposal<'_>>,
+    ) -> Result<String> {
         let state = open_state(state_dir)?;
         match state.try_lock() {
             Ok(()) => (),
@@ -680,7 +678,14 @@ mod disk {
         if expected_revision != revision(&current.files) {
             return Err(StaleRevision.into());
         }
+        if let Some(proposal) = &proposal {
+            proposal.check_base(state_dir, &state, &current)?;
+        }
         let files = apply_changes(&current.files, changes)?;
+        ensure!(
+            proposal.is_none() || current.files != files,
+            "a proposal must change configuration"
+        );
         let root = state_dir
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -735,9 +740,23 @@ mod disk {
             let temp = change
                 .text
                 .as_ref()
-                .map(|text| Candidate::new(dir, text, previous.map(|i| &current.metadata[i])))
+                .map(|text| {
+                    Candidate::new(
+                        if proposal.is_some() { &state } else { dir },
+                        text,
+                        previous.map(|i| &current.metadata[i]),
+                        proposal.as_ref(),
+                    )
+                })
                 .transpose()?;
             writes.push((dir, dest, temp));
+        }
+        if let Some(proposal) = proposal {
+            let [(dir, dest, Some(temp))] = writes.as_mut_slice() else {
+                bail!("proposal did not stage a single configuration candidate");
+            };
+            proposal.publish(state_dir, dir, dest, temp, expected_revision)?;
+            return Ok(revision(&files));
         }
         // External editors need not take our lock; recheck before publishing any file.
         if !current.still_current(&Snapshot::read(&state, Path::new(MAIN))?)? {
@@ -770,39 +789,6 @@ mod disk {
     impl Drop for SaveLock<'_> {
         fn drop(&mut self) {
             let _ = self.0.unlock();
-        }
-    }
-
-    struct Candidate<'a> {
-        dir: &'a File,
-        name: String,
-    }
-
-    impl<'a> Candidate<'a> {
-        fn new(dir: &'a File, text: &str, previous: Option<&Metadata>) -> Result<Self> {
-            let token = getrandom::u64().context("name configuration candidate")?;
-            let name = format!(".config-{token:016x}.tmp");
-            let flags =
-                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW;
-            let mut file = File::from(
-                openat(dir, name.as_str(), flags, Mode::RUSR | Mode::WUSR)
-                    .context("create configuration candidate")?,
-            );
-            let temp = Self { dir, name };
-            file.write_all(text.as_bytes())
-                .context("write configuration candidate")?;
-            if let Some(metadata) = previous {
-                file.set_permissions(metadata.permissions())
-                    .context("preserve configuration permissions")?;
-            }
-            file.sync_all().context("sync configuration candidate")?;
-            Ok(temp)
-        }
-    }
-
-    impl Drop for Candidate<'_> {
-        fn drop(&mut self) {
-            let _ = unlinkat(self.dir, self.name.as_str(), AtFlags::empty());
         }
     }
 }
@@ -877,3 +863,10 @@ mod disk {
 #[cfg(test)]
 #[path = "set_tests.rs"]
 mod tests;
+
+#[cfg(all(
+    test,
+    any(target_os = "linux", target_os = "android", target_vendor = "apple")
+))]
+#[path = "set_publication_tests.rs"]
+mod publication_tests;

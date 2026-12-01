@@ -18,6 +18,8 @@ pub(crate) mod pi_hosted_tools;
 pub(crate) mod pi_skills;
 pub(crate) mod pi_startup;
 pub(crate) mod project;
+mod proposal_candidate;
+pub(crate) mod proposals;
 
 pub(crate) use set::StaleRevision;
 
@@ -127,7 +129,6 @@ fn save(
     document: ConfigDocument,
     new_project: Option<&str>,
 ) -> Result<ConfigDocument> {
-    let state = shared.root().join(crate::STATE_DIR);
     let changes: Vec<_> = std::iter::once(FileChange {
         name: MAIN.into(),
         text: Some(document.toml),
@@ -137,16 +138,36 @@ fn save(
         text: (!file.delete).then_some(file.toml),
     }))
     .collect();
+    publish(
+        shared,
+        document.revision.as_deref(),
+        &changes,
+        new_project,
+        None,
+        set::write,
+    )
+}
+
+/// The shared save path for Settings, registration, and a bound owner decision.
+fn publish(
+    shared: &Shared,
+    expected: Option<&str>,
+    changes: &[FileChange],
+    new_project: Option<&str>,
+    bound_candidate: Option<(&str, u64)>,
+    write: impl FnOnce(&Path, &str, &[FileChange]) -> Result<String>,
+) -> Result<ConfigDocument> {
+    let state = shared.root().join(crate::STATE_DIR);
     // Invalid requests must not acquire the automation fence and revoke admissions.
     let files = set::read(&state)?;
     ensure!(
         files.first().is_some_and(|file| file.name == MAIN),
         "missing corral.toml"
     );
-    let next = set::apply_changes(&files, &changes)
+    let next = set::apply_changes(&files, changes)
         .map_err(|error| refuse(format!("{error:#}"), vec![]))?;
     let candidate = Config::check_files(shared.root(), &next).map_err(config_problems)?;
-    let expected = document.revision.as_deref().ok_or_else(|| {
+    let expected = expected.ok_or_else(|| {
         refuse(
             "Missing saved configuration revision. Reload it before saving.",
             vec![],
@@ -156,14 +177,23 @@ fn save(
     if expected != current {
         return Err(StaleRevision.into());
     }
+    let next_revision = set::revision(&next);
+    if bound_candidate.is_some_and(|(bound, _)| bound != next_revision || bound == expected) {
+        return Err(StaleRevision.into());
+    }
     let current = revision_digest(&current)?;
-    let digest = revision_digest(&set::revision(&next))?;
+    let digest = revision_digest(&next_revision)?;
     let fence = crate::automation::fence(&state)?;
     let store = Store::open(&state.join("corral.db"))?;
     let mut saved = None;
     // Registration updates read models without waking task sync.
     shared.update_config_fingerprint(new_project.is_none(), || {
         if fingerprint(shared.root())? != Some(current) {
+            return Err(StaleRevision.into());
+        }
+        if let Some((_, generation)) = bound_candidate
+            && crate::automation::saved_generation(&state, current)? != generation
+        {
             return Err(StaleRevision.into());
         }
         // An immediate transaction excludes event writers through config publication.
@@ -185,7 +215,7 @@ fn save(
                 store.latest_seq()?,
                 jiff::Timestamp::now(),
             )?;
-            set::write(&state, expected, &changes)
+            write(&state, expected, changes)
         })?;
         saved = Some(into_document(next, revision)?);
         Ok(Some(digest))

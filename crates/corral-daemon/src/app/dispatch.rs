@@ -79,6 +79,7 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                         | wire::SETTINGS_V1
                         | settings::CONFIG_FILES_V1
                         | settings::CONFIG_CONFIGS_V1
+                        | settings::CONFIG_CHANGE_SETS_V1
                         | wire::AUTOMATION_V1
                         | settings::PI_STARTUP_V2
                         | settings::PI_APP_STARTUP_V2
@@ -330,6 +331,34 @@ pub(crate) fn serve(
             Ok(config::get(shared)?)
         }),
         settings::CONFIG_PUT => answer!(Ok(config::put(shared, decode(params)?)?)),
+        settings::CONFIG_CHANGE_CATALOG => answer!({
+            let _: settings::ChangeCatalogRequest = decode_proposal(params)?;
+            Ok(settings::ChangeCatalog::v1())
+        }),
+        settings::CONFIG_CHANGE_PREPARE => {
+            answer!(Ok(config::proposals::prepare(
+                shared,
+                decode_proposal(params)?
+            )?))
+        }
+        settings::CONFIG_CHANGE_STATUS => {
+            answer!(Ok(config::proposals::status(
+                shared,
+                decode_proposal(params)?
+            )?))
+        }
+        settings::CONFIG_CHANGE_REVIEW => answer!({
+            device_id()?;
+            Ok(config::proposals::review(shared, decode_proposal(params)?)?)
+        }),
+        settings::CONFIG_CHANGE_DECIDE => answer!({
+            let owner = device_id()?;
+            Ok(config::proposals::decide(
+                shared,
+                decode_proposal(params)?,
+                owner,
+            )?)
+        }),
         settings::PROJECT_ADD => answer!({
             if !matches!(peer, Peer::Unix) {
                 return Err(Failure::new(
@@ -596,6 +625,16 @@ fn decode<T: DeserializeOwned>(value: Value) -> Result<T, Failure> {
         .map_err(|error| Failure::new(ErrorCode::InvalidParams, error.to_string()))
 }
 
+fn decode_proposal<T: DeserializeOwned>(value: Value) -> Result<T, Failure> {
+    // Don't echo arbitrary submitted field names or values in error messages.
+    serde_json::from_value(value).map_err(|_| {
+        Failure::new(
+            ErrorCode::InvalidParams,
+            "invalid config change proposal request",
+        )
+    })
+}
+
 fn decode_start<T: DeserializeOwned>(
     shared: &Shared,
     topics: &Subscriptions<'_>,
@@ -700,8 +739,10 @@ impl From<anyhow::Error> for Failure {
         let message = format!("{error:#}");
         let code = if error.is::<ops::WorkerBusy>() {
             ErrorCode::Busy
-        } else if error.is::<views::NotFound>() {
+        } else if error.is::<views::NotFound>() || error.is::<config::proposals::NotFound>() {
             ErrorCode::NotFound
+        } else if error.is::<config::proposals::Unconfirmed>() {
+            ErrorCode::Unavailable
         } else if error.is::<config::StaleRevision>()
             || error.is::<views::StaleTranscriptCursor>()
             || error.is::<views::StaleWorktreeFile>()

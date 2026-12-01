@@ -1,7 +1,8 @@
 # Configuration
 
 Configure the workspace engine and Pi profiles in the merged configuration file set.
-See the [daemon guide](daemon.md) for browser and device access.
+See the [daemon guide](daemon.md) for browser and device access and the
+[change-set API guide](config-change-sets.md) for assistant proposals and owner decisions.
 
 ## Register a project
 
