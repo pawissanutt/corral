@@ -208,7 +208,9 @@ pub(super) fn render(
                             Body::Echo(_) => None,
                         })
                     });
-                    let block = message_row(app, scope.clone(), message, shown, cut);
+                    let block = windowed(&geometry, &scope, &anchor, move |scope| {
+                        message_row(app, scope, message.clone(), shown, cut)
+                    });
                     anchored(&scope, &anchor, block)
                 }
             };
@@ -243,6 +245,31 @@ pub(super) fn render(
             )
             .into_element()
     }
+}
+
+/// Message `anchor`'s row while the reader is within a view of it; further away, an empty
+/// view of the height it was last laid out at, so the rows off screen are neither mounted
+/// nor measured (expanding, folding or a new width) and the scroll content keeps its length.
+/// The row keeps its place and key, so it is mounted again as the reader nears it, with its
+/// disclosures as they are then.
+fn windowed(
+    reader: &Reader,
+    scope: &str,
+    anchor: &str,
+    row: impl Fn(String) -> AnyElement + 'static,
+) -> AnyElement {
+    let (reader, scope, anchor) = (reader.clone(), scope.to_owned(), anchor.to_owned());
+    let near = {
+        let (reader, scope, anchor) = (reader.clone(), scope.clone(), anchor.clone());
+        computed(move || reader.near(&anchor, untracked(|| anchors::extent(&scope, &anchor))))
+    };
+    dynamic(move || {
+        if near.get() {
+            return untracked(|| row(scope.clone()));
+        }
+        let height = anchors::extent(&scope, &anchor).map_or(0.0, |(_, height)| height);
+        view().min_w(px(0.0)).h(px(height)).into_element()
+    })
 }
 
 fn message_row(

@@ -539,7 +539,7 @@ pub(crate) fn follow(
                 };
                 if let Some(scope) = &scope {
                     let key = geometry(scope);
-                    reader.scrolled(offset);
+                    reader.scrolled(offset, event.size.height.0);
                     if end {
                         anchors::release(&key, holder);
                     } else if motion.abs() > 0.5 {

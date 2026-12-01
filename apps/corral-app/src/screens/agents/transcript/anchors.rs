@@ -311,6 +311,26 @@ pub(super) fn top_of(scope: &str, anchor: &str, key: Option<&str>) -> Option<f32
     })
 }
 
+/// Where row `anchor` of `scope` is in the scroll content (top and height), as last laid out.
+pub(super) fn extent(scope: &str, anchor: &str) -> Option<(f32, f32)> {
+    SCOPES.with(|scopes| {
+        let scopes = scopes.borrow();
+        let rows = scopes.get(scope)?;
+        let (_, top, height) = rows.tops.get(anchor)?;
+        Some((rows.prefix() + top, *height))
+    })
+}
+
+/// Whether item `key` of row `anchor` of `scope` is laid out: its row is mounted.
+pub(super) fn item_shown(scope: &str, anchor: &str, key: &str) -> bool {
+    SCOPES.with(|scopes| {
+        scopes
+            .borrow()
+            .get(scope)
+            .is_some_and(|rows| rows.item(anchor, key).is_some())
+    })
+}
+
 /// Item `key` of row `row` of `scope` starts `top` into the part `within` (else into the row)
 /// and is `height` high.
 pub(super) fn item_placed(

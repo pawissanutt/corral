@@ -27,6 +27,11 @@ pub(crate) struct Reader {
     bound: Rc<RefCell<Option<ReaderIntent>>>,
     offset: Rc<RefCell<Option<f32>>>,
     pub(super) back: Signal<u32>,
+    /// What the view shows (scroll offset and height), moved in steps of a quarter view so
+    /// rows are mounted or retired as the reader nears them, not on every scrolled point.
+    pub(super) window: Signal<Option<(f32, f32)>>,
+    /// A retired row a reveal asked for, mounted until the next reveal.
+    pub(super) pinned: Signal<Option<String>>,
 }
 
 impl Reader {
@@ -48,7 +53,22 @@ impl Reader {
             bound,
             offset: Rc::default(),
             back: signal(0),
+            window: signal(None),
+            pinned: signal(None),
         }
+    }
+
+    /// Whether row `anchor` of `scope` (a geometry key), placed at `extent` (top in the scroll
+    /// content and height; none until laid out), is within a view of what the reader sees.
+    /// Rows not laid out yet, and every row before the view reports where it is, are mounted.
+    pub(super) fn near(&self, anchor: &str, extent: Option<(f32, f32)>) -> bool {
+        if self.pinned.with(|pin| pin.as_deref() == Some(anchor)) {
+            return true;
+        }
+        let (Some((offset, height)), Some((top, high))) = (self.window.get(), extent) else {
+            return true;
+        };
+        top + high >= offset - height && top <= offset + 2.0 * height
     }
 
     pub(crate) fn geometry(&self, scope: &str) -> String {
@@ -59,7 +79,30 @@ impl Reader {
     /// reader's own scroll would: the view stops following the end and holds them there. False
     /// while the message is not laid out in this view.
     pub(crate) fn reveal(&self, scope: &str, anchor: &str, key: Option<&str>) -> bool {
-        match anchors::top_of(&self.geometry(scope), anchor, key) {
+        self.reveal_within(scope, anchor, key.map(str::to_owned), 3)
+    }
+
+    /// A row retired out of view keeps its place but not its items: it is mounted first, and
+    /// the item is looked for again once laid out (`tries` more times).
+    fn reveal_within(&self, scope: &str, anchor: &str, key: Option<String>, tries: u8) -> bool {
+        let geometry = self.geometry(scope);
+        let waiting = key
+            .as_deref()
+            .is_some_and(|key| !anchors::item_shown(&geometry, anchor, key));
+        if waiting && tries > 0 && anchors::top_of(&geometry, anchor, None).is_some() {
+            if self
+                .pinned
+                .with_untracked(|pin| pin.as_deref() != Some(anchor))
+            {
+                self.pinned.set(Some(anchor.to_owned()));
+            }
+            let (reader, scope, anchor) = (self.clone(), scope.to_owned(), anchor.to_owned());
+            after_answer(move || {
+                reader.reveal_within(&scope, &anchor, key, tries - 1);
+            });
+            return true;
+        }
+        match anchors::top_of(&geometry, anchor, key.as_deref()) {
             Some(top) => {
                 self.scroller
                     .scroll_to_offset(px((top - REVEAL_ROOM).max(0.0)), true);
@@ -98,8 +141,16 @@ impl Reader {
         })
     }
 
-    pub(super) fn scrolled(&self, offset: f32) {
+    pub(super) fn scrolled(&self, offset: f32, height: f32) {
         self.offset.replace(Some(offset));
+        let moved = self.window.with_untracked(|window| {
+            window.is_none_or(|(was, high)| {
+                (high - height).abs() > 0.5 || (was - offset).abs() > height / 4.0
+            })
+        });
+        if moved && height > 0.0 {
+            self.window.set(Some((offset, height)));
+        }
     }
 
     pub(super) fn identity_key(&self, scope: &Id) -> Option<(Option<String>, String)> {
