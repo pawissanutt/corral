@@ -1,8 +1,9 @@
-//! Settings › Configuration › Profiles: what the profile list says of each profile, which
-//! profiles a search keeps, the name a new or duplicated profile takes and what it would land
-//! on, the values a model or effort field offers, and what still names a profile the owner is
-//! about to remove. Read from the draft and corral's reported built-ins only: corrald decides
-//! whether a saved file holds together.
+//! Agents › Profiles: what the profile list says of each profile, which profiles a search
+//! keeps, the name a new, duplicated or renamed profile takes and what it would land on, the
+//! values a model or effort field offers, what still names a profile the owner is about to
+//! remove, and the words of Used by, Resolved, Capabilities, Advanced and the presets. Read
+//! from the draft and corral's reported built-ins only: corrald decides whether a saved file
+//! holds together.
 
 use serde_json::{Map, Value as Json};
 use toml_edit::{DocumentMut, Item};
@@ -10,6 +11,7 @@ use toml_edit::{DocumentMut, Item};
 use super::document::{self, Path, Seg};
 use super::form::{Field, Values, place};
 use super::kinds::Kind;
+use super::resolved::{Capabilities, Resolved, Source, Value as Resolution};
 use crate::model::daemon::Feed;
 
 const ROOT: &str = "profiles";
@@ -132,6 +134,8 @@ pub enum Naming {
     New,
     /// A copy of the named profile, its whole table.
     Duplicate(String),
+    /// The named profile under a new name, with every setting that names it.
+    Rename(String),
 }
 
 impl Naming {
@@ -139,28 +143,40 @@ impl Naming {
         match self {
             Naming::New => "Name the new profile".into(),
             Naming::Duplicate(from) => format!("Name the copy of {from}"),
+            Naming::Rename(from) => format!("Rename {from}"),
         }
     }
 
-    /// The button's words for the name as checked: a name that overrides a built-in profile
-    /// says so on the button that makes it.
-    pub fn action(&self, check: &Check) -> &'static str {
+    /// The button's words for the name as checked: a new name that overrides a built-in
+    /// profile says so on the button that makes it; a rename says how many settings it
+    /// rewrites (`writes`).
+    pub fn action(&self, check: &Check, writes: usize) -> String {
         match (self, check) {
-            (_, Check::Overrides(_)) => "Override built-in profile",
-            (Naming::New, _) => "Add profile",
-            (Naming::Duplicate(_), _) => "Duplicate profile",
+            (Naming::Rename(_), _) => match writes {
+                0 => "Rename profile".into(),
+                1 => "Rename and update 1 reference".into(),
+                n => format!("Rename and update {n} references"),
+            },
+            (_, Check::Overrides(_)) => "Override built-in profile".into(),
+            (Naming::New, _) => "Add profile".into(),
+            (Naming::Duplicate(_), _) => "Duplicate profile".into(),
         }
     }
 
     /// The name the field starts with: empty for a new profile, a free `<name>-copy` for a
-    /// duplicate.
+    /// duplicate, the current name for a rename.
     pub fn initial(&self, taken: &Taken) -> String {
         match self {
             Naming::New => String::new(),
             Naming::Duplicate(from) => copy_name(taken, from),
+            Naming::Rename(from) => from.clone(),
         }
     }
 }
+
+/// Why a rename cannot take a name the checks let through: the engine's profile names.
+pub const RENAME_CHARS: &str = "Use letters, digits, - and _ in a profile's name.";
+pub const RENAME: &str = "Rename…";
 
 pub const NAME_LABEL: &str = "Profile name";
 
@@ -316,12 +332,12 @@ pub fn references(doc: &DocumentMut, name: &str) -> Vec<Reference> {
         .collect()
 }
 
-/// The words over Remove: what removing changes, and what in the file still names the profile.
-/// A built-in profile of the same name may stay behind it, so they do not predict a refusal.
-pub fn removal(name: &str, references: &[Reference]) -> String {
-    let unchanged =
-        "References are unchanged; update them if this profile will no longer be available.";
-    match references.len() {
+/// The words over Remove: what removing changes, and how many settings in the draft still
+/// name the profile (`named`; inherited uses follow their source and are not counted). A
+/// built-in profile of the same name may stay behind it, so they do not predict a refusal.
+pub fn removal(name: &str, named: usize) -> String {
+    let unchanged = "References are unchanged; update them, or Rename instead, if this profile will no longer be available.";
+    match named {
         0 => format!(
             "Remove {name} from the draft? Nothing else in this file names it. Save sends the change; Discard brings it back."
         ),
@@ -373,18 +389,125 @@ pub fn field_note(key: &str) -> &'static str {
     }
 }
 
-/// Advanced's toggle: the arguments it holds, folded or open.
-pub fn advanced(open: bool, count: usize) -> String {
-    let held = match count {
-        0 => "none".to_owned(),
-        1 => "1 argument".to_owned(),
-        n => format!("{n} arguments"),
-    };
-    if open {
-        format!("Hide arguments ({held})")
-    } else {
-        format!("Advanced arguments ({held})")
+/// The fields a profile shows open, in this order.
+pub const BASIC: [&str; 5] = ["harness", "model", "effort", "config", "description"];
+/// The fields folded under Advanced, in this order.
+pub const ADVANCED: [&str; 5] = ["extends", "mode", "fallback", "service_tier", "args"];
+
+/// Advanced's toggle: how many of its fields the profile sets itself and how many it takes
+/// from the profile it extends, folded or open.
+pub fn advanced(open: bool, set: usize, inherited: usize) -> String {
+    let mut words = vec![if open { "Hide advanced" } else { "Advanced" }.to_owned()];
+    words.push(format!("{set} set"));
+    if inherited > 0 {
+        words.push(format!("{inherited} inherited"));
     }
+    words.join(" · ")
+}
+
+/// How many Advanced fields of `resolved` the profile sets and how many it inherits.
+pub fn advanced_counts(resolved: &[Resolved]) -> (usize, usize) {
+    let advanced = resolved.iter().filter(|row| {
+        matches!(row.key.0.last(), Some(Seg::Key(key)) if ADVANCED.contains(&key.as_str()))
+    });
+    advanced.fold((0, 0), |(set, inherited), row| match row.source {
+        Source::Own { .. } => (set + 1, inherited),
+        Source::Extends(_) => (set, inherited + 1),
+        Source::BuiltIn | Source::Unset => (set, inherited),
+    })
+}
+
+pub const USED_BY: &str = "Used by";
+pub const UNUSED: &str = "Nothing yet. Pick it in Who runs what, a routing rule or a project.";
+const INHERITED: &str = "inherited";
+
+/// A use's chip: its label, marked inherited when it is, unless the label already says so.
+pub fn use_words(label: &str, inherited: bool) -> String {
+    if inherited && !label.contains(INHERITED) {
+        format!("{label} · {INHERITED}")
+    } else {
+        label.to_owned()
+    }
+}
+
+pub const RESOLVED: &str = "Resolved";
+
+pub fn resolved_note(name: &str) -> String {
+    format!("What corral-next profiles resolve {name} prints, computed from the draft.")
+}
+
+/// A resolved field's value as the table shows it.
+pub fn resolved_value(value: Option<&Resolution>) -> String {
+    match value {
+        Some(Resolution::Text(text)) => text.clone(),
+        Some(Resolution::Lines(lines)) if lines.is_empty() => "none (empty list)".into(),
+        Some(Resolution::Lines(lines)) => lines.join(", "),
+        None => "not set".into(),
+    }
+}
+
+/// Where a resolved field's value comes from.
+pub fn resolved_source(source: &Source) -> String {
+    match source {
+        Source::Own { file } => format!("own · {file}"),
+        Source::Extends(parent) => format!("extends {parent}"),
+        Source::BuiltIn => "built-in".into(),
+        Source::Unset => "unset".into(),
+    }
+}
+
+pub const CAPABILITIES: &str = "Capabilities";
+/// A Pi profile without a capability set: what it loses.
+pub const NO_SET: &str = "No capability set: no MCP, no repository skills, no task tool. Also no hosted tools or web; only bundled skills and AGENTS.md load.";
+pub const CHOOSE_SET: &str = "Choose a set";
+
+/// What a Pi profile's capability set gives it, after the set's name.
+pub fn capability_words(caps: &Capabilities) -> String {
+    let list = |items: &[String]| {
+        if items.is_empty() {
+            "none".to_owned()
+        } else {
+            items.join(", ")
+        }
+    };
+    let on = |on: bool| if on { "on" } else { "off" };
+    let task = match (caps.has_task_tool, caps.children.is_empty()) {
+        (false, _) => "no task tool".to_owned(),
+        (true, true) => "task tool · default children only".to_owned(),
+        (true, false) => format!("task tool · children {}", caps.children.join(", ")),
+    };
+    [
+        format!("MCP {}", list(&caps.mcp)),
+        format!("skills {}", on(caps.skills)),
+        format!("hosted {}", list(&caps.hosted_tools)),
+        format!("web {}", on(caps.web)),
+        task,
+    ]
+    .join(" · ")
+}
+
+/// Said of a profile whose runtime is not Pi: capability sets do not apply.
+pub fn not_pi(kind: Option<Kind>) -> &'static str {
+    match kind {
+        Some(Kind::Acp) => {
+            "ACP agents bring their own tools; capability sets are Pi only. ACP profiles cannot run Ask, reviews or children."
+        }
+        Some(_) => "This runtime brings its own tools; capability sets are Pi only.",
+        None => "Capability sets are Pi only; name a Pi runtime to give this profile one.",
+    }
+}
+
+pub const PRESETS: &str = "New from preset";
+
+/// A free name for a new profile starting from `base`: `base`, then `base-2` and on.
+pub fn free_name(taken: &Taken, base: &str) -> String {
+    if !taken.holds(base) {
+        return base.to_owned();
+    }
+    (2..)
+        .map(|n| format!("{base}-{n}"))
+        .find(|name| !taken.holds(name))
+        .unwrap_or_else(|| base.to_owned())
 }
 
 #[cfg(test)]
@@ -464,8 +587,8 @@ mod tests {
         let check = taken.check("default");
         assert!(matches!(&check, Check::Overrides(words) if words.contains("workspace default")));
         assert!(check.ready());
-        assert_eq!(Naming::New.action(&check), "Override built-in profile");
-        assert_eq!(Naming::New.action(&taken.check("quick")), "Add profile");
+        assert_eq!(Naming::New.action(&check, 0), "Override built-in profile");
+        assert_eq!(Naming::New.action(&taken.check("quick"), 0), "Add profile");
         // The draft's own default wins over corral's.
         let doc = document::parse(FILE).unwrap();
         assert_eq!(

@@ -9,7 +9,7 @@ use super::AppState;
 use crate::client::requests::{self, ClientRequest};
 use crate::model::act::Confirming;
 use crate::model::settings::editor::{Editor, Part};
-use crate::model::settings::{acp::Preset, automation, document};
+use crate::model::settings::{acp::Preset, automation, document, used_by};
 use crate::model::{Destination, Id, NavState, SettingsSection};
 
 impl AppState {
@@ -246,6 +246,23 @@ impl AppState {
         self.refusal.set(None);
         self.confirm.set(Some(Confirming::Leave(Box::new(next))));
         true
+    }
+
+    /// Renames the profile `from` to `to` in the draft, with every setting that names it, as
+    /// one change (`used_by::rename`, `Editor::rename_profile`); a name the plan refuses
+    /// changes nothing.
+    pub fn rename_profile(&self, from: String, to: String) {
+        self.act(self.settings, move |state, _| {
+            let Ok(view) = document::parse(&state.config.view()) else {
+                return Vec::new();
+            };
+            let Some(plan) = used_by::rename(&view, &from, to.trim()) else {
+                return Vec::new();
+            };
+            // A search the new name does not match would hide the renamed profile.
+            state.config.profile_query.clear();
+            state.rename_profile(&plan)
+        });
     }
 
     /// Tracked: whether one profile shows alone in the Profiles part, in its list's place (on
