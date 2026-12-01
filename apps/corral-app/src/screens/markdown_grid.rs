@@ -176,8 +176,8 @@ pub(super) fn table(
 /// line is short is never narrower than that line, so it does not wrap; a longer one may narrow
 /// to its longest word (within [`WORD_LEAST`] to [`WORD_MOST`]). Past their least, the columns
 /// share the width by the length of their widest lines, so prose columns take most of it.
-/// In a chat message (`chat`), a long column's least is [`COMFORT`] ems (or its longest word,
-/// when wider): the floor [`comfortable`] promised when it chose the grid.
+/// In a chat message (`chat`), a long column's least is [`COMFORT`] ems: the floor
+/// [`comfortable`] promised when it chose the grid.
 fn tracks(table: &Table, chat: bool) -> (String, f32) {
     let (line, word) = measured(table);
     let mut least_sum = 0.0;
@@ -185,13 +185,12 @@ fn tracks(table: &Table, chat: bool) -> (String, f32) {
         .iter()
         .zip(&word)
         .map(|(&line, &word)| {
-            let long = word.clamp(WORD_LEAST, WORD_MOST);
             let least = if line <= SHORT {
                 line
             } else if chat {
-                long.max(COMFORT)
+                COMFORT
             } else {
-                long
+                word.clamp(WORD_LEAST, WORD_MOST)
             } + PADDING;
             least_sum += least;
             let share = line.clamp(1.0, SHARE_MOST);
@@ -203,7 +202,7 @@ fn tracks(table: &Table, chat: bool) -> (String, f32) {
 }
 
 /// The width in points at which [`table`]'s grid reads comfortably: a short column whole on one
-/// line, a longer one at least [`COMFORT`] ems (or its longest word, when wider), each with its
+/// line, a longer one at least [`COMFORT`] ems, each with its
 /// padding, plus the outer rules: the chat grid's least width, so a grid given this width
 /// keeps every column at that measure and never scrolls; a chat message shows its table as
 /// records below it.

@@ -1,4 +1,4 @@
-//! Which of a chat message's tables are laid out as NSH's grid and which as records.
+//! Which of a chat message's tables are laid out as the app's grid and which as records.
 //!
 //! The width that matters is the one the message really has (not the window's, not the form's):
 //! the message's wrapper reports it after layout, and each table is judged against it. A table

@@ -674,6 +674,12 @@ fn a_roomy_reply_aligns_three_prose_columns_and_a_narrow_one_keeps_records() {
             columns.iter().all(|c| *c >= px(199.0)),
             "each column holds its comfortable measure: {columns:?}"
         );
+        // The last column's words fill its track less its padding.
+        assert!(
+            tradeoff.size.width >= px(170.0),
+            "the last column holds its comfortable measure: {:?}",
+            tradeoff.size.width
+        );
         let paragraph = text_of(nodes, "After the table");
         eprintln!(
             "pane {:?} wide; table {:?}..{:?}; paragraph {:?} wide; renderer: grid",
