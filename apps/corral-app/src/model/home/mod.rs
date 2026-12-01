@@ -20,7 +20,7 @@ pub use dash::{
     projects, tiles,
 };
 pub use digest::{EventLine, Since, latest, since};
-pub use lanes::{Lane, Segment, lanes, lanes_request};
+pub use lanes::{Lane, Segment, Track, lanes, lanes_request, legend};
 
 use corral_types::Status;
 

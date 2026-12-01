@@ -10,10 +10,11 @@ use crate::model::home::{self, Lane};
 use crate::model::hue::Hue;
 use crate::model::projects::Scope;
 use crate::model::status::status_look;
-use crate::model::timeline::BurnupScope;
+use crate::model::timeline::{BurnupScope, Kind};
 use crate::model::{Destination, Form};
 use crate::state::AppState;
-use crate::ui::kit::marks::hue_fill;
+use crate::ui::kit::hint::tip;
+use crate::ui::kit::marks::{hue_fill, hue_ink};
 use crate::ui::kit::status::look_mark;
 use crate::ui::term;
 use crate::ui::tokens::{Token, color};
@@ -68,6 +69,7 @@ pub(super) fn working(app: AppState, scope: Memo<Scope>) -> AnyElement {
         let body = if lanes.is_empty() {
             empty(app, "Nothing is working.")
         } else {
+            let (kinds, brief) = home::legend(&lanes);
             view()
                 .children(
                     lanes
@@ -75,6 +77,9 @@ pub(super) fn working(app: AppState, scope: Memo<Scope>) -> AnyElement {
                         .map(|lane| lane_row(app, lane))
                         .collect::<Vec<_>>(),
                 )
+                .when(app.form != Form::Terminal && !kinds.is_empty(), |body| {
+                    body.child(legend(app.form, &kinds, brief))
+                })
                 .into_element()
         };
         panel(
@@ -91,11 +96,14 @@ pub(super) fn working(app: AppState, scope: Memo<Scope>) -> AnyElement {
 fn lane_row(app: AppState, lane: Lane) -> AnyElement {
     let form = app.form;
     let live = lane.live.clone();
-    let spoken = format!("{} {}, {}, {}", lane.id, lane.title, lane.word, lane.now);
-    let track_width = match form {
-        Form::Terminal => term::cells(16.0),
-        Form::Desktop | Form::Phone => px(150.0),
-    };
+    let spoken = format!(
+        "{} {}, {}, {}; today: {}",
+        lane.id,
+        lane.title,
+        lane.word,
+        lane.now,
+        lane.track.words()
+    );
     let names = view()
         .flex_1()
         .min_w(px(0.0))
@@ -111,76 +119,222 @@ fn lane_row(app: AppState, lane: Lane) -> AnyElement {
             look_mark(app, lane.look, lane.word),
             figure(form, lane.id.to_string(), 12.0, Token::Ink2).into_element(),
             names.into_element(),
-            track(form, &lane.track, track_width),
-            figure(form, lane.age, 11.5, Token::Ink3).into_element(),
+            track(form, &lane.track),
+            // A fixed column, so every lane's track starts and ends at the same place.
+            figure(form, lane.age, 11.5, Token::Ink3)
+                .when(form != Form::Terminal, |age| {
+                    age.min_w(px(40.0)).text_right()
+                })
+                .into_element(),
         ],
         move || app.open_live(live.clone()),
     )
 }
 
-/// A lane's track over the plotted part of today: each span in its state's hue; an instant
-/// keeps a sliver.
-fn track(form: Form, segments: &[home::Segment], width: Points) -> AnyElement {
+/// A graphical track's width and height, and the inset of its band.
+const TRACK_WIDTH: f32 = 150.0;
+const TRACK_HEIGHT: f32 = 16.0;
+const BAND_INSET: f32 = 4.0;
+
+/// A lane's track over the plotted part of today, from its start to now. Each phase has its own
+/// shape as well as its hue: a run fills the band, a review is a narrower bar, an idle stretch a
+/// thin line, a wait an outlined box (dashed while awaiting acceptance), and an instant or a span
+/// too short to show its length a mark taller than the band at its start, never a longer bar.
+/// A track without spans says why in words.
+fn track(form: Form, track: &home::Track) -> AnyElement {
     if form == Form::Terminal {
-        return cell_track(segments);
+        return cell_track(track);
     }
-    let sliver = px(2.0);
-    view()
+    let base = view()
         .relative()
         .flex_shrink_0()
-        .w(width)
-        .h(match form {
-            Form::Terminal => term::rows(1.0),
-            Form::Desktop | Form::Phone => px(8.0),
-        })
-        .when(form != Form::Terminal, |track| {
-            track.rounded(px(2.0)).bg(color(Token::BgSunk))
-        })
+        .w(px(TRACK_WIDTH))
+        .h(px(TRACK_HEIGHT))
         .role(AccessibilityRole::Image)
-        .label(
-            segments
-                .iter()
-                .map(|segment| segment.label.clone())
-                .collect::<Vec<_>>()
-                .join(", "),
-        )
-        .children(
-            segments
-                .iter()
-                .map(|segment| {
-                    view()
-                        .absolute()
-                        .top(px(0.0))
-                        .bottom(px(0.0))
-                        .left(relative(segment.from))
-                        .w(relative((segment.to - segment.from).max(0.0)))
-                        .min_w(sliver)
-                        .bg(hue_fill(segment.hue))
-                        .into_element()
-                })
-                .collect::<Vec<_>>(),
-        )
+        .label(track.words());
+    let drawn = match track.note() {
+        Some(note) => base
+            .items_center()
+            .justify_center()
+            .rounded(px(3.0))
+            .when(matches!(track, home::Track::Recorded(_)), |noted| {
+                noted
+                    .border_1()
+                    .border_dashed()
+                    .border_color(color(Token::Rule2))
+            })
+            .child(words(form, note, 10.5, Token::Ink3)),
+        None => base
+            .child(
+                view()
+                    .absolute()
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .top(px(BAND_INSET))
+                    .bottom(px(BAND_INSET))
+                    .rounded(px(2.0))
+                    .bg(color(Token::BgSunk))
+                    .border_1()
+                    .border_color(color(Token::Rule)),
+            )
+            .children(track.segments().iter().map(span).collect::<Vec<_>>()),
+    };
+    tip(form, drawn, track.words().into()).into_element()
+}
+
+/// One span in its phase's shape.
+fn span(segment: &home::Segment) -> AnyElement {
+    let ink = hue_ink(segment.hue());
+    if segment.brief() || instant(segment.kind) {
+        let ink = match segment.kind {
+            Kind::Idle => color(Token::Ink3),
+            _ => ink,
+        };
+        let mark = view()
+            .absolute()
+            .top(px(1.0))
+            .bottom(px(1.0))
+            .w(px(2.0))
+            .bg(ink);
+        // Past the middle the mark ends at its instant, so one at now stays inside the track.
+        return if segment.from > 0.5 {
+            mark.right(relative(1.0 - segment.from))
+        } else {
+            mark.left(relative(segment.from))
+        }
+        .into_element();
+    }
+    let (inset, fill, outline) = phase_shape(segment.kind);
+    view()
+        .absolute()
+        .top(px(inset))
+        .bottom(px(inset))
+        .left(relative(segment.from))
+        .w(relative(segment.to - segment.from))
+        .rounded(px(1.0))
+        .bg(match fill {
+            Fill::Ink => ink,
+            Fill::Quiet => color(Token::Ink3),
+            Fill::Ground => hue_fill(segment.hue()),
+        })
+        .when(outline != Outline::None, |bar| {
+            bar.border_1().border_color(ink)
+        })
+        .when(outline == Outline::Dashed, |bar| bar.border_dashed())
+        .into_element()
+}
+
+enum Fill {
+    Ink,
+    Quiet,
+    Ground,
+}
+
+#[derive(PartialEq)]
+enum Outline {
+    None,
+    Solid,
+    Dashed,
+}
+
+/// An instant phase is drawn as a mark whatever its recorded length.
+fn instant(kind: Kind) -> bool {
+    matches!(kind, Kind::Gate | Kind::Land | Kind::Drop | Kind::Reopen)
+}
+
+/// A lasting phase's inset from the track's top and bottom, its fill and its outline.
+fn phase_shape(kind: Kind) -> (f32, Fill, Outline) {
+    match kind {
+        Kind::Review => (BAND_INSET + 1.5, Fill::Ink, Outline::None),
+        Kind::Idle => (BAND_INSET + 2.5, Fill::Quiet, Outline::None),
+        Kind::Ask => (BAND_INSET - 1.0, Fill::Ground, Outline::Solid),
+        Kind::Held => (BAND_INSET - 1.0, Fill::Ground, Outline::Dashed),
+        Kind::Run | Kind::Gate | Kind::Land | Kind::Drop | Kind::Reopen => {
+            (BAND_INSET, Fill::Ink, Outline::None)
+        }
+    }
+}
+
+/// Working's key: each phase the lanes draw, in its shape, with its name.
+fn legend(form: Form, kinds: &[Kind], brief: bool) -> AnyElement {
+    let swatch = |segment: home::Segment, words_said: &'static str| {
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .child(
+                view()
+                    .relative()
+                    .flex_shrink_0()
+                    .w(px(16.0))
+                    .h(px(TRACK_HEIGHT))
+                    .child(span(&segment)),
+            )
+            .child(words(form, words_said, 11.0, Token::Ink3))
+            .into_element()
+    };
+    let whole = |kind: Kind| home::Segment {
+        from: 0.0,
+        to: 1.0,
+        kind,
+        label: String::new(),
+    };
+    let mut keys: Vec<AnyElement> = kinds
+        .iter()
+        .filter(|kind| !instant(**kind))
+        .map(|kind| swatch(whole(*kind), kind.label()))
+        .collect();
+    if brief || kinds.iter().any(|kind| instant(*kind)) {
+        let mark = home::Segment {
+            from: 0.5,
+            to: 0.5,
+            ..whole(Kind::Gate)
+        };
+        keys.push(swatch(mark, "check, landing or brief span"));
+    }
+    view()
+        .test_id("working-key")
+        .flex_row()
+        .flex_wrap()
+        .gap(px(10.0))
+        .px(px(12.0))
+        .py(px(6.0))
+        .border_t_1()
+        .border_color(color(Token::Rule))
+        .accessibility_elements_hidden(true)
+        .children(keys)
         .into_element()
 }
 
 /// How many Cells a terminal's track spans.
 const TRACK_CELLS: usize = 16;
 
-/// A lane's track in a terminal: one Cell per sixteenth of the plotted day, `━` in the hue of
-/// the span covering it (the last one wins), `·` where nothing ran.
-fn cell_track(segments: &[home::Segment]) -> AnyElement {
-    let mut cells: Vec<Option<Hue>> = vec![None; TRACK_CELLS];
-    for segment in segments {
-        let first = (segment.from * TRACK_CELLS as f32).floor() as usize;
+/// A lane's track in a terminal: one Cell per sixteenth of the plotted day in the glyph and hue
+/// of the span covering it (the last one wins), `·` where nothing ran; a track without spans says
+/// why in words.
+fn cell_track(track: &home::Track) -> AnyElement {
+    if let Some(note) = track.note() {
+        return text(note)
+            .number_of_lines(1u32)
+            .truncate()
+            .flex_shrink_0()
+            .w(term::cells(TRACK_CELLS as f32))
+            .text_color(color(Token::Ink3))
+            .accessibility_elements_hidden(true)
+            .into_element();
+    }
+    let mut cells: Vec<Option<Kind>> = vec![None; TRACK_CELLS];
+    for segment in track.segments() {
+        let first = ((segment.from * TRACK_CELLS as f32).floor() as usize).min(TRACK_CELLS - 1);
         let last = ((segment.to * TRACK_CELLS as f32).ceil() as usize).max(first + 1);
         for cell in cells.iter_mut().take(last.min(TRACK_CELLS)).skip(first) {
-            *cell = Some(segment.hue);
+            *cell = Some(segment.kind);
         }
     }
-    let mut runs: Vec<(Option<Hue>, usize)> = Vec::new();
+    let mut runs: Vec<(Option<Kind>, usize)> = Vec::new();
     for cell in cells {
         match runs.last_mut() {
-            Some((hue, count)) if *hue == cell => *count += 1,
+            Some((kind, count)) if *kind == cell => *count += 1,
             _ => runs.push((cell, 1)),
         }
     }
@@ -188,9 +342,9 @@ fn cell_track(segments: &[home::Segment]) -> AnyElement {
         .flex_row()
         .flex_shrink_0()
         .accessibility_elements_hidden(true)
-        .children(runs.into_iter().map(|(hue, count)| {
-            let (glyph, ink) = match hue {
-                Some(hue) => ("━", crate::ui::kit::marks::hue_ink(hue)),
+        .children(runs.into_iter().map(|(kind, count)| {
+            let (glyph, ink) = match kind {
+                Some(kind) => (cell_glyph(kind), hue_ink(kind.hue())),
                 None => ("·", color(Token::Ink4)),
             };
             text(glyph.repeat(count))
@@ -200,6 +354,18 @@ fn cell_track(segments: &[home::Segment]) -> AnyElement {
                 .into_element()
         }))
         .into_element()
+}
+
+/// A phase's glyph in a terminal Cell, so phases differ without colour.
+fn cell_glyph(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Run | Kind::Reopen => "━",
+        Kind::Review => "═",
+        Kind::Idle => "┄",
+        Kind::Ask => "▒",
+        Kind::Held => "░",
+        Kind::Gate | Kind::Land | Kind::Drop => "┃",
+    }
 }
 
 /// The open tasks in scope by status, each opening Tasks.

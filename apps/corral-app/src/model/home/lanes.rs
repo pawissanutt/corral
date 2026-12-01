@@ -1,6 +1,7 @@
 //! Working as lanes over today: each working task's runs, checks and waits drawn from the
 //! Timeline detail corrald records (the request Activity › Timeline makes for Today by task, so
-//! both share one read). A chat or a build has no recorded spans and keeps an empty track.
+//! both share one read). corrald records no spans for a chat or a build, so its lane says so
+//! instead of drawing an empty track that would read as a quiet day.
 
 use corral_protocol::detail::{DetailBody, DetailRef};
 
@@ -9,18 +10,79 @@ use crate::model::daemon::Feed;
 use crate::model::hue::Hue;
 use crate::model::projects::Scope;
 use crate::model::status::{Look, session_look, status_look, status_word};
-use crate::model::timeline::{self, Grouping, Range};
+use crate::model::timeline::{self, Grouping, Kind, Range};
 use crate::model::work::age;
 use crate::model::{Id, Live, agents::session_line, pipeline::phrase};
+
+/// A span narrower than this share of the track is drawn as a mark at its start rather than as a
+/// bar: a bar stretched to stay visible would claim a longer time than was recorded.
+pub const BRIEF: f32 = 0.02;
 
 /// One span of a lane's track, as fractions of the plotted part of today.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Segment {
     pub from: f32,
     pub to: f32,
-    pub hue: Hue,
-    /// `run`, `gate`, `blocked`: the span's words for a screen reader.
+    pub kind: Kind,
+    /// `T-4 R1 worker 09:12–09:40`: the span's words for a screen reader and the hint.
     pub label: String,
+}
+
+impl Segment {
+    pub fn hue(&self) -> Hue {
+        self.kind.hue()
+    }
+
+    /// Drawn as a mark: an instant, or a span too short to show its length.
+    pub fn brief(&self) -> bool {
+        self.to - self.from < BRIEF
+    }
+}
+
+/// What a lane's track holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Track {
+    /// Today's record has not arrived.
+    Loading,
+    /// corrald keeps no timeline for this session (a chat or a build).
+    Untracked,
+    /// The spans corrald recorded in the plotted range; none is a recorded empty day.
+    Recorded(Vec<Segment>),
+}
+
+impl Track {
+    /// The few words drawn where a track has no span to draw.
+    pub fn note(&self) -> Option<&'static str> {
+        match self {
+            Self::Loading => Some("loading…"),
+            Self::Untracked => Some("no timeline"),
+            Self::Recorded(segments) if segments.is_empty() => Some("nothing recorded"),
+            Self::Recorded(_) => None,
+        }
+    }
+
+    /// The track in words, for a screen reader and the hint: every span, or why there is none.
+    pub fn words(&self) -> String {
+        match self {
+            Self::Loading => "Today's timeline is loading.".to_owned(),
+            Self::Untracked => "corrald keeps no timeline for chats and builds.".to_owned(),
+            Self::Recorded(segments) if segments.is_empty() => {
+                "No span recorded in the plotted range.".to_owned()
+            }
+            Self::Recorded(segments) => segments
+                .iter()
+                .map(|segment| segment.label.clone())
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+    }
+
+    pub fn segments(&self) -> &[Segment] {
+        match self {
+            Self::Recorded(segments) => segments,
+            Self::Loading | Self::Untracked => &[],
+        }
+    }
 }
 
 /// One working thing as a lane.
@@ -33,9 +95,19 @@ pub struct Lane {
     pub title: String,
     /// The pipeline's phrase, or what the session is doing.
     pub now: String,
-    pub track: Vec<Segment>,
+    pub track: Track,
     /// How long it has been in its state: `2h05m`.
     pub age: String,
+}
+
+/// The phases the lanes draw, in the Timeline's legend order, and whether any is drawn as a
+/// mark: what Working's key names.
+pub fn legend(lanes: &[Lane]) -> (Vec<Kind>, bool) {
+    let segments = lanes.iter().flat_map(|lane| lane.track.segments());
+    let mut kinds: Vec<Kind> = segments.clone().map(|segment| segment.kind).collect();
+    kinds.sort();
+    kinds.dedup();
+    (kinds, segments.clone().any(Segment::brief))
 }
 
 /// The Timeline detail the lanes read: today, by task; none before the clock is known.
@@ -50,7 +122,7 @@ fn window(feed: &Feed) -> Option<timeline::Window> {
 }
 
 /// The working things in scope as lanes, with the clock the tracks start at (`06:00`) once the
-/// day's spans are loaded.
+/// day's spans are loaded. A track ends at now, as its head says.
 pub fn lanes(feed: &Feed, scope: &Scope) -> (Vec<Lane>, Option<String>) {
     let plot = window(feed).and_then(|window| {
         let request = timeline::request(&timeline::State::default(), &window);
@@ -71,31 +143,39 @@ pub fn lanes(feed: &Feed, scope: &Scope) -> (Vec<Lane>, Option<String>) {
     let lanes = working(feed, scope)
         .into_iter()
         .filter_map(|id| {
-            let track = plot
-                .as_ref()
-                .and_then(|(plot, _)| {
-                    let lane = plot.lanes.iter().find(|lane| lane.id == id.as_str())?;
-                    let span = (plot.end - plot.start).max(1) as f32;
-                    Some(
-                        lane.segments
-                            .iter()
-                            .map(|segment| Segment {
-                                from: ((segment.start - plot.start) as f32 / span).clamp(0.0, 1.0),
-                                to: ((segment.end - plot.start) as f32 / span).clamp(0.0, 1.0),
-                                hue: segment.kind.hue(),
-                                label: segment.label.clone(),
-                            })
-                            .collect(),
-                    )
+            let Some((plot, _)) = plot.as_ref() else {
+                return lane(feed, id, Track::Loading);
+            };
+            let Some(lane_plot) = plot.lanes.iter().find(|lane| lane.id == id.as_str()) else {
+                // Only tasks have recorded spans; a session's lane never has one to find.
+                let track = if feed.board.task(&id).is_some() {
+                    Track::Recorded(Vec::new())
+                } else {
+                    Track::Untracked
+                };
+                return lane(feed, id, track);
+            };
+            // The plot keeps an hour's room after a start just past the hour; Home's track ends
+            // at now, so it never draws time that has not happened.
+            let span = (plot.now.at - plot.start).max(1) as f32;
+            let at = |minute: i64| ((minute - plot.start) as f32 / span).clamp(0.0, 1.0);
+            let segments = lane_plot
+                .segments
+                .iter()
+                .map(|segment| Segment {
+                    from: at(segment.start),
+                    to: at(segment.end),
+                    kind: segment.kind,
+                    label: segment.label.clone(),
                 })
-                .unwrap_or_default();
-            lane(feed, id, track)
+                .collect();
+            lane(feed, id, Track::Recorded(segments))
         })
         .collect();
     (lanes, from.filter(|from| !from.is_empty()))
 }
 
-fn lane(feed: &Feed, id: Id, track: Vec<Segment>) -> Option<Lane> {
+fn lane(feed: &Feed, id: Id, track: Track) -> Option<Lane> {
     if let Some(task) = feed.board.task(&id) {
         return Some(Lane {
             live: Live::Task(id.clone()),
@@ -124,3 +204,7 @@ fn lane(feed: &Feed, id: Id, track: Vec<Segment>) -> Option<Lane> {
         track,
     })
 }
+
+#[cfg(test)]
+#[path = "lanes_tests.rs"]
+mod tests;
