@@ -3,7 +3,9 @@
 //! daemon's proposal; what the owner reviews is always the daemon's own review of it, never the
 //! words around the ID.
 
-use corral_protocol::detail::{DetailRef, SessionItem, SessionPage};
+use std::collections::HashMap;
+
+use corral_protocol::detail::{DetailRef, SessionItem, SessionPage, SessionToolState};
 
 use serde_json::Value;
 
@@ -16,21 +18,45 @@ const ID_LEN: usize = 32;
 
 /// The proposal IDs `page` holds, newest first, each once, at most [`MAX_SHOWN`].
 pub fn found(page: &SessionPage) -> Vec<String> {
+    let items: Vec<&SessionItem> = page.messages.iter().flat_map(|m| &m.items).collect();
+    // A live transcript can carry a call and its result as separate records: pair them by ID.
+    let commands: HashMap<&str, String> = items
+        .iter()
+        .filter_map(|item| match item {
+            SessionItem::ToolCall {
+                call_id,
+                name,
+                arguments,
+                ..
+            } if name.eq_ignore_ascii_case("bash") => {
+                let args = serde_json::from_str::<Value>(arguments).ok()?;
+                Some((call_id.as_str(), args.get("command")?.as_str()?.to_owned()))
+            }
+            _ => None,
+        })
+        .collect();
     let mut seen: Vec<String> = Vec::new();
-    for item in page.messages.iter().flat_map(|message| &message.items) {
+    for item in items {
         let (command, output) = match item {
             SessionItem::ToolCall {
-                arguments,
+                call_id,
+                state: SessionToolState::Done,
                 output,
                 result,
                 ..
-            } => (arguments.as_str(), output.as_deref().or(result.as_deref())),
+            } => (
+                commands.get(call_id.as_str()).map(String::as_str),
+                output.as_deref().or(result.as_deref()),
+            ),
             SessionItem::BashExecution {
-                command, output, ..
-            } => (command.as_str(), Some(output.as_str())),
+                command,
+                output,
+                exit_code: Some(0),
+                ..
+            } => (Some(command.as_str()), Some(output.as_str())),
             _ => continue,
         };
-        let Some(output) = output.filter(|_| proposal_command(command)) else {
+        let Some(output) = output.filter(|_| command.is_some_and(proposal_command)) else {
             continue;
         };
         for id in ids(output) {
@@ -54,8 +80,20 @@ pub fn in_session(feed: &Feed, scope: &str) -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// Whether `command` runs `corral[-next] config propose` or `config status` as words.
 fn proposal_command(command: &str) -> bool {
-    command.contains("config propose") || command.contains("config status")
+    let words: Vec<&str> = command
+        .split(|ch: char| ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.windows(3).any(|w| {
+        let program = w[0].rsplit('/').next().unwrap_or(w[0]);
+        matches!(
+            program,
+            "corral" | "corral-next" | "\"$CORRAL\"" | "$CORRAL"
+        ) && w[1] == "config"
+            && matches!(w[2], "propose" | "status")
+    })
 }
 
 /// The proposal states `corral config propose` and `config status` report.
@@ -76,7 +114,8 @@ fn ids(output: &str) -> Vec<String> {
         .lines()
         .filter_map(|line| {
             let (id, rest) = line.trim().split_once(": ")?;
-            (is_id(id) && STATES.iter().any(|state| rest.starts_with(state))).then(|| id.to_owned())
+            let word = rest.split(|ch: char| !ch.is_ascii_alphabetic()).next()?;
+            (is_id(id) && STATES.contains(&word)).then(|| id.to_owned())
         })
         .collect()
 }

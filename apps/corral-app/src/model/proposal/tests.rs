@@ -12,7 +12,7 @@ const B: &str = "fedcba9876543210fedcba9876543210";
 
 fn bash(command: &str, output: &str) -> SessionItem {
     SessionItem::ToolCall {
-        call_id: "c".into(),
+        call_id: command.into(),
         name: "bash".into(),
         arguments: format!("{{\"command\": \"{command}\"}}"),
         summary: String::new(),
@@ -52,10 +52,50 @@ fn page(items: Vec<SessionItem>) -> SessionPage {
     }
 }
 
+/// A live transcript's call record holds the command and a later record the output.
+#[test]
+fn a_call_and_its_separate_result_pair_by_call_id() {
+    let SessionItem::ToolCall { arguments, .. } =
+        bash("corral-next config propose --file p.json", "")
+    else {
+        unreachable!();
+    };
+    let call = SessionItem::ToolCall {
+        call_id: "c".into(),
+        name: "bash".into(),
+        arguments,
+        summary: String::new(),
+        state: SessionToolState::Running,
+        paired: false,
+        call: None,
+        output: None,
+        result: None,
+        elapsed_ms: None,
+        diff: None,
+        content: None,
+    };
+    let result = SessionItem::ToolCall {
+        call_id: "c".into(),
+        name: "bash".into(),
+        arguments: String::new(),
+        summary: String::new(),
+        state: SessionToolState::Done,
+        paired: false,
+        call: None,
+        output: Some(format!("{A}: pending (awaiting owner review)")),
+        result: None,
+        elapsed_ms: None,
+        diff: None,
+        content: None,
+    };
+    assert_eq!(found(&page(vec![call, result])), vec![A.to_owned()]);
+}
+
 #[test]
 fn only_proposal_commands_name_proposals_newest_first_once() {
     let found = found(&page(vec![
         bash("git log", &format!("commit {B}")),
+        bash("git log --grep='config status'", &format!("{B}: pending")),
         bash(
             "corral-next config propose --file p.json",
             &format!("{A}: pending"),

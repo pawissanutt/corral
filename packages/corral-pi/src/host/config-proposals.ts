@@ -12,7 +12,7 @@ const isState = (state: unknown): state is State => STATES.includes(state as Sta
 
 /** The proposals a proposal command's JSON (`{"id","state"}`) or human (`<id>: <state>`) output reports. */
 export function reportedProposals(command: string, output: string): { id: string; state: State }[] {
-  if (!/\bconfig (propose|status)\b/.test(command)) return [];
+  if (!/(?:^|[\s;&|(/"])(?:corral|corral-next|\$CORRAL"?)\s+config\s+(?:propose|status)\b/.test(command)) return [];
   try {
     const parsed: unknown = JSON.parse(output.trim());
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -21,7 +21,7 @@ export function reportedProposals(command: string, output: string): { id: string
     }
   } catch { /* human output */ }
   return output.split("\n").flatMap(line => {
-    const match = /^([0-9a-f]{32}): (\w+)/.exec(line.trim());
+    const match = /^([0-9a-f]{32}): ([a-z]+)\b/.exec(line.trim());
     return match && isState(match[2]) ? [{ id: match[1] as string, state: match[2] }] : [];
   });
 }

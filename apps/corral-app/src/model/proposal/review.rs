@@ -119,16 +119,15 @@ pub fn line(state: &State, feed: &Feed, id: &str) -> Line {
             Hue::Neutral,
         ),
         Some(Err(why)) => (format!("Configuration proposal {short} · {why}"), Hue::Held),
+        // The line says only where the proposal stands; what it changes shows in the sheet alone.
         Some(Ok(review)) => {
-            let diff = &review.preview.diff;
-            let lead = diff.first().map(one_line).unwrap_or_default();
-            let lead = match diff.len() {
-                0 | 1 => lead,
-                n => format!("{lead} (+{} more)", n - 1),
+            let changes = match review.preview.diff.len() {
+                1 => "1 change".to_owned(),
+                n => format!("{n} changes"),
             };
             (
                 format!(
-                    "Configuration proposal · {} · {lead}",
+                    "Configuration proposal {short} · {} · {changes}",
                     state_word(review.status.state)
                 ),
                 state_hue(review.status.state),

@@ -26,7 +26,9 @@ pub(super) fn proposed(asked: &str) -> (String, Vec<String>) {
         SCOUT
     };
     (
-        "corral-next config propose --file /tmp/corral-proposal.json".into(),
+        // A shell call's arguments, as a host records them.
+        serde_json::json!({"command": "corral-next config propose --file /tmp/corral-proposal.json"})
+            .to_string(),
         vec![
             format!("{id}: pending (awaiting owner review)"),
             format!("  expires: {EXPIRES}"),

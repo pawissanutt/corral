@@ -10,5 +10,7 @@ test("only a proposal command's reported status names a proposal", () => {
   expect(reportedProposals("corral-next config status x --json", JSON.stringify({ id: ID, state: "saved" })))
     .toEqual([{ id: ID, state: "saved" }]);
   expect(reportedProposals("git log", `${ID}: pending`)).toEqual([]);
+  expect(reportedProposals("git log --grep='config status'", `${ID}: pending`)).toEqual([]);
+  expect(reportedProposals("corral-next config status x", `${ID}: pendingish`)).toEqual([]);
   expect(reportedProposals("corral-next config propose --file p.json", `invalid: ${ID} is not a field`)).toEqual([]);
 });
