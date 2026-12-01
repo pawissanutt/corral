@@ -238,12 +238,9 @@ impl Clock<'_> {
         });
         let began = self.window.minutes(from);
         let origin = self.window.from.as_second();
-        let clock = self.window.now.as_second() - origin;
-        let first = (from.as_second() - origin).clamp(0, clock);
         let seconds = (
-            first,
-            to.map_or(clock, |to| to.as_second() - origin)
-                .clamp(first, clock),
+            from.as_second() - origin,
+            to.map_or(self.window.now.as_second(), Timestamp::as_second) - origin,
         );
         let Some(lane) = self.lanes.get_mut(id) else {
             return;

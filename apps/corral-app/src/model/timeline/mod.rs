@@ -218,9 +218,9 @@ pub struct PlotSegment {
     pub open: bool,
     /// Its recorded start in plot minutes, before `start` when it began before the window.
     pub began: i64,
-    /// Its start and end in seconds from the window's start, clamped to the window and to the
-    /// plot's clock as `start` and `end` are, but not rounded to the minute nor narrowed by a
-    /// zoom: Home's short track reads these, where a minute can be its whole width.
+    /// Its recorded start and end (an open one: the window's now) in seconds from the window's
+    /// start, neither rounded to the minute nor clamped nor narrowed by a zoom: Home's short
+    /// track reads these, where a minute can be its whole width, and drops what lies past now.
     pub seconds: (i64, i64),
 }
 /// What pressing a lane opens: its task, or a live run's session terminal; and the words that

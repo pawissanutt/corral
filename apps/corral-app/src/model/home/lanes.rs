@@ -170,12 +170,16 @@ pub fn lanes(feed: &Feed, scope: &Scope) -> (Vec<Lane>, Option<String>) {
         let request = timeline::request(&timeline::State::default(), &window);
         feed.detail(&request).map(|cache| (cache, window))
     });
-    // A read that failed or went stale keeps what it held, but that no longer says what is
-    // recorded up to now (an open run in it may have ended since), so the track draws none of it.
+    // A read in flight, failed or stale keeps what it held, but that no longer says what is
+    // recorded up to now (an open run in it may have ended since), so the track draws none of
+    // it: a fetch under way is loading; a failed one, or stale data none is fetching, is not
+    // available.
     let current = read
         .as_ref()
-        .is_some_and(|(cache, _)| !cache.stale && cache.error.is_none());
-    let unavailable = read.is_some() && !current;
+        .is_some_and(|(cache, _)| !cache.stale && !cache.loading && cache.error.is_none());
+    let unavailable = read
+        .as_ref()
+        .is_some_and(|(cache, _)| cache.error.is_some() || (cache.stale && !cache.loading));
     // The request's window is kept to the minute; the plot takes the exact clock, so a span's
     // seconds and the track's end are this second's.
     let exact = |window: timeline::Window| timeline::Window {
@@ -228,6 +232,9 @@ pub fn lanes(feed: &Feed, scope: &Scope) -> (Vec<Lane>, Option<String>) {
             let segments = lane_plot
                 .segments
                 .iter()
+                // The plot keeps a record in the minute now is in; one stamped later in it (a
+                // clock ahead of this device's) has not happened yet here.
+                .filter(|segment| segment.seconds.0 <= clock && segment.seconds.1 >= origin)
                 .map(|segment| Segment {
                     from: at(segment.seconds.0),
                     to: at(segment.seconds.1),
