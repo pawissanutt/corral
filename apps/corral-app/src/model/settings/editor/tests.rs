@@ -72,6 +72,7 @@ fn problem(key: Option<&str>, message: &str, at: Option<(usize, usize)>) -> Conf
         message: message.into(),
         line: at.map(|(line, _)| line),
         column: at.map(|(_, column)| column),
+        file: None,
     }
 }
 

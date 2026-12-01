@@ -280,6 +280,7 @@ fn keyed(key: impl Into<String>, message: impl Into<String>) -> ConfigProblem {
         message: message.into(),
         line: None,
         column: None,
+        file: None,
     }
 }
 
@@ -297,6 +298,7 @@ fn syntax(text: &str, error: &toml_edit::TomlError) -> ConfigProblem {
                 .next()
                 .map_or(1, |s| s.chars().count() + 1),
         ),
+        file: None,
     }
 }
 

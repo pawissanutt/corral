@@ -173,6 +173,7 @@ pub fn preview_problems(root: &Json) -> Vec<ConfigProblem> {
             message: message.into(),
             line: None,
             column: None,
+            file: None,
         })
     };
     let agents = root["automation"]["agents"].as_object();
