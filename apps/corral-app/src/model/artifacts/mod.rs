@@ -82,6 +82,9 @@ pub struct State {
     pub pick: Option<(String, String)>,
     /// The chosen comparison of a recipe with a later commit, pinned once corrald resolves it.
     pub compare: Option<diagram_compare::Compare>,
+    /// The catalog row corrald served with a document's checked open of it: shown full size by
+    /// its exact reference, whatever the filter lists or how many pages the catalog holds.
+    pub checked: Option<Artifact>,
 }
 
 /// A move of the selection through the results.
@@ -105,6 +108,9 @@ pub enum Action {
     /// Back from full size to the results.
     Close,
     OpenTask(Id),
+    /// Open full size the artifact a document's source link opened, by the catalog row
+    /// corrald returned with its check.
+    OpenChecked(Box<Artifact>),
     /// Open the finder on every artifact of one task: All artifacts narrowed to it, so its
     /// routine evidence and records show too.
     Find(Id),
@@ -385,27 +391,6 @@ fn next_page(state: &State, feed: &Feed) -> Option<DetailGet> {
     })
 }
 
-/// While a library artifact shows full size outside the filter's rows: its library's list to
-/// keep read, and that list's next page while the exact reference is not among its rows yet.
-pub fn library_lookup(state: &State, feed: &Feed) -> Option<(DetailRef, Option<DetailGet>)> {
-    let full = state.full.as_deref()?;
-    let owner = library::library_owner(full)?;
-    let (rows, _) = visible(state, feed);
-    if rows.iter().any(|row| row.reference() == full) {
-        return None;
-    }
-    let target = library::library_list(owner);
-    let (listed, next) = served(feed, &target);
-    let next = next
-        .filter(|_| !listed.iter().any(|row| row.reference() == full))
-        .map(|token| DetailGet {
-            target: target.clone(),
-            etag: None,
-            page: Some(token.to_owned()),
-        });
-    Some((target, next))
-}
-
 /// The next page to ask for as the list is walked: once the selection stands on the last
 /// result shown, or nothing shown matches while corrald has more.
 pub fn more(state: &State, feed: &Feed) -> Option<DetailGet> {
@@ -515,6 +500,17 @@ impl State {
             }
             Action::Supporting(open) => self.supporting = open,
             Action::OpenSupporting(reference) => self.full = Some(reference),
+            Action::OpenChecked(row) => {
+                let reference = row.reference();
+                self.checked = Some(*row);
+                return self.act(
+                    Action::Cite {
+                        reference,
+                        section: None,
+                    },
+                    feed,
+                );
+            }
             Action::Cite { reference, section } => {
                 if let Some(task) = Reference::parse(&reference).map(Reference::task) {
                     self.query = format!("task:{task} ");
@@ -904,14 +900,11 @@ pub fn page(state: &State, feed: &Feed, form: Form) -> Page {
     let shown = at.map(|at| rows[at]);
     // A cited artifact need not be among the filter's served rows: its task's detail holds it.
     let full = state.full.as_deref().and_then(|full| {
-        let artifact = match rows.iter().find(|row| row.reference() == full) {
-            Some(artifact) => (*artifact).clone(),
-            None => {
-                let owner = Reference::parse(full)
-                    .map(Reference::task)
-                    .or_else(|| library::library_owner(full))?;
-                crate::model::cite::held(feed, full, owner)?
-            }
+        let checked = state.checked.as_ref().filter(|row| row.reference() == full);
+        let artifact = match (rows.iter().find(|row| row.reference() == full), checked) {
+            (Some(artifact), _) => (*artifact).clone(),
+            (None, Some(row)) => row.clone(),
+            (None, None) => crate::model::cite::held(feed, full, Reference::parse(full)?.task())?,
         };
         let mut shown = preview(feed, &artifact, form, true, state);
         // corrald cuts a cited section by the engine's rules; the app shows what it serves.

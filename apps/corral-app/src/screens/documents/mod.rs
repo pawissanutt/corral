@@ -144,6 +144,9 @@ fn follow_opens(app: AppState) {
                         section: None,
                     })
                 }
+                Ok(Go::Checked(row)) => {
+                    app.artifacts_act(crate::model::artifacts::Action::OpenChecked(row))
+                }
                 Ok(Go::Task(task)) => app.open_live(Live::Task(Id::from(task.as_str()))),
                 Err(why) => app.run(vec![crate::model::effect::Effect::Toast(why)]),
             }

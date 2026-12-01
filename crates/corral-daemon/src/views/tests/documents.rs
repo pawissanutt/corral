@@ -133,10 +133,18 @@ fn published_report_keeps_its_link_and_opens_each_revision_through_the_daemon() 
         panic!("expected revision 1's content");
     };
     assert_eq!(page.content, "# Audit v1");
-    assert!(matches!(
-        get(&fixture, open(&first)).unwrap(),
-        Some(DetailBody::DocumentOpen(_))
-    ));
+    // The allowed open carries the source's exact catalog row, so a client needs no catalog
+    // search or paging to show it.
+    let Some(DetailBody::DocumentOpen(opened)) = get(&fixture, open(&first)).unwrap() else {
+        panic!("expected the source's open");
+    };
+    let row = opened
+        .artifact
+        .expect("an artifact open carries its catalog row");
+    assert_eq!(
+        (row.reference(), row.project.as_deref()),
+        (first.clone(), Some("demo"))
+    );
     // Not a link of revision 1: refused even though it is in the project.
     assert!(get(&fixture, open(&second)).unwrap_err().is::<NotFound>());
     let config = fixture.shared.root().join(".corral-next/corral.toml");

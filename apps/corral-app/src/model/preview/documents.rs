@@ -167,7 +167,17 @@ pub(super) fn serve(feed: &mut Feed, target: &DetailRef) -> Result<(), String> {
         } => {
             let reference = opens(feed, project, id, *revision, Some(reference))
                 .ok_or_else(|| "not_found: document link not found".to_owned())?;
-            let opened = corral_protocol::detail::DocumentOpened { reference };
+            // As corrald does: an artifact's catalog row with the check, by exact reference.
+            let artifact = super::artifacts::citation(feed, &reference)
+                .ok()
+                .map(|cited| corral_types::Artifact {
+                    project: Some(project.clone()),
+                    ..cited.artifact
+                });
+            let opened = corral_protocol::detail::DocumentOpened {
+                reference,
+                artifact,
+            };
             put(feed, target.clone(), DetailBody::DocumentOpen(opened));
             Ok(())
         }

@@ -19,6 +19,9 @@ static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 pub enum Go {
     /// The artifact, opened in Activity › Artifacts.
     Artifact(String),
+    /// An allowed artifact with the catalog row corrald returned with the check, opened by
+    /// that exact row (an older corrald returns none: [`Go::Artifact`]).
+    Checked(Box<corral_types::Artifact>),
     /// The task's page.
     Task(String),
 }
@@ -39,6 +42,7 @@ impl State {
         };
         let reference = match &go {
             Go::Artifact(reference) | Go::Task(reference) => reference.clone(),
+            Go::Checked(row) => row.reference(),
         };
         self.opening = Some(Opening {
             target: DetailRef::DocumentOpen {
@@ -69,7 +73,12 @@ pub fn checked(state: &State, feed: &Feed) -> Option<Result<Go, String>> {
     }
     match cache.body() {
         Some(DetailBody::DocumentOpen(opened)) if !cache.stale => Some(Ok(match &opening.go {
-            Go::Artifact(_) => Go::Artifact(opened.reference.clone()),
+            Go::Artifact(_) | Go::Checked(_) => match &opened.artifact {
+                Some(row) if row.reference() == opened.reference => {
+                    Go::Checked(Box::new(row.clone()))
+                }
+                _ => Go::Artifact(opened.reference.clone()),
+            },
             Go::Task(_) => Go::Task(opened.reference.clone()),
         })),
         _ => None,

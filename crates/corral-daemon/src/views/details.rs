@@ -107,10 +107,22 @@ pub(super) fn read(engine: &Engine, query: DetailGet) -> Result<DetailReply> {
                 let reference = engine
                     .document_opens(project, id, *revision, Some(reference))?
                     .ok_or(NotFound("document link not found"))?;
+                // A task link names no artifact; an artifact's row is read by its exact
+                // reference, which the check just allowed in this project.
+                let artifact = match corral_engine::artifacts::parse_reference(&reference) {
+                    Ok(_) => engine.store.get_artifact(&reference)?.map(|mut artifact| {
+                        artifact.project = Some(project.clone());
+                        artifact
+                    }),
+                    Err(_) => None,
+                };
                 paged_reply(
                     &query,
                     seq,
-                    DetailBody::DocumentOpen(DocumentOpened { reference }),
+                    DetailBody::DocumentOpen(DocumentOpened {
+                        reference,
+                        artifact,
+                    }),
                 )
             }
             _ => paged_reply(&query, seq, body(engine, &query.target)?),

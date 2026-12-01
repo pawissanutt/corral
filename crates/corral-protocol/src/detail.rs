@@ -435,6 +435,12 @@ pub enum DetailBody {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DocumentOpened {
     pub reference: String,
+    /// When `reference` is an artifact: its catalog row, looked up by that exact reference
+    /// with the check, so a client opens it without searching or paging the catalog. Its
+    /// `project` is the document's. An older corrald sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<crate::schema_types::Artifact>")]
+    pub artifact: Option<corral_types::Artifact>,
 }
 
 fn skip_body<'de, D: serde::Deserializer<'de>>(body: D) -> Result<(), D::Error> {

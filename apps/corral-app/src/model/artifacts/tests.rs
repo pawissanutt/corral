@@ -777,60 +777,27 @@ fn an_artifacts_mentions_resolve_at_the_commit_its_submission_recorded() {
     assert_eq!(shown(&summary).mentions, Some(Origin::new("site", None)));
 }
 
-/// A document's source in a project named like a filter field (`kind`) opens by exact
-/// reference: its library is read by owner with no words, `kind:1` is told from the newer
-/// `kind:10`, and a later page is asked for until the reference is among the rows.
+/// A document's source opens from the catalog row corrald returned with its check: exactly
+/// that reference (`kind:1` in a project named like a filter field), with no catalog page
+/// served or asked for, whatever the filter says.
 #[test]
-fn a_library_source_opens_by_exact_reference_past_the_filter_and_first_page() {
-    let mut feed = Feed::default();
-    let row = |id: u32, minute: i64| Artifact {
+fn a_checked_source_opens_from_its_row_without_any_catalog_page() {
+    let feed = Feed::default();
+    let row = Artifact {
         project: Some("kind".into()),
-        ..artifact(
-            "kind",
-            id,
-            ArtifactKind::Report,
-            &format!("notes-{id}.md"),
-            minute,
-        )
+        ..artifact("kind", 1, ArtifactKind::Report, "notes.md", 1)
     };
     let mut state = State {
         query: "submit".into(),
         ..State::default()
     };
-    state.act(
-        Action::Cite {
-            reference: "kind:1".into(),
-            section: None,
-        },
-        &feed,
-    );
-    let (list, next) = library_lookup(&state, &feed).unwrap();
+    state.act(Action::OpenChecked(Box::new(row)), &feed);
+    let shown = page(&state, &feed, Form::Desktop);
+    let full = shown.full.unwrap();
     assert_eq!(
-        list,
-        DetailRef::Artifacts {
-            filter: None,
-            narrowing: Some(ArtifactNarrowing {
-                all: true,
-                task: Some("kind".into()),
-                ..ArtifactNarrowing::default()
-            }),
-        }
+        (full.reference.as_str(), full.title.as_str()),
+        ("kind:1", "notes.md")
     );
-    assert_eq!(next, None);
-    served(&mut feed, &list, vec![vec![row(10, 9)]], true);
-    assert_eq!(page(&state, &feed, Form::Desktop).full, None);
-    let next = library_lookup(&state, &feed).unwrap().1.unwrap();
-    assert_eq!(
-        (next.target, next.page.as_deref()),
-        (list.clone(), Some("e:1"))
-    );
-    served(
-        &mut feed,
-        &list,
-        vec![vec![row(10, 9)], vec![row(1, 1)]],
-        false,
-    );
-    assert_eq!(library_lookup(&state, &feed).unwrap().1, None);
-    let full = page(&state, &feed, Form::Desktop).full.unwrap();
-    assert_eq!(full.reference, "kind:1");
+    assert_eq!(state.query, "submit");
+    assert_eq!(more(&state, &feed), None);
 }

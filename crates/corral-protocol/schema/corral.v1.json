@@ -5938,6 +5938,17 @@
       "DocumentOpened": {
         "description": "A Documents open corrald allowed: the reference, still in the document's project.",
         "properties": {
+          "artifact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Artifact"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When `reference` is an artifact: its catalog row, looked up by that exact reference\nwith the check, so a client opens it without searching or paging the catalog. Its\n`project` is the document's. An older corrald sends none."
+          },
           "reference": {
             "type": "string"
           }

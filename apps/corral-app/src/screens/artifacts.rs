@@ -219,26 +219,6 @@ fn keep_loaded(app: AppState, page: Memo<Page>) {
             head(target, false);
         }
     });
-    // A library artifact opened full size (a document's source) outside the filter's rows:
-    // its library is read page by page until the exact reference is among them.
-    let library = computed(move || {
-        if !app.daemon() {
-            return None;
-        }
-        let state = app.artifacts.get();
-        app.feed
-            .with(|feed| artifacts::library_lookup(&state, feed))
-    });
-    effect(move || {
-        if let Some((list, next)) = library.get() {
-            untracked(|| {
-                app.load(list);
-                if let Some(next) = next {
-                    app.run(vec![Effect::Detail(next)]);
-                }
-            });
-        }
-    });
     let more = computed(move || {
         let state = app.artifacts.get();
         app.feed.with(|feed| artifacts::more(&state, feed))

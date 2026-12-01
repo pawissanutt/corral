@@ -350,6 +350,8 @@ fn a_current_looking_detail_reads_and_opens_only_through_corralds_project_check(
             error: None,
             merged: Some(DetailBody::DocumentOpen(DocumentOpened {
                 reference: "T-1:1".into(),
+                // An older corrald returns no catalog row: the open goes by reference.
+                artifact: None,
             })),
         },
     );
