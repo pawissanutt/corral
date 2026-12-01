@@ -43,7 +43,17 @@ function wrapped(text: string, color: string, width: number, cap: number): strin
 
 /** The glyph, tone, word and `now` text of a task's stage; `tasks` tells which of its dependencies landed. */
 export function boardStage(task: BoardTaskStatus, tasks: readonly BoardTaskStatus[]): BoardStage {
-  return stageOf(task, new Set(tasks.filter(other => other.phase === "landed").map(other => other.id)));
+  return stageOf(task, landedIds(tasks));
+}
+/** Ids whose first task on the board landed, read once for a whole board (the first of a repeated id decides, as a find would). */
+function landedIds(tasks: readonly BoardTaskStatus[]): ReadonlySet<string> {
+  const seen = new Set<string>(), landed = new Set<string>();
+  for (const task of tasks) {
+    if (seen.has(task.id)) continue;
+    seen.add(task.id);
+    if (task.phase === "landed") landed.add(task.id);
+  }
+  return landed;
 }
 /** {@link boardStage} with the landed task ids read once for a whole board. */
 function stageOf(task: BoardTaskStatus, landed: ReadonlySet<string>): BoardStage {
@@ -165,7 +175,7 @@ export function renderBoard(tasks: readonly BoardTaskStatus[], proposed: BoardPl
     push(fill(PANEL_MUTED + " " + GAP + cell("task", idWidth, base) + GAP + cell("title", titleWidth, base) + GAP + cell("stage", STAGE, base)
       + GAP + cell("now", nowWidth, base), width));
   }
-  const landed = new Set(tasks.filter(task => task.phase === "landed").map(task => task.id));
+  const landed = landedIds(tasks);
   tasks.forEach((task, index) => {
     const isSelected = task.id === shown?.id, surface = isSelected ? PANEL_SELECTED : PANEL_BG, base = surface + PANEL_TEXT;
     if (isSelected) selectedRow = lines.length;

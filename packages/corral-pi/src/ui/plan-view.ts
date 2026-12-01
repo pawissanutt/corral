@@ -149,7 +149,11 @@ export class PlanView implements Component {
   private draw(width: number): Built {
     const rows: string[] = [], starts: (number | undefined)[] = this.sections.map(() => undefined);
     // One Markdown per section keeps its parsed tokens, so another width styles and wraps again but does not parse.
-    const drawn = (index: number) => (this.drawers[index] ??= new Markdown(this.sections[index]!.text, 0, 0, this.theme())).render(width);
+    const drawn = (index: number) => {
+      const text = this.sections[index]!.text, lines = (this.drawers[index] ??= new Markdown(text, 0, 0, this.theme())).render(width);
+      // A first render of a section that draws nothing returns one empty row, a cached one none: keep the first's row.
+      return lines.length === 0 && text.trim() !== "" ? [""] : lines;
+    };
     // One at a time: a long section draws more rows than a call takes arguments.
     const add = (more: readonly string[]) => { for (const row of more) rows.push(row); };
     const head = (mark: string, color: string, section: PlanSection, note: string) =>
