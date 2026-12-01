@@ -30,9 +30,11 @@ interface Input {
    * when the answer was given: it starts only while that review is open and nothing was said since.
    */
   readonly planAnswer?: import("./plan-mode.ts").PlanAnswer;
+  /** Host-authorized goal input; never inferred from text or supplied by the bridge. */
+  readonly goal?: import("./goal.ts").GoalInputTag;
 }
 /** What the transcript records of an input, and who it came from: `owner` and `pane` are the owner's own words. */
-export type InputFacts = Pick<Input, "facts" | "transcriptId" | "inputId" | "origin" | "planKickoff" | "planAnswer" | "compaction">;
+export type InputFacts = Pick<Input, "facts" | "transcriptId" | "inputId" | "origin" | "planKickoff" | "planAnswer" | "compaction" | "goal">;
 interface Queued extends Input { mode: "steer" | "follow_up"; message: AgentMessage }
 export type Withdrawal = { outcome: "withdrawn" | "already_started" | "unknown_item"; item?: string; turn?: number; text?: string };
 export interface QueuedInput {
@@ -123,7 +125,7 @@ export class HostQueue {
 
   bridgeInput(input: SessionInput, source: {
     socketId?: string; transcriptId?: string; text?: string; pane?: boolean; queueKey?: string; planKickoff?: string;
-    planAnswer?: Input["planAnswer"]; compaction?: Input["compaction"];
+    planAnswer?: Input["planAnswer"]; compaction?: Input["compaction"]; goal?: Input["goal"];
   }): unknown {
     const { socketId, transcriptId, pane } = source;
     const origin = pane ? "pane" : input.origin;
@@ -131,6 +133,7 @@ export class HostQueue {
       mode: input.busyPolicy, origin, socketId, transcriptId, inputId: input.inputId,
       ...(source.planKickoff === undefined ? {} : { planKickoff: source.planKickoff }),
       ...(source.planAnswer === undefined ? {} : { planAnswer: source.planAnswer }),
+      ...(source.goal === undefined ? {} : { goal: source.goal }),
       ...(source.compaction ? { compaction: source.compaction } : {}),
       facts: transcriptInput(input, !pane && socketId === undefined ? "auto" : origin) } satisfies Input;
   }

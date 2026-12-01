@@ -138,6 +138,9 @@ import { childFallbackPolicy, fallbackProvidersFor, hasProviderFallbacks, provid
   type FallbackSettings } from "./fallback-settings.ts";
 import { withAutomationPolicy, type AutomationPolicy } from "./automation-policy.ts";
 import { HostQueue, type InputFacts } from "./queue.ts";
+import { GOAL_REPORT_TOOL, GoalController, type GoalCommand, type GoalCommandResult } from "./goal.ts";
+import { GoalHost, type GoalBlock, type GoalStart, type GoalStartStage } from "./goal-host.ts";
+import { GOAL_COMMAND, goalBrief, installGoalCommand, showGoalStatus } from "../ui/goal.ts";
 import { MARK_ENTRY, observeTranscriptEntries, recordTranscriptMark, type MarkSink, type ModelMark, type TranscriptMark,
   type TurnStopCause, type TurnWait } from "./transcript-marks.ts";
 import { TurnFacts, turnWaits } from "./turn-facts.ts";
@@ -211,7 +214,9 @@ export interface HostSessionOptions {
   readonly herdr?: HerdrLifecycle;
 }
 
-type TurnOrigin = { kind: "bridge" } | { kind: "owner_terminal" } | { kind: "unknown" };
+type TurnOrigin = { kind: "bridge" } | { kind: "owner_terminal" } | { kind: "goal" } | { kind: "unknown" };
+type GoalOwner = { paused: boolean; revision: string; inputPending: boolean };
+const paneGoal = /^\/goal(?:[ \t\r\n]+([\s\S]*))?$/;
 
 const THINKING: Record<ThinkingLevel, true> = { off: true, minimal: true, low: true, medium: true, high: true, xhigh: true, max: true };
 const STATE_SECTION_MAX_BYTES = 8 * 1024;
@@ -417,6 +422,15 @@ export class HostSession {
   private reminderStarting = false;
   private readonly reminderEpoch = randomUUID();
   private compactionEpoch = 0;
+  private readonly goal: GoalController | undefined;
+  private readonly goals: GoalHost | undefined;
+  private goalOwner: (() => GoalOwner) | undefined;
+  private goalBranch = 0;
+  private goalPaneRevision = 0;
+  private goalPaneDispatch = false;
+  private goalAdmission: unknown;
+  private goalStopReason: string | undefined;
+  private readonly goalChecks = new WeakMap<InputFacts, (stage: GoalStartStage) => string | undefined>();
   private readonly remotePrompts: RemotePrompts;
   private readonly local: LocalControlPlane;
   private questionUi: OwnerQuestionUi | undefined;
@@ -499,6 +513,23 @@ export class HostSession {
       this.session.extensionRunner.getUIContext().notify("Wait for the running shell command to finish; input was not submitted.", "warning");
       return true;
     }
+    const goal = this.goals && paneGoal.exec(text);
+    if (goal && this.attached === "interactive" && !this.closing) {
+      const runner = this.session.extensionRunner;
+      const command = runner.getCommand(GOAL_COMMAND);
+      if (!command) return false;
+      // Pi dispatches registered commands before telling input hooks their origin.
+      // Only this genuine terminal ingress can authorize the handler; the permit
+      // is consumed synchronously, before the handler's first await.
+      this.goalPaneDispatch = true;
+      try {
+        void Promise.resolve(command.handler(goal[1] ?? "", runner.createCommandContext())).catch(error => {
+          this.notice(String(error), "error", runner.getUIContext());
+        });
+      } finally { this.goalPaneDispatch = false; }
+      return true;
+    }
+    if (this.goals) this.goalPaneRevision++;
     return this.switchingCode || (this.codeCommand?.(text) ?? false);
   }
 
@@ -521,6 +552,22 @@ export class HostSession {
       });
     }
     this.liveEvents = new LiveEvents();
+    if (!options.automation && !options.identity.task && !options.identity.run &&
+        (options.identity.role === "assistant" || (options.identity.role === "build" && options.build && !options.build.session.trustedCode))) {
+      const goal = this.goal = new GoalController({
+        entries: () => this.session.sessionManager.getBranch(),
+        append: (type, data) => { this.session.sessionManager.appendCustomEntry(type, data, { immediate: true }); },
+      });
+      this.goals = new GoalHost({
+        controller: goal,
+        fence: () => ({ branch: this.goalBranch, owner: `${this.goalPaneRevision}:${this.goalOwner?.().revision ?? ""}`,
+          tip: this.session.sessionManager.getLeafId() }),
+        contains: entry => this.session.sessionManager.getBranch().some(item => item.id === entry),
+        blocked: () => this.goalBlocker(),
+        submit: start => this.submitGoal(start),
+        changed: () => this.goalChanged(),
+      });
+    }
     // A change here, from the app or from another session re-announces the catalog and redraws an open picker.
     this.modelFavorites = new WorkspaceModelFavorites(options.client.workspaceRoot, () => {
       this.liveEvents.stateChanged();
@@ -572,7 +619,12 @@ export class HostSession {
         return result.disposition === "started";
       },
       model: () => this.session.model ? `${this.session.model.provider}/${this.session.model.id}` : undefined,
-      changed: () => { this.liveEvents.stateChanged(); this.panels?.refresh(); },
+      changed: () => {
+        if (this.planMode?.phase !== "off" && this.goal?.status().state === "active") {
+          this.goals?.pause("Plan mode is active. Leave plan mode, then use /goal resume.");
+        }
+        this.liveEvents.stateChanged(); this.panels?.refresh();
+      },
       note: (text, tone = "text", noticeId) => { this.addMark({ kind: "note", tone, at: Date.now(), text }, noticeId); },
       approved: summary => { this.buildControls?.noteOwnerInput(summary); },
     }) : undefined;
@@ -653,6 +705,10 @@ export class HostSession {
       shellRefusal: options.modules.role.shellRefusal, bashRules: this.controls.bashRules, changed: () => this.fleetChanged(), retained,
       finishReady: source => this.remoteActionsReady && !this.open && this.session.isIdle && !this.admissions.size
         && !this.session.agent.getQueuedMessages().length && (source === "owner" || !this.currentWaits().some(wait => wait.kind !== "owner")),
+      ...(this.goal ? { goalReady: observation => {
+        this.goal?.observeBuildReady(observation);
+        this.goalChanged();
+      } } : {}),
       ...(childPolicy ? { fallbackPolicy: childPolicy } : {}),
       onChildFallback: ({ child, from, model }) => {
         options.events.emit("model_fallback", { child, from, model, text: `Quota exhausted on ${from}; continuing on ${model}` });
@@ -922,7 +978,7 @@ export class HostSession {
     const search = options.capabilities?.enabled.includes("tool_search") === true;
     // plan_submit stays out of localTools, which children inherit; it is present in every phase so the tool list is stable.
     this.baseLoadout = [...role.upstreamTools.filter(name => !local.includes(name)), ...corralToolNames(specs), ...local,
-      ...(this.planMode ? [PLAN_SUBMIT_TOOL] : []), ...(mcp ? MCP_CONTROLS : []), ...(mcp && search ? ["mcp_activate"] : []), ...(search ? ["tool_search"] : []),
+      ...(this.planMode ? [PLAN_SUBMIT_TOOL] : []), ...(this.goal ? [GOAL_REPORT_TOOL] : []), ...(mcp ? MCP_CONTROLS : []), ...(mcp && search ? ["mcp_activate"] : []), ...(search ? ["tool_search"] : []),
       ...(options.capabilities?.enabled.includes("codemode") ? [CODEMODE_TOOL] : [])];
     if (new Set(this.loadout).size !== this.loadout.length) throw new Error("module_invalid: the loadout names a tool twice");
     this.settings = {
@@ -1368,10 +1424,38 @@ export class HostSession {
       if (text) event.systemPromptOptions.sections.model_calibration = text;
       else delete event.systemPromptOptions.sections.model_calibration;
     });
-    pi.on("session_start", () => {
-      if (this.bound) this.commands?.bound();
+    pi.on("session_start", event => {
+      if (this.bound) {
+        this.commands?.bound();
+        if (event.reason === "reload") this.recoverGoal();
+      }
       this.liveEvents.stateChanged();
     });
+    const goal = this.goal;
+    if (goal) {
+      installGoalCommand(pi, {
+        run: command => this.goalCommand(command),
+        allowed: () => {
+          const allowed = this.goalPaneDispatch;
+          this.goalPaneDispatch = false;
+          return allowed;
+        },
+        notice: (text, tone, ui) => this.notice(text, tone, ui),
+      });
+      pi.registerTool(goal.reportTool());
+      // A context-only custom message refreshes before every model request, even
+      // after Pi compacts in the middle of a run. No durable user or system message.
+      pi.on("context", event => {
+        if (!this.open) return;
+        const content = goal.note();
+        if (content) return { messages: [...event.messages, { role: "custom", customType: "corral_goal_note",
+          content, display: false, timestamp: Date.now() }] };
+      });
+      pi.on("session_tree", () => this.recoverGoal());
+      pi.on("session_shutdown", event => {
+        if (event.reason === "reload") this.goals?.pause("Extensions reloaded. Use /goal resume after checking the session.");
+      });
+    }
     const plan = this.planMode;
     if (plan) {
       // The mode reaches the model as a conversation message, so the system prompt never changes with it.
@@ -1516,7 +1600,9 @@ export class HostSession {
       const allowed = new Set(this.loadout);
       const nested = event.parentToolCallId !== undefined;
       const child = nested ? nestedChild(event.toolName, event.toolCallId) : undefined;
-      const reason = executionRefusal(event.toolName, nested, allowed);
+      const reason = event.toolName === GOAL_REPORT_TOOL && (nested || !this.open || !this.transcriptBindingCurrent())
+        ? "Goal reports must be made directly in the current hosted turn"
+        : executionRefusal(event.toolName, nested, allowed);
       if (!reason) return undefined;
       if (child) child.denied = reason;
       this.deniedTools++;
@@ -1596,7 +1682,7 @@ export class HostSession {
       // A build session's record keeps what the owner asked for, verbatim.
       if (event.source === "interactive") {
         const slash = event.text.startsWith("/");
-        if ((!slash || this.workerReminderStarting)
+        if ((!slash || this.workerReminderStarting || this.goalPromptPending)
           && await this.options.paneInput?.(event.text, event.images, event.streamingBehavior)) return { action: "handled" as const };
         if (!slash) this.buildControls?.noteOwnerInput(event.text);
       }
@@ -1724,18 +1810,23 @@ export class HostSession {
       this.extensionsReady = false;
       await bind(...args);
       this.extensionsReady = true;
+      if (this.bound) this.goalChanged();
     };
     this.startedInputFacts = undefined;
     this.inAutomation = false;
     this.remoteUsage = undefined;
     session.setQueueObserver({
       ...this.queue.observer,
+      input: input => {
+        if (this.goals && input.source === "interactive") this.goalPaneRevision++;
+        return this.queue.observer.input?.(input);
+      },
       lifecycle: event => {
         const facts = this.queue.inputFacts(event.tag);
         if (event.event === "started" && facts) {
           // The SDK owns its startup here. Recheck after before_agent_start without treating
           // that startup (or our own admission/receipt) as competing activity.
-          const refused = this.reminderChecks.get(facts)?.(true);
+          const refused = this.goalChecks.get(facts)?.("start") ?? this.reminderChecks.get(facts)?.(true);
           if (refused) {
             this.admissions.get(event.tag)?.(refused);
             throw new Error(refused);
@@ -1756,6 +1847,8 @@ export class HostSession {
       // Pi asks after asynchronous preflight, in the same tick as either native admission.
       admit: (tag, boundary) => {
         const facts = this.queue.inputFacts(tag);
+        const goalCheck = facts && this.goalChecks.get(facts);
+        if (goalCheck) return boundary === "enqueue" ? "A goal turn is never queued" : goalCheck("admit");
         const reminderCheck = facts && this.reminderChecks.get(facts);
         if (reminderCheck) {
           if (boundary === "enqueue") return "busy";
@@ -1765,8 +1858,9 @@ export class HostSession {
         }
         // Owner ingress parks outside Pi. Still guard raw SDK queue calls that
         // bypass that ingress: no turn may exist to drain them after a veto.
-        if (boundary === "enqueue" && this.workerReminderStarting) {
-          return "Pi is preparing a worker reminder; try again when the session is ready";
+        if (boundary === "enqueue" && (this.workerReminderStarting || this.goalPromptPending)) {
+          return this.goalPromptPending ? "Pi is preparing a goal turn; try again when the session is ready"
+            : "Pi is preparing a worker reminder; try again when the session is ready";
         }
         const compaction = facts?.compaction;
         // A compaction can begin and end while an input hook is still running.
@@ -1780,7 +1874,7 @@ export class HostSession {
       },
       prepare: tag => {
         const facts = this.queue.inputFacts(tag);
-        return facts && this.reminderChecks.get(facts)?.(true);
+        return facts && (this.goalChecks.get(facts)?.("prepare") ?? this.reminderChecks.get(facts)?.(true));
       },
       queue: change => {
         this.queue.observer.queue(change);
@@ -1801,6 +1895,7 @@ export class HostSession {
     const abort = session.abort.bind(session);
     session.abort = () => {
       if (this.open) this.stopCause ??= this.closing ? "host" : "owner";
+      if (!this.closing && !this.rewinding && (this.open || this.goalPromptPending)) this.goals?.pause("Turn stopped. Use /goal resume to continue.");
       return abort();
     };
     this.panelStats = undefined;
@@ -1810,6 +1905,7 @@ export class HostSession {
       const startLeaf = event.type === "agent_start" ? session.sessionManager.getLeafId() : undefined;
       if (event.type === "message_end") {
         this.panelStats = undefined;
+        if (event.message.role === "assistant") this.goalStopReason = event.message.stopReason;
         if (event.message.role === "assistant" && event.message.stopReason !== "aborted") {
           this.turnError = event.message.stopReason === "error" ? utf8Prefix(event.message.errorMessage || "provider_error", 512) : null;
         }
@@ -1841,11 +1937,12 @@ export class HostSession {
             ...(isBoardInputId(tagged?.inputId) ? { [ACTIVITY_INPUT_ID]: tagged.inputId } : {}),
             // Only the message the host itself admitted as an approved plan's kickoff carries this; its text proves nothing.
             ...(tagged?.planKickoff === undefined ? {} : { [PLAN_KICKOFF]: tagged.planKickoff }),
+            ...(tagged?.goal === undefined ? {} : { corralGoalInput: tagged.goal }),
             ...(feedback === undefined ? {} : { [PLAN_FEEDBACK]: feedback }) });
           // Its input is delivered once Pi has appended this very message, which it does next.
           this.arriving = tagged && { message: event.message, input: tagged };
           const content = event.message.content;
-          if (!tagged || !this.reminderChecks.has(tagged)) this.ownerQuestions?.observeUser(typeof content === "string" ? content
+          if (!tagged || (!tagged.goal && !this.reminderChecks.has(tagged))) this.ownerQuestions?.observeUser(typeof content === "string" ? content
             : content.map(p => p.type === "text" ? p.text : "").join(""));
         }
       }
@@ -1853,6 +1950,10 @@ export class HostSession {
         this.buildControls?.supersedeFinishOffer();
         // A retry or a pre-settlement continuation can start another run before agent_settled.
         if (this.open) this.turnFacts.finish(this.turn);
+        else {
+          this.goalStopReason = undefined;
+          this.goals?.beginTurn(this.startedInputFacts?.goal);
+        }
         this.turnStarted();
       } else if (event.type === "agent_end" && this.recordsTurnMarks) {
         this.turnFacts.end(this.turn, Date.now(), session.getSessionStats().cost, this.currentWaits(),
@@ -1869,6 +1970,8 @@ export class HostSession {
         this.remoteBuild.refreshExit();
         if (event.aborted || this.turnError) this.buildControls?.supersedeFinishOffer();
         else this.scheduleFinishOffer();
+        this.goals?.settled(event.aborted || this.stopCause || this.goalStopReason === "aborted" ? "cancelled"
+          : this.turnError || this.goalStopReason === undefined || this.goalStopReason === "length" ? "failed" : "success");
       } else if (event.type === "compaction_start") {
         this.compactionEpoch++;
       } else if (event.type === "compaction_end") {
@@ -2062,6 +2165,7 @@ export class HostSession {
       compact: instructions => this.session.compact(instructions),
       export: this.exportable() ? () => this.reportedExport() : undefined,
       worktreeAccess: this.worktreeAccess ? args => this.worktreeAccessAction(args) : undefined,
+      goal: this.goals ? command => this.goalCommand(command) : undefined,
     });
     if (this.planMode) registerPlanMode(registry, this.planMode);
   }
@@ -2111,6 +2215,7 @@ export class HostSession {
 
   markAttached(mode: "interactive" | "headless"): void {
     this.attached = mode;
+    this.goalChanged();
     this.remoteBuild.refreshExit();
     this.liveEvents.stateChanged();
     this.options.events.emit(mode);
@@ -2203,6 +2308,7 @@ export class HostSession {
     if (!existsSync(sessionFile)) sessionManager.appendCustomEntry("corral_host_started", { pid: process.pid }, { immediate: true });
     this.boundSessionId = sessionId;
     this.boundSessionFile = sessionFile;
+    this.recoverGoal();
     const commandFacts: CommandFact[] = [], monitorFacts: MonitorFact[] = [];
     for (const entry of this.session.sessionManager.getEntries()) {
       if (entry.type === "custom" && entry.customType === COMMAND_ENTRY) commandFacts.push(entry.data as CommandFact);
@@ -2342,12 +2448,12 @@ export class HostSession {
       }, error => ({ disposition: "rejected", reason: utf8Prefix(error instanceof Error ? error.message : String(error), 256) }));
     }
     const { delivered, permit, compaction, deferReminder, ...tagged } = source ?? {};
-    if (this.workerReminderStarting && deferReminder) return Promise.resolve(deferReminder());
+    if ((this.workerReminderStarting || this.goalPromptPending) && deferReminder) return Promise.resolve(deferReminder());
     const tag = this.queue.bridgeInput(input, { ...tagged, socketId, transcriptId,
       ...(compaction ? { compaction: { mode: compaction, epoch: this.compactionEpoch } } : {}) });
     const facts = this.queue.inputFacts(tag);
     if (permit && facts) this.pendingAutomation.add(facts);
-    return this.promptInput(input, tag, images, { delivered, admit: permit ? () => {
+    return this.promptInput(input, tag, images, { delivered, literal: paneGoal.test(input.text), admit: permit ? () => {
       if (!facts) throw new Error("invalid_automation_input");
       // Pi calls this synchronously just before agent.prompt, after all async run preparation.
       if (this.options.paused?.()) throw new Error("paused");
@@ -2422,7 +2528,7 @@ export class HostSession {
           refuse(error instanceof Error ? error.message : String(error));
           throw error;
         }
-        this.nextTurnOrigin = { kind: "bridge" };
+        this.nextTurnOrigin = this.queue.inputFacts(queueTag)?.goal ? { kind: "goal" } : { kind: "bridge" };
         settle({ disposition, turn: this.turn + 1 });
       },
     }).catch((error: unknown) => {
@@ -2531,11 +2637,20 @@ export class HostSession {
   latestStopCause(): TurnStopCause | undefined { return this.stopCause; }
 
   async cancel(turn: number | undefined): Promise<Record<string, unknown>> {
+    if (!this.rewinding && (!this.open || this.options.paused?.()) && (turn === undefined || turn === this.currentTurn())) {
+      this.goals?.pause("Owner stopped continuation. Use /goal resume to continue.");
+    }
     return this.cancelRun(turn, "owner");
   }
 
   private async cancelRun(turn: number | undefined, cause: TurnStopCause): Promise<Record<string, unknown>> {
-    if (!this.open) return { cancelled: false, reason: "idle" };
+    if (!this.open) {
+      if (turn === undefined && this.goalPromptPending && this.session.isStreaming) {
+        await this.session.abort();
+        return { cancelled: true, reason: "goal_startup" };
+      }
+      return { cancelled: false, reason: "idle" };
+    }
     if (turn !== undefined && turn !== this.turn) return { cancelled: false, reason: "turn_not_current", turn: this.turn };
     this.stopCause ??= cause;
     this.cancelRequested = this.turn;
@@ -2571,6 +2686,7 @@ export class HostSession {
       else await session.abort();
       if (point.git) this.requireBuildRewindIdle();
       const result = restoreRewind(session, snapshots, point);
+      this.recoverGoal();
       if (point.git && this.buildControls) {
         this.buildControls.supersedeFinishOffer();
         void this.workspaceGit.refresh();
@@ -2620,6 +2736,88 @@ export class HostSession {
   agentHue(id: string): number | undefined {
     const index = (this.buildControls?.fleet ?? this.fleet)?.snapshot().children.findIndex(child => child.id === id) ?? -1;
     return index < 0 ? undefined : index;
+  }
+
+  /** The owner order is a read-only veto, never held across Pi's asynchronous preflight. */
+  attachGoalOwner(read: () => GoalOwner): void { if (this.goals) this.goalOwner = read; }
+
+  get goalPromptPending(): boolean { return !this.open && this.goalAdmission !== undefined; }
+
+  private goalCommand(command: GoalCommand): GoalCommandResult {
+    const { goal, goals, session } = this;
+    if (!goal || !goals || !this.bound || this.closing || !this.transcriptBindingCurrent()) {
+      throw new BridgeRefusal("goal_unavailable", "No live owner goal interface");
+    }
+    if (command.action === "ready" && !this.buildControls) {
+      return { ok: false, status: goal.status(), message: "/goal ready requires an owner Build session." };
+    }
+    const own = this.goalPromptPending ? { tag: this.goalAdmission, starting: true } : undefined;
+    const busy = this.open || this.admissions.size > (own && this.admissions.has(own.tag) ? 1 : 0)
+      || (!own && !session.isIdle) || this.remoteShellRunning || this.modelSelections > 0;
+    // Owner-selected readiness can use an already-open, validated offer. This
+    // neither withdraws the offer nor starts a model call to read it back.
+    const observation = command.action === "ready" ? this.buildControls?.exit.goalObservation?.() : undefined;
+    const result = goals.command(command, busy, observation ? undefined : this.goalBlocker(own)?.reason);
+    if (!result.ok || !observation) return result;
+    goal.observeBuildReady(observation);
+    this.goalChanged();
+    return goal.command({ action: "status" });
+  }
+
+  private goalChanged(): void {
+    if (!this.goal) return;
+    if (this.attached === "interactive" && this.runtime) showGoalStatus(this.session.extensionRunner.getUIContext(), this.goal.status());
+    this.liveEvents.stateChanged();
+  }
+
+  private recoverGoal(): void {
+    if (!this.goals) return;
+    this.goalBranch++;
+    this.goals.recover();
+  }
+
+  private goalBlocker(own?: { tag: unknown; starting: boolean }): GoalBlock | undefined {
+    const pause = (reason: string): GoalBlock => ({ reason, disposition: "pause" });
+    const wait = (reason: string, recoverable = false): GoalBlock => ({ reason, disposition: "wait", recoverable });
+    const owner = this.goalOwner?.();
+    if (!this.remoteActionsReady || !this.extensionsReady || !this.transcriptBindingCurrent()) return pause("The hosted session is not ready.");
+    if (owner?.paused || this.options.paused?.()) return pause("Resume the paused session, then use /goal resume.");
+    if (this.planMode && this.planMode.phase !== "off") return pause("Plan mode is active. Leave plan mode, then use /goal resume.");
+    if (this.buildControls?.hasPendingFinishOffer() || this.buildControls?.exit.state().phase === "pending") {
+      return wait("Waiting for your Finish decision. Use /goal resume if more work is needed.");
+    }
+    if (this.remoteBuild.exitWorkInProgress()) return wait("Waiting for Build Finish to settle. Use /goal resume if more work is needed.");
+    if (this.ownerQuestions?.pending().length || this.dialogs.hasOpen) {
+      return wait("Waiting for your answer or approval. If no turn follows your answer, use /goal resume.", true);
+    }
+    if (this.session.isCompacting || this.liveEvents.compacting) return pause("Wait for compaction to finish, then use /goal resume.");
+    if (this.session.isBashRunning || this.modelSelections) return pause("Wait for the current session action, then use /goal resume.");
+    if (!this.session.model) return pause("Select a model, then use /goal resume.");
+    if (owner?.inputPending || this.session.hasQueuedInput || this.activityInputs.hasPending() || this.activityBusy(own)
+        || this.commands?.delivering || this.code?.delivering) {
+      return { reason: "Earlier session work has priority. Wait for it to settle, or use /goal resume when idle.", disposition: "priority" };
+    }
+    const pending = this.currentWaits()[0];
+    if (pending) return wait(`Waiting for ${pending.label}. If no turn follows its result, use /goal resume.`, true);
+    if (this.ledger?.current?.waits?.length) return wait("Waiting for the current plan's dependencies. Use /goal resume after checking them.", true);
+  }
+
+  private async submitGoal(start: GoalStart): Promise<SubmitResult> {
+    const status = this.goal!.status();
+    const why = clipText((status.reason ?? "the objective still needs work").replace(/\s+/g, " "), 120);
+    const input: SessionInput = { text: `Corral goal continuation: ${why}. See the current goal note.`, origin: "auto", busyPolicy: "prompt" };
+    const tag = this.queue.bridgeInput(input, { goal: start.tag });
+    const delivery = Promise.withResolvers<boolean>();
+    this.goalChecks.set(this.queue.inputFacts(tag)!, stage =>
+      start.check(stage, this.goalBlocker({ tag, starting: stage !== "admit" })));
+    this.goalAdmission = tag;
+    try {
+      const result = await this.promptInput(input, tag, undefined, { delivered: delivery.resolve, literal: true });
+      if (result.disposition !== "started" || await delivery.promise) return result;
+      return { disposition: "rejected", reason: "Goal input did not reach the transcript" };
+    } finally {
+      if (this.goalAdmission === tag) this.goalAdmission = undefined;
+    }
   }
 
   private scheduleFinishOffer(): void {
@@ -2680,7 +2878,8 @@ export class HostSession {
       activity: this.liveEvents.activity, last_error: this.turnError ?? undefined, model,
       effort: effort_levels.length ? session.thinkingLevel : undefined, effort_levels, usage,
       queue, queue_total, cards, exit, children: this.liveEvents.childCounts, jobs: jobCounts(jobs, recovered.length),
-      board, plan, plan_mode: this.planMode?.brief(), changes: this.remoteChanges.count, notices: this.liveEvents.notices, can: capabilities(this.remoteRegistry, {
+      board, plan, plan_mode: this.planMode?.brief(), goal: this.goal && goalBrief(this.goal.status()),
+      changes: this.remoteChanges.count, notices: this.liveEvents.notices, can: capabilities(this.remoteRegistry, {
         open: this.open || session.isStreaming || session.isCompacting || this.remoteShellRunning, closing: this.closing, rewind: this.checkpoints !== undefined,
       }),
     };

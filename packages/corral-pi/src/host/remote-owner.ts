@@ -35,6 +35,8 @@ export class RemoteOwner {
   constructor(private readonly host: HostSession, private readonly events: EventLog, private readonly record: SessionRecord,
     private readonly sessionFile: string, private readonly runtimeDir: string) {
     for (const input of record.held) if (isBoardInputId(input.inputId)) host.activityInputs.admit(input.inputId);
+    host.attachGoalOwner?.(() => ({ paused: this.paused, revision: `${this.transitionEpoch}:${this.arrival}`,
+      inputPending: this.transitionCount > 0 || !this.reminderQueueClear || this.drainingDeferred }));
     // A shell action or pause can take readiness away between turns. Wake when the
     // host publishes its next state instead of polling while it owns that boundary.
     host.liveEvents.events.on(event => { if (event.kind === "live_state") this.wakeDeferredQueue(); });
@@ -380,7 +382,7 @@ export class RemoteOwner {
 
   /** Reinject a genuine pane input if pause or reminder startup needs host admission. */
   async paneInput(text: string, images?: ImageContent[], streamingBehavior?: "steer" | "followUp"): Promise<boolean> {
-    const reminder = this.host.workerReminderStarting;
+    const reminder = this.host.workerReminderStarting || this.host.goalPromptPending;
     if (!this.paused && !this.record.held.length && !reminder) return false;
     const busyPolicy = reminder && streamingBehavior === "followUp" ? "follow_up" : "steer";
     const result = await this.submit({ text, origin: "owner", busyPolicy }, images, undefined, true);
