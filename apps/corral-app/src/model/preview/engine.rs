@@ -435,7 +435,6 @@ fn dispatch(
         ));
     };
     let all = records(feed);
-    require_slot(feed, &all, Some(&project), true)?;
     let mut skipped = Vec::new();
     let mut next = Vec::new();
     for dependency in &rec.task.depends_on {
@@ -453,6 +452,7 @@ fn dispatch(
             }));
         }
     }
+    skipped.extend(full_slots(feed, &all, Some(&project), true));
     if !skipped.is_empty() && !force {
         next.insert(0, Next::force(op.clone()));
         return Err(refuse(
@@ -663,17 +663,32 @@ fn require_slot(
     project: Option<&str>,
     check_global: bool,
 ) -> Result<(), Fail> {
+    match full_slots(feed, records, project, check_global).first() {
+        Some(rule) => Err(refuse(format!("no free task slot ({rule})"), Vec::new())),
+        None => Ok(()),
+    }
+}
+
+/// The capacity rules with no free slot, as the engine names them in a refusal and in a forced
+/// event's `skipped` list.
+fn full_slots(
+    feed: &Feed,
+    records: &[TaskDetail],
+    project: Option<&str>,
+    check_global: bool,
+) -> Vec<&'static str> {
     let slots = workspace::slots(feed, records);
+    let mut full = Vec::new();
     if check_global && slots.global.used >= slots.global.limit {
-        return Err(refuse("no free task slot (limits.running)", Vec::new()));
+        full.push("limits.running");
     }
     if project
         .and_then(|project| slots.projects.get(project))
         .is_some_and(|count| count.used >= count.limit)
     {
-        return Err(refuse("no free task slot (project.running)", Vec::new()));
+        full.push("project.running");
     }
-    Ok(())
+    full
 }
 
 /// Releasing a slot stops live sessions; only Blocked carries a block.

@@ -34,6 +34,8 @@ pub const STATUSES: [&str; 8] = [
 const PRIORITIES: [&str; 4] = ["P0", "P1", "P2", "P3"];
 const VERDICTS: [&str; 2] = ["approve", "changes"];
 const YES_NO: [&str; 2] = ["no", "yes"];
+/// Where the Dispatch form's Past capacity choice sits among its fields.
+const PAST_CAPACITY: usize = 3;
 /// Where a new task starts: an Idea to think about, the Backlog, or Ready to dispatch.
 const NEW_STATUSES: [&str; 3] = ["idea", "backlog", "ready"];
 
@@ -363,6 +365,7 @@ pub(super) fn fields(verb: Verb, task: Option<&Task>, ctx: &FormContext) -> Vec<
                 "Mode ID; blank inherits profile or agent default",
                 "",
             ),
+            pick("Past capacity", &YES_NO, "no"),
         ],
         Verb::Reply => vec![required_prose("Reply", "What the worker should hear", "")],
         Verb::Done => vec![required_prose("Summary", "What changed", "")],
@@ -541,7 +544,15 @@ impl State {
             }
         };
         match op {
-            Ok(op) => self.send(op, composer.force, composer.confirmed),
+            Ok(op) => {
+                // Dispatch's last field is the owner's explicit choice to ignore the slot limits
+                // (and unfinished dependencies); the confirm sheet then asks once.
+                let past_capacity = composer.verb == Verb::Dispatch
+                    && values
+                        .get(PAST_CAPACITY)
+                        .is_some_and(|value| value == "yes");
+                self.send(op, composer.force || past_capacity, composer.confirmed)
+            }
             Err(error) => {
                 composer.error = Some(error);
                 self.composer = Some(composer);
@@ -620,6 +631,27 @@ mod tests {
             state.submit_verb(selected).as_slice(),
             [Effect::Act(Act { op: Op::Dispatch { profile: Some(profile), .. }, .. })]
                 if profile == "ordinary"
+        ));
+    }
+
+    #[test]
+    fn dispatch_form_forces_only_when_past_capacity_is_chosen() {
+        let feed = Feed::default();
+        let mut state = State::default();
+        state.start_verb(Record::Task(Id::new("T-1")), Verb::Dispatch, &feed);
+        let composer = state.composer.as_ref().unwrap();
+        assert_eq!(composer.fields[PAST_CAPACITY].label, "Past capacity");
+        let mut values = composer.initial.clone();
+        assert!(matches!(
+            state.submit_verb(values.clone()).as_slice(),
+            [Effect::Act(act)] if !act.force
+        ));
+
+        state.start_verb(Record::Task(Id::new("T-1")), Verb::Dispatch, &feed);
+        values[PAST_CAPACITY] = "yes".into();
+        assert!(matches!(
+            state.submit_verb(values).as_slice(),
+            [Effect::Act(act)] if act.force && matches!(act.op, Op::Dispatch { .. })
         ));
     }
 

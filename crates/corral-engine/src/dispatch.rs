@@ -119,7 +119,12 @@ impl Engine {
             let project = self.config.effective_project(project_name)?;
             // The immediate transaction holds admission until the worker start and
             // Running transition commit. Sync's earlier count is only a hint.
-            self.require_dispatch_slot(store, Some(project_name), Some(&project))?;
+            let limits = self.full_slot_limits(store, Some(project_name), Some(&project))?;
+            if actor != Actor::Owner
+                && let Some(limit) = limits.first()
+            {
+                return Err(refuse(format!("no free task slot ({limit})"), vec![]));
+            }
             let mut skipped = Vec::new();
             let mut next = Vec::new();
             for dependency in &task.depends_on {
@@ -140,6 +145,7 @@ impl Engine {
                     }));
                 }
             }
+            skipped.extend(limits);
             if !skipped.is_empty() && !force {
                 next.insert(0, Next::force(op(id)));
                 return Err(refuse(

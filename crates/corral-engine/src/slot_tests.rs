@@ -15,9 +15,9 @@ fn review_keeps_its_slot_through_sync_and_send_back() {
     assert_eq!(cx.runner.starts().len(), 1);
     assert_eq!(cx.engine.store.occupied_slots(None).unwrap(), 1);
     assert_eq!(cx.engine.store.occupied_slots(Some("project")).unwrap(), 1);
-    assert!(cx.engine.dispatch(&second, None, None, true).is_err());
+    assert!(cx.engine.dispatch(&second, None, None, false).is_err());
     cx.engine.config.limits.running = 2;
-    let refusal = cx.engine.dispatch(&second, None, None, true).unwrap_err();
+    let refusal = cx.engine.dispatch(&second, None, None, false).unwrap_err();
     assert!(
         as_refusal(&refusal)
             .unwrap()
@@ -194,6 +194,8 @@ fn force_records_only_the_skipped_checks_and_stops_live_sessions() {
     cx.engine.pipeline = PipelineMode::Off;
     let running = cx.backlog("occupies slot");
     let run = cx.dispatch(&running);
+    cx.engine.config.limits.running = 1;
+    cx.project().running = Some(1);
     let dependency = cx.backlog("not done");
     let id = cx.new_task(
         "forced work",
@@ -212,7 +214,7 @@ fn force_records_only_the_skipped_checks_and_stops_live_sessions() {
     let forced = cx.apply(dispatch(&id), true).run.unwrap();
     assert_eq!(
         cx.events(&id, EventKind::Forced)[0].detail["skipped"],
-        serde_json::json!(["dependencies"])
+        serde_json::json!(["dependencies", "limits.running", "project.running"])
     );
     fs::write(forced.worktree.join("file.txt"), "forced change\n").unwrap();
     let submitted = cx.done(&id);

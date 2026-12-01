@@ -314,7 +314,7 @@ The CLI parses its arguments into an `Op`; the wire submits `{ op, force }` unch
 | `new` | always | Task in Idea, Backlog or Ready | n/a |
 | `edit`, `comment` | always | Fields or body change; `edited` or `commented` event | n/a |
 | `move` | among Idea, Backlog, Ready; Done or Dropped to Backlog | Status change | Status rules, not admission limits |
-| `dispatch` | Backlog or Ready, project set, dependencies Done, a slot free | Worktree `<project>/.worktrees/<id>` on `<branch_prefix><id>`, prompt, worker session, Running | Dependencies |
+| `dispatch` | Backlog or Ready, project set, dependencies Done, a slot free | Worktree `<project>/.worktrees/<id>` on `<branch_prefix><id>`, prompt, worker session, Running | Dependencies and, for owner dispatch, slot limits |
 | `reply` | a live worker session | Text delivered; Blocked returns to Running | n/a |
 | `done` | Running or Blocked with a worker run; a repeat while in Review succeeds and changes nothing | Uncommitted work is committed; diff, summary and glob artifacts stored; Review; pipeline starts | n/a |
 | `gate` | the task has a worktree | Gate runs on HEAD; `Check` and log artifact recorded | n/a |
@@ -479,17 +479,17 @@ repositories and a fake `Runner`; none starts herdr or touches a live workspace.
 2. Red gate sends back; at `max_rounds` the task is Blocked and `next` names the commands.
 3. Reviewer `changes` then `approve`; `auto_land` lands without the owner.
 4. Rebase conflict sends back; an unchanged commit does not rerun its gate.
-5. Force: `approve --force` over a red gate; `dispatch --force` past dependencies only;
+5. Force: `approve --force` over a red gate; `dispatch --force` past dependencies and full slots;
    `move --force` to Done stops the session.
-   Neither dispatch nor move into a slot-holding status can force past admission limits.
+   Only an explicit owner dispatch, not a move or automatic dispatch, can override slot limits.
 6. Sync: blocked excerpt, session gone, auto-dispatch order.
 7. CLI end to end with `ProcessRunner` and a shell-script agent that commits and calls `done`.
 
 ## Force
 
-Force skips specific checks on the same operation: dispatch dependencies, move status
-rules, or approve status and gate checks. Force does not bypass slot limits or Git
-failures such as rebase conflicts or missing branches.
+Force skips specific checks on the same operation: dispatch dependencies and (for owner
+dispatch) slot limits, move status rules, or approve status and gate checks. Force does
+not bypass Git failures such as rebase conflicts or missing branches.
 
 The app shows every operation in the table above on every card and session, and offers
 the forced form when it can resolve a refusal. A paired device is the owner: no per-device

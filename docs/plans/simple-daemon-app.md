@@ -4,7 +4,7 @@ Phase 2 of [simple-engine.md](simple-engine.md): the daemon, the wire protocol a
 
 ## Kept owner decisions
 
-- Every engine operation is on every card and session. The app offers a forced form when it resolves the refusal, not for hard limits such as slot capacity.
+- Every engine operation is on every card and session. The app offers a forced form when it resolves the refusal, including an explicit owner dispatch when slots are full.
 - Browser and native clients have the same authority. A paired device is the owner: authority classes, previews and proofs are removed, and destructive actions ask once (confirmed 2026-11-18).
 - A plan is a parent task with children and a Markdown document. There is no separate plan review (confirmed 2026-11-18).
 - Inbox merges into Now and Builds merges into Agents (confirmed 2026-11-18; section 4).

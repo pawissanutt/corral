@@ -122,6 +122,7 @@ pub(crate) enum Command {
         acp_mode: Option<String>,
         #[arg(long)]
         base: Option<String>,
+        /// Dispatch despite unfinished dependencies or full global/project task slots.
         #[arg(long)]
         force: bool,
     },

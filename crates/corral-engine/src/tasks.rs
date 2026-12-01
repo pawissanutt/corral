@@ -341,16 +341,32 @@ impl Engine {
 
     // Call inside the write transaction, only when acquiring a slot (not when
     // resuming a task that already holds one, even if the limit was lowered).
+    pub(crate) fn full_slot_limits(
+        &self,
+        store: &Store,
+        project_name: Option<&str>,
+        project: Option<&EffectiveProject>,
+    ) -> Result<Vec<&'static str>> {
+        let mut limits = Vec::new();
+        if store.occupied_slots(None)? >= self.config.limits.running {
+            limits.push("limits.running");
+        }
+        if Self::project_slot_full(store, project_name, project)? {
+            limits.push("project.running");
+        }
+        Ok(limits)
+    }
+
     pub(crate) fn require_dispatch_slot(
         &self,
         store: &Store,
         project_name: Option<&str>,
         project: Option<&EffectiveProject>,
     ) -> Result<()> {
-        if store.occupied_slots(None)? >= self.config.limits.running {
-            return Err(refuse("no free task slot (limits.running)", vec![]));
+        if let Some(limit) = self.full_slot_limits(store, project_name, project)?.first() {
+            return Err(refuse(format!("no free task slot ({limit})"), vec![]));
         }
-        self.require_project_slot(store, project_name, project)
+        Ok(())
     }
 
     pub(crate) fn require_project_slot(
@@ -359,12 +375,21 @@ impl Engine {
         project_name: Option<&str>,
         project: Option<&EffectiveProject>,
     ) -> Result<()> {
-        if let Some(limit) = project.and_then(|p| p.running)
-            && store.occupied_slots(project_name)? >= limit
-        {
+        if Self::project_slot_full(store, project_name, project)? {
             return Err(refuse("no free task slot (project.running)", vec![]));
         }
         Ok(())
+    }
+
+    fn project_slot_full(
+        store: &Store,
+        project_name: Option<&str>,
+        project: Option<&EffectiveProject>,
+    ) -> Result<bool> {
+        Ok(match project.and_then(|p| p.running) {
+            Some(limit) => store.occupied_slots(project_name)? >= limit,
+            None => false,
+        })
     }
 
     fn set_status(&self, store: &Store, task: &mut Task, status: Status) -> Result<()> {

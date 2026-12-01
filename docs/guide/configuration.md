@@ -30,8 +30,10 @@ A task holds its slot from dispatch through the gate, review, and landing pipeli
 while waiting for owner approval with no session running. It frees the slot when it reaches
 Done or Dropped, or is moved back to Backlog or Ready. Send-backs, retries, and replies
 reuse the slot of a task that still holds one, even when the board is full. A retry from
-outside those three statuses checks admission again. New dispatches and moves into a
-slot-holding status from outside one need a free slot, even with `--force`.
+outside those three statuses checks admission again. Ordinary dispatch and automation need
+an available global and project slot. An owner can override either limit for one dispatch
+with `corral-next dispatch <ID> --force` or the app’s forced dispatch action. The extra task
+counts toward both limits. Moving into a slot-holding status still requires a free slot.
 
 The limit bounds unfinished work, not just active workers. For example, with the default
 limit, four tasks waiting in Review can prevent new dispatches even when no worker is

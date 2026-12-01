@@ -12,7 +12,7 @@ use corral_protocol::session_state::SendPolicy;
 use corral_types::{Op, Status, TaskEdit};
 
 #[test]
-fn review_keeps_the_slot_and_force_cannot_bypass_the_preview_cap() {
+fn review_keeps_the_slot_and_only_forced_dispatch_goes_past_the_preview_cap() {
     let mut feed = feed(1_800_000_000, "2027-01-15".into(), "08:00".into(), None);
     let mut doc: toml_edit::DocumentMut = feed.sample_config.as_deref().unwrap().parse().unwrap();
     doc["projects"]["site"]["running"] = toml_edit::value(1);
@@ -57,11 +57,16 @@ fn review_keeps_the_slot_and_force_cannot_bypass_the_preview_cap() {
         base: None,
         acp_mode: None,
     };
-    submit(&mut feed, "refused", dispatch.clone(), true);
+    submit(&mut feed, "refused", dispatch.clone(), false);
     let Some(ActStatus::Refused(refusal)) = acts::status(&feed, "refused") else {
-        panic!("forced dispatch bypassed a slot held by Review");
+        panic!("dispatch ignored a slot held by Review");
     };
-    assert!(refusal.next.is_empty());
+    assert!(
+        refusal
+            .next
+            .iter()
+            .any(|next| next.force && next.op == dispatch)
+    );
     submit(
         &mut feed,
         "move refused",
@@ -76,10 +81,22 @@ fn review_keeps_the_slot_and_force_cannot_bypass_the_preview_cap() {
         Some(ActStatus::Refused(_))
     ));
 
+    submit(&mut feed, "forced", dispatch, true);
+    assert_eq!(acts::status(&feed, "forced"), Some(ActStatus::Done));
+    assert_eq!(used(&feed), (global + 1, site + 1));
+    let skipped = feed
+        .changes
+        .values()
+        .rev()
+        .find(|event| event.kind == EventKind::Forced && event.task.as_deref() == Some("T-17"))
+        .map(|event| event.detail["skipped"].clone());
+    assert!(
+        skipped
+            .and_then(|skipped| skipped.as_array().cloned())
+            .is_some_and(|skipped| skipped.contains(&serde_json::json!("project.running")))
+    );
+
     submit(&mut feed, "drop", Op::Drop { id: "T-15".into() }, false);
-    assert_eq!(used(&feed), (global - 1, site - 1));
-    submit(&mut feed, "dispatched", dispatch, false);
-    assert_eq!(acts::status(&feed, "dispatched"), Some(ActStatus::Done));
     assert_eq!(used(&feed), (global, site));
 }
 
