@@ -57,7 +57,7 @@ pub fn spans(language: Option<&str>, code: &str) -> Option<Spans> {
     }
     let mut out = Spans::new();
     limn::each_token(code, Some(grammar), Some(registry), |token| {
-        push(&mut out, token);
+        push(&mut out, code, token);
     });
     Some(out)
 }
@@ -74,14 +74,30 @@ fn alias(language: &str) -> &str {
     }
 }
 
-fn push(out: &mut Spans, token: Token) {
-    let Some(role) = role(token.kind) else {
-        return;
-    };
+/// Keeps `token` in its role, unless it would cut a character: some grammars match bytes
+/// (Erlang's `$é`), and the code between spans is drawn plain anyway.
+fn push(out: &mut Spans, code: &str, token: Token) {
     let (start, end) = token.span();
-    if start >= end {
+    if start >= end || !code.is_char_boundary(start) || !code.is_char_boundary(end) {
         return;
     }
+    let touching = out
+        .last()
+        .filter(|(last, _)| last.end == start)
+        .map(|(_, role)| *role);
+    let role = match token.kind {
+        // An escape or a marked word (Rust's `TODO`) inside a string, key or comment reads
+        // as the text around it, so a comment stays italic and a key stays a key.
+        TokenKind::Escape => touching.unwrap_or(Role::String),
+        TokenKind::Error => match touching {
+            Some(role) => role,
+            None => return,
+        },
+        kind => match role(kind) {
+            Some(role) => role,
+            None => return,
+        },
+    };
     if let Some((last, last_role)) = out.last_mut()
         && *last_role == role
         && last.end == start
@@ -92,7 +108,7 @@ fn push(out: &mut Spans, token: Token) {
     out.push((start..end, role));
 }
 
-/// Corral's role for a `limn` token kind; plain text and lexing errors keep the code ink.
+/// Corral's role for a `limn` token kind; plain text keeps the code ink.
 fn role(kind: TokenKind) -> Option<Role> {
     Some(match kind {
         TokenKind::Plain | TokenKind::Error => return None,
@@ -200,6 +216,28 @@ mod tests {
         assert!(xhtml.iter().any(|(t, _)| *t == "p"), "{xhtml:?}");
         let session = roles("shellsession", "echo \"$HOME\" # note");
         assert!(session.contains(&("# note", Role::Comment)), "{session:?}");
+    }
+
+    /// limn's Erlang character literal matches one byte, which cut `é` and panicked the
+    /// Markdown view slicing the code at that span.
+    #[test]
+    fn a_byte_wide_token_never_cuts_a_character() {
+        let found = roles("erlang", "X = $é.");
+        assert!(
+            found
+                .iter()
+                .all(|(text, _)| !text.contains('$') || text.len() > 1),
+            "{found:?}"
+        );
+    }
+
+    /// limn marks `TODO` in a comment as an error; it must not break the comment's role.
+    #[test]
+    fn a_marked_word_stays_inside_its_comment() {
+        assert_eq!(
+            roles("rust", "// TODO: revise"),
+            [("// TODO: revise", Role::Comment)]
+        );
     }
 
     #[test]
