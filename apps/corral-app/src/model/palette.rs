@@ -224,6 +224,56 @@ pub enum Look {
     TerminalDefault,
 }
 
+/// How the shell (sidebar and top bar) is coloured when the light appearance is active.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShellTone {
+    /// Follow the active light theme or preset (light shell on light presets).
+    #[default]
+    Match,
+    /// Keep the dark slot's shell colours even when Light appearance is active.
+    Dark,
+}
+
+impl ShellTone {
+    pub fn parse(stored: Option<&str>) -> Self {
+        match stored.map(str::trim) {
+            Some("dark") => Self::Dark,
+            _ => Self::Match,
+        }
+    }
+
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Match => "match",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+/// Shell and sidebar tokens copied from the dark slot onto the light slot when `ShellTone::Dark`
+/// is chosen.
+const SHELL_KEYS: &[&str] = &[
+    "sidebar",
+    "sidebar-foreground",
+    "sidebar-accent",
+    "sidebar-accent-foreground",
+    "sidebar-border",
+    "shell",
+    "shell-ink",
+    "shell-ink-2",
+    "shell-sel",
+    "shell-hover",
+    "shell-rule",
+    "shell-accent",
+    "shell-focus",
+    "shell-ok",
+    "shell-held",
+    "shell-you",
+    "shell-fail",
+    "shell-on-fail",
+    "shell-control-focus",
+];
+
 /// The preset chosen for each appearance slot, as stored: `None` is the original theme. A
 /// stored ID is kept as written, even one this build does not know, so a newer build's choice
 /// survives a downgrade; drawing falls back without rewriting it.
@@ -231,6 +281,7 @@ pub enum Look {
 pub struct Palettes {
     pub light: Option<String>,
     pub dark: Option<String>,
+    pub light_shell: ShellTone,
 }
 
 /// What the stored word names: `original` (or nothing) is the app's own theme.
@@ -304,7 +355,7 @@ pub fn theme(palettes: &Palettes, look: Look, markdown: MarkdownStyle) -> Option
     let light = drawn(palettes.light.as_deref(), Appearance::Light);
     let dark = drawn(palettes.dark.as_deref(), Appearance::Dark);
     let colorful = markdown == MarkdownStyle::Colorful;
-    if light.is_none() && dark.is_none() && !colorful {
+    if light.is_none() && dark.is_none() && !colorful && palettes.light_shell == ShellTone::Match {
         return None;
     }
     let mut base: Value = serde_json::from_str(BASE_THEME).ok()?;
@@ -333,6 +384,23 @@ pub fn theme(palettes: &Palettes, look: Look, markdown: MarkdownStyle) -> Option
                 }
             }
             (None, _) => {}
+        }
+    }
+    if palettes.light_shell == ShellTone::Dark && look == Look::Catalog {
+        let dark_shell: Vec<(&str, Value)> = vars
+            .get("dark")
+            .and_then(Value::as_object)
+            .map(|dark_map| {
+                SHELL_KEYS
+                    .iter()
+                    .filter_map(|&key| dark_map.get(key).cloned().map(|val| (key, val)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(Value::Object(light_map)) = vars.get_mut("light") {
+            for (key, val) in dark_shell {
+                light_map.insert(key.to_owned(), val);
+            }
         }
     }
     serde_json::to_string(&base).ok()

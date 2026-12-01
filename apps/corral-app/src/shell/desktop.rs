@@ -26,7 +26,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::notice;
 use crate::ui::kit::scope::{ScopeFace, scope_switcher};
 use crate::ui::palette::palette;
-use crate::ui::tokens::{FONT_MONO, RADIUS_SM, Token, color, row_height, scrim, text_size};
+use crate::ui::tokens::{FONT_MONO, RADIUS_SM, Token, color, row_height_for, scrim, text_size};
 
 const TOP_BAR_HEIGHT: f32 = 38.0;
 const SIDEBAR_WIDTH: f32 = 208.0;
@@ -450,7 +450,7 @@ fn rail_pages(app: AppState, area: Area) -> AnyElement {
                         move || app.destination() == page,
                         move || app.go(page),
                     )
-                    .h(px(control_height(row_height(app.form))))
+                    .h(move || px(control_height(row_height_for(app))))
                     .child(icon(Icon::destination(page), 15.0, color(Token::ShellInk2)))
                     .into_element()
                 }))
@@ -500,7 +500,7 @@ fn rail_section(app: AppState, section: SettingsSection) -> AnyElement {
         selected,
         move || app.go_settings(section),
     )
-    .h(px(control_height(row_height(app.form))))
+    .h(move || px(control_height(row_height_for(app))))
     .child(
         text(section_short(section))
             .text_size(px(text_size(app.form) - 2.5))
@@ -536,7 +536,7 @@ fn rail_button(
     view()
         .relative()
         .w(px(control_height(RAIL_BUTTON)))
-        .h(px(control_height(row_height(app.form) + 8.0)))
+        .h(move || px(control_height(row_height_for(app) + 8.0)))
         .flex_shrink_0()
         .items_center()
         .justify_center()
@@ -637,7 +637,7 @@ fn opener(
         None => (None, None),
     };
     view()
-        .h(px(control_height(row_height(app.form))))
+        .h(move || px(control_height(row_height_for(app))))
         .flex_shrink_0()
         .flex_row()
         .items_center()

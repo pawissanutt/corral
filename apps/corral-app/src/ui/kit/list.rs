@@ -21,7 +21,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::more::with_menu;
 use crate::ui::kit::status::look_mark;
 use crate::ui::term::{self, cells};
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color, row_height};
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color, row_height, row_height_for};
 
 /// The least desktop page that keeps the inspector beside the list (the mock's 980, with the
 /// inspector at its least, `list::inspector_width`).
@@ -555,7 +555,7 @@ fn section_head(
             )
             .into_element(),
         Form::Desktop => line
-            .min_h(px(row_height(form)))
+            .min_h(move || px(row_height_for(app)))
             .pl(px(PAD_LEFT))
             .pr(px(PAD_RIGHT))
             .gap_x(px(GAP))
@@ -563,7 +563,7 @@ fn section_head(
             .border_b(px(1.0))
             .border_color(color(Token::Rule))
             .child(
-                head.h(px(row_height(form)))
+                head.h(move || px(row_height_for(app)))
                     .gap(px(GAP))
                     .children(caret)
                     .children(mark)
@@ -571,7 +571,7 @@ fn section_head(
                     .child(count.font_family(FONT_MONO).text_size(px(11.0)))
                     .children(note.map(|note| note.font_family(FONT_TEXT).text_size(px(11.5)))),
             )
-            .children(trailing.map(|trailing| trailing.min_h(px(row_height(form)))))
+            .children(trailing.map(|trailing| trailing.min_h(move || px(row_height_for(app)))))
             .into_element(),
         // The heading's height and paddings are the fold button's own, so its whole band
         // takes the press; a trailing control sits beside it at the label's height.
@@ -675,7 +675,7 @@ fn table_row(
             .children(content)
             .into_element(),
         Form::Desktop => line
-            .h(px(row_height(form)))
+            .h(move || px(row_height_for(app)))
             .pl(px(PAD_LEFT))
             .pr(px(PAD_RIGHT))
             .gap(px(GAP))

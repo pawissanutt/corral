@@ -15,7 +15,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::overlay::counted;
 use crate::ui::term::{self, cells};
 use crate::ui::tokens::{
-    FONT_MONO, FONT_TEXT, RADIUS_MD, RADIUS_SM, Token, color, row_height, scrim, text_size,
+    FONT_MONO, FONT_TEXT, RADIUS_MD, RADIUS_SM, Token, color, row_height_for, scrim, text_size,
 };
 
 /// The phone's least touch target.
@@ -247,7 +247,7 @@ fn entry_row(app: AppState, entry: ScopeEntry) -> AnyElement {
             .children(waiting)
             .children(open),
         Form::Desktop => content
-            .h(px(row_height(form)))
+            .h(move || px(row_height_for(app)))
             .px(px(12.0))
             .gap(px(8.0))
             .child(check.font_family(FONT_TEXT).text_size(px(12.0)))

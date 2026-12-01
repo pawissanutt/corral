@@ -19,7 +19,7 @@ use crate::ui::kit::button::{ButtonKind, button, menu_trigger};
 use crate::ui::kit::filters::{self, Size};
 use crate::ui::kit::overlay::counted;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_TEXT, Token, color, scrim};
 
 pub(super) fn detail(app: AppState, cx: &Cx, name: String, wide: bool) -> AnyElement {
     let form = app.form;
@@ -246,12 +246,12 @@ fn more(app: AppState, name: &str, removing: Signal<bool>) -> AnyElement {
                     .py(px(4.0))
                     .rounded(px(8.0))
                     .shadow_lg()
-                    .shadow_color(color(Token::Shell)),
+                    .shadow_color(scrim()),
                 Form::Phone => s.rounded_t(px(14.0)).pt(px(8.0)).pb(px(24.0)),
                 Form::Terminal => s.min_w(term::cells(20.0)),
             }
         })
-        .backdrop_style(|s| s.bg(color(Token::Shell).opacity(0.5)))
+        .backdrop_style(|s| s.bg(scrim().opacity(0.5)))
         .on_open_change(counted(app))
         .trigger(menu_trigger(
             app,

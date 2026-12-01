@@ -25,7 +25,7 @@ use crate::model::{Form, Id};
 use crate::state::AppState;
 use crate::ui::kit::walk::walk;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color, scrim};
 
 use super::super::super::run;
 
@@ -221,7 +221,7 @@ fn panel(
             .py(px(4.0))
             .rounded(px(8.0))
             .shadow_lg()
-            .shadow_color(color(Token::Shell)),
+            .shadow_color(scrim()),
     };
     overlay()
         .anchor(&anchor)
@@ -247,7 +247,7 @@ fn phone_sheet(
     let backdrop = overlay()
         .inset_0()
         .focusable(false)
-        .bg(color(Token::Shell).opacity(0.5))
+        .bg(scrim().opacity(0.5))
         .on_press(move || open.set(false));
     let sheet = overlay()
         .left_0()

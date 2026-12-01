@@ -15,7 +15,9 @@ use crate::ui::atoms::key_hint;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::text::{rich, rich_small};
 use crate::ui::term;
-use crate::ui::tokens::{FONT_TEXT, Token, color, text_size};
+use crate::ui::tokens::{
+    FONT_TEXT, RADIUS_LG, RADIUS_PHONE, RADIUS_SM, Token, color, scrim, text_size,
+};
 
 /// The rows of the terminal grid the palette's list leaves to the rest: the top bar, the key line,
 /// the frame's two lines, the palette's head, its search field and the line under it.
@@ -29,7 +31,7 @@ pub fn palette(app: AppState) -> AnyElement {
             .open(move || Some(app.is_open(Overlay::Palette)))
             .close_on_swipe(true)
             .on_open_change(move |_: &SheetEvent| app.close(Overlay::Palette))
-            .backdrop_style(|s| s.bg(color(Token::Shell).opacity(0.5)))
+            .backdrop_style(|s| s.bg(scrim().opacity(0.5)))
             // Made on each opening: the query starts empty and nothing lives while it is closed.
             // Built untracked, so a signal the build reads cannot reset an open palette.
             .child(dynamic(move || {
@@ -65,7 +67,7 @@ fn dialog_panel(app: AppState) -> AnyElement {
     let backdrop = if terminal {
         backdrop
     } else {
-        backdrop.bg(color(Token::Shell).opacity(0.35))
+        backdrop.bg(scrim().opacity(0.35))
     };
     let panel = view()
         .self_center()
@@ -79,10 +81,10 @@ fn dialog_panel(app: AppState) -> AnyElement {
         panel
             .w(px(600.0))
             .mt(px(110.0))
-            .rounded(px(12.0))
+            .rounded(px(RADIUS_LG))
             .overflow_hidden()
             .shadow_2xl()
-            .shadow_color(color(Token::Shell))
+            .shadow_color(scrim())
             .into_element()
     };
     dialog()
@@ -119,7 +121,7 @@ fn phone_panel(app: AppState) -> AnyElement {
         .border_t(px(1.0))
         .border_color(color(Token::Rule2))
         .shadow_2xl()
-        .shadow_color(color(Token::Shell))
+        .shadow_color(scrim())
         .child(
             view()
                 .pb(move || {
@@ -182,6 +184,7 @@ fn command_list(app: AppState) -> AnyElement {
             } else {
                 s.px(px(14.0))
                     .gap(px(10.0))
+                    .bg(color(Token::BgSunk))
                     .border_b(px(1.0))
                     .border_color(color(Token::Rule))
             }
@@ -273,10 +276,14 @@ fn row(
     }
     let id = entry.id.clone();
     content
-        .rounded(px(if form == Form::Phone { 10.0 } else { 6.0 }))
+        .rounded(px(if form == Form::Phone {
+            RADIUS_PHONE
+        } else {
+            RADIUS_SM
+        }))
         .bg(move || {
             if highlighted.with(|h| h.as_ref() == Some(&id)) {
-                color(Token::Sel)
+                color(Token::AccentBg)
             } else {
                 AdaptiveColor::TRANSPARENT
             }

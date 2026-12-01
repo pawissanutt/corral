@@ -26,7 +26,7 @@ use crate::ui::kit::notice::notice;
 use crate::ui::kit::page::{body, measure, measured_head, pane, section};
 use crate::ui::kit::text::h3;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_TEXT, MEASURE_PAGE, Token, color};
+use crate::ui::tokens::{FONT_TEXT, MEASURE_PAGE, RADIUS_MD, Token, color};
 
 /// Below this content width the table has no room for its six columns and its groups stack
 /// as records (a narrow window, or a collapsed sidebar on a small screen).
@@ -150,9 +150,22 @@ fn content(
             table::table(app, page, false),
         )
     } else {
+        let content = table::table(app, page, records);
+        let content = if form == Form::Desktop && !records {
+            view()
+                .rounded(px(RADIUS_MD))
+                .bg(color(Token::Surface))
+                .border_1()
+                .border_color(color(Token::Rule))
+                .overflow_hidden()
+                .child(content)
+                .into_element()
+        } else {
+            content
+        };
         let groups = view()
             .child(h3(app, page.group_title.clone(), None))
-            .child(table::table(app, page, records))
+            .child(content)
             .into_element();
         block(groups, 8.0, 10.0)
     };

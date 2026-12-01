@@ -26,7 +26,7 @@ use crate::ui::kit::chip::chip;
 use crate::ui::kit::hint::hinted;
 use crate::ui::kit::next::more_button_with;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color, scrim};
 
 use super::super::run;
 use super::{hue_words, state_mark};
@@ -576,7 +576,7 @@ pub(in crate::screens::agents) fn popup(
                 .py(px(4.0))
                 .rounded(px(8.0))
                 .shadow_lg()
-                .shadow_color(color(Token::Shell)),
+                .shadow_color(scrim()),
             Form::Terminal => s.min_w(term::cells(28.0)),
         }
     }

@@ -18,7 +18,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::hint::tip;
 use crate::ui::term::cells;
 use crate::ui::tokens::{
-    FONT_MONO, RADIUS_PHONE, RADIUS_SM, RADIUS_XS, Token, color, row_height, text_size,
+    FONT_MONO, RADIUS_PHONE, RADIUS_SM, RADIUS_XS, Token, color, row_height_for, text_size,
 };
 
 const FOCUS_RING: f32 = 2.0;
@@ -215,7 +215,7 @@ fn row(
         .items_center()
         .flex_shrink_0()
         .gap(px(look.gap))
-        .h(px(control_height(row_height(form))))
+        .h(move || px(control_height(row_height_for(app))))
         .px(px(look.pad))
         .rounded(px(look.radius))
         .cursor_pointer()

@@ -21,7 +21,7 @@ use crate::model::usage::{DayBar, DayStrip};
 use crate::state::AppState;
 use crate::ui::chart::{AXIS_ADVANCE, AXIS_SIZE, PICKED, SERIES, grid, gutter, ink, mono_font};
 use crate::ui::kit::text::h3;
-use crate::ui::tokens::{FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_TEXT, RADIUS_MD, RADIUS_XS, Token, color};
 
 /// The canvas's height on desktop and web, and on the phone.
 const HEIGHT: f32 = 180.0;
@@ -268,7 +268,7 @@ fn graphic(app: AppState, strip: &DayStrip, reading: Reading) -> AnyElement {
     let keys = ["left", "right", "home", "end"]
         .into_iter()
         .filter_map(|key| Keystroke::parse_with(key, false).ok());
-    view()
+    let chart = view()
         .gap(px(6.0))
         .child(view().min_h(px(32.0)).justify_end().child(readout))
         .child(
@@ -276,7 +276,7 @@ fn graphic(app: AppState, strip: &DayStrip, reading: Reading) -> AnyElement {
                 .test_id("usage-days-chart")
                 .w_full()
                 .h(px(height))
-                .rounded(px(4.0))
+                .rounded(px(RADIUS_XS))
                 .on_layout(move |frame: &Bounds<Points>| {
                     if width.get_untracked() != frame.size.width.0 {
                         width.set(frame.size.width.0);
@@ -315,8 +315,18 @@ fn graphic(app: AppState, strip: &DayStrip, reading: Reading) -> AnyElement {
                 .label(strip.spoken.clone())
                 .accessibility_value(spoken_day)
                 .child(plot),
-        )
-        .into_element()
+        );
+    if phone {
+        chart.into_element()
+    } else {
+        chart
+            .p(px(14.0))
+            .rounded(px(RADIUS_MD))
+            .bg(color(Token::Surface))
+            .border_1()
+            .border_color(color(Token::Rule))
+            .into_element()
+    }
 }
 
 fn hover_on(hovered: Signal<Option<usize>>, index: usize) {

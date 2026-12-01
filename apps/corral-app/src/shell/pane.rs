@@ -10,7 +10,7 @@ use crate::state::AppState;
 use crate::ui::ask::drawer;
 use crate::ui::icons::Icon;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with};
-use crate::ui::tokens::{Token, color};
+use crate::ui::tokens::{Token, color, scrim};
 
 pub(super) fn group(app: AppState, page: AnyElement) -> AnyElement {
     let placement = computed(move || app.pane.placement());
@@ -77,7 +77,7 @@ pub(super) fn back_to_pane(app: AppState) -> AnyElement {
                     .rounded(px(8.0))
                     .bg(color(Token::Surface))
                     .shadow_lg()
-                    .shadow_color(color(Token::Shell))
+                    .shadow_color(scrim())
                     .child(button_with(
                         app,
                         dock::BACK_TO_PANE,

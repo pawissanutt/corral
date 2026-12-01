@@ -13,7 +13,8 @@ use nsh_core::prelude::*;
 use super::general::row;
 use super::parts::{button_row, cell};
 use crate::model::appearance::{
-    self, CUES, MARKDOWN, NO_PHRASES, PREVIEW_NOTE, SLOTS, SLOTS_NOTE, UNAPPLIED,
+    self, CUES, DENSITIES, DENSITY_NOTE, LIGHT_SHELL_NOTE, LIGHT_SHELLS, MARKDOWN, NO_PHRASES,
+    PREVIEW_NOTE, SLOTS, SLOTS_NOTE, UNAPPLIED,
 };
 use crate::model::palette;
 use crate::model::settings::connect;
@@ -160,6 +161,41 @@ fn controls(app: AppState) -> AnyElement {
             ),
             Some(SLOTS_NOTE),
         ))
+        .when(form != Form::Terminal, |list| {
+            list.child(row(
+                app,
+                "Light sidebar",
+                seg_named(
+                    app,
+                    "Light sidebar",
+                    &LIGHT_SHELLS,
+                    move || app.palettes.with(|palettes| palettes.light_shell),
+                    move |tone| {
+                        if let Some(at) = LIGHT_SHELLS.iter().position(|(item, _)| *item == tone) {
+                            focus_next(app, format!("seg-light-shell-{at}"));
+                        }
+                        app.edit_light_shell(tone)
+                    },
+                    "seg-light-shell",
+                ),
+                Some(LIGHT_SHELL_NOTE),
+            ))
+        })
+        .when(form == Form::Desktop, |list| {
+            list.child(row(
+                app,
+                "Density",
+                seg_named(
+                    app,
+                    "Density",
+                    &DENSITIES,
+                    move || app.density.get(),
+                    move |density| app.edit_density(density),
+                    "seg-density",
+                ),
+                Some(DENSITY_NOTE),
+            ))
+        })
         .child(row(
             app,
             "Markdown",

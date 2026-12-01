@@ -12,7 +12,7 @@ use crate::state::AppState;
 use crate::ui::kit::button::menu_trigger;
 use crate::ui::kit::overlay::counted;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_TEXT, Token, color, scrim};
 
 const MENU_MIN: f32 = 200.0;
 const MARK: f32 = 16.0;
@@ -32,11 +32,11 @@ pub fn picker(app: AppState) -> AnyElement {
                     .py(px(4.0))
                     .rounded(px(8.0))
                     .shadow_lg()
-                    .shadow_color(color(Token::Shell)),
+                    .shadow_color(scrim()),
                 Form::Terminal => s.min_w(term::cells(26.0)),
             }
         })
-        .backdrop_style(|s| s.bg(color(Token::Shell).opacity(0.5)))
+        .backdrop_style(|s| s.bg(scrim().opacity(0.5)))
         .on_open_change(counted(app))
         .trigger(menu_trigger(
             app,

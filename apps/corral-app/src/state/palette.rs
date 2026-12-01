@@ -7,17 +7,19 @@ use nsh_core::storage::Storage;
 
 use super::AppState;
 use crate::model::Form;
-use crate::model::palette::{self, Palettes};
+use crate::model::palette::{self, Palettes, ShellTone};
 use crate::model::theme_catalog::Appearance;
 
 const LIGHT_KEY: &str = "corral.palette.light";
 const DARK_KEY: &str = "corral.palette.dark";
+const LIGHT_SHELL_KEY: &str = "corral.shell.light";
 
 /// The slots as this device stored them; none stored is the original theme.
 pub(super) fn load() -> Palettes {
     Palettes {
         light: palette::parse_slot(Storage::get_item(LIGHT_KEY).as_deref()),
         dark: palette::parse_slot(Storage::get_item(DARK_KEY).as_deref()),
+        light_shell: ShellTone::parse(Storage::get_item(LIGHT_SHELL_KEY).as_deref()),
     }
 }
 
@@ -48,6 +50,7 @@ pub(super) fn install(app: AppState) {
             // Storage refusal only loses the choice for the next launch.
             let _ = Storage::set_item(LIGHT_KEY, palette::slot_slug(palettes.light.as_deref()));
             let _ = Storage::set_item(DARK_KEY, palette::slot_slug(palettes.dark.as_deref()));
+            let _ = Storage::set_item(LIGHT_SHELL_KEY, palettes.light_shell.slug());
         });
     });
     effect(move || {

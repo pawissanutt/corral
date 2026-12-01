@@ -20,7 +20,7 @@
 use nsh_core::canvas::CanvasTextAlign;
 use nsh_core::prelude::*;
 
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, RADIUS_SM, Token, color, scrim};
 
 /// Axis labels: 10.5 pt mono, and its estimated advance (a canvas cannot measure).
 pub const AXIS_SIZE: f32 = 10.5;
@@ -29,7 +29,7 @@ pub const AXIS_ADVANCE: f32 = 6.4;
 pub const AXIS_GAP: f32 = 6.0;
 /// The series colour, and the colour of the point read now.
 pub const SERIES: Token = Token::Worker;
-pub const PICKED: Token = Token::Ink;
+pub const PICKED: Token = Token::AccentInk;
 
 /// The colour of a theme colour in the appearance shown now. Reading it inside a canvas's
 /// drawing redraws the canvas when the appearance changes.
@@ -91,10 +91,12 @@ pub fn tip(words: SharedString) -> AnyElement {
     view()
         .px(px(8.0))
         .py(px(4.0))
-        .rounded(px(6.0))
-        .bg(color(Token::Surface))
+        .rounded(px(RADIUS_SM))
+        .bg(color(Token::Surface2))
         .border_1()
         .border_color(color(Token::Rule2))
+        .shadow_md()
+        .shadow_color(scrim())
         .child(
             text(words)
                 .font_family(FONT_TEXT)

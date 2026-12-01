@@ -39,6 +39,7 @@ fn a_named_slot_replaces_only_its_appearance() {
     let palettes = Palettes {
         light: None,
         dark: Some("dracula-dark".to_owned()),
+        ..Palettes::default()
     };
     let json = theme(&palettes, Look::Catalog, MarkdownStyle::Quiet).unwrap();
     let dracula = drawn(Some("dracula-dark"), Appearance::Dark).unwrap().1;
@@ -96,6 +97,7 @@ fn a_terminal_draws_a_named_slot_in_its_own_default_colours() {
     let palettes = Palettes {
         light: None,
         dark: Some("dracula-dark".to_owned()),
+        ..Palettes::default()
     };
     let json = theme(&palettes, Look::TerminalDefault, MarkdownStyle::Quiet).unwrap();
     let dark = vars(&json, "dark");
@@ -129,6 +131,7 @@ fn the_diagram_viewer_is_told_only_a_named_slots_roles() {
     let palettes = Palettes {
         light: None,
         dark: Some("nord-dark".to_owned()),
+        ..Palettes::default()
     };
     let light: Value = serde_json::from_str(&viewer_look(&palettes, false)).unwrap();
     assert_eq!(light, serde_json::json!({}));
@@ -169,6 +172,7 @@ fn colorful_markdown_changes_only_the_markdown_tokens() {
     let named = Palettes {
         light: None,
         dark: Some("nord-dark".to_owned()),
+        ..Palettes::default()
     };
     let quiet = vars(
         &theme(&named, Look::Catalog, MarkdownStyle::Quiet).unwrap(),
@@ -220,4 +224,29 @@ fn every_catalog_preset_preserves_aa_shell_status_and_swatch_colors() {
         swatch(Some("dracula-dark"), Appearance::Dark),
         [0x282a36, 0x2d303e, 0xcaa9fa, 0x50fa7b]
     );
+}
+
+#[test]
+fn dark_light_shell_copies_dark_shell_keys_to_light_only() {
+    for light_id in [None, Some("catppuccin-latte")] {
+        let palettes = Palettes {
+            light: light_id.map(str::to_owned),
+            dark: Some("dracula-dark".to_owned()),
+            light_shell: ShellTone::Dark,
+        };
+        let json = theme(&palettes, Look::Catalog, MarkdownStyle::Quiet).unwrap();
+        let light = vars(&json, "light");
+        let dark = vars(&json, "dark");
+        for key in SHELL_KEYS {
+            assert_eq!(light[*key], dark[*key], "{key} for {light_id:?}");
+        }
+        assert_ne!(
+            light["background"], dark["background"],
+            "light canvas background must stay light"
+        );
+        assert_ne!(
+            light["surface"], dark["surface"],
+            "light surface must stay light"
+        );
+    }
 }

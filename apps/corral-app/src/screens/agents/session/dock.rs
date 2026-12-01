@@ -24,7 +24,7 @@ use crate::ui::kit::button::{ButtonKind, button, menu_trigger};
 use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::overlay::counted;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_TEXT, Token, color, scrim};
 
 use super::super::run;
 use super::body::conversation;
@@ -606,7 +606,7 @@ fn row_menu(app: AppState, item: &QueueItem) -> AnyElement {
         .collect();
     menu()
         .popup_style(popup(app.form))
-        .backdrop_style(|s| s.bg(color(Token::Shell).opacity(0.5)))
+        .backdrop_style(|s| s.bg(scrim().opacity(0.5)))
         .on_open_change(counted(app))
         .trigger(menu_trigger(
             app,

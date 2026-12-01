@@ -13,7 +13,7 @@ use crate::model::session::transcript::{Tool, ToolView};
 use crate::state::AppState;
 use crate::ui::kit::marks::hue_ink;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_MONO, Token, color};
+use crate::ui::tokens::{FONT_MONO, TYPE_MICRO, Token, color};
 
 use super::super::run;
 use super::cell_lines;
@@ -59,12 +59,12 @@ fn view_link(app: AppState, link: &ToolView, id: &str) -> AnyElement {
     let words = text(link.label)
         .flex_shrink_0()
         .number_of_lines(1u32)
-        .text_color(color(Token::Ink2))
+        .text_color(color(Token::AccentInk))
         .font_weight(FontWeight::SEMIBOLD);
     let words = if app.form == Form::Terminal {
         words.font_weight(FontWeight::BOLD)
     } else {
-        words.font_family(FONT_MONO).text_size(px(11.0))
+        words.font_family(FONT_MONO).text_size(px(TYPE_MICRO))
     };
     view()
         .flex_shrink_0()

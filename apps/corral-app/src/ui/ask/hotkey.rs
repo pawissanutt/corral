@@ -16,7 +16,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::button::{ButtonKind, button};
 use crate::ui::kit::overlay::{Modal, modal};
 use crate::ui::kit::text::dim;
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color, tone};
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color, scrim, tone};
 
 /// The window's width on the illustrated desktop (`.win10 .hkwin`).
 const WIDTH: f32 = 720.0;
@@ -92,7 +92,7 @@ fn desktop(app: AppState) -> AnyElement {
         .border_1()
         .border_color(color(Token::Rule2))
         .shadow_2xl()
-        .shadow_color(color(Token::Shell))
+        .shadow_color(scrim())
         .child(head(app))
         .child(view().px(px(14.0)).child(content(app)))
         .child(foot());
@@ -100,7 +100,7 @@ fn desktop(app: AppState) -> AnyElement {
         .inset_0()
         .items_center()
         .pt(px(TOP))
-        .bg(color(Token::Shell).opacity(0.55))
+        .bg(scrim().opacity(0.55))
         .child(panel)
         .into_element()
 }

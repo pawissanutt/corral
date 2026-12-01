@@ -13,7 +13,7 @@ use crate::state::AppState;
 use crate::ui::atoms::control_height;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::button::{ButtonKind, button};
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, RADIUS_SM, RADIUS_XS, Token, color};
 
 const CLOSE_SIZE: f32 = 20.0;
 const TAB_GAP: f32 = 2.0;
@@ -40,7 +40,15 @@ pub(super) fn strip(app: AppState) -> AnyElement {
                     test_id: "dock-tab-ask".into(),
                     label: dock::ASK_TAB.into(),
                     spoken: dock::ASK_TAB.into(),
-                    lead: icon(Icon::Ask, 13.0, color(Token::Ink2)),
+                    lead: dynamic(move || {
+                        let ink = if ask.get() {
+                            Token::AccentInk
+                        } else {
+                            Token::Ink2
+                        };
+                        icon(Icon::Ask, 13.0, color(ink))
+                    })
+                    .into_element(),
                     dim: false,
                 },
                 move || ask.get(),
@@ -94,7 +102,7 @@ pub(super) fn strip(app: AppState) -> AnyElement {
         .h(px(control_height(38.0)))
         .pl(px(6.0))
         .pr(px(6.0))
-        .bg(color(Token::Surface))
+        .bg(color(Token::BgSunk))
         .border_b(px(1.0))
         .border_b_color(color(Token::Rule))
         .child(
@@ -197,7 +205,7 @@ fn tab(
             .flex_none()
             .items_center()
             .justify_center()
-            .rounded(px(4.0))
+            .rounded(px(RADIUS_XS))
             .hover(|s| s.bg(color(Token::Hover)))
             .child(icon(Icon::Close, 10.0, color(Token::Ink3)))
     });
@@ -213,13 +221,20 @@ fn tab(
     frame
         .h(px(control_height(30.0)))
         .pr(px(if close.is_some() { 4.0 } else { 0.0 }))
-        .rounded_t(px(6.0))
+        .rounded_t(px(RADIUS_SM))
+        .bg(move || {
+            if chosen() {
+                color(Token::Surface)
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
         .border_b(px(2.0))
         .border_b_color(move || {
             if chosen() {
-                color(Token::Ink)
+                color(Token::AccentInk)
             } else {
-                color(Token::Surface)
+                color(Token::BgSunk)
             }
         })
         .hover(|s| s.bg(color(Token::Hover)))
