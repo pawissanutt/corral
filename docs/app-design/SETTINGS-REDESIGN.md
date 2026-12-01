@@ -91,6 +91,8 @@ One table, one row per job, in the order the engine resolves it:
 Each row shows the resolved profile, its harness, model and effort, and a *from* chip
 (`set here`, `inherited from startup.profile`, `built-in`). Changing a row edits that key in
 the draft. The task-worker row expands into the routing order with a link to Task routing.
+Pickers for jobs only Pi runs (Ask and Chat, terminal sessions, Build review) list other
+profiles disabled with "needs Pi", per each kind's jobs (`model/settings/kinds.rs`).
 
 ### Profiles
 
@@ -99,6 +101,8 @@ The list beside the profile, as today, plus:
 - **Used by**, always visible: startup roles, routing rules, projects, the workspace default,
   configs that list it as a child or reviewer. Each opens its source. Remove and Rename
   offer to update the references in the same draft ("Rename and update 4 references").
+  Only keys that name the profile count and are rewritten; an inherited use (Build
+  following `startup.profile`) is shown under Used by but follows its source.
 - **Resolved** toggle: every field with its effective value and source — own value,
   `extends <parent>`, a file of the set (`config/agents.toml`), or corral's built-in. This
   is what `corral-next profiles resolve` prints, shown in place.
@@ -142,7 +146,8 @@ Delegation hints get no tester: their matching is a model's judgement.
 
 - **One draft for all Workspace sections.** Every edit, including Skills switches, Hosted
   tools routes and startup defaults, joins the draft. The pinned bar reads "3 unsaved
-  changes in 2 files · Review · Discard · Save".
+  changes in 2 files · Review · Discard · Save". A change is one changed key, or one added
+  or removed entry (a profile, config or routing rule) counted once.
 - **Review** opens a diff per file of the set (corral.toml, `config/*.toml`), each hunk
   linking back to its field. Save sends the draft once, as today; a refusal keeps the
   reasons on their fields.
@@ -198,5 +203,10 @@ Each phase lands alone; phase 1 removes the ten-tab strip and is the largest sin
 - Does Overview replace Settings' default landing, or does Settings reopen the last
   section as today (`corral.settings` preference)? Proposal: last section, Overview first
   on a fresh device.
+- What does Ask and Chat use when `startup.ask_profile` is absent? The guide does not say;
+  the app reads corrald's `SettingsSnapshot.ask_chat_profile`. Who runs what should show
+  that served value and its source, which the mockup labels only "built-in".
+- The mockup's tester evaluates rules in the page; the target asks corrald
+  (`config.route_preview`), as above.
 - Should routing labels (`[routing_labels.<label>]`) get their own editor under Task routing? Today
   only the board shows them.
