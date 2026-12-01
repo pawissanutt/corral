@@ -21,6 +21,20 @@ The owner decided on 2026-11-30:
 - **One way to start a child.** `task` starts every child a model chooses to start and
   `agent_wait` collects it. The `explore` and `corral_expert` tools are removed, not kept
   as wrappers.
+- **Reusable configuration is `[configs.<name>]`**: one per profile, no inline overrides,
+  single-level `extends`, under that name.
+- **One merged file set** where file names carry no meaning.
+- **No prompt text in a profile.** The `role` text of `[build.profiles]` is dropped.
+- **No raw `provider/model` for children** in any role: every child is in `children` or
+  is `default`.
+- **Chat gains named children** from its profile's config.
+- **Bare sessions need `corral-next`** to resolve a profile; without it a session runs
+  with no profile and no config and says why.
+- **The startup picker saves a profile**, and a raw model stays a per-launch override.
+- **Built-in profiles stay.**
+
+Implementation follows the wave order of the approved build plan, which lands all phases
+together on one branch, rather than the phase order in section 6.
 
 Not changing: which harness may do which job (ACP reviewers, ACP chat and ACP automation
 stay refused for their recorded reasons), role authority, and task routing rules.
@@ -560,40 +574,13 @@ Rename `SummaryProfile` and `ResearchProfile` in whichever phase touches those f
 
 ## 7. Open questions
 
-1. **Shape of reusable configuration.** Recommended and not yet confirmed: `[configs]` as
-   above, one per profile, no inline overrides, single-level `extends`. The alternatives
-   are a separate named set per topic (an MCP set, a skill set, a fallback set), which
-   reuses more finely but gives a profile six references instead of one, and everything
-   inline on the profile with sharing only through `extends`. The table name is open too:
-   "config" also means the files and the `corral-next config` command.
-2. **Settings that restrict.** Absent means none. For settings that add access that is the
+The other questions this section listed are now decisions (see the top of this document).
+
+1. **Settings that restrict.** Absent means none. For settings that add access that is the
    safe side. `bash_rules` and `hooks` restrict, so a profile without a config runs under
    the host's fixed bash rules only, and so does a profile whose config omits them.
    Recommended: `config check` lists every launchable Pi profile that has no config or
    whose config sets no `bash_rules` while another config does.
-3. **Bare sessions.** A `corral-pi build` outside a workspace reads `.corral-next/pi.toml`
-   at the Git top level without the `corral-next` binary. With one resolver in the engine
-   it needs that binary to resolve profiles and configs. Recommended: require it, and a
-   bare session without it runs the built-in `pi` profile with no config and says why. The
-   alternative is a second resolver in TypeScript held to shared test vectors. Whether the
-   two binaries always install together is not confirmed.
-4. **Saving a raw model as a default.** The terminal startup picker saves a catalog model
-   today. With `[startup].profile` it would save a profile. Recommended: the picker lists
-   profiles first, a raw model remains a per-launch override, and "save as profile" creates
-   one. This changes a daily interaction and needs the owner's agreement.
-5. **Built-in profiles.** `omo`, `omp`, `claude`, `pi` and `generic` are profiles named
-   after harnesses, and the built-in default is `omp-sol`. Whether to keep shipping them is
-   separate from this design and not decided here.
-6. **No prompt text in a profile.** Recommended, not yet confirmed by the owner. The cost
-   is that `role` text delivered to Build children today is lost and a per-model nudge has
-   no home; if one proves necessary it returns as a field that applies to every child of
-   that profile in every role.
-7. **File model.** Recommended and not yet confirmed: one merged set where files carry no
-   meaning. The alternative is fixed files, one per topic, which is less code in the app
-   but makes every later split a migration.
-8. **Raw models for children.** Build and chat may start a child on a raw
-   `provider/model` today; a worker may not. Recommended: every child is in `children` or
-   is `default`, in every role, so the explicit list is the whole boundary.
 
 ## Not audited
 
