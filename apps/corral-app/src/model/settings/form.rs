@@ -123,9 +123,8 @@ const RULE_KEYS: [&str; 6] = [
     "project",
     "profile",
 ];
-const WORKSPACE: [(&str, &str); 7] = [
+const WORKSPACE: [(&str, &str); 6] = [
     ("limits", "running"),
-    ("defaults", "profile"),
     ("defaults", "base"),
     ("defaults", "max_rounds"),
     ("defaults", "branch_prefix"),
@@ -216,7 +215,7 @@ pub fn shape(editor: &Editor, feed: &Feed) -> Shape {
     };
     let profiles = document::names(&doc, "profiles");
     let (note, entries, groups, empty) = match editor.part {
-        Part::Workspace => (None, None, workspace(&profiles), None),
+        Part::Workspace => (None, None, workspace(), None),
         // Who runs what draws its own page (`screens/settings/who_runs.rs`), not a form.
         Part::Who => (None, None, Vec::new(), None),
         Part::Artifacts => (
@@ -272,7 +271,7 @@ pub fn shape(editor: &Editor, feed: &Feed) -> Shape {
     }
 }
 
-fn workspace(profiles: &[String]) -> Vec<Group> {
+fn workspace() -> Vec<Group> {
     let path = |table: &str, key: &str| Path::of(&[table, key]);
     vec![
         Group {
@@ -291,8 +290,6 @@ fn workspace(profiles: &[String]) -> Vec<Group> {
             title: Some("Defaults".into()),
             rule: None,
             fields: vec![
-                field(path("defaults", "profile"), "profile", Kind::Text)
-                    .offer("Profiles", profiles.to_vec()),
                 field(path("defaults", "base"), "base", Kind::Text),
                 field(
                     path("defaults", "max_rounds"),
@@ -559,6 +556,7 @@ fn routing(doc: &DocumentMut, profiles: &[String]) -> Vec<Group> {
 pub fn anchors(doc: &DocumentMut) -> Vec<Path> {
     let mut anchors: Vec<Path> = WORKSPACE
         .iter()
+        .chain(&super::who_runs::KEYS)
         .map(|(table, key)| Path::of(&[table, key]))
         .chain(ARTIFACTS.iter().map(|key| Path::of(&["artifacts", key])))
         .collect();
@@ -609,6 +607,7 @@ pub fn locate(path: &Path) -> Option<(Part, Option<String>, Option<&'static str>
         [Seg::Key(root), Seg::Key(section), Seg::Key(id), ..] if root == "automation" => {
             Some((Part::Automations, Some(format!("{section}: {id}")), None))
         }
+        _ if super::who_runs::shows(path) => Some((Part::Who, None, super::who_runs::label(path))),
         [Seg::Key(root), Seg::Key(key)] => {
             let part = match root.as_str() {
                 "artifacts" => Part::Artifacts,

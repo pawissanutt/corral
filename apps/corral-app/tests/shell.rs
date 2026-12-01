@@ -28,6 +28,8 @@ mod places;
 mod settings_search;
 #[path = "shell/timeline.rs"]
 mod timeline;
+#[path = "shell/who_runs.rs"]
+mod who_runs;
 #[path = "shell/work.rs"]
 mod work;
 

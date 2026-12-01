@@ -234,3 +234,94 @@ fn removing_a_line_or_a_pair_hands_the_focus_to_what_takes_its_place() {
     state.edit_config(Edit::Pair(env.clone(), "B".into(), None));
     assert_eq!(state.config.added, Some(env), "the new name's field");
 }
+
+/// Build's No default was an empty text edit, which removes `startup.build_profile`, so Build
+/// silently went back to inheriting `startup.profile`.
+#[test]
+fn no_default_writes_an_empty_string_where_empty_text_removes_the_key() {
+    let key = Path::of(&["startup", "build_profile"]);
+    let mut editor = Editor {
+        draft: "[startup]\nprofile = 'main'\nbuild_profile = 'main'\n".into(),
+        ..Editor::default()
+    };
+    editor
+        .apply(&Edit::Startup(startup::Change::Empty(key.clone())))
+        .unwrap();
+    let doc = document::parse(&editor.draft).unwrap();
+    assert_eq!(
+        document::get(&doc, &key).and_then(|item| item.as_str()),
+        Some("")
+    );
+    editor
+        .apply(&Edit::Text(key.clone(), String::new()))
+        .unwrap();
+    let doc = document::parse(&editor.draft).unwrap();
+    assert!(document::get(&doc, &key).is_none());
+}
+
+/// A Who runs what pick must edit its own row's key in the shared draft, and a Build review
+/// pick must leave a set the engine accepts: the reviewer listed among its children, an
+/// inherited delegation table copied whole rather than replaced by a one-key table.
+#[test]
+fn who_runs_what_picks_edit_each_rows_key_in_the_draft() {
+    use super::super::who_runs::{self, Job, Pick};
+    let file = "[startup]\nprofile = 'main'\n\n[profiles.main]\nharness = 'pi'\nconfig = 'coding'\n\n[configs.base.delegation]\nchildren = ['scout']\nmode = 'proactive'\n\n[configs.coding]\nextends = 'base'\n";
+    let mut state = State::default();
+    let mut feed = Feed::default();
+    state.open_config();
+    answered(&mut state, &mut feed, Some(file), None);
+    let pick = |state: &mut State, job: Job, pick: Pick| {
+        let doc = document::parse(&state.config.view()).unwrap();
+        let row = who_runs::table(&doc, &feed)
+            .into_iter()
+            .find(|row| row.job == job)
+            .unwrap();
+        state.edit_config(row.edit(&pick).unwrap());
+        document::parse(&state.config.view()).unwrap()
+    };
+    let text = |doc: &DocumentMut, keys: &[&str]| {
+        document::get(doc, &Path::of(keys))
+            .and_then(|item| item.as_str())
+            .map(str::to_owned)
+    };
+    let main = || Pick::Profile("main".into());
+    for (job, keys) in [
+        (Job::AskChat, ["startup", "ask_profile"]),
+        (Job::TaskWorkers, ["defaults", "profile"]),
+        (Job::BuildApp, ["startup", "build_profile"]),
+    ] {
+        let doc = pick(&mut state, job, main());
+        assert_eq!(text(&doc, &keys).as_deref(), Some("main"), "{job:?}");
+    }
+    let doc = pick(&mut state, Job::BuildApp, Pick::NoDefault);
+    assert_eq!(
+        text(&doc, &["startup", "build_profile"]).as_deref(),
+        Some("")
+    );
+    let doc = pick(&mut state, Job::BuildApp, Pick::Default);
+    assert_eq!(text(&doc, &["startup", "build_profile"]), None);
+    assert_eq!(text(&doc, &["startup", "profile"]).as_deref(), Some("main"));
+
+    let doc = pick(&mut state, Job::BuildReview, main());
+    let delegation = ["configs", "coding", "delegation"];
+    let at = |key: &str| Path::of(&[delegation[0], delegation[1], delegation[2], key]);
+    assert_eq!(
+        document::get(&doc, &at("review_child")).and_then(|item| item.as_str()),
+        Some("main")
+    );
+    assert_eq!(
+        document::lines(document::get(&doc, &at("children"))),
+        ["scout", "main"]
+    );
+    assert_eq!(
+        document::get(&doc, &at("mode")).and_then(|item| item.as_str()),
+        Some("proactive")
+    );
+    assert_eq!(
+        document::lines(document::get(
+            &doc,
+            &Path::of(&["configs", "base", "delegation", "children"])
+        )),
+        ["scout"]
+    );
+}

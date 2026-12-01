@@ -28,6 +28,9 @@ pub const LOGIN_COMMAND: &str = "corral-pi login --provider openai-codex";
 pub const CHILD_NOTE: &str = "The profiles each config lets a parent delegate to, in task workers, chats and build sessions. They do not change the parent's own model.";
 pub const PROFILES_NOTE: &str = "Task profiles select a harness for dispatch. This list reflects the corral.toml draft, including built-in profiles not overridden in the draft.";
 pub const PI_PROFILE_NOTE: &str = "A profile on a Pi harness takes a provider/model selector as its model, an effort if needed, and one config.";
+/// Said where the app's startup defaults were: they are edited with every job's profile now.
+pub const STARTUP_MOVED: &str =
+    "The Ask, Chat and Build profiles the app starts with are chosen in Agents › Who runs what.";
 const PI_PATH: &str = ".corral-next/corral.toml";
 /// Where a config's children are named.
 pub const CHILD_TABLE: &str = "[configs.<name>.delegation] children";
@@ -486,11 +489,19 @@ impl Facts {
         self.kind == Some(Kind::Pi)
     }
 
+    /// The profiles on this runtime by name, the first three and how many more.
     pub fn usage(&self) -> String {
+        const NAMED: usize = 3;
+        let names: Vec<&str> = self
+            .profiles
+            .iter()
+            .take(NAMED)
+            .map(|profile| profile.name.as_str())
+            .collect();
         match self.profiles.len() {
-            0 => "No task profiles".into(),
-            1 => "1 task profile".into(),
-            n => format!("{n} task profiles"),
+            0 => "No profiles".into(),
+            n if n > NAMED => format!("{} +{}", names.join(", "), n - NAMED),
+            _ => names.join(", "),
         }
     }
 }

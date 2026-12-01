@@ -2,11 +2,37 @@
 
 use toml_edit::{DocumentMut, Item};
 
-use super::document::{self, Path};
+use super::document::{self, Path, Seg};
+use super::editor::Edit;
+use super::editor::startup::Change;
 use super::kinds::{self, Catalog, Kind};
 use super::resolved::{Profile, config_item};
 use super::{configs, routing};
 use crate::model::daemon::Feed;
+
+/// The keys Who runs what edits, which `form` anchors and locates here (a Build review child
+/// is a set's key, shown in Capability sets).
+pub const KEYS: [(&str, &str); 4] = [
+    ("startup", "ask_profile"),
+    ("startup", "build_profile"),
+    ("startup", "profile"),
+    ("defaults", "profile"),
+];
+
+/// Whether a key shows in Who runs what: one of [`KEYS`] or any other `startup` key.
+pub fn shows(path: &Path) -> bool {
+    match path.0.as_slice() {
+        [Seg::Key(root), Seg::Key(key)] => {
+            root == "startup" || KEYS.contains(&(root.as_str(), key.as_str()))
+        }
+        _ => false,
+    }
+}
+
+/// The owner's words for such a key, as a refusal places it.
+pub fn label(path: &Path) -> Option<&'static str> {
+    Some(super::labels::label(path).map_or("Value", |label| label.title))
+}
 
 /// A row of Who runs what, not a request to launch a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +53,26 @@ impl Job {
             Self::Terminal => "Terminal chat, Build, Code",
             Self::TaskWorkers => "Task workers",
             Self::BuildReview => "Build review",
+        }
+    }
+
+    /// The job's word in test ids: `who-<slug>`, `btn-who-<slug>`, `seg-who-<slug>-<value>`.
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::AskChat => "ask",
+            Self::BuildApp => "build",
+            Self::Terminal => "terminal",
+            Self::TaskWorkers => "workers",
+            Self::BuildReview => "review",
+        }
+    }
+
+    /// The job in a terminal's one line, at most 17 Cells, so an 80-column terminal keeps room
+    /// for the runtime.
+    pub const fn short(self) -> &'static str {
+        match self {
+            Self::Terminal => "Terminal sessions",
+            job => job.label(),
         }
     }
 
@@ -63,6 +109,18 @@ impl Source {
             Self::Unset => "unset",
         }
     }
+
+    /// The chip in a terminal's one line per job.
+    pub const fn short(&self) -> &'static str {
+        match self {
+            Self::Set(_) => "set",
+            Self::InheritedStartup => "inherits",
+            Self::Daemon => "corrald",
+            Self::BuiltIn => "built-in",
+            Self::ExplicitNone => "none",
+            Self::Unset => "unset",
+        }
+    }
 }
 
 /// One job's profile and runtime facts. Task workers shows only its workspace fallback here;
@@ -96,7 +154,139 @@ impl Row {
             Job::BuildReview => "No default Build review profile",
         }
     }
+
+    /// The profile's runtime, model and effort, those it names: `pi · openai/gpt-5 · high`.
+    pub fn runtime(&self) -> Option<String> {
+        let parts: Vec<&str> = [&self.harness, &self.model, &self.effort]
+            .into_iter()
+            .filter_map(|part| part.as_deref())
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+
+    /// The pick the row's picker shows as chosen.
+    pub fn chosen(&self) -> Pick {
+        match (&self.source, &self.profile) {
+            (Source::ExplicitNone, _) => Pick::NoDefault,
+            (Source::Set(_), Some(name)) => Pick::Profile(name.clone()),
+            _ => Pick::Default,
+        }
+    }
+
+    /// The draft edit a pick makes: the row's key names the profile, or is removed (its default
+    /// applies), or for Build (app) holds `""` (no default). A Build review pick names the
+    /// Build profile's set's review child. None for a row without a key.
+    pub fn edit(&self, pick: &Pick) -> Option<Edit> {
+        let key = self.key.clone()?;
+        if self.job == Job::BuildReview {
+            let set = match key.0.get(1) {
+                Some(Seg::Key(set)) => set.clone(),
+                _ => return None,
+            };
+            let profile = match pick {
+                Pick::Profile(name) => Some(name.clone()),
+                Pick::Default | Pick::NoDefault => None,
+            };
+            return Some(Edit::Startup(Change::ReviewChild { set, profile }));
+        }
+        Some(match pick {
+            Pick::Profile(name) => Edit::Text(key, name.clone()),
+            Pick::Default => Edit::Text(key, String::new()),
+            Pick::NoDefault if self.job == Job::BuildApp => Edit::Startup(Change::Empty(key)),
+            Pick::NoDefault => return None,
+        })
+    }
 }
+
+/// What a row's picker chooses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pick {
+    Profile(String),
+    /// No key: what the job falls back to applies (for Build (app), `startup.profile`).
+    Default,
+    /// Build (app) only: no default profile, so each Build asks.
+    NoDefault,
+}
+
+/// One entry of a row's picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub pick: Pick,
+    pub label: String,
+    /// Why a profile cannot run this job; such an entry shows but cannot be chosen.
+    pub reason: Option<String>,
+}
+
+impl Offer {
+    /// The value's word in `seg-who-<job>-<value>`: the profile, `default` or `none`.
+    pub fn slug(&self) -> &str {
+        match &self.pick {
+            Pick::Profile(name) => name,
+            Pick::Default => "default",
+            Pick::NoDefault => "none",
+        }
+    }
+}
+
+/// A row's picker: its fallback first (Build (app): inherit, then no default), then every
+/// profile, those its job cannot run disabled with the reason.
+pub fn offers(view: &DocumentMut, feed: &Feed, row: &Row) -> Vec<Offer> {
+    let fallback = |label: String, pick| Offer {
+        pick,
+        label,
+        reason: None,
+    };
+    let mut offers = match row.job {
+        Job::BuildApp => {
+            let terminal = document::get(view, &Path::of(&["startup", "profile"]))
+                .and_then(nonempty_name)
+                .unwrap_or("none");
+            vec![
+                fallback(
+                    format!("Inherit startup.profile ({terminal})"),
+                    Pick::Default,
+                ),
+                fallback("No default · ask at launch".into(), Pick::NoDefault),
+            ]
+        }
+        Job::AskChat => {
+            let served = feed
+                .settings
+                .as_ref()
+                .and_then(|settings| settings.ask_chat_profile.as_deref())
+                .filter(|name| !name.is_empty());
+            let label = served.map_or_else(
+                || "Corrald's default".to_owned(),
+                |name| format!("Corrald's default ({name})"),
+            );
+            vec![fallback(label, Pick::Default)]
+        }
+        Job::Terminal => vec![fallback("Corral Pi defaults".into(), Pick::Default)],
+        Job::TaskWorkers => vec![fallback("Built-in default".into(), Pick::Default)],
+        Job::BuildReview => vec![fallback(
+            "Default · parent's launch model".into(),
+            Pick::Default,
+        )],
+    };
+    offers.extend(choices(view, feed, row.job).into_iter().map(|choice| {
+        let label = match &choice.reason {
+            Some(reason) => format!("{} · {reason}", choice.name),
+            None => choice.name.clone(),
+        };
+        Offer {
+            pick: Pick::Profile(choice.name),
+            label,
+            reason: choice.reason,
+        }
+    }));
+    offers
+}
+
+/// Said in a Build review row with no set to hold a reviewer: no Pi Build profile, or one
+/// without a capability set.
+pub const NO_SET_SHORT: &str = "default · no set";
+/// [`NO_SET_SHORT`] in full, where a row has room.
+pub const NO_SET: &str = "The reviewer is the Build profile's capability set's review_child. Choose a Pi Build profile with a set to pick one.";
 
 /// The effective startup choices in job order, using draft edits over served defaults.
 pub fn table(view: &DocumentMut, feed: &Feed) -> Vec<Row> {

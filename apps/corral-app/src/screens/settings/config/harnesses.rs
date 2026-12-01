@@ -19,7 +19,6 @@ use crate::ui::kit::text::h3_flush;
 use crate::ui::term;
 use crate::ui::tokens::{Token, color};
 
-mod pi_app_startup;
 mod pi_hosted_tool_models;
 pub(super) mod pi_hosted_tools;
 
@@ -297,7 +296,7 @@ fn setup(
             ],
         ));
         parts.push(space(app, 10.0));
-        parts.push(pi_app_startup::panel(app));
+        parts.push(startup_pointer(app));
         parts.push(space(app, 10.0));
     } else {
         parts.push(command(app, item, live));
@@ -311,6 +310,30 @@ fn setup(
         parts.push(command(app, item, live));
     }
     view().min_w(px(0.0)).children(parts).into_element()
+}
+
+/// Where the app's Ask, Chat and Build defaults are chosen now: Who runs what
+/// (`btn-config-who`), which edits them in the draft.
+fn startup_pointer(app: AppState) -> AnyElement {
+    view()
+        .min_w(px(0.0))
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(if app.form == Form::Terminal {
+            term::cells(1.0)
+        } else {
+            px(8.0)
+        })
+        .child(cell(app, harnesses::STARTUP_MOVED, Token::Ink3, false))
+        .child(button(
+            app,
+            "Who runs what",
+            ButtonKind::Quiet,
+            "btn-config-who",
+            move || app.show_part(Part::Who),
+        ))
+        .into_element()
 }
 
 fn hero(app: AppState, item: &Entry, selected: Memo<Facts>) -> AnyElement {

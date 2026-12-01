@@ -197,6 +197,8 @@ pub enum Edit {
     /// Adds or removes one delegation route of the named config.
     Route(String, super::configs::RouteEdit),
     Automation(super::automation::Change),
+    /// Who runs what's edits a text edit cannot make: an explicit empty string, a review child.
+    Startup(startup::Change),
     /// The whole file, from the plain-text view.
     File(String),
 }
@@ -406,6 +408,7 @@ impl Editor {
             }
             Edit::Route(name, edit) => self.route(&mut doc, name, edit),
             Edit::Automation(change) => super::automation::apply(&mut doc, change),
+            Edit::Startup(change) => startup::apply(&mut doc, change),
             Edit::File(_) => {}
         }
         *self.text_mut(target) = doc.to_string();
@@ -698,13 +701,14 @@ impl State {
                     | Edit::Typed(path, ..)
                     | Edit::Switch(path, _)
                     | Edit::List(path, _)
-                    | Edit::Pair(path, ..) => Some(path),
+                    | Edit::Pair(path, ..) => Some(path.clone()),
+                    Edit::Startup(change) => Some(change.key()),
                     _ => None,
                 };
                 if let Some(path) = changed {
                     self.config
                         .reasons
-                        .retain(|reason| reason.at.as_ref() != Some(path));
+                        .retain(|reason| reason.at.as_ref() != Some(&path));
                 }
                 self.config.problem = None;
             }
@@ -862,6 +866,7 @@ pub fn on_disk(problem: &ConfigProblem) -> String {
 
 mod files;
 mod rename;
+pub mod startup;
 pub use files::{MAIN, SetFile};
 
 #[cfg(test)]

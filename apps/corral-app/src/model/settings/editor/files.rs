@@ -152,6 +152,7 @@ impl Editor {
             Edit::RemoveEntry(part, name) => key(&[part.root().unwrap_or_default(), name]),
             Edit::Rules(_) => key(&["routing"]),
             Edit::Route(name, _) => key(&["configs", name, "delegation"]),
+            Edit::Startup(change) => change.key().0,
             Edit::Automation(change) => change.scope().0,
         };
         self.holder(&path)
