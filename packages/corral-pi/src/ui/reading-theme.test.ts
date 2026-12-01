@@ -5,6 +5,8 @@ import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { setThemeInstance } from "../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 // What the TUI writes for a rendered row (tabs drawn as three columns); the package does not export it.
 import { normalizeTerminalOutput } from "../../node_modules/@earendil-works/pi-tui/dist/utils.js";
+// Pi's deferred highlight.js grammars, which hold the languages Limn lacks.
+import { loadAllHighlightLanguages } from "../../node_modules/@earendil-works/pi-coding-agent/dist/utils/syntax-highlight.js";
 import { ansi, resolvePalette, type PanelPalette } from "./appearance.ts";
 import { panelTheme } from "./panels-theme.ts";
 import { canvasInk, DEFAULT_READING, installReadingHooks, setReading, setReadingPalette, type MarkdownStyle } from "./reading-theme.ts";
@@ -122,6 +124,20 @@ test("Quiet reads headings and code in body ink but keeps cues and personal mark
   expect(rows.get("Plan")).not.toContain(ansi(roles.markdown_heading));
   expect(rows.get("const name = \"corral\";")).not.toContain(ansi(canvasInk("corral-dark", "syntax_string")));
   expect(rows.get("Warning: review the docs.")).toContain(ansi(roles.personal_mark_background, true));
+});
+
+test("a fence's multiline comment closes its ink on every row; Pi paints a language Limn lacks; unknown stays plain", async () => {
+  await loadAllHighlightLanguages();
+  paint(DARK, "colorful");
+  const comment = ansi(canvasInk("corral-dark", "syntax_comment")), string = ansi(canvasInk("corral-dark", "syntax_string"));
+  const rows = rowsOf("```ts\n/* one\ntwo */ const a = 1;\n```\n\nafter");
+  for (const key of ["/* one", "two */ const a = 1;"]) {
+    expect(rows.get(key)).toContain(comment);
+    expect(rows.get(key)!.trimEnd().endsWith("\x1b[39m")).toBeTrue();
+  }
+  expect(rows.get("after")).not.toContain(comment);
+  expect(rowsOf("```coffeescript\nx = \"corral\"\n```").get("x = \"corral\"")).toContain(string);
+  expect(rowsOf("```nolang\nx = \"corral\"\n```").get("x = \"corral\"")).not.toContain(string);
 });
 
 test("tool rows keep highlighted code plain: syntax inks paint Markdown fences only", () => {

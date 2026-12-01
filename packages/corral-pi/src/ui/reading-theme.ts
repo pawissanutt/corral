@@ -3,6 +3,8 @@
 // Markdown theme: no text is added to a message, a prompt, the stored transcript or a copy.
 import { highlightCode, setMarkdownThemeHooks } from "@earendil-works/pi-coding-agent";
 import type { MarkdownInlineMark, MarkdownMarkContext } from "@earendil-works/pi-tui";
+import { eachToken, KIND_COUNT, TokenKind, type Grammar, type Registry } from "limn-hl";
+import { all as allLanguages } from "limn-hl/lang";
 import { ansi, contrastRatio, PACKAGED, type PanelPalette } from "./appearance.ts";
 import { tokenMarks, type MarkKind } from "./reading-marks.ts";
 import { themeCatalog, type ThemeRole } from "./theme-catalog.ts";
@@ -58,10 +60,81 @@ export function markdownInks(p: PanelPalette, style: MarkdownStyle = reading.mar
 }
 
 let fence = false;
-/** True only while a Markdown fence is highlighted: tool rows (read, write) keep their code plain. */
+/** True only while Pi highlights a Markdown fence: tool rows (read, write) keep their code plain. */
 export function highlightingFence(): boolean { return fence; }
-/** Markdown's fence highlighter: Pi's, with syntax inks enabled for its duration. Unknown languages stay plain code. */
+
+/** The theme role each Limn token kind paints with; `undefined` reads in the fence's own code ink. */
+const KIND_ROLE: Readonly<Record<TokenKind, ThemeRole | undefined>> = {
+  [TokenKind.Plain]: undefined, [TokenKind.Keyword]: "syntax_keyword", [TokenKind.Type]: "syntax_type",
+  [TokenKind.Constant]: "syntax_number", [TokenKind.Number]: "syntax_number", [TokenKind.String]: "syntax_string",
+  [TokenKind.Escape]: "syntax_string", [TokenKind.Comment]: "syntax_comment", [TokenKind.Func]: "syntax_function",
+  [TokenKind.Variable]: "syntax_variable", [TokenKind.Property]: "syntax_variable", [TokenKind.Operator]: "syntax_operator",
+  [TokenKind.Punctuation]: "syntax_punctuation", [TokenKind.Section]: "markdown_heading",
+  [TokenKind.Inserted]: "diff_added_text", [TokenKind.Deleted]: "diff_removed_text", [TokenKind.Error]: undefined,
+};
+let limnRegistry: Registry | undefined;
+let fenceInks: { palette: PanelPalette; opens: readonly string[] } | undefined;
+/** Each token kind's opening SGR under `p`, by kind; "" where the kind reads in the fence's code ink. */
+function inksFor(p: PanelPalette): readonly string[] {
+  if (fenceInks?.palette === p) return fenceInks.opens;
+  const code = canvasInk(p.id, "code_text");
+  const opens = Array.from({ length: KIND_COUNT }, (_, kind) => {
+    const role = KIND_ROLE[kind as TokenKind];
+    const ink = role === undefined ? code : canvasInk(p.id, role);
+    return ink === code ? "" : ansi(ink);
+  });
+  fenceInks = { palette: p, opens };
+  return opens;
+}
+
+/**
+ * One styled row per source line. Each ink run opens and closes on its own row, so a multiline comment or string, a
+ * wrapped row, a copy and the prose after the fence never inherit an ink left open. Adjacent pieces in one ink share a
+ * run, and blank space between them joins it (a space shows no ink), which keeps rows short for Markdown to wrap.
+ */
+function limnLines(code: string, grammar: Grammar, registry: Registry, opens: readonly string[]): string[] {
+  const lines: string[] = [];
+  let row = "", pos = 0, newline = code.indexOf("\n"), runStart = 0, runOpen = "";
+  const flush = () => {
+    if (pos > runStart) row += runOpen ? `${runOpen}${code.slice(runStart, pos)}\x1b[39m` : code.slice(runStart, pos);
+    runStart = pos;
+  };
+  const blank = (start: number, end: number) => {
+    for (let i = start; i < end; i++) { const c = code.charCodeAt(i); if (c !== 32 && c !== 9) return false; }
+    return true;
+  };
+  const add = (end: number, open: string) => {
+    while (pos < end) {
+      if (newline !== -1 && newline < pos) newline = code.indexOf("\n", pos);
+      const stop = newline === -1 || newline >= end ? end : newline;
+      if (stop > pos && open !== runOpen && !(open === "" && blank(pos, stop))) { flush(); runOpen = open; }
+      pos = stop;
+      if (stop === end) break;
+      flush(); lines.push(row); row = ""; pos = runStart = stop + 1; runOpen = "";
+    }
+  };
+  eachToken(code, grammar, registry, tok => {
+    if (tok.start > pos) add(tok.start, "");
+    if (tok.end > pos) add(tok.end, opens[tok.kind] ?? "");
+  });
+  add(code.length, "");
+  flush();
+  lines.push(row);
+  return lines;
+}
+
+/**
+ * Markdown's fence highlighter. Limn paints a language it knows in the palette's syntax roles; Pi highlights a known
+ * language Limn lacks; untagged and unknown code stays plain. Quiet and the terminal's default colours draw no syntax
+ * inks, so their fences skip tokenizing altogether. Tool rows and diffs keep Pi's own highlighter.
+ */
 export function highlightFence(code: string, lang?: string): string[] {
+  if (!lang || reading.markdown === "quiet" || palette.ink !== "catalog") return code.split("\n");
+  limnRegistry ??= allLanguages();
+  const grammar = limnRegistry.lookup(lang);
+  if (grammar) {
+    try { return limnLines(code, grammar, limnRegistry, inksFor(palette)); } catch { return code.split("\n"); }
+  }
   fence = true;
   try { return highlightCode(code, lang); } finally { fence = false; }
 }

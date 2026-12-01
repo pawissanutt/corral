@@ -13,6 +13,7 @@
         "@smithy/fetch-http-handler": "5.8.1",
         "@smithy/node-http-handler": "4.14.2",
         "entities": "7.0.1",
+        "limn-hl": "0.3.1",
         "linkedom": "0.18.15",
         "turndown": "7.2.5",
         "zod": "4.6.7",
@@ -344,6 +345,8 @@
     "jwa": ["jwa@2.0.1", "", { "dependencies": { "buffer-equal-constant-time": "^1.0.1", "ecdsa-sig-formatter": "1.0.11", "safe-buffer": "^5.0.1" } }, "sha512-hRF04fqJIP8Abbkq5NKGN0Bbr3JxlQ+qhZufXVr0DvujKy93ZCbXZMHDL4EOtodSbCWxOqR8MS1tXA5hwqCXDg=="],
 
     "jws": ["jws@4.0.1", "", { "dependencies": { "jwa": "^2.0.1", "safe-buffer": "^5.0.1" } }, "sha512-EKI/M/yqPncGUUh44xz0PxSidXFr/+r0pA70+gIYhjv+et7yxM+s29Y+VGDkovRofQem0fs7Uvf4+YmAdyRduA=="],
+
+    "limn-hl": ["limn-hl@0.3.1", "", {}, "sha512-8I9sCfI2vJdIHUIKEJVHixjnbNPeiOYANnNvJ/7eG++LkLx4tMghBwcjKvpWPcXbmAogzrxbAidjUy4IfarupA=="],
 
     "linkedom": ["linkedom@0.18.15", "", { "dependencies": { "css-select": "^7.0.0", "cssomnom": "^0.1.11", "html-escaper": "^3.0.3", "htmlparser2": "^10.1.0", "uhyphen": "^0.2.0" }, "peerDependencies": { "canvas": ">= 2" }, "optionalPeers": ["canvas"] }, "sha512-o0w7eD/SvoCao+pUi6dzocCLuMR11g4Tv/et0W2OUzwWmUcewntSzyl+Ua/K+0yKym0Y/Mav3nFAaI5Av5jvZg=="],
 
