@@ -38,6 +38,9 @@ pulldown-cmark = { version = "0.13", default-features = false }
 # Unicode simple case folding, both without locale.
 unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
 regex-syntax = { version = "0.8", default-features = false, features = ["unicode-case"] }
+# Tagged code fences' token spans only: no detection, renderers or themes; Corral owns the
+# palette and the text (src/model/reading/syntax.rs).
+limn-hl = { version = "=0.3.1", default-features = false, features = ["all-langs"] }
 
 [dev-dependencies]
 nsh-engine = "0.7.2"

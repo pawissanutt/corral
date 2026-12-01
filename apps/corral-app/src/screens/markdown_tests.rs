@@ -32,7 +32,8 @@ fn rendered_external_link_opens_once_and_unsafe_link_does_not() {
     );
 }
 
-const MARKED: &str = "**Warning:** the dry run stays.\n\n```rust\nfn main() {}\n```";
+const MARKED: &str = "**Warning:** the dry run stays.\n\n```ts\nconst s = `héllo ${name} 🎉`;\n```";
+const FENCE_LINE: &str = "const s = `héllo ${name} 🎉`;";
 
 fn marked_app() -> AppState {
     let app = AppState::install(Form::Desktop);
@@ -55,11 +56,12 @@ fn MarkedArtifact() -> impl IntoElement {
     view().child(artifact_markdown(marked_app(), MARKED))
 }
 
-/// The styles of the cue, the prose, the mark, a keyword and a function name.
+/// The styles of the cue, the prose, the mark, a keyword, a string and its interpolation;
+/// waiting for the fence's line whole proves its text is unchanged.
 fn marked_styles(mut app: Headless) -> Vec<nsh_core::ResolvedTextStyle> {
-    app.wait_for("text:fn main() {}").unwrap();
+    app.wait_for(&format!("text:{FENCE_LINE}")).unwrap();
     let screen = app.screen();
-    ["Warning:", "stays", "dry run", "fn", "main"]
+    ["Warning:", "stays", "dry run", "const", "`héllo ", "${"]
         .into_iter()
         .map(|text| screen.span_style(&format!("text:{text}")).unwrap())
         .collect()
@@ -76,14 +78,18 @@ fn chat_and_artifact_paint_the_same_marks_and_code_roles() {
         >()))
         .unwrap(),
     );
-    let [cue, prose, mark, keyword, name] = &chat[..] else {
-        panic!("five styles");
+    let [cue, prose, mark, keyword, string, interpolation] = &chat[..] else {
+        panic!("six styles");
     };
     assert!(cue.font_weight > prose.font_weight && cue.color != prose.color);
     assert!(mark.background.is_some() && prose.background.is_none());
     assert_ne!(
-        keyword.color, name.color,
+        keyword.color, string.color,
         "the fence draws its syntax roles"
+    );
+    assert_ne!(
+        string.color, interpolation.color,
+        "an interpolation inside a non-ASCII string keeps its own role"
     );
     let artifact = marked_styles(
         Headless::start(EngineConfig::new(nsh_testing::root::windowed_root::<
