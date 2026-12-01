@@ -589,7 +589,12 @@ impl AppState {
             self.gate_open.set(None);
             return;
         }
-        if self.documents.with_untracked(|state| state.draft.is_some()) {
+        // Only while Documents shows its form: an Add form left behind on another page must not
+        // take Escape there and jump back to Artifacts.
+        let documents_shown = self.nav.with_untracked(|nav| {
+            nav.destination == crate::model::Destination::Documents && nav.live().is_none()
+        });
+        if documents_shown && self.documents.with_untracked(|state| state.draft.is_some()) {
             self.close_documents_form();
             return;
         }

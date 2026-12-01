@@ -24,11 +24,19 @@ impl AppState {
     /// reference bound; Cancel comes back here (`close_documents_form`).
     pub fn add_to_documents(&self, adding: crate::model::documents::Adding) {
         nsh_core::prelude::batch(|| {
-            let scope = self.project_scope();
+            let (selected, full) = self
+                .artifacts
+                .with_untracked(|state| (state.selected.clone(), state.full.clone()));
+            let back = crate::model::documents::Back {
+                reference: adding.reference.clone(),
+                scope: self.project_scope(),
+                selected,
+                full,
+            };
             let opened = self.documents.with_untracked(|state| state.opened);
             self.set_scope(Scope::Project(Id::from(adding.project.as_str())));
             self.documents.set(crate::model::documents::State::adding(
-                &adding, scope, opened,
+                &adding, back, opened,
             ));
             self.go(Destination::Documents);
         });
@@ -42,9 +50,11 @@ impl AppState {
             self.documents_act(crate::model::documents::Action::Form(None));
             if let Some(back) = back {
                 self.set_scope(back.scope);
+                // As the owner left it: a full-size or supporting artifact outside the results
+                // stays open rather than the selection falling back to another one.
                 self.artifacts.update(|state| {
-                    state.selected = Some(back.reference);
-                    state.full = None;
+                    state.selected = back.selected.or(Some(back.reference));
+                    state.full = back.full;
                 });
                 self.go(Destination::Artifacts);
             }

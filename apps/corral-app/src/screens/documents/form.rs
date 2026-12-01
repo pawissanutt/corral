@@ -107,36 +107,45 @@ fn input(app: AppState, data: Memo<Page>, field: Field, opened: u64) -> AnyEleme
 
 /// The types the tree uses beside the usual ones; a press types it.
 fn types(app: AppState, data: Memo<Page>) -> AnyElement {
-    let types = data.with_untracked(|page| page.types.clone());
-    view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(6.0))
-        .child(quiet(app, TYPE_CAPTION))
-        .children(types.into_iter().map(|kind| {
-            let typed = kind.clone();
-            button(
-                app,
-                kind.clone(),
-                ButtonKind::Quiet,
-                format!("seg-documents-type-{kind}"),
-                move || app.documents_act(Action::Edit(Field::Type, typed.clone())),
-            )
-        }))
-        .into_element()
+    // Tracked, as the destinations are: the tree's types arrive with it.
+    let types = computed(move || data.with(|page| page.types.clone()));
+    dynamic(move || {
+        let types = types.get();
+        untracked(|| {
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0))
+                .child(quiet(app, TYPE_CAPTION))
+                .children(types.into_iter().map(|kind| {
+                    let typed = kind.clone();
+                    button(
+                        app,
+                        kind.clone(),
+                        ButtonKind::Quiet,
+                        format!("seg-documents-type-{kind}"),
+                        move || app.documents_act(Action::Edit(Field::Type, typed.clone())),
+                    )
+                }))
+                .into_element()
+        })
+    })
+    .into_element()
 }
 
 /// The destination: the root, then every folder by its path, the chosen one marked.
 fn places(app: AppState, data: Memo<Page>) -> AnyElement {
-    let places = data.with_untracked(|page| page.places.clone());
+    // Tracked: a form opened from Artifacts can show before the tree is read, and the folders
+    // it offers must follow the tree once it arrives.
+    let places = computed(move || data.with(|page| page.places.clone()));
     let chosen = computed(move || {
         app.documents
             .with(|state| state.draft.as_ref().map(|draft| draft.place.clone()))
     });
     let choices = dynamic(move || {
         let chosen = chosen.get().flatten();
-        let places = places.clone();
+        let places = places.get();
         untracked(|| {
             view()
                 .flex_row()

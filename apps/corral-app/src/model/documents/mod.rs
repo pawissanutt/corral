@@ -116,11 +116,15 @@ pub struct State {
     pub back: Option<Back>,
 }
 
-/// The artifact the owner came from and the scope they had there, which Cancel restores.
+/// The artifact the owner came from and the scope, selection and full-size view they had
+/// there, which Cancel restores.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Back {
     pub reference: String,
     pub scope: crate::model::projects::Scope,
+    /// The finder's selection and the artifact it showed full size, as they were.
+    pub selected: Option<String>,
+    pub full: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,16 +195,13 @@ impl State {
     }
 
     /// The page at the root of the artifact's project with its Add form open; Cancel returns to
-    /// the artifact under `scope`. `opened` is the page's count of forms opened before.
-    pub fn adding(adding: &Adding, scope: crate::model::projects::Scope, opened: u64) -> State {
+    /// `back`. `opened` is the page's count of forms opened before.
+    pub fn adding(adding: &Adding, back: Back, opened: u64) -> State {
         State {
             project: Some(adding.project.clone()),
             draft: Some(adding.draft()),
             opened: opened.wrapping_add(1),
-            back: Some(Back {
-                reference: adding.reference.clone(),
-                scope,
-            }),
+            back: Some(back),
             ..State::default()
         }
     }

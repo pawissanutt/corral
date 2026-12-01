@@ -423,7 +423,13 @@ fn an_added_artifact_publishes_its_exact_reference_and_only_its_form_returns() {
         doc_type: "report".into(),
         description: None,
     };
-    let mut state = State::adding(&adding, Scope::All, 4);
+    let back = Back {
+        reference: "corral:2".into(),
+        scope: Scope::All,
+        selected: None,
+        full: Some("corral:2".into()),
+    };
+    let mut state = State::adding(&adding, back, 4);
     assert_eq!(state.opened, 5);
     assert!(
         !state
