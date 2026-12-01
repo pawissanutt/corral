@@ -276,3 +276,34 @@ fn a_conversations_older_proposals_stay_reopenable_after_the_window_moves() {
     state.act(Action::Open(ids[0].clone()), &feed);
     assert_eq!(state.open.as_deref(), Some(ids[0].as_str()));
 }
+
+/// A fresh connection keeps an older pending proposal in the dock's list even after more newer
+/// (finished) proposals than the daemon's active cap, and Shown reads only what is on screen.
+#[test]
+fn a_fresh_connection_lists_an_older_proposal_behind_many_newer_ones() {
+    let feed = Feed::default();
+    let mut items = vec![bash(
+        "corral-next config propose --file a.json",
+        &format!("{A}: pending (awaiting owner review)"),
+    )];
+    for n in 0..16 {
+        items.push(bash(
+            &format!("corral-next config status {n}"),
+            &format!("{n:032x}: rejected"),
+        ));
+    }
+    let named = found(&page(items));
+    let mut state = State::default();
+    state.act(
+        Action::Seen {
+            session: "A-1".into(),
+            ids: named,
+        },
+        &feed,
+    );
+    let known = &state.known["A-1"];
+    assert_eq!(known.len(), 17);
+    assert_eq!(known.last().map(String::as_str), Some(A));
+    let shown: Vec<String> = known.iter().take(MAX_SHOWN).cloned().collect();
+    assert_eq!(state.act(Action::Shown(shown), &feed).len(), MAX_SHOWN);
+}

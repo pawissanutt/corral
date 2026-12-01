@@ -13,8 +13,9 @@ use crate::model::daemon::Feed;
 
 /// The proposals one conversation's dock lists before `+n older`, newest first.
 pub const MAX_SHOWN: usize = 3;
-/// The most proposals one conversation keeps reopenable (a proposal lives at most an hour).
-pub const MAX_KNOWN: usize = 16;
+/// The most proposals one conversation keeps reopenable: as many as corrald retains in all,
+/// so newer finished ones never push out an older pending one.
+pub const MAX_KNOWN: usize = 128;
 /// A daemon proposal ID: 32 lowercase hexadecimal digits.
 const ID_LEN: usize = 32;
 
@@ -84,6 +85,17 @@ pub fn in_session(feed: &Feed, scope: &str) -> Vec<String> {
 
 /// Whether `command` runs `corral[-next] [global flags] config propose` or `config status`
 /// as words; `--root` may take its value as the next word.
+/// Whether the transcript of session scope `scope` has an older page to read, which may name
+/// proposals not seen yet (a fresh connection reads only the newest page).
+pub fn older_available(feed: &Feed, scope: &str) -> bool {
+    feed.detail(&DetailRef::Session {
+        id: scope.to_owned(),
+    })
+    .is_some_and(|cache| {
+        !cache.loading && crate::model::session::transcript::older_token(cache).is_some()
+    })
+}
+
 fn proposal_command(command: &str) -> bool {
     let words: Vec<&str> = command
         .split(|ch: char| ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')'))

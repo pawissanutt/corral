@@ -53,7 +53,7 @@ pub(super) fn dock(app: AppState, page: Memo<SessionPage>, measured: bool) -> An
     let proposed = proposals::found(app, page);
     let any = computed(move || {
         page.with(|p| p.exit.is_some())
-            || proposed.with(|found| !found.is_empty())
+            || proposed.with(|(_, found, _)| !found.is_empty())
             || dock.with(|d| {
                 d.queue.is_some()
                     || d.permission_receipt.is_some()

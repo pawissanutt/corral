@@ -3,12 +3,16 @@
 //! out of the loaded transcript stays), newest first, with the daemon's state, and Review, which
 //! opens the shared review sheet (`screens::proposal`). Past `MAX_SHOWN`, `+n older` unfolds the
 //! rest. The lines come back after a reconnect, so a proposal outlives the turn that made it.
-//! test ids `proposal-<id>`, `btn-proposal-review-<id>`, `btn-proposal-older`.
+//! A fresh connection reads only the newest transcript page: `btn-proposal-further` (or the
+//! conversation's own scroll back) reads the page before it, whose proposals then join the dock.
+//! Only the lines on screen read their reviews.
+//! test ids `proposal-<id>`, `btn-proposal-review-<id>`, `btn-proposal-older`,
+//! `btn-proposal-further`.
 
 use nsh_core::prelude::*;
 
 use crate::model::Form;
-use crate::model::proposal::{Action, Line, MAX_SHOWN, in_session, line};
+use crate::model::proposal::{Action, Line, MAX_SHOWN, in_session, line, older_available};
 use crate::model::session::SessionPage;
 use crate::screens::proposal::run;
 use crate::state::AppState;
@@ -16,8 +20,9 @@ use crate::ui::kit::button::{ButtonKind, button};
 
 use super::cards::{TARGET, tint, words};
 
-/// The proposals the conversation `page` shows has named, newest first; none while it named none.
-pub(super) fn found(app: AppState, page: Memo<SessionPage>) -> Memo<Vec<String>> {
+/// The conversation `page` shows: its scope, the proposals it has named, newest first, and
+/// whether its transcript has an older page to look in.
+pub(super) fn found(app: AppState, page: Memo<SessionPage>) -> Memo<(String, Vec<String>, bool)> {
     let scope = computed(move || page.with(|p| p.id.to_string()));
     let named = computed(move || {
         let scope = scope.get();
@@ -32,16 +37,33 @@ pub(super) fn found(app: AppState, page: Memo<SessionPage>) -> Memo<Vec<String>>
     });
     computed(move || {
         let scope = scope.get();
-        app.proposals
-            .with(|state| state.known.get(&scope).cloned().unwrap_or_default())
+        let known = app
+            .proposals
+            .with(|state| state.known.get(&scope).cloned().unwrap_or_default());
+        let older = app.feed.with(|feed| older_available(feed, &scope));
+        (scope, known, older)
     })
 }
 
-pub(super) fn lines(app: AppState, found: Memo<Vec<String>>) -> AnyElement {
+pub(super) fn lines(app: AppState, found: Memo<(String, Vec<String>, bool)>) -> AnyElement {
     let form = app.form;
     let all = signal(false);
+    // Only the lines on screen read their reviews; unfolding reads the rest.
+    let wanted = computed(move || {
+        let (_, mut ids, _) = found.get();
+        if !all.get() {
+            ids.truncate(MAX_SHOWN);
+        }
+        ids
+    });
+    effect(move || {
+        let ids = wanted.get();
+        if !ids.is_empty() {
+            untracked(|| run(app, Action::Shown(ids)));
+        }
+    });
     let shown = computed(move || {
-        let ids = found.get();
+        let (_, ids, _) = found.get();
         app.proposals.with(|state| {
             app.feed.with(|feed| {
                 ids.iter()
@@ -57,8 +79,23 @@ pub(super) fn lines(app: AppState, found: Memo<Vec<String>>) -> AnyElement {
         if !unfolded {
             lines.truncate(MAX_SHOWN);
         }
+        let (scope, _, older_page) = found.get();
         (!lines.is_empty()).then(|| {
             untracked(|| {
+                // A fresh connection reads only the newest transcript page: look further back
+                // for proposals named before it, one page per press.
+                let further = older_page.then(|| {
+                    let session = crate::model::Id::from(scope.as_str());
+                    button(
+                        app,
+                        "Look further back",
+                        ButtonKind::Quiet,
+                        "btn-proposal-further",
+                        move || {
+                            app.session_press(crate::model::session::Action::Older(session.clone()))
+                        },
+                    )
+                });
                 let toggle = (older > 0).then(|| {
                     button(
                         app,
@@ -76,6 +113,7 @@ pub(super) fn lines(app: AppState, found: Memo<Vec<String>>) -> AnyElement {
                     .gap(px(if form == Form::Terminal { 0.0 } else { 4.0 }))
                     .children(lines.into_iter().map(|l| row(app, l)).collect::<Vec<_>>())
                     .children(toggle)
+                    .children(further)
                     .into_element()
             })
         })
