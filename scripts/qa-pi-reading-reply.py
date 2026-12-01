@@ -328,4 +328,15 @@ dirty = subprocess.check_output(['git', 'status', '--porcelain', '--', 'packages
 result = dict(candidate=candidate, uncommitted_pi_changes=bool(dirty), entrypoint='src/cli.ts chat (the installed launcher command)',
               terminal='xterm-256color, COLORTERM=truecolor, 120x50 PTY; Corral Dark and Catppuccin Latte', reply=''.join(CHUNKS), reports=reports)
 (args.output / 'result.json').write_text(json.dumps(result, indent=2, ensure_ascii=False))
+failures = []
+for r in reports:
+    who, prose = f"{r['appearance']} {r['style']}", r['frames']['prose']
+    if r['copy'] != 'Plain closing paragraph.': failures.append(f'{who}: copy {r["copy"]!r}')
+    if not r['replay_matches_live']: failures.append(f'{who}: replay differs from the settled live reply')
+    if r['exit'] or r['replay_exit']: failures.append(f'{who}: host exit {r["exit"]}/{r["replay_exit"]}')
+    if len(prose['paragraph']) != 1: failures.append(f'{who}: paragraph is not one body style {prose["paragraph"]}')
+    if r['style'] == 'colorful':
+        for element in ('heading', 'inline code', 'link', 'quote'):
+            if prose[element] == prose['paragraph']: failures.append(f'{who}: {element} reads as body text')
+if failures: raise SystemExit('FAIL\n' + '\n'.join(failures))
 print(json.dumps(result, indent=2, ensure_ascii=False))
