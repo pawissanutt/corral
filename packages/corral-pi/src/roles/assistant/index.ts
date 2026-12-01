@@ -1,6 +1,6 @@
 // The assistant works with file and shell tools, can attach artifacts, and keeps a host-local request todo.
 import { closeSync, openSync, readSync } from "node:fs";
-import { assetRoot, readAsset, renderContract } from "../common/assets.ts";
+import { assetPath, assetRoot, readAsset, renderContract } from "../common/assets.ts";
 import { requestContract, sessionTodoTool } from "../common/todo.ts";
 import { artifactTool } from "../common/tools.ts";
 import { askUserContract } from "../common/ask-user.ts";
@@ -10,6 +10,7 @@ import { planPrompts } from "../common/plan-mode.ts";
 import type { RoleModule, UpstreamTool } from "../types.ts";
 import { assistantShellRefusal } from "./guard.ts";
 export const CONTRACT_ASSET = "assets/assistant-contract.md";
+const SKILL_ASSET = "src/roles/assistant/skills/corral-config/SKILL.md";
 export const UPSTREAM: readonly UpstreamTool[] = ["read", "edit", "write", "grep", "find", "ls", "bash"];
 
 export function assistantRole(root: string): RoleModule {
@@ -34,6 +35,10 @@ export function assistantRole(root: string): RoleModule {
       } finally {
         closeSync(fd);
       }
+    },
+    extend(pi) {
+      const skill = assetPath(root, SKILL_ASSET);
+      pi.on("resources_discover", () => ({ skillPaths: [skill] }));
     },
     calibration: calibrationReader(root, "assistant"),
     shellRefusal: assistantShellRefusal,

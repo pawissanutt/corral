@@ -22,6 +22,7 @@ import requestExecutionOff from "../../assets/request-execution-off.md" with { t
 import reviewerContract from "../../assets/reviewer-contract.md" with { type: "text" };
 import workerContract from "../../assets/worker-contract.md" with { type: "text" };
 import workerSkill from "../roles/worker/skills/corral-worker/SKILL.md" with { type: "text" };
+import configSkill from "../roles/assistant/skills/corral-config/SKILL.md" with { type: "text" };
 import { restrictEnvironment } from "./restrict.ts";
 import { piDocs } from "./pi-docs-macro.ts" with { type: "macro" };
 
@@ -46,6 +47,7 @@ export const INSTALL_FILES: Readonly<Record<string, string>> = {
   "assets/reviewer-contract.md": reviewerContract,
   "assets/worker-contract.md": workerContract,
   "src/roles/worker/skills/corral-worker/SKILL.md": workerSkill,
+  "src/roles/assistant/skills/corral-config/SKILL.md": configSkill,
 };
 
 export function writeInstall(dir: string): void {

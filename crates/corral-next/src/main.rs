@@ -4,6 +4,7 @@ mod board_plan;
 mod board_status;
 mod cli;
 mod config_cmd;
+mod config_proposal;
 mod diagram;
 mod doc;
 mod editor;
@@ -115,6 +116,25 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
         })?;
         return Ok(0);
     }
+    if let Command::Config(command) = command {
+        let explicit = out.root;
+        return match command {
+            args::ConfigAction::Proposal(command) => config_proposal::run(&cwd, command, out),
+            args::ConfigAction::Inspect(command) => {
+                config_cmd::run(&Engine::discover_root(&cwd, explicit)?, command, out)
+            }
+            #[cfg(unix)]
+            args::ConfigAction::MigrateProfiles {
+                write,
+                expert_provider,
+            } => migrate_profiles::run(
+                &Engine::discover_root(&cwd, explicit)?,
+                write,
+                expert_provider.as_deref(),
+                out,
+            ),
+        };
+    }
     let root = Engine::discover_root(&cwd, out.root)?;
     if let Command::BoardPlan(command) = command {
         return board_plan::run(&root, command, out);
@@ -125,16 +145,6 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
     }
     if let Command::Routing(args) = command {
         return routing::run(&root, args, out);
-    }
-    if let Command::Config(command) = command {
-        return match command {
-            args::ConfigAction::Inspect(command) => config_cmd::run(&root, command, out),
-            #[cfg(unix)]
-            args::ConfigAction::MigrateProfiles {
-                write,
-                expert_provider,
-            } => migrate_profiles::run(&root, write, expert_provider.as_deref(), out),
-        };
     }
     if let Command::Ext(ExtCommand::Check { name, project }) = command {
         return ext::check(&root, &checked_config(&root)?, &name, project, out);

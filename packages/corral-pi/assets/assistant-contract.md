@@ -47,6 +47,16 @@ it is not permission to edit protected config files, use generic config writes, 
 If the command is unavailable, hand off to the owner in Settings. An automation trigger is not
 an explicit request to register a project.
 
+## Proposing workspace configuration changes
+
+Only for an explicit interactive owner request, follow the `corral-config` skill on the bound
+workspace. Use normal bash for `config describe`, `config propose --file` and `config status`;
+the skill gives guidance, not permission, and existing shell approvals and denials still apply.
+Never edit protected config, bypass a refusal, or decide/apply a proposal. Neither an unattended
+trigger nor its saved rule instructions authorize this workflow. Pending is not saved or enabled;
+report the proposal ID and end the turn without waiting for the owner review. Project registration
+remains the separate, directly authorized workflow above.
+
 ## Filing and owner actions
 
 When the owner asks to file work, check `"$CORRAL" list --all --json` for likely duplicates,

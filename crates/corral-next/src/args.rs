@@ -237,7 +237,7 @@ pub(crate) enum Command {
     /// Register a project through the running workspace daemon.
     #[command(subcommand)]
     Project(ProjectCommand),
-    /// Check or migrate the workspace configuration.
+    /// Inspect workspace configuration or propose changes for owner review.
     #[command(subcommand)]
     Config(ConfigAction),
     /// Inspect effective workspace profiles.
@@ -450,6 +450,8 @@ pub(crate) enum ProjectCommand {
 pub(crate) enum ConfigAction {
     #[command(flatten)]
     Inspect(ConfigCommand),
+    #[command(flatten)]
+    Proposal(crate::config_proposal::Command),
     #[cfg(unix)]
     /// Plan the conversion of legacy Pi settings and profiles.
     MigrateProfiles {

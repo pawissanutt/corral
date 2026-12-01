@@ -212,9 +212,9 @@ test("every role loads home skills, trusted project text and templates, never am
       await started.host.session.bindExtensions({});
       const found = loaded(started.host);
       // Then home and repository Agent Skills, both template sets and the workspace and project
-      // context files load in ancestor order; the worker keeps its packaged role skill; and no
-      // ~/.pi, project .pi or out-of-workspace resource is loaded.
-      const roleSkills = role === "worker" ? ["corral-plan", "corral-worker"] : role === "reviewer" ? ["corral-plan"] : [];
+      // context files load in ancestor order alongside the packaged role skills; no ~/.pi,
+      // project .pi or out-of-workspace resource is loaded.
+      const roleSkills = role === "worker" ? ["corral-plan", "corral-worker"] : role === "reviewer" ? ["corral-plan"] : ["corral-config"];
       expect(found.skills).toEqual([...roleSkills, "corral-diagrams", ...CODING_SKILL_NAMES, "home-skill", "repo-skill"].sort());
       expect(found.prompts).toEqual(["home-review", "repo-prompt"]);
       expect(found.context).toEqual([join(root, "AGENTS.md"), join(cwd, "AGENTS.md")]);
@@ -301,9 +301,10 @@ test("Build invokes bundled skills ahead of a trusted project impostor", async (
   }
 }, 120_000);
 
-test("compiled installs embed the canonical coding skill bytes", () => {
-  for (const name of CODING_SKILL_NAMES) {
-    const relative = `assets/skills/${name}/SKILL.md`;
+test("compiled installs embed the canonical coding and config skill bytes", () => {
+  const paths = ["src/roles/assistant/skills/corral-config/SKILL.md",
+    ...CODING_SKILL_NAMES.map(name => `assets/skills/${name}/SKILL.md`)];
+  for (const relative of paths) {
     expect(Buffer.from(INSTALL_FILES[relative] ?? "", "utf8")).toEqual(readFileSync(join(PACKAGE_ROOT, relative)));
   }
 });

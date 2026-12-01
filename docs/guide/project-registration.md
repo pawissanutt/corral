@@ -3,7 +3,9 @@
 Use this runbook only when the owner explicitly asks in the current conversation to register an
 **existing Git checkout** on their current Corral board. Registration does not create or clone a
 repo, initialize a workspace, run a gate, file tasks, or ask the scheduler to start or land work.
-It leaves workspace automation defaults unchanged.
+It leaves workspace automation defaults unchanged. For an owner-requested eligible workspace
+configuration change instead, use the assistant's `corral-config` proposal skill: that workflow
+requires separate owner review and does not replace or authorize project registration.
 
 ## 1. Preflight the workspace, checkout and key
 
