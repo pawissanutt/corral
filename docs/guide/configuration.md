@@ -6,7 +6,7 @@ See the [daemon guide](daemon.md) for browser and device access and the
 
 ## Register a project
 
-Use **Settings → Configuration → Projects → Add project**, or register an existing Git
+Use **Settings → Projects → Add project**, or register an existing Git
 checkout with `corral-next --root <workspace> project add <key> <checkout>` against the local
 workspace daemon. Saves use the current config revision; reload before retrying a conflict.
 See the [assistant runbook](project-registration.md) for preflight, optional settings, and
@@ -36,7 +36,7 @@ inherited. Use `description` to say what a profile is for.
 
 ## External harness profiles (ACP)
 
-Opt in under **Settings → Configuration → Harnesses** and use **Profiles** to inspect,
+Opt in under **Settings → Agents → Runtimes** and use **Profiles** to inspect,
 edit and probe the saved choices. See [ACP setup, launches and rollback](external-harnesses.md).
 An ACP profile is a workspace `[profiles]` entry and does not use legacy runner wrappers. To keep your session in its native
 harness instead, use the [opt-in skill and approved CLI artifact workflow](native-agent-skill.md).

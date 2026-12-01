@@ -4,7 +4,7 @@ Use workspace rules to start an automation agent on a task block or a UTC schedu
 
 ## Triggers and UTC timing
 
-In **Settings → Configuration → Automations**, create an agent with a Pi profile and instructions, then add a rule that names it. Choose **Task blocked** to react to a new block, or **Cron (UTC)** to run on a calendar schedule. For a fixed interval use the **File** tab to set the trigger; Automations shows the interval and the next scheduled UTC slot for a saved, enabled rule. Enable the rule and save the draft. Rules are workspace-wide and off by default. Preview edits a sample file; it never starts an agent.
+In **Settings → Automations**, create an agent with a Pi profile and instructions, then add a rule that names it. Choose **Task blocked** to react to a new block, or **Cron (UTC)** to run on a calendar schedule. For a fixed interval use **Settings → Advanced → File** to set the trigger; Automations shows the interval and the next scheduled UTC slot for a saved, enabled rule. Enable the rule and save the draft. Rules are workspace-wide and off by default. Preview edits a sample file; it never starts an agent.
 
 ## Seeing the schedule
 

@@ -74,7 +74,7 @@ gets a refusal, not a replacement.
 ## 4. Verify, report or hand off
 
 1. Run `"$CORRAL" --root /path/to/workspace config check`. Confirm the registered key and path in
-   **Settings → Configuration → Projects** or the project picker. `list` shows tasks and is not
+   **Settings → Projects** or the project picker. `list` shows tasks and is not
    proof that an empty project is missing. Don't create a task just to verify registration.
 2. Report whether the project was added or already present, its path, effective base, gate or lack
    of one, and notable inherited automation. If the response timed out, check Settings before
@@ -86,7 +86,7 @@ gets a refusal, not a replacement.
    owner to review the provider and register through Settings; don't change the provider yourself.
 4. **Owner-only fallback and rollback:** If the operation is unavailable, give the owner the prepared
    key, path and overrides. The owner can start the workspace daemon if needed and use
-   **Settings → Configuration → Projects → Add project** to save the current revision.
+   **Settings → Projects → Add project** to save the current revision.
    If registration needs undoing, check first for tasks or artifacts using its key and hand
    rollback to the owner in Settings. Do not delete any checkout, tasks, or
    artifacts. The assistant must not edit `.corral-next/corral.toml` directly or use generic config

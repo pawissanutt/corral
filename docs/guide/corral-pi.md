@@ -25,7 +25,7 @@ A skill supplies guidance, not permission: a read-only reviewer can use `fronten
 assess a change, but loading it does not grant editing tools. A user or project skill
 with the same name does not replace the built-in one.
 
-Use **Settings → Configuration → Skills** in the app to read a skill or change its
+Use **Settings → Agents → Capability sets → Skills** in the app to read a skill or change its
 availability. Switches apply by name to new Pi sessions using the selected config;
 turning off `debugging` does not expose a shadowed project copy. Required role
 procedures cannot be switched off. If a custom skill has the same name as a role procedure,
@@ -167,7 +167,7 @@ Resumes keep the recorded model.
 `[startup].ask_profile` chooses a profile for new app Ask and Chat sessions.
 `[startup].build_profile` chooses one for new app Builds. When the Build key is absent,
 it inherits `[startup].profile`; `build_profile = ""` explicitly selects no default.
-These settings do not change existing sessions or board routing. Use app Settings or
+These settings do not change existing sessions or board routing. Use **Settings → Agents → Who runs what** in the app or
 `corral-next pi-startup read`, `write`, and `list` to manage startup choices.
 
 ### Explore children
@@ -202,7 +202,7 @@ provider in a terminal with `corral-pi login --provider <id>`; the owner shell
 
 ## Hosted search and image generation
 
-In **Settings → Configuration → Harnesses → Pi → Hosted tools**, choose a route and model for each tool. Changes apply when a workspace host starts or resumes. Switching the chat model does not switch either tool. Settings contain model selectors, not secrets; use `corral-pi login --provider <id>` on the host for the account you selected.
+In **Settings → Agents → Capability sets → Hosted tools**, choose a route and model for each tool. Changes apply when a workspace host starts or resumes. Switching the chat model does not switch either tool. Settings contain model selectors, not secrets; use `corral-pi login --provider <id>` on the host for the account you selected.
 
 On OpenAI API and Anthropic API routes, the model dropdown reads the selected account's
 model list through the Pi host. Use **Refresh models** to request it again. The image API
