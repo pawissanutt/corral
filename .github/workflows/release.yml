@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Also inherited by the web build from git archive, which has no Git metadata.
+  CORRAL_GUIDES_SOURCE_REVISION: ${{ github.sha }}
+
 defaults:
   run:
     shell: bash
@@ -33,6 +37,7 @@ jobs:
       - name: Read workspace version and verify the release tag
         id: version
         run: |
+          test "$(git rev-parse HEAD)" = "$CORRAL_GUIDES_SOURCE_REVISION"
           python - <<'PY'
           import os
           import tomllib
@@ -293,7 +298,37 @@ jobs:
               for source in (path, sidecar):
                   shutil.copyfile(source, directory / source.name)
 
-          def verify_browser_boot(url):
+          def verify_cli_guides(run, cli):
+              catalog = json.loads(run([cli, 'guide', '--json']).stdout)
+              build = catalog['build']
+              assert build['version'] == version
+              assert len(build['digest']) == 64
+              external = json.loads(run([cli, 'guide', 'open', '--json', 'appearance#presets-and-terminal-limits']).stdout)
+              revision = os.environ['CORRAL_GUIDES_SOURCE_REVISION']
+              assert any(
+                  not link['local'] and link['target'] == f'https://github.com/pawissanutt/corral/blob/{revision}/packages/corral-pi/assets/themes/README.md'
+                  for link in external['section']['links']
+              ), 'external repository guide references must use the packaged revision'
+              examples = []
+              for query, expected, content in (
+                  ('theme', 'appearance#corral-app', 'Appearance'),
+                  ('inbox kinds', 'inbox#items', 'handoff'),
+                  ('schedule', 'automations#triggers-and-utc-timing', 'UTC'),
+              ):
+                  hits = json.loads(run([cli, 'guide', 'search', '--json', query]).stdout)
+                  assert hits['build'] == build and hits['results'][0]['id'] == expected
+                  opened = json.loads(run([cli, 'guide', 'open', '--json', expected]).stdout)
+                  assert opened['build'] == build and opened['section'] == hits['results'][0]
+                  assert content in opened['section']['markdown']
+                  examples.append((query, expected, content))
+              built = next((i, g) for i, g in enumerate(catalog['guides']) if g['id'] == 'build-sessions')
+              guide_index, guide = built
+              link_index, link = next((i, l) for i, l in enumerate(guide['links']) if l['local'])
+              assert json.loads(run([cli, 'guide', 'open', '--json', link['target']]).stdout)['section']['id'] == link['target']
+              print(f'Opened installed CLI guides from outside the checkout ({build})', flush=True)
+              return build, examples, (guide_index, link_index, link['target'])
+
+          def verify_browser_boot(url, build, examples, local_link):
               from playwright.sync_api import expect, sync_playwright
 
               errors = []
@@ -320,14 +355,30 @@ jobs:
                           assert not failure.is_visible(), failure.inner_text()
                           expect(pairing).to_be_visible()
                           expect(page.locator('#status')).to_be_hidden()
-                          assert not errors, 'Browser reported errors during startup'
+                          # No daemon or external docs service: after startup admit only the
+                          # loopback origin that serves the installed web package.
+                          page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(f'{url}/') else route.abort())
+                          page.get_by_test_id('btn-open-help').click()
+                          expect(page.get_by_test_id('help-build')).to_contain_text(build['digest'][:12])
+                          for query, section_id, content in examples:
+                              page.get_by_test_id('field-help').fill(query)
+                              page.get_by_test_id('help-result-0').click()
+                              expect(page.get_by_test_id('help-section-id')).to_have_text(section_id)
+                              expect(page.get_by_test_id('help-body')).to_contain_text(content)
+                              page.get_by_test_id('btn-help-back').click()
+                          guide_index, link_index, destination = local_link
+                          page.get_by_test_id('field-help').fill('')
+                          page.get_by_test_id(f'help-guide-{guide_index}').click()
+                          page.get_by_test_id(f'help-link-{link_index}').click()
+                          expect(page.get_by_test_id('help-section-id')).to_have_text(destination)
+                          assert not errors, 'Browser reported errors during boot or offline guide reading'
                       except Exception as error:
                           if errors:
                               error.add_note('\n'.join(errors))
                           raise
                   finally:
                       browser.close()
-              print('Chromium booted the installed web app to the pairing screen', flush=True)
+              print('Chromium opened the same installed guides without pairing', flush=True)
 
           # A short workspace path also leaves room for the Unix socket name on Darwin.
           with tempfile.TemporaryDirectory(prefix='corral-ci-', dir=None if windows else '/tmp') as tmp:
@@ -436,6 +487,10 @@ jobs:
                       server.shutdown()
                       thread.join(timeout=5)
 
+              # The CLI runs from a temporary directory, before any workspace or daemon exists.
+              if names:
+                  build, examples, local_link = verify_cli_guides(run, str(bin_dir / 'corral-next'))
+
               # Serve the installed site, not files from the builder's source tree.
               handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site))
               with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
@@ -451,7 +506,7 @@ jobs:
                                   assert body.startswith(b'\x00asm') and response.headers.get_content_type() == 'application/wasm'
                       print('served installed HTML and WebAssembly over loopback', flush=True)
                       if os.environ['BROWSER_SMOKE'] == '1':
-                          verify_browser_boot(url)
+                          verify_browser_boot(url, build, examples, local_link)
                   finally:
                       server.shutdown()
                       thread.join(timeout=5)

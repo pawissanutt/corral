@@ -9,6 +9,7 @@ mod diagram;
 mod doc;
 mod editor;
 mod ext;
+mod guide;
 mod hook;
 mod import;
 mod inbox;
@@ -82,6 +83,7 @@ fn main() -> ExitCode {
         stdout: io::stdout().lock(),
     };
     let result = match cli.command {
+        Command::Guide(args) => guide::run(args, &mut output),
         Command::Artifact(ArtifactCommand::ValidateDiagram { path }) => {
             diagram::run(&path, &mut output)
         }
@@ -477,7 +479,8 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
         | Command::TakeoverWriterLock { .. } => unreachable!("handled with the read-only engine"),
         #[cfg(unix)]
         Command::PiStartup(_) => unreachable!("handled before opening the engine"),
-        Command::Init { .. }
+        Command::Guide(_)
+        | Command::Init { .. }
         | Command::Project(_)
         | Command::BoardPlan(_)
         | Command::BoardStatus(_)

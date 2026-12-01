@@ -3,8 +3,8 @@
 //! pushed page. A served feed — corrald's, or the explicitly chosen synthetic preview — draws
 //! each section from its settings (`live_*`): the configuration editor (`config`), this
 //! daemon, devices, pairing and push. Without a connection, Connection says how to connect,
-//! General keeps this device's preferences, and every other section says why it waits and
-//! leads to Connection.
+//! General keeps this device's preferences, Help reads the guides built into the app, and every
+//! other section says why it waits and leads to Connection.
 
 mod appearance;
 mod config;
@@ -15,6 +15,7 @@ mod connection;
 mod enrolment;
 mod general;
 mod guide;
+mod help;
 mod live_devices;
 mod live_sections;
 mod parts;
@@ -51,6 +52,9 @@ pub fn screen(app: AppState) -> AnyElement {
             untracked(move || {
                 if section == SettingsSection::Config && data != DataState::Disconnected {
                     return config::screen(app);
+                }
+                if section == SettingsSection::Help {
+                    return help::page(app);
                 }
                 let content = page(app, section, data);
                 if section == SettingsSection::General {
@@ -90,16 +94,17 @@ pub fn section_phone(app: AppState, section: SettingsSection) -> PhonePage {
         trailing: None,
         bar: None,
         ask: true,
-        scroll: !kept,
+        scroll: !kept && section != SettingsSection::Help,
     }
 }
 
-/// The section's content on the current form: Connection and General in every data state,
-/// the rest from the served feed or waiting for one.
+/// The section's content on the current form: Connection, General and Help in every data
+/// state, the rest from the served feed or waiting for one.
 fn page(app: AppState, section: SettingsSection, data: DataState) -> AnyElement {
     match section {
         SettingsSection::Connection => connection::page(app),
         SettingsSection::General => general::page(app),
+        SettingsSection::Help => help::page(app),
         other if data == DataState::Disconnected => waiting(app, other),
         SettingsSection::Devices => live_devices::page(app),
         SettingsSection::Daemon => live_sections::daemon(app),

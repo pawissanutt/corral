@@ -428,6 +428,21 @@ pub(crate) fn markdown_without_images(app: AppState, markdown: &str) -> AnyEleme
     cited(app, markdown, false, false, false)
 }
 
+/// A guide's Markdown (`model::help`): every image as its alt text and nothing looked up, no
+/// citation or file mention, since a guide names no workspace and reads with no connection.
+pub(crate) fn guide_markdown(app: AppState, markdown: &str) -> AnyElement {
+    let marking = app
+        .reading
+        .with_untracked(|choice| Marking::new(choice.cues, &choice.phrases));
+    let shape = Shape {
+        streaming: false,
+        images: false,
+        diagrams: false,
+        guide: true,
+    };
+    laid_out(app, markdown, shape, &[], &marking, None)
+}
+
 /// A saved artifact's Markdown: laid out as `markdown` is, with each Mermaid fence drawn as
 /// its diagram where the form can draw one and read as its source otherwise, and every other
 /// fence as the app's code block a chat message draws, in its language's syntax roles.
@@ -466,6 +481,7 @@ fn cited(
                 streaming,
                 images,
                 diagrams,
+                guide: false,
             };
             laid_out(app, &markdown, shape, &open, &marking, origin)
         })
@@ -490,6 +506,8 @@ struct Shape {
     images: bool,
     /// Mermaid fences are drawn as diagrams and a desktop's tables as the app's grid.
     diagrams: bool,
+    /// Product guides open embedded guide links instead of project files or citations.
+    guide: bool,
 }
 
 /// Chat words still being written, in a view that stays while they grow: the text view keeps
@@ -573,6 +591,7 @@ pub(crate) fn chat_markdown_streaming(
         }),
         None,
         origin,
+        false,
     );
     view()
         .min_w(px(0.0))
@@ -612,7 +631,13 @@ fn laid_out(
     }
     as_records(app, &mut document);
     if !shape.diagrams {
-        return shown(app, text_view().document(document), None, origin);
+        return shown(
+            app,
+            text_view().document(document),
+            None,
+            origin,
+            shape.guide,
+        );
     }
     diagram_nodes(&mut document.blocks);
     for note in &mut document.footnotes {
@@ -624,7 +649,13 @@ fn laid_out(
     } else {
         Rc::from([])
     };
-    shown(app, text_view().document(document), Some(tables), origin)
+    shown(
+        app,
+        text_view().document(document),
+        Some(tables),
+        origin,
+        false,
+    )
 }
 
 /// `markdown` as the parser reads it, its open ends closed while `streaming`.
@@ -722,6 +753,7 @@ fn shown(
     words: TextViewElement,
     artifact: Option<Rc<[Table]>>,
     origin: Option<Memo<Option<Origin>>>,
+    guide: bool,
 ) -> AnyElement {
     install_link_selection_tracking();
     // A reader that gave no type of its own takes the app's, so Quiet and Colorful reach it,
@@ -740,6 +772,20 @@ fn shown(
         .selectable(true)
         .on_link_press(move |press: &TextViewLinkPressEvent| {
             if link_press_is_selection() {
+                return;
+            }
+            if guide {
+                if let Some(id) = crate::model::help::link_target(&press.url) {
+                    app.open_guide(id);
+                } else {
+                    activate_link(
+                        &press.url,
+                        |_| {},
+                        |url| {
+                            drop(nsh_core::element::open_url(url.to_owned()));
+                        },
+                    );
+                }
                 return;
             }
             // The app's own file links open the file over this page, not a browser tab.

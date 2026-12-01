@@ -13,6 +13,7 @@ mod devices;
 mod dock;
 mod files;
 mod finder;
+mod help;
 mod inbox;
 mod keys;
 mod live;
@@ -91,6 +92,8 @@ pub struct AppState {
     pub system: Signal<system::State>,
     /// Insight › Git history: the project followed, its ref and the selected commit.
     pub history: Signal<crate::model::history::State>,
+    /// Settings › Help: the words searched and the guide section read.
+    pub help: Signal<crate::model::help::State>,
     /// Insight › Documents: the project followed, where the owner is, the search and a form.
     pub documents: Signal<crate::model::documents::State>,
     /// Activity › Inbox: the view, search words, selection and the items marked read here.
@@ -292,6 +295,7 @@ impl AppState {
             artifacts: signal(artifacts::State::default()),
             system: signal(launch_system),
             history: signal(crate::model::history::State::default()),
+            help: signal(crate::model::help::State::default()),
             documents: signal(launch_documents),
             inbox: inbox::source(data, namespace),
             files: files::FilesUi::new(launch.as_ref()),

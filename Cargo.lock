@@ -601,6 +601,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "corral-guides"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "pulldown-cmark",
+ "serde",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "corral-herdr"
 version = "0.6.0"
 dependencies = [
@@ -617,6 +627,7 @@ dependencies = [
  "anyhow",
  "clap",
  "corral-engine",
+ "corral-guides",
  "corral-protocol",
  "jiff 0.2.46",
  "libc",

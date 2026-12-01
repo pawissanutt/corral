@@ -186,6 +186,9 @@ pub fn daemon_facts(feed: &Feed, settings: &SettingsSnapshot) -> Vec<Fact> {
 /// Why the listener is not edited here.
 pub const LISTENER_NOTE: &str = "The listener comes from [daemon] in corral.toml and is read when corrald starts: change it in Configuration › File, then restart the daemon.";
 
+/// Help's subtitle in every data state: the guides are the app's own.
+const HELP_SUBTITLE: &str = "search and read Corral's guides";
+
 /// The phone root list's subtitle for a section, from live facts.
 pub fn phone_subtitle(feed: &Feed, section: SettingsSection) -> String {
     match section {
@@ -216,6 +219,7 @@ pub fn phone_subtitle(feed: &Feed, section: SettingsSection) -> String {
             super::form::subtitle(&settings.config)
         }),
         SettingsSection::General => "theme and data on this device".into(),
+        SettingsSection::Help => HELP_SUBTITLE.into(),
     }
 }
 
@@ -233,6 +237,7 @@ pub fn disconnected_subtitle(feed: &Feed, section: SettingsSection) -> &'static 
             BrowserPairing::Blocked(_) => "pairing link blocked",
         },
         SettingsSection::General => "theme and data on this device",
+        SettingsSection::Help => HELP_SUBTITLE,
         _ => "needs a connection to corrald",
     }
 }

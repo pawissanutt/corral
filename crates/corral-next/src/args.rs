@@ -22,6 +22,8 @@ pub(crate) struct Cli {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Browse the built-in, offline guides (no workspace required).
+    Guide(crate::guide::Args),
     #[cfg(unix)]
     #[command(hide = true, subcommand)]
     PiStartup(crate::pi_startup_cmd::Command),

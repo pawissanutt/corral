@@ -32,6 +32,10 @@ impl AppState {
                 pinned
             }
             destination if destination.system_view().is_some() => self.escape_system(),
+            // A guide's section goes back to the one before it, then to the list.
+            Destination::Settings => {
+                nsh_core::prelude::untracked(|| self.help_shown()) && self.help_back()
+            }
             _ => false,
         }
     }

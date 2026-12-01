@@ -38,6 +38,8 @@ pub mod files;
 pub mod gate;
 /// Snapshot and health types.
 pub mod health;
+/// Settings › Help: the guides built into the app, searched and read on this device.
+pub mod help;
 /// Insight › Git history: a project's commit graph on one ref, read-only.
 pub mod history;
 /// Home: what waits on the owner, then what is working.

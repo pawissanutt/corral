@@ -109,6 +109,7 @@ pub const fn section_short(section: SettingsSection) -> &'static str {
         SettingsSection::Notifications => "Notif",
         SettingsSection::Config => "Conf",
         SettingsSection::General => "Gen",
+        SettingsSection::Help => "Help",
     }
 }
 

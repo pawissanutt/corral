@@ -354,16 +354,19 @@ pub enum SettingsSection {
     Config,
     /// General settings.
     General,
+    /// Corral's guides, searched and read on this device.
+    Help,
 }
 impl SettingsSection {
     /// Settings sections in navigation order.
-    pub const ALL: [SettingsSection; 6] = [
+    pub const ALL: [SettingsSection; 7] = [
         Self::Devices,
         Self::Daemon,
         Self::Connection,
         Self::Notifications,
         Self::Config,
         Self::General,
+        Self::Help,
     ];
     /// The display label.
     pub const fn label(self) -> &'static str {
@@ -374,6 +377,7 @@ impl SettingsSection {
             Self::Notifications => "Notifications",
             Self::Config => "Configuration",
             Self::General => "General",
+            Self::Help => "Help",
         }
     }
     /// The storage and identifier slug.
@@ -385,6 +389,7 @@ impl SettingsSection {
             Self::Notifications => "notifications",
             Self::Config => "config",
             Self::General => "general",
+            Self::Help => "help",
         }
     }
     /// Finds a section by its slug.

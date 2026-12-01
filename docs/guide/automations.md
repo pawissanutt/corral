@@ -1,5 +1,9 @@
 # Automating board work
 
+Use workspace rules to start an automation agent on a task block or a UTC schedule.
+
+## Triggers and UTC timing
+
 In **Settings → Configuration → Automations**, create an agent with a Pi profile and instructions, then add a rule that names it. Choose **Task blocked** to react to a new block, or **Cron (UTC)** to run on a calendar schedule. For a fixed interval use the **File** tab to set the trigger; Automations shows the interval and the next scheduled UTC slot for a saved, enabled rule. Enable the rule and save the draft. Rules are workspace-wide and off by default. Preview edits a sample file; it never starts an agent.
 
 ACP task workers are not automation agents. An ACP profile can negotiate a session and still lack the isolated role policy, verified activation receipts, retirement, or budget controls a rule needs. Corral refuses that profile rather than starting a worker or a Pi chat in its place. Selecting an agent's native `auto` mode does not change this restriction.
@@ -41,6 +45,10 @@ enabled = false
 
 On Save, creating, editing or re-enabling a rule sets an activation boundary at the board head and UTC minute recorded just before config publication. An interval's first eligible slot is strictly after that boundary (the anchor itself if still in the future), and it can run only once the save succeeds. Disabling skips slots; re-enabling does not move the anchor. For hand edits, the daemon uses the board head and minute when it observes the file; it cannot detect a pause and re-enable made entirely between observations. Cron and interval rules are eligible only during their scheduled UTC minute: if the daemon misses the minute, including during downtime, it does not catch up. Interval slots the daemon has observed as disabled or elapsed are not replayed if the clock moves backward.
 
-**Delivery.** Open the rule's chat from its last result in Settings. `sent` means the host accepted the input, not that the agent completed the work. Busy, paused or waiting chats skip inputs instead of queuing them. That slot is spent; the next scheduled slot keeps its original time. Each rule can try once per UTC minute, including across restarts; additional matches are skipped. A next-run time is a scheduled slot, not a guarantee of delivery. If a submission was interrupted and the daemon cannot tell whether it arrived, it reports `delivery unknown` and does not retry. Inspect the chat and board before taking action yourself.
+## Delivery
 
-**Stopping.** Disable the rule and save to stop future firings; this does not cancel work already underway. Terminating a chat keeps it stopped until owner intervention. End a chat to let the next firing start a replacement; if its policy changed while manually stopped, end the old chat rather than relaunching it with stale instructions. Remove or reassign a rule before deleting its agent.
+Open the rule's chat from its last result in Settings. `sent` means the host accepted the input, not that the agent completed the work. Busy, paused or waiting chats skip inputs instead of queuing them. That slot is spent; the next scheduled slot keeps its original time. Each rule can try once per UTC minute, including across restarts; additional matches are skipped. A next-run time is a scheduled slot, not a guarantee of delivery. If a submission was interrupted and the daemon cannot tell whether it arrived, it reports `delivery unknown` and does not retry. Inspect the chat and board before taking action yourself.
+
+## Stopping
+
+Disable the rule and save to stop future firings; this does not cancel work already underway. Terminating a chat keeps it stopped until owner intervention. End a chat to let the next firing start a replacement; if its policy changed while manually stopped, end the old chat rather than relaunching it with stale instructions. Remove or reassign a rule before deleting its agent.

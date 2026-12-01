@@ -6,6 +6,7 @@ members = [
     "crates/corral-engine",
     "crates/corral-facts",
     "crates/corral-git",
+    "crates/corral-guides",
     "crates/corral-herdr",
     "crates/corral-next",
     "crates/corral-protocol",
@@ -54,5 +55,6 @@ corral-types = { path = "crates/corral-types" }
 corral-protocol = { path = "crates/corral-protocol" }
 corral-herdr = { path = "crates/corral-herdr" }
 corral-git = { path = "crates/corral-git" }
+corral-guides = { path = "crates/corral-guides" }
 corral-facts = { path = "crates/corral-facts" }
 corral-daemon = { path = "crates/corral-daemon" }

@@ -1,0 +1,15 @@
+[package]
+name = "corral-guides"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+
+[build-dependencies]
+anyhow.workspace = true
+pulldown-cmark.workspace = true
+sha2.workspace = true

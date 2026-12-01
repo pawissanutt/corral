@@ -229,6 +229,7 @@ pub(super) fn cell(
         text_view().document(document).classes(classes),
         None,
         origin,
+        false,
     )
 }
 

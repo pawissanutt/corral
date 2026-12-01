@@ -1,7 +1,7 @@
 //! Settings › Connection. Without a connection: why, the guide to connecting this form (a native
 //! app's socket and enrolment, a browser's or the Windows app's pairing) and the way to the preview. With a served
 //! feed (corrald's, or the synthetic preview's): this device's enrolment and the connection
-//! facts that feed reports.
+//! facts that feed reports. Both offer Help, whose guides need no connection.
 
 use nsh_core::prelude::*;
 
@@ -44,8 +44,34 @@ pub fn page(app: AppState) -> AnyElement {
         app,
         "Connection",
         12.0,
-        vec![super::enrolment::this_device(app), details],
+        vec![super::enrolment::this_device(app), details, help(app)],
     )
+}
+
+/// The way to Help: the guides read here before any connection, so the first page offers them.
+fn help(app: AppState) -> AnyElement {
+    view()
+        .min_w(px(0.0))
+        .child(h3(app, "Help", None))
+        .child(cell(
+            app,
+            "Corral's guides are built into this app and read without a connection.",
+            Token::Ink3,
+            false,
+        ))
+        .child(space(app, 8.0))
+        .child(button_row(
+            app,
+            vec![button_with(
+                app,
+                "Help and guides",
+                ButtonKind::Ghost,
+                ButtonOptions::default(),
+                "btn-open-help",
+                move || app.open_help(),
+            )],
+        ))
+        .into_element()
 }
 
 /// This form's guide, read live.
@@ -101,6 +127,7 @@ fn disconnected(app: AppState) -> AnyElement {
                 .into_element()
         })
     }));
+    parts.push(help(app));
     parts.push(h3(app, "Without a connection", None));
     parts.push(
         cell(
