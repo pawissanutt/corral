@@ -69,7 +69,6 @@ pub(super) const CAPS: &[&str] = &[
     corral_protocol::config::PI_HOSTED_TOOLS_V1,
     corral_protocol::config::PI_SKILLS_V1,
     corral_protocol::config::PI_HOSTED_TOOL_MODELS_V1,
-    corral_protocol::config::PI_APP_STARTUP_V2,
     corral_protocol::config::CONFIG_FILES_V1,
     corral_protocol::config::CONFIG_CONFIGS_V1,
     corral_protocol::config::CONFIG_CHECK_V1,
@@ -105,7 +104,7 @@ pub(super) fn handles(event: &Event) -> bool {
         event,
         Event::Health(_) | Event::Rows { .. } | Event::Reset { .. } | Event::TopicError { .. }
     ) || matches!(event, Event::Reply { method, .. } if matches!(*method,
-            APP_SESSION | OP_SUBMIT | OP_RESULT | CONFIG_GET | CONFIG_PUT | HARNESS_ACP_PROBE | SESSION_ACP_OPTION | PI_HOSTED_TOOLS | PI_HOSTED_TOOL_MODELS | PI_APP_STARTUP | PI_SKILLS | PI_SKILL_GET | PI_SKILL_PUT | PI_SKILL_TOGGLE | SESSION_SEND | BUILD_START | wire::build::CODE_START | wire::build::CODE_RESUME |
+            APP_SESSION | OP_SUBMIT | OP_RESULT | CONFIG_GET | CONFIG_PUT | HARNESS_ACP_PROBE | SESSION_ACP_OPTION | PI_HOSTED_TOOLS | PI_HOSTED_TOOL_MODELS | PI_APP_STARTUP | PI_SKILLS | PI_SKILL_GET | PI_SKILL_PUT | PI_SKILL_TOGGLE | corral_protocol::config::CONFIG_CHECK | corral_protocol::config::CONFIG_ROUTE_PREVIEW | SESSION_SEND | BUILD_START | wire::build::CODE_START | wire::build::CODE_RESUME |
             SESSION_CARD_ANSWER | SESSION_QUEUE_WITHDRAW | SESSION_QUEUE_MOVE | SESSION_ACTION |
             SESSION_MODEL | BUILD_REMOVE | DETAIL_GET | CHANGES_PAGE | SEEN_ADVANCE | ROUTE_PREVIEW | DEVICE_REVOKE |
             wire::device::PAIR_BEGIN | wire::device::PAIR_STATUS | wire::device::PAIR_CONFIRM | wire::device::PAIR_CANCEL |

@@ -6,7 +6,13 @@ use crate::model::hue::Hue;
 /// A missing route leaves an enrolled device stuck on Reading even though corrald answered.
 #[test]
 fn pi_settings_methods_route_replies_to_the_waiting_form() {
-    for method in [PI_HOSTED_TOOLS, PI_HOSTED_TOOL_MODELS, PI_APP_STARTUP] {
+    for method in [
+        PI_HOSTED_TOOLS,
+        PI_HOSTED_TOOL_MODELS,
+        PI_APP_STARTUP,
+        corral_protocol::config::CONFIG_CHECK,
+        corral_protocol::config::CONFIG_ROUTE_PREVIEW,
+    ] {
         assert!(handles(&Event::Reply {
             method,
             tag: Some("settings-read".into()),
