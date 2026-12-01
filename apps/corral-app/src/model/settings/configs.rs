@@ -1,9 +1,10 @@
-//! Settings › Configuration › Configs: the `[configs.<name>]` tables, each what an agent uses
-//! (MCP servers, skills, hosted tools, delegation), applied only through a profile whose
-//! `config` names it. The form edits a config's keys in place in the engine's notation
+//! Settings › Agents › Capability sets: the `[configs.<name>]` tables, each what a Pi profile
+//! can use (MCP servers, skills, hosted tools, children), applied only through a profile whose
+//! `config` names it. The form edits a set's keys in place in the engine's notation
 //! (`configs.main.delegation.children`, `configs.main.delegation.routes[0].profile`); the
-//! listing says which profiles use each config, what it extends, its MCP servers, children and
-//! routes. Skills and hosted tools act on the chosen config once it is saved, under
+//! listing says which profiles use each set, what it extends, its MCP servers, children and
+//! delegation hints (the `delegation.routes`, which the parent agent reads: guidance, not
+//! rules). Skills and hosted tools act on the chosen set once it is saved, under
 //! `config.configs.v1`.
 
 use corral_protocol::config::CONFIG_CONFIGS_V1;
@@ -17,11 +18,16 @@ use super::form::{Field, Group, Kind};
 use crate::model::daemon::Feed;
 
 pub const ROOT: &str = "configs";
-pub const NOTE: &str = "What an agent uses: MCP servers, skills, hosted tools and delegation. A config applies only to the Pi profiles whose config names it.";
+pub const NOTE: &str = "A capability set is which MCP servers, skills, hosted tools and children a Pi profile gets. A profile without one gets none of them.";
 pub const EMPTY: &str =
-    "No configs: no profile uses MCP servers, user skills, hosted tools or children.";
-/// Under a config the daemon has not saved yet, where its skills and hosted tools would be.
-pub const UNSAVED: &str = "Save this config before choosing its skills and hosted tools.";
+    "No capability sets: no profile uses MCP servers, user skills, hosted tools or children.";
+/// Under a set the daemon has not saved yet, where its skills and hosted tools would be.
+pub const UNSAVED: &str = "Save to set skills and hosted tools for a new set.";
+/// Above a set's delegation hints, which are not matched by the engine.
+pub const HINTS: &str = "Delegation hints";
+pub const HINTS_NOTE: &str = "The parent agent reads these in order; they are guidance, not rules.";
+/// Where a set has no `delegation` table.
+pub const NO_DELEGATION: &str = "No delegation table: sessions with this set get no task tool.";
 pub const TOO_OLD: &str =
     "This daemon is too old for per-config skills and hosted tools. Update corrald.";
 
@@ -42,10 +48,10 @@ fn label(key: &str) -> &'static str {
         "default_child" => "Default child",
         "review_child" => "Review child",
         "mode" => "Delegation mode",
-        "match" => "Route: when",
-        "kind" => "Route kind",
-        "profile" => "Route profile",
-        "strategy" => "Route strategy",
+        "match" => "Hint: when",
+        "kind" => "Hint kind",
+        "profile" => "Hint profile",
+        "strategy" => "Hint strategy",
         _ => "Value",
     }
 }
@@ -69,6 +75,11 @@ pub fn route(name: &str, index: usize, key: &str) -> Path {
     path.0.push(Seg::Index(index));
     path.0.push(Seg::Key(key.to_owned()));
     path
+}
+
+/// Whether the set has a `delegation` table; without one its sessions get no `task` tool.
+pub fn has_delegation(doc: &DocumentMut, name: &str) -> bool {
+    document::get(doc, &path(name, &["delegation"])).is_some_and(Item::is_table_like)
 }
 
 pub fn route_count(doc: &DocumentMut, name: &str) -> usize {
@@ -230,7 +241,7 @@ pub fn groups(doc: &DocumentMut, name: &str) -> Vec<Group> {
     for index in 0..route_count(doc, name) {
         let at = |key| route(name, index, key);
         groups.push(Group {
-            title: Some(format!("Route {}", index + 1)),
+            title: Some(format!("Hint {}", index + 1)),
             rule: Some(index),
             fields: vec![
                 text(
@@ -292,7 +303,7 @@ pub fn locate(keys: &[&Seg]) -> Option<(Part, Option<String>, Option<&'static st
     let key = match rest {
         [] => None,
         [Seg::Key(key)] | [Seg::Key(_), Seg::Key(key)] => Some(label(key)),
-        [.., Seg::Index(_)] => Some("Route"),
+        [.., Seg::Index(_)] => Some("Hint"),
         [.., Seg::Key(key)] => Some(label(key)),
     };
     Some((Part::Configs, Some(name.clone()), key))
@@ -353,9 +364,9 @@ impl Summary {
             children => format!("children {}", children.join(", ")),
         });
         parts.push(match self.routes {
-            0 => "no routes".into(),
-            1 => "1 route".into(),
-            n => format!("{n} routes"),
+            0 => "no delegation hints".into(),
+            1 => "1 delegation hint".into(),
+            n => format!("{n} delegation hints"),
         });
         parts.join(" · ")
     }
@@ -486,3 +497,7 @@ pub fn preview_problems(root: &Json) -> Vec<ConfigProblem> {
     }
     problems
 }
+
+#[cfg(test)]
+#[path = "configs_tests.rs"]
+mod tests;

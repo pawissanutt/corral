@@ -296,7 +296,7 @@ pub(super) fn profile_field(pick: Option<&Pick>, feed: &Feed) -> ProfileField {
     let note = if choices.len() > 1 {
         reason.map(str::to_owned)
     } else {
-        Some("Add an ACP profile in Settings › Configuration to opt in.".into())
+        Some("Add an ACP profile in Settings › Agents › Profiles to opt in.".into())
     };
     ProfileField {
         label: "Agent",

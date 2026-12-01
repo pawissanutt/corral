@@ -235,7 +235,7 @@ pub struct NewBuildForm {
     pub warning: Option<String>,
 }
 
-const NO_PROJECT: &str = "Builds need a project. Add one in Settings › Configuration.";
+const NO_PROJECT: &str = "Builds need a project. Add one in Settings › Projects.";
 
 /// What the sheet says when corrald gave no answer in time: the build may exist already, so
 /// the line points at Agents rather than reading as a failure to try again.

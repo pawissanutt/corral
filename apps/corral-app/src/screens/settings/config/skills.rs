@@ -29,7 +29,7 @@ pub(super) fn panel(app: AppState) -> AnyElement {
             (_, Some(reason)) => cell(app, reason, Token::Ink3, false).into_element(),
             (None, _) => cell(
                 app,
-                "Waiting for the workspace and a saved config…",
+                "Waiting for the workspace and a saved capability set…",
                 Token::Ink3,
                 false,
             )
@@ -296,7 +296,7 @@ fn detail(
             if dirty {
                 panel = panel.child(cell(
                     app,
-                    "Unsaved Markdown · save or discard before switching it in this config",
+                    "Unsaved Markdown · save or discard before switching it in this set",
                     Token::Held,
                     false,
                 ));
@@ -326,7 +326,7 @@ fn detail(
         parts.push(
             cell(
                 app,
-                "This config only · affects new Pi sessions of the profiles that use it, not running ones.",
+                "This capability set only · affects new Pi sessions of the profiles that use it, not running ones.",
                 Token::Ink3,
                 false,
             )
@@ -348,9 +348,9 @@ fn detail(
                 inline(control(
                     app,
                     if row.enabled {
-                        "Disable in this config"
+                        "Disable in this set"
                     } else {
-                        "Enable in this config"
+                        "Enable in this set"
                     },
                     "btn-pi-skill-toggle",
                     blocked,

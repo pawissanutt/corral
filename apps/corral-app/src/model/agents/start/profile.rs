@@ -93,7 +93,7 @@ pub(super) fn field(state: &Start, feed: &Feed) -> ProfileField {
     }
     choices.extend(acp::stale_choice(pick, &choices));
     let note = if names.is_empty() {
-        Some("Add a profile in Settings › Configuration › Profiles to start on it.".into())
+        Some("Add a profile in Settings › Agents › Profiles to start on it.".into())
     } else if pick.is_some() {
         acp::gate(feed).map(str::to_owned)
     } else {
