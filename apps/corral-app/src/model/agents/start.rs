@@ -1,7 +1,9 @@
 //! Starting a session from Sessions: the New menu (a new assistant session, or the New build
 //! sheet) and the sheet itself: the project, a name the host may choose, a new worktree or the
-//! project's checkout, and a profile before any agent-specific options. Pi uses the existing
-//! build route, `[build.profiles]` or a `<provider>/<model>`; ACP is an explicit workspace profile.
+//! project's checkout, and a profile before any agent-specific options. A daemon with
+//! `build.profile.v1` takes any workspace profile, Pi or ACP, with model, effort and mode as
+//! overrides (`profile.rs`). Before it, Pi uses the build route, `[build.profiles]` or a
+//! `<provider>/<model>`, and ACP is an explicit workspace profile sent as `harness_profile`.
 //! The host decides whether a start can run; its refusal keeps the sheet and every field.
 
 use std::collections::BTreeSet;
@@ -21,6 +23,7 @@ use crate::model::{Id, Live};
 use super::Action;
 
 mod acp;
+mod profile;
 
 /// Where the build works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -63,6 +66,8 @@ pub struct Start {
     pub name: String,
     pub place: Place,
     pub model: ModelPick,
+    /// A workspace Pi profile, chosen only on a daemon with `build.profile.v1`.
+    pub profile: Option<String>,
     /// Explicit workspace ACP profile, never a Pi build profile.
     pub acp: Option<acp::Pick>,
     pub effort: Option<String>,
@@ -86,6 +91,8 @@ pub enum StartAction {
     Name(String),
     Place(Place),
     Model(ModelPick),
+    /// A workspace Pi profile, or the default (`build.profile.v1`).
+    Profile(Option<String>),
     Harness(Option<String>),
     AcpOption(acp::Field, Option<String>),
     Effort(Option<String>),
@@ -430,11 +437,17 @@ pub fn form(state: &Start, feed: &Feed, filter: &ProjectFilter) -> Option<NewBui
         line
     });
     let unavailable = start_unavailable(state, feed, chosen.as_deref());
-    let (model, effort) = if state.acp.is_none() {
-        let (model, effort) = pi_fields(state, feed);
-        (Some(model), effort)
-    } else {
-        (None, None)
+    let capable = profile::capable(feed);
+    let (model, effort) = match (&state.acp, capable) {
+        (Some(_), _) => (None, None),
+        (None, true) => {
+            let (model, effort) = profile::pi_fields(state, feed);
+            (Some(model), effort)
+        }
+        (None, false) => {
+            let (model, effort) = pi_fields(state, feed);
+            (Some(model), effort)
+        }
     };
     Some(NewBuildForm {
         title: if code {
@@ -450,7 +463,11 @@ pub fn form(state: &Start, feed: &Feed, filter: &ProjectFilter) -> Option<NewBui
             hint: "Leave it empty and the host names the session.",
         },
         place,
-        profile: acp::profile_field(state.acp.as_ref(), feed),
+        profile: if capable {
+            profile::field(state, feed)
+        } else {
+            acp::profile_field(state.acp.as_ref(), feed)
+        },
         acp: state.acp.as_ref().map(|pick| acp::options(pick, feed)),
         model,
         effort,
@@ -530,7 +547,23 @@ fn pi_fields(state: &Start, feed: &Feed) -> (ModelField, Option<EffortField>) {
     } else {
         efforts(feed)
     };
-    let effort = (!levels.is_empty()).then(|| EffortField {
+    (
+        ModelField {
+            label: "Model",
+            id: "field-build-model",
+            typed: match &state.model {
+                ModelPick::Model(model) => model.clone(),
+                _ => String::new(),
+            },
+            choices: model_choices,
+        },
+        effort_field(state, levels),
+    )
+}
+
+/// Default, then `levels`; absent when there is no level to offer.
+fn effort_field(state: &Start, levels: Vec<String>) -> Option<EffortField> {
+    (!levels.is_empty()).then(|| EffortField {
         label: "Effort",
         choices: std::iter::once(choice(
             "seg-build-effort-default".into(),
@@ -547,19 +580,7 @@ fn pi_fields(state: &Start, feed: &Feed) -> (ModelField, Option<EffortField>) {
             )
         }))
         .collect(),
-    });
-    (
-        ModelField {
-            label: "Model",
-            id: "field-build-model",
-            typed: match &state.model {
-                ModelPick::Model(model) => model.clone(),
-                _ => String::new(),
-            },
-            choices: model_choices,
-        },
-        effort,
-    )
+    })
 }
 
 impl Start {
@@ -591,7 +612,16 @@ impl Start {
             StartAction::Place(place) => self.place = place,
             StartAction::Model(model) => self.model = model,
             StartAction::Effort(effort) => self.effort = effort,
-            StartAction::Harness(profile) => acp::select(self, feed, profile),
+            StartAction::Profile(profile) => {
+                self.profile = profile;
+                self.acp = None;
+            }
+            StartAction::Harness(profile) => {
+                if profile.is_some() {
+                    self.profile = None;
+                }
+                acp::select(self, feed, profile);
+            }
             StartAction::AcpOption(field, value) => {
                 if let Some(pick) = &mut self.acp {
                     field.set(&mut pick.options, value);
@@ -610,11 +640,20 @@ impl Start {
                 let key = ids.next_id();
                 self.sending = Some(key.clone());
                 self.failed = None;
+                // An older daemon reads a missing harness_profile as Pi, so only one that
+                // advertises build.profile.v1 gets an ACP profile as profile.
+                let capable = profile::capable(feed);
                 let (profile, harness_profile, acp_mode, model, effort) =
                     if let Some(pick) = &self.acp {
+                        let name = Some(pick.name.clone());
+                        let (profile, alias) = if capable {
+                            (name, None)
+                        } else {
+                            (None, name)
+                        };
                         (
-                            None,
-                            Some(pick.name.clone()),
+                            profile,
+                            alias,
                             pick.options.mode.clone(),
                             pick.options.model.clone(),
                             pick.options.effort.clone(),
@@ -628,6 +667,11 @@ impl Start {
                                 Some(model.trim().to_owned()).filter(|model| !model.is_empty()),
                             ),
                         };
+                        let profile = if capable {
+                            self.profile.clone()
+                        } else {
+                            profile.filter(|_| !self.code)
+                        };
                         (profile, None, None, model, self.effort.clone())
                     };
                 let name = self.name.trim();
@@ -639,7 +683,7 @@ impl Start {
                             name: (!name.is_empty()).then(|| name.to_owned()),
                             model,
                             effort,
-                            profile: None,
+                            profile,
                             harness_profile,
                             acp_mode,
                         },

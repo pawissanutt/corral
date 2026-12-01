@@ -213,6 +213,29 @@ fn code_sends_exact_catalog_ids_and_warns_about_selected_checkout() {
     assert_eq!(start.effort.as_deref(), Some("vendor:hard"));
 }
 
+/// An older daemon reads a start without `harness_profile` as Pi, so the single `profile`
+/// field goes only to one that advertises `build.profile.v1`.
+#[test]
+fn acp_code_sends_profile_only_to_a_capable_daemon() {
+    let (mut feed, project) = acp_feed();
+    let mut older = picked(&feed, project.clone(), true);
+    let effects = act(&mut older, &feed, StartAction::Submit);
+    let [Effect::CodeStart { start, .. }] = effects.as_slice() else {
+        panic!("expected ACP Code");
+    };
+    assert_eq!(start.harness_profile.as_deref(), Some("external"));
+    assert!(start.profile.is_none());
+    feed.capabilities
+        .insert(corral_protocol::build::BUILD_PROFILE_V1.into());
+    let mut capable = picked(&feed, project, true);
+    let effects = act(&mut capable, &feed, StartAction::Submit);
+    let [Effect::CodeStart { start, .. }] = effects.as_slice() else {
+        panic!("expected ACP Code");
+    };
+    assert_eq!(start.profile.as_deref(), Some("external"));
+    assert!(start.harness_profile.is_none());
+}
+
 #[test]
 fn a_build_in_the_checkout_warns_like_code() {
     let (feed, project) = acp_feed();

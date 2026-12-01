@@ -21,12 +21,30 @@ pub struct SessionLine {
     pub project: Option<String>,
     /// `<model> · <effort>`, when served.
     pub agent: Option<String>,
+    /// The profile it started on, marked when the saved profile changed since.
+    pub profile: Option<String>,
     /// The run's task; none for a chat or a build.
     pub task: Option<Id>,
     /// What Answer opens while the session is Blocked on its Pi host's card; none for a
     /// session of another harness, whose question is its terminal's, and for a host whose state
     /// briefs no owner question.
     pub asked: Option<Asked>,
+}
+
+/// `sol-high`, or `sol-high · profile changed since start` when corrald says the recorded
+/// launch profile no longer matches the saved one.
+fn profile(source: Source<'_>) -> Option<String> {
+    let (name, changed) = match (source.run, source.chat) {
+        (Some(run), _) => (Some(run.run.profile.as_str()), run.profile_changed),
+        (None, Some(chat)) => (chat.profile.as_deref(), chat.profile_changed),
+        (None, None) => (None, false),
+    };
+    let name = name.filter(|name| !name.trim().is_empty())?;
+    Some(if changed {
+        format!("{name} · profile changed since start")
+    } else {
+        name.to_owned()
+    })
 }
 
 fn line(source: Source<'_>, feed: &daemon::Feed) -> SessionLine {
@@ -39,6 +57,7 @@ fn line(source: Source<'_>, feed: &daemon::Feed) -> SessionLine {
         doing: source.doing(feed),
         project: source.project(feed).map(str::to_owned),
         agent: source.agent(),
+        profile: profile(source),
         task: source.run.map(|row| Id::new(&row.run.task)),
         asked: (state == SessionState::Blocked)
             .then(|| source.asked(feed))

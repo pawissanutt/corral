@@ -110,6 +110,7 @@ pub fn inspect(feed: &Feed, id: &Id, env: Env) -> Option<Inspect> {
         listed.extend(row.branch.clone().map(|branch| ("branch", branch)));
         listed.extend(row.context.clone().map(|context| ("context", context)));
     }
+    listed.extend(row.line.profile.clone().map(|profile| ("profile", profile)));
     listed.extend(row.model_effort().map(|model| ("model", model)));
     listed.extend(row.cost.clone().map(|cost| ("cost", cost)));
     listed.extend(row.age.clone().map(|age| ("age", age)));

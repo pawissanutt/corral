@@ -1,7 +1,7 @@
 //! Where sessions start from Sessions: the New menu (a new assistant session, which opens on its
 //! page once corrald made it; the New build sheet) and the New build sheet itself
 //! (`agents::NewBuildForm`): the project, a name the host may choose, a new worktree or the
-//! checkout, and the chosen profile with Pi or ACP startup options, then Start.
+//! checkout, the profile first and then its Pi or ACP overrides, then Start.
 //! A started build opens its session page; a refusal opens the refusal sheet with the host's
 //! lines and the sheet keeps every field. A dialog on desktop, a sheet on the phone, the framed
 //! region over the page in a terminal; mounted once by each shell. test ids: `btn-new`,

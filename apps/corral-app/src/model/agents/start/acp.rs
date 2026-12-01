@@ -80,7 +80,7 @@ fn find<'a>(feed: &'a Feed, name: &str) -> Option<Profile<'a>> {
     profiles(feed).find_map(|(key, profile)| (key == name).then_some(profile))
 }
 
-fn gate(feed: &Feed) -> Option<&'static str> {
+pub(super) fn gate(feed: &Feed) -> Option<&'static str> {
     if !feed.ready() {
         Some("ACP requires a live, enrolled connection to the daemon.")
     } else if !feed.capable(SESSION_ACP_V1) {
@@ -240,40 +240,59 @@ pub struct OptionField {
     pub note: String,
 }
 
+/// ACP profile `name`'s choice under `id`; none when it is not a launchable ACP profile.
+pub(super) fn acp_choice(
+    id: String,
+    name: &str,
+    pick: Option<&Pick>,
+    feed: &Feed,
+) -> Option<Choice> {
+    let profile = find(feed, name)?;
+    let this = pick.filter(|pick| pick.name == name);
+    let mut row = choice(
+        id,
+        agent_label(profile.harness_name, name),
+        this.is_some(),
+        StartAction::Harness(Some(name.into())),
+    );
+    row.unavailable = gate(feed).map(|_| "Unavailable".into());
+    if this.is_some_and(|pick| !profile.matches(pick, feed)) {
+        row.detail = Some("Changed; select again".into());
+    }
+    Some(row)
+}
+
+/// The chosen ACP profile once no listed choice shows it: kept selected, never started.
+pub(super) fn stale_choice(pick: Option<&Pick>, choices: &[Choice]) -> Option<Choice> {
+    let pick = pick.filter(|_| !choices.iter().any(|row| row.selected))?;
+    let mut row = choice(
+        "seg-build-harness-stale".into(),
+        agent_label(text(&pick.profile, "harness").unwrap_or("ACP"), &pick.name),
+        true,
+        StartAction::Harness(Some(pick.name.clone())),
+    );
+    row.unavailable = Some("No longer configured".into());
+    Some(row)
+}
+
 pub(super) fn profile_field(pick: Option<&Pick>, feed: &Feed) -> ProfileField {
     let reason = gate(feed);
-    let mut choices = vec![choice(
-        "seg-build-harness-pi".into(),
-        "corral-pi",
-        pick.is_none(),
-        StartAction::Harness(None),
-    )];
-    let mut selected = false;
-    for (index, (name, profile)) in profiles(feed).enumerate() {
-        let this = pick.filter(|pick| pick.name == name);
-        selected |= this.is_some();
-        let mut row = choice(
-            format!("seg-build-harness-acp-{index}"),
-            agent_label(profile.harness_name, name),
-            this.is_some(),
-            StartAction::Harness(Some(name.into())),
-        );
-        row.unavailable = reason.map(|_| "Unavailable".into());
-        if this.is_some_and(|pick| !profile.matches(pick, feed)) {
-            row.detail = Some("Changed; select again".into());
-        }
-        choices.push(row);
-    }
-    if let Some(pick) = pick.filter(|_| !selected) {
-        let mut row = choice(
-            "seg-build-harness-stale".into(),
-            agent_label(text(&pick.profile, "harness").unwrap_or("ACP"), &pick.name),
-            true,
-            StartAction::Harness(Some(pick.name.clone())),
-        );
-        row.unavailable = Some("No longer configured".into());
-        choices.push(row);
-    }
+    let mut choices: Vec<Choice> = profiles(feed)
+        .enumerate()
+        .filter_map(|(index, (name, _))| {
+            acp_choice(format!("seg-build-harness-acp-{index}"), name, pick, feed)
+        })
+        .collect();
+    choices.extend(stale_choice(pick, &choices));
+    choices.insert(
+        0,
+        choice(
+            "seg-build-harness-pi".into(),
+            "corral-pi",
+            pick.is_none(),
+            StartAction::Harness(None),
+        ),
+    );
     let note = if choices.len() > 1 {
         reason.map(str::to_owned)
     } else {

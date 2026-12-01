@@ -1,4 +1,5 @@
-//! The model a new Ask thread starts on, chosen before its first message. `quick` with no current
+//! The profile a new Ask thread starts on, chosen before its first message; `session.send`
+//! carries no model or effort override, so the profile is the whole choice. `quick` with no current
 //! chat has no host, so no host catalog: its model list is the chat profiles corrald starts a
 //! thread on (`assistant::models`, the Ask/Chat startup default first marked `default`). A choice
 //! stays on this device with the draft (`PickerUi.start`) and starts nothing; the first
@@ -177,7 +178,7 @@ pub(crate) fn picker(cx: &Cx<'_>, kind: PickerKind) -> Picker {
     };
     Picker {
         kind,
-        title: "Model for the new thread".to_owned(),
+        title: "Profile for the new thread".to_owned(),
         filter: ui.filter.clone(),
         count: filtering.then(|| format!("{} / {}", rows.len(), all.len())),
         scope: None,
