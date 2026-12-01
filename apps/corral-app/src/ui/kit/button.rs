@@ -380,7 +380,9 @@ fn seg_fitted<T: Copy + PartialEq + 'static>(
     let group = toggle_group()
         .flex_row()
         .items_center()
-        .when(many, |group| group.flex_wrap());
+        // A desktop group wraps whenever its column is narrower than its words, so a few
+        // long options (a palette name) never run past the column into a neighbour.
+        .when(many || form == Form::Desktop, |group| group.flex_wrap());
     let group = match form {
         Form::Terminal => group.gap(px(8.0)),
         Form::Desktop => group
