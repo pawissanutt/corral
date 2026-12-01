@@ -60,7 +60,7 @@ pub fn spans(language: Option<&str>, code: &str) -> Option<Spans> {
         push(&mut out, code, token);
     });
     if language == "xhtml" {
-        non_ascii_tags(code, &mut out);
+        out = non_ascii_tags(code, out);
     }
     Some(out)
 }
@@ -68,7 +68,11 @@ pub fn spans(language: Option<&str>, code: &str) -> Option<Spans> {
 /// XML allows a tag name to start with any letter, but `limn`'s HTML grammar opens a tag only
 /// on an ASCII one and leaves `<é titre="café"/>` plain. Such tags (outside a comment or
 /// string) take their tag, attribute and value roles here; every other tag stays `limn`'s.
-fn non_ascii_tags(code: &str, out: &mut Spans) {
+fn non_ascii_tags(code: &str, limn: Spans) -> Spans {
+    // One pass over the code and `limn`'s ordered spans: a fence streaming in a chat is lexed
+    // again on each beat, so no tag may rescan or shift the spans already kept.
+    let mut out = Spans::with_capacity(limn.len());
+    let mut limn = limn.into_iter().peekable();
     let mut from = 0;
     while let Some(n) = code[from..].find('<') {
         let open = from + n;
@@ -78,21 +82,28 @@ fn non_ascii_tags(code: &str, out: &mut Spans) {
             .chars()
             .next()
             .is_some_and(|c| !c.is_ascii() && c.is_alphabetic());
-        let quoted = out.iter().any(|(range, role)| {
-            matches!(role, Role::Comment | Role::String) && range.contains(&open)
+        if !starts_non_ascii {
+            continue;
+        }
+        while let Some(span) = limn.next_if(|(range, _)| range.end <= open) {
+            out.push(span);
+        }
+        let quoted = limn.peek().is_some_and(|(range, role)| {
+            matches!(role, Role::Comment | Role::String) && range.start <= open
         });
-        if !starts_non_ascii || quoted {
+        if quoted {
             continue;
         }
         let tag = tag_spans(code, open, name_from);
         let Some(end) = tag.last().map(|(range, _)| range.end) else {
             continue;
         };
-        out.retain(|(range, _)| range.end <= open || range.start >= end);
-        let at = out.partition_point(|(range, _)| range.end <= open);
-        out.splice(at..at, tag);
+        while limn.next_if(|(range, _)| range.start < end).is_some() {}
+        out.extend(tag);
         from = end;
     }
+    out.extend(limn);
+    out
 }
 
 /// One tag's roles from its `<` to its `>` (or the code's end): punctuation, the name as a
