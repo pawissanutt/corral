@@ -1,6 +1,6 @@
 # A persistent `/goal` for corral-pi
 
-Status: design proposal, not a shipped command. Start with owner-driven Build and assistant chat. No board worker, PM, reviewer, automation session, daemon timer, or background relaunch in v1.
+This document records the design for owner-driven Build and assistant chat. For the commands and limits actually exposed, see the [user guide](../guide/corral-pi.md#keep-working-toward-a-goal). No board worker, PM, reviewer, automation session, daemon timer, or background relaunch in v1.
 
 **Recommendation:** remember the owner's finish line in the session transcript. While the session is running, let the Pi host start one more turn when the last one settles and the goal still needs work. Persist the objective, not an instruction to keep spending after a crash. `/goal` says **what must become true**; `/todo` says **what to do next**. Neither grants permission or proves success.
 
@@ -25,6 +25,7 @@ Build is waiting for you: Keep / Iterate / Land
 ```
 
 - `/goal <objective>` starts work immediately when idle. Accept goal commands only through explicit owner ingress (pane or typed app action), not from tools, children, automation, or quoted chat text. This preserves Corral's existing local trust model; the owner socket does not authenticate against arbitrary code running as the same OS user. Refuse a new set while busy. Replacing an existing goal creates a new identity and invalidates old results; `/goal set <text>` escapes reserved command words.
+- The example assumes the regression-to-gate mapping was explicitly selected by the owner. In the initial implementation only `/goal ready` selects a machine-verifiable condition (Build's live readiness decision); any additional free-text criteria require owner judgment.
 - `/goal` costs no model call: show the verbatim objective, status, last change or blocker, evidence, and turns used. Surface the same short status in the pane and the app. Use a typed session action for the app, not a chat message masquerading as a command.
 - `/goal pause` stops future automatic starts immediately; it does not kill a tool mid-write. Esc/Stop interrupts the current run **and** pauses continuation. `/goal resume` starts the next turn on an eligible idle host or reports why it cannot. Resuming the session itself never re-arms a paused goal. `/goal clear` removes it from future turns; history remains on that branch.
 - `/goal accept` is the owner's verdict on a presented completion claim. It never substitutes for a gate, approves a plan, or lands a build. Ordinary owner messages take priority but do not silently replace the objective or replenish its allowance.

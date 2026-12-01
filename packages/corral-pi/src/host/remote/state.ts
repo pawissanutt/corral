@@ -3,6 +3,7 @@ import { BridgeRefusal, SESSION_PART_MAX } from "../../bridge/protocol.ts";
 import type { BoardControl, ExitState } from "../../build/types.ts";
 import type { JobInspection } from "../../extensions/jobs/runtime.ts";
 import { utf8Prefix } from "../../roles/assistant/owner-action.ts";
+import type { GoalBrief } from "../../ui/goal.ts";
 import type { TodoLedger } from "../../ui/todo.ts";
 import type { QueuedInput } from "../queue.ts";
 import type { RemoteRegistry } from "./registry.ts";
@@ -48,7 +49,7 @@ export interface SessionState {
   effort?: string; effort_levels: readonly string[]; usage: UsageBrief;
   queue: QueuedInput[]; queue_total: number; cards: CardBrief[]; exit?: ExitBrief;
   children: Counts; jobs: Counts; changes?: number; board?: BoardBrief; plan?: PlanBrief;
-  plan_mode?: PlanModeBrief; notices: HostNotice[]; can: Capability[];
+  plan_mode?: PlanModeBrief; goal?: GoalBrief; notices: HostNotice[]; can: Capability[];
   /** ACP-only: harness-reported facts; never billable usage. Absent fields are unknown. */
   acp_observation?: AcpObservation;
 }
@@ -155,7 +156,7 @@ export function boundState(state: SessionState): BoundedSessionState {
     bytes -= jsonBytes(clipped.exit.candidate) - jsonBytes(candidate);
     clipped.exit = { ...clipped.exit, candidate };
   }
-  for (const field of ["last_error", "pending_model", "activity", "plan", "exit"] as const) {
+  for (const field of ["last_error", "pending_model", "activity", "goal", "plan", "exit"] as const) {
     if (bytes <= LIVE_STATE_BYTES) break;
     if (clipped[field] !== undefined) bytes -= Buffer.byteLength(JSON.stringify({ [field]: clipped[field] })) - 1;
     delete clipped[field];
@@ -169,7 +170,7 @@ const REMOTE_CAPABILITIES: Readonly<Record<string, string | undefined>> = {
   changes: "changes", usage: "usage", plan: "plan", context: "context", commands: "commands", board: "board",
   board_plan_task: "board_plan_task", board_plan_card: "board_plan_card",
   record: "record", exit_open: "exit", compact: "compact", export: "export", owner_bash: "shell",
-  model_favorite: "model_favorite", plan_mode: "plan_mode", plan_mode_doc: "plan_mode_doc",
+  goal: "goal", model_favorite: "model_favorite", plan_mode: "plan_mode", plan_mode_doc: "plan_mode_doc",
 };
 
 export function capabilities(registry: RemoteRegistry, options: { open: boolean; closing: boolean; rewind: boolean }): Capability[] {

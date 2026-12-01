@@ -169,7 +169,7 @@ describe("goal settlement", () => {
     expect(f.starts[1]?.causalTurn).not.toBe(f.starts[0]?.causalTurn);
   });
 
-  test.each(["cancelled", "failed"] as const)("%s settlement pauses without retry", async outcome => {
+  for (const outcome of ["cancelled", "failed"] as const) test(`${outcome} settlement pauses without retry`, async () => {
     const f = fixture();
     f.set();
     await f.advance();

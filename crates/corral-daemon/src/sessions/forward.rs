@@ -187,6 +187,9 @@ enum ActArgs<'a> {
     PlanMode {
         enabled: bool,
     },
+    Goal {
+        command: String,
+    },
 }
 
 pub(crate) fn queue_withdraw(shared: &Shared, request: SessionQueueKey) -> Result<QueueWithdrawn> {
@@ -516,6 +519,7 @@ pub(crate) fn action(shared: &Shared, request: SessionActionRequest) -> Result<S
         ),
         SessionAction::PlanMode { enabled } => ("plan_mode", Some(ActArgs::PlanMode { enabled })),
         SessionAction::PlanStatus { card } => return plan_status(shared, &id, &card),
+        SessionAction::Goal { command } => ("goal", Some(ActArgs::Goal { command })),
         SessionAction::Other => anyhow::bail!("invalid: unknown session action"),
     };
     match args {

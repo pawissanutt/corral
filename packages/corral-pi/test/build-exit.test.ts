@@ -41,7 +41,8 @@ function gateResult(): BuildGateResult {
   return { attempt: "G1", head, result: "pass", commands: ["check"], started: "2026-01-01T00:00:00Z", ended: "2026-01-01T00:01:00Z", log: "/logs/G1.log" };
 }
 /** Stateful refs, with a real verification journal and disposable gate directory. */
-function fixture(settings: { policy?: ExitPolicy; conflict?: boolean; dirtyBase?: boolean; taskDestination?: boolean; onStaleOffer?: () => Promise<void> } = {}) {
+function fixture(settings: { policy?: ExitPolicy; conflict?: boolean; dirtyBase?: boolean; taskDestination?: boolean; onStaleOffer?: () => Promise<void>;
+  goalReady?: Parameters<typeof createExit>[0]["goalReady"] } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "build-exit-")));
   const start = context(settings.policy);
   const checkout = settings.taskDestination ? join(dir, ".worktrees", "T-1") : "/primary";
@@ -87,7 +88,7 @@ function fixture(settings: { policy?: ExitPolicy; conflict?: boolean; dirtyBase?
     return underlying(argv, options);
   };
   const journal = createJournal({ context: ctx, git: run, fleet: () => fleet });
-  const control = createExit({ context: ctx, git: run, journal, fleet: () => fleet, requestFinish: settings.onStaleOffer, save() {}, changed() {} });
+  const control = createExit({ context: ctx, git: run, journal, fleet: () => fleet, requestFinish: settings.onStaleOffer, goalReady: settings.goalReady, save() {}, changed() {} });
   const offer = async () => {
     const candidate = await control.prepare();
     await verifyBuild(ctx, run, journal);
@@ -195,6 +196,21 @@ exec ${JSON.stringify(f.configEngine)} "$@"
       expect(readFileSync(join(f.ctx.dir, "admitted-args"), "utf8").trimEnd().split("\n")).toEqual([
         "--root", f.ctx.dir, "--json", "takeover-writer-lock", "T-1", f.checkout,
       ]);
+      expect(f.repo.tip).toBe(base);
+    } finally { f.close(); }
+  });
+  test("goal readiness observes the live offer, not preparation, and disappears on withdrawal", async () => {
+    let observed: { identity: string; evidence: string } | undefined;
+    const f = fixture({ goalReady: offer => { observed = offer; } });
+    try {
+      const candidate = await f.control.prepare();
+      await verifyBuild(f.ctx, f.run, f.journal);
+      expect(observed).toBeUndefined();
+      f.control.open(candidate ?? null);
+      expect(observed?.evidence).toContain(head);
+      expect(f.control.state().phase).toBe("pending");
+      f.control.withdraw();
+      expect(observed).toBeUndefined();
       expect(f.repo.tip).toBe(base);
     } finally { f.close(); }
   });

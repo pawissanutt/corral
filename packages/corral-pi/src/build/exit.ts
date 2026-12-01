@@ -43,6 +43,8 @@ export interface BuildExitControl extends ExitControl {
   choiceBusy(): boolean;
   /** A finish coordinator cannot open over a choice accepted while its evidence was pending. */
   choiceRevision(): number;
+  /** Inspect an already-open eligible offer, without presenting or accepting a choice. */
+  goalObservation?(): { identity: string; evidence: string } | undefined;
   summarySnapshot(): BuildSummary | undefined;
 }
 
@@ -66,6 +68,8 @@ export function createExit(options: {
   save: (record: ExitRecord) => void; changed: () => void; now?: () => number;
   evidenceBusy?: () => boolean;
   requestFinish?: () => Promise<void>;
+  /** Observation only: no authorization token, model turn, or owner choice. */
+  goalReady?: (offer?: { identity: string; evidence: string }) => void;
 }): BuildExitControl {
   const { context, git, journal } = options;
   const { session } = context;
@@ -97,6 +101,9 @@ export function createExit(options: {
 
   function changed() {
     if (closed) return;
+    if (options.goalReady) {
+      try { options.goalReady(goalObservation()); } catch { /* A goal observer cannot block Finish. */ }
+    }
     try { options.changed(); } catch { /* Observers do not own exit execution. */ }
     for (const listener of [...listeners]) { try { listener(); } catch { /* Observers do not own exit execution. */ } }
   }
@@ -164,7 +171,7 @@ export function createExit(options: {
     const candidate = visibleCandidate();
     return { ...state, ...(steps ? { land: steps.view() } : {}), ...(candidate ? { candidate } : {}) };
   }
-  function choices(): readonly ExitOption[] {
+  function offerReadiness() {
     const offer = offered;
     const busy = preparing ? "Landing preparation is in progress." : gateFlight || options.evidenceBusy?.() ? "Wait for the current build evidence to finish." : undefined;
     const blocked = landingDisabled(context)
@@ -175,6 +182,22 @@ export function createExit(options: {
       ?? (offer && offer.pin !== prepared ? PREPARATION_NEEDED : undefined);
     const status = offer && !blocked ? evidenceStatus(offer.pin) : undefined;
     const unavailable = blocked ?? (status?.state === "needs_gate" || status?.state === "gate_failed" ? status.detail : undefined);
+    return { busy, status, unavailable };
+  }
+  function goalObservation() {
+    if (!offered || state.phase !== "pending" || inFlight) return;
+    const { status, unavailable } = offerReadiness();
+    if (unavailable || status?.state !== "ready") return;
+    const { candidate, target } = offered.pin;
+    return {
+      identity: [candidate.head, candidate.base, target.gateInputFingerprint, candidate.reviewScope ?? ""].join(":"),
+      evidence: `Live Finish offer: ${candidate.head} is ready to land on ${target.name} at ${candidate.base}`
+        + (status.gateAttempt ? ` (${status.gateAttempt} passed).` : "."),
+    };
+  }
+  function choices(): readonly ExitOption[] {
+    const offer = offered;
+    const { busy, unavailable } = offerReadiness();
     // Seeing a disabled option (e.g. a missing receipt) never publishes its authorization.
     if (offer && !unavailable) offer.shown = true;
     return [
@@ -485,7 +508,7 @@ export function createExit(options: {
   }
 
   const control: BuildExitControl = {
-    options: choices, summary: getSummary, state: view,
+    options: choices, summary: getSummary, state: view, goalObservation,
     requestFinish: options.requestFinish ?? (async () => { control.open(); }),
     busy: () => !!(preparing || inFlight || gateFlight), choiceBusy: () => !!inFlight, choiceRevision: () => choiceRevision, summarySnapshot: () => summary, gateProgress,
     prepare() {

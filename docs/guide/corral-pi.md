@@ -66,6 +66,20 @@ launches are headless by default. `--plan` starts chat, Build or Code in
 [plan mode](plan-mode.md). For build defaults and cleanup, see
 [Build sessions](build-sessions.md).
 
+### Keep working toward a goal
+
+In owner-driven assistant chat or Build, enter `/goal <objective>` to start work. For example: `/goal Find the source of the export regression and show me the failing case`. Corral brings the original wording into each goal turn. You do not need to create a Todo or type “continue” between turns.
+
+| Command | Effect |
+|---|---|
+| `/goal` | Show the objective, status, evidence and turn count without calling a model. |
+| `/goal pause` · `/goal resume` | Stop further automatic turns, or explicitly continue with a fresh allowance. Pause does not interrupt a running tool. |
+| `/goal accept` | Accept a free-text goal's completion claim after inspecting the evidence. |
+| `/goal ready` (Build) | Select the built-in condition “this candidate is ready for my Land decision.” A live, eligible Finish offer supplies the evidence. This never chooses Land. |
+| `/goal clear` | Remove the current goal. `/goal set <text>` sets a literal objective when the text would otherwise be a command. |
+
+Owner input and pending decisions take priority. Two turns without new evidence or eight automatic starts pause the loop rather than count as success. The goal survives compaction and reopening the conversation; use `/goal resume` after restart or rewind. Goals do not relaunch a stopped host, grant tool approvals, or choose a Build exit.
+
 ### Edit a stopped task from Chat
 
 An assistant can call `request_task_worktree` with a task ID. Stop any live run
