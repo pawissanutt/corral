@@ -6,9 +6,11 @@
 //! the key it changes and Open field (`btn-config-review-open-<n>`: the field, or the file as
 //! text when the form has no field for it), as a unified line diff. Discard and Save
 //! (`btn-config-review-discard`, `btn-config-review-save`) act as the save bar's do; Save is off
-//! while the live check of the draft found problems. A refused or failed save closes Review, so
-//! the reasons over the page (`config/notices.rs`) show with their ways to the fields. IDs: `config-review` (the sheet or page),
-//! `config-review-done` (Close), `btn-config-review-close` (the phone's Back to editing).
+//! while the live check of the draft found problems, which are then listed over the tabs
+//! (`config-review-problems`, each placed one's `btn-config-review-problem-<n>` closing Review
+//! and opening its field). A refused or failed save closes Review, so the reasons over the page
+//! (`config/notices.rs`) show with their ways to the fields. IDs: `config-review` (the sheet or
+//! page), `config-review-done` (Close), `btn-config-review-close` (the phone's Back to editing).
 
 use nsh_core::prelude::*;
 
@@ -34,6 +36,8 @@ struct Shown {
     files: Vec<FileReview>,
     summary: save_review::Summary,
     blocking: usize,
+    /// The live check's problems, listed above the tabs while they hold Save.
+    live: Vec<crate::model::settings::editor::Reason>,
     waiting: bool,
 }
 
@@ -48,6 +52,7 @@ fn read(app: AppState) -> Option<Shown> {
             files: save_review::review(editor),
             summary: save_review::summary(editor),
             blocking: state.live_blocking(),
+            live: editor.live_reasons().cloned().collect(),
             waiting: editor.waiting.is_some(),
         })
     })
@@ -186,8 +191,11 @@ fn body(app: AppState) -> AnyElement {
                     false,
                 )
                 .into_element(),
-                tabs(app, &shown.files, chosen),
             ];
+            if shown.blocking > 0 && !shown.live.is_empty() {
+                parts.push(super::notices::checked(app, shown.live.clone(), true));
+            }
+            parts.push(tabs(app, &shown.files, chosen));
             if let Some(file) = shown.files.get(chosen) {
                 if file.hunks.is_empty() {
                     parts.push(

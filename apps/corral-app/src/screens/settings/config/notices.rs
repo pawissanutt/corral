@@ -85,7 +85,7 @@ pub(in crate::screens::settings) fn notices(app: AppState) -> AnyElement {
             let (live, reasons): (Vec<_>, Vec<_>) =
                 reasons.into_iter().partition(|reason| reason.live);
             if !live.is_empty() {
-                parts.push(checked(app, live));
+                parts.push(checked(app, live, false));
                 parts.push(space(app, 10.0));
             }
             if !reasons.is_empty() {
@@ -118,8 +118,9 @@ fn refused(app: AppState, reasons: Vec<editor::Reason>) -> AnyElement {
 }
 
 /// The live check's problems with the draft as it is now (`config-check`): those on a field a
-/// press to it (`btn-config-check-<n>`), the rest in words.
-fn checked(app: AppState, live: Vec<editor::Reason>) -> AnyElement {
+/// press to it (`btn-config-check-<n>`), the rest in words. In Review (`in_review`) the list is
+/// `config-review-problems` and a press (`btn-config-review-problem-<n>`) closes Review first.
+pub(super) fn checked(app: AppState, live: Vec<editor::Reason>, in_review: bool) -> AnyElement {
     let count = live.len();
     let mut lines: Vec<AnyElement> = vec![
         cell(
@@ -140,12 +141,23 @@ fn checked(app: AppState, live: Vec<editor::Reason>) -> AnyElement {
             .unwrap_or(&reason.line)
             .to_owned();
         lines.push(match reason.at {
-            Some(path) => reason_press(app, format!("btn-config-check-{at}"), Some(path), line),
+            Some(path) => {
+                let id = if in_review {
+                    format!("btn-config-review-problem-{at}")
+                } else {
+                    format!("btn-config-check-{at}")
+                };
+                reason_press(app, id, Some(path), line, in_review)
+            }
             None => cell(app, line, Token::Fail, false).into_element(),
         });
     }
     view()
-        .test_id("config-check")
+        .test_id(if in_review {
+            "config-review-problems"
+        } else {
+            "config-check"
+        })
         .min_w(px(0.0))
         .gap(px(4.0))
         .children(lines)
@@ -155,10 +167,17 @@ fn checked(app: AppState, live: Vec<editor::Reason>) -> AnyElement {
 /// A reason with a place: on a key, where it is and what is wrong, pressing it shows that
 /// field; at a line and column, pressing it shows the File.
 fn reason_button(app: AppState, at: usize, path: Option<Path>, line: String) -> AnyElement {
-    reason_press(app, format!("btn-config-reason-{at}"), path, line)
+    reason_press(app, format!("btn-config-reason-{at}"), path, line, false)
 }
 
-fn reason_press(app: AppState, id: String, path: Option<Path>, line: String) -> AnyElement {
+/// A press to the reason's field; `closing_review` closes Review first.
+fn reason_press(
+    app: AppState,
+    id: String,
+    path: Option<Path>,
+    line: String,
+    closing_review: bool,
+) -> AnyElement {
     let label = match &path {
         Some(path) => format!("{}: {line}", form::place(path)),
         None => line,
@@ -171,7 +190,12 @@ fn reason_press(app: AppState, id: String, path: Option<Path>, line: String) -> 
             ButtonKind::Quiet,
             id,
             move || match path.clone() {
-                Some(path) => app.act(app.settings, move |state, _| state.show_config(&path)),
+                Some(path) => app.act(app.settings, move |state, _| {
+                    if closing_review {
+                        state.close_review();
+                    }
+                    state.show_config(&path)
+                }),
                 None => app.show_part(Part::File),
             },
         ))

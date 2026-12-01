@@ -74,6 +74,35 @@ fn the_live_check_holds_save_for_a_draft_corrald_would_refuse() {
         .unwrap();
 }
 
+/// Review opened on a draft the live check holds Save for lists the problems above the file
+/// tabs; a placed one's Open field closes Review and shows its field.
+#[test]
+fn review_lists_the_live_problems_it_holds_save_for() {
+    for config in [desktop(), terminal_80()] {
+        let mut app = preview(
+            config,
+            &[
+                ("corral.destination", "settings"),
+                ("corral.settings", "advanced"),
+            ],
+        );
+        app.press("id:tab-advanced-2").unwrap();
+        app.type_text(
+            "id:field-config-file",
+            "\n[[routing]]\nprofile = \"nobody\"\n",
+        )
+        .unwrap();
+        app.wait_for("id:btn-config-check-0").unwrap();
+        app.press("id:btn-config-review").unwrap();
+        app.wait_for("id:config-review").unwrap();
+        app.wait_for("id:config-review-problems").unwrap();
+        app.press("id:btn-config-review-problem-0").unwrap();
+        app.wait_for_gone("id:config-review", Duration::from_secs(5))
+            .unwrap();
+        app.wait_for("id:field-config-routing[0].profile").unwrap();
+    }
+}
+
 /// On a manual clock the live check, a pause after the last edit, has not answered when Save
 /// moves only as the test says, so the draft saved right after a pick is not yet checked and
 /// the preview's refusal is what speaks.
