@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { expertTool } from "../src/extensions/subagent/index.ts";
 import { RetainedChildren } from "../src/host/retained-children.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { AuxiliaryHistory, HELPER_HISTORY_LIMIT, HELPER_TEXT_LIMIT } from "../src/extensions/subagent/inspection.ts";
@@ -69,15 +68,14 @@ test("native text boundaries and response errors are projected safely, bounded, 
 test("broken UI observers cannot abort projection, change canonical accounting, or retain a slot", async () => {
   expect(() => observeHelperEvent({ type: "message_end", message: assistant }, () => { throw new Error("observer failed"); })).not.toThrow();
   const terminal: unknown[] = [];
-  const runtime = new AuxiliaryRuntime({ settings: { expert: { model: "model", timeout_secs: 30, max_turns: 2, max_parallel: 1 } },
-    provider: "fixture", model: "parent", sessionId: () => "parent",
+  const runtime = new AuxiliaryRuntime({ timeoutSecs: 30, searchModel: () => ({ provider: "fixture", model: "model" }), sessionId: () => "parent",
     changed: () => { throw new Error("renderer failed"); },
     record: async value => { if (value.action === "finish") terminal.push(value.outcome); return { session_id: value.request, session_file: "/unused/reference" }; },
-    execute: async invocation => { invocation.observe?.({ type: "assistant_delta", text: "Live text" }); return { outcome: "completed", text: "Final answer" }; },
+    execute: async () => ({ outcome: "completed", text: "Final answer" }),
   });
-  await runtime.run("expert", "one", "First"); await runtime.run("expert", "two", "Second");
+  await runtime.run("web_search", "one", "First"); await runtime.run("web_search", "two", "Second");
   expect(terminal).toEqual(["completed", "completed"]);
-  expect(runtime.state().expert).toEqual({ running: 0, queued: 0 });
+  expect(runtime.state().web_search).toEqual({ running: 0, queued: 0 });
   expect(runtime.inspections().every(entry => entry.phase === "completed" && entry.inspectionError?.includes("renderer failed"))).toBeTrue();
   await runtime.close();
 });
@@ -107,9 +105,9 @@ test("live runtime inspection retains prompt, partials and result; queued cancel
     parent: { provider: "fixture", model: "model" }, agentDir: "/unused", localTools: [],
     context: { dir: "/unused", session: { worktree: "/repo", name: "parent" }, settings: { maxParallel: 1, profiles: [] } },
     allowedKinds: ["explore"],
-    research: { settings: { model: null, max_parallel: 1, max_turns: 2, timeout_secs: 30 } },
+    research: { settings: { max_turns: 2, timeout_secs: 30 } },
     changed: () => { if (runtime.snapshot().children.some(entry => entry.brief === "Second prompt" && entry.state === "queued")) queuedReady.resolve(); },
-    deliverToParent() { throw new Error("Blocking research must not be redelivered"); },
+    deliverToParent() {},
     record: async value => { records.push(value); return { session_id: value.request, session_file: "/unused/owned-reference" }; },
     runner: { run(_spec, _model, hooks) {
       executions++;
@@ -122,74 +120,25 @@ test("live runtime inspection retains prompt, partials and result; queued cancel
     } },
   });
   try {
-    const first = runtime.explore("one", "First prompt");
+    const start = (id: string, brief: string) => runtime.start(id, [{ id, kind: "explore", brief, title: brief, owns: [] }]);
+    await start("one", "First prompt");
+    const first = runtime.wait(["one"]);
     const hooks = await started.promise;
-    const cancel = new AbortController();
-    const queued = runtime.explore("two", "Second prompt", cancel.signal);
+    await start("two", "Second prompt");
     await queuedReady.promise;
-    expect(runtime.snapshot().children.find(value => value.brief === "Second prompt")?.state).toBe("queued");
-    expect(runtime.snapshot().children.find(value => value.brief === "First prompt")?.messages[0]?.text).toBe("Live partial");
-    cancel.abort();
-    const result = await queued;
-    expect(result.report?.stopReason).toBe("cancelled");
-    expect(result.conversationId).toBeUndefined();
-    expect(runtime.snapshot().children.find(value => value.brief === "Second prompt")?.state).toBe("cancelled");
-    expect(records.filter(value => value.request === result.request && value.action === "finish").map(value => value.outcome)).toEqual(["not_started"]);
+    expect(runtime.snapshot().children.find(value => value.id === "two")?.state).toBe("queued");
+    expect(runtime.snapshot().children.find(value => value.id === "one")?.messages[0]?.text).toBe("Live partial");
+    expect(runtime.cancel("two")).toBe(true);
+    const [result] = await runtime.wait(["two"]);
+    expect(result?.researchReport?.stopReason).toBe("cancelled");
+    expect(result?.state).toBe("cancelled");
+    expect(records.filter(value => value.request === result?.sessionId && value.action === "finish").map(value => value.outcome)).toEqual(["not_started"]);
     expect(executions).toBe(1);
     release.resolve(); await first;
     hooks.onEvent({ type: "assistant_delta", text: "Late callback" });
-    expect(runtime.snapshot().children.find(value => value.brief === "First prompt")?.report).toBe("Final answer");
+    expect(runtime.snapshot().children.find(value => value.id === "one")?.report).toBe("Final answer");
     expect(JSON.stringify(runtime.snapshot())).not.toContain("Late callback");
-    expect(runtime.explore("one", "First prompt")).toBe(first);
-    expect(runtime.snapshot().children).toHaveLength(2);
   } finally { release.resolve(); await runtime.close(); }
-});
-
-test("the ID returned by expert opens its retained transcript after the roster drops it", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "expert-readback-"));
-  const kept = new RetainedChildren(dir);
-  const records: Record<string, unknown>[] = [];
-  const runtime = new AuxiliaryRuntime({ settings: { expert: { model: "model", max_parallel: 1, max_turns: 24, timeout_secs: 30 } },
-    provider: "fixture", model: "parent", sessionId: () => "parent",
-    retain: (helper, file, report) => kept.helper(helper, file, report),
-    async record(value) { records.push(value); return { session_id: value.request, session_file: join(dir, `runtime/auxiliary/${value.request}.jsonl`) }; },
-    async execute({ prompt, sessionId, sessionFile }) {
-      mkdirSync(dirname(sessionFile), { recursive: true });
-      writeFileSync(sessionFile, JSON.stringify({ type: "session", version: Sdk.CURRENT_SESSION_VERSION,
-        id: sessionId, timestamp: new Date().toISOString(), cwd: dir }) + "\n");
-      if (prompt.includes("New call")) throw new Error("Unrelated test helper failed. ".repeat(10));
-      Sdk.SessionManager.open(sessionFile).appendMessage(assistant);
-      return { text: "Visible answer", outcome: "completed", turns: 2 };
-    },
-  });
-  try {
-    const result = await expertTool(runtime).execute("parent-call", { question: "What did you find?" }, undefined, undefined, undefined as never);
-    const id = (result.details as { conversationId: string }).conversationId;
-    expect(id).toBe(records[0]?.request as string);
-    expect(id).not.toBe("parent-call");
-    expect(records.slice(0, 3).map(record => [record.action, record.outcome])).toEqual([
-      ["prepare", undefined], ["started", undefined], ["finish", "completed"],
-    ]);
-    const expert = expertTool(runtime);
-    // Exercise both bounds: live auxiliary observations keep 100, and the file roster is byte-bounded.
-    for (let index = 0; index < 100; index++) {
-      const reply = await expert.execute(`evict-${index}`, { question: "New call" }, undefined, undefined, undefined as never);
-      if (index === 0) {
-        expect(reply.isError).toBe(true);
-        expect(reply.details).toMatchObject({ conversationId: records[3]?.request });
-        expect(records[5]?.outcome).toBe("uncertain");
-      }
-    }
-    expect(runtime.inspections().some(helper => helper.request === id)).toBe(false);
-    expect(runtime.inspection().some(helper => helper.request === id)).toBe(false);
-    const read = (file: string) => JSON.parse(readFileSync(join(dir, file), "utf8"));
-    expect(read("child-records/fleet").children.some((child: { id: string }) => child.id === id)).toBe(false);
-    const retained = read(`child-records/${id}.json`);
-    expect(retained.detail).toMatchObject({ id, kind: "helper:expert", state: "done", report: "Visible answer" });
-    const transcript = Sdk.SessionManager.open(join(dir, retained.session_file));
-    expect(transcript.getSessionId()).toBe(id);
-    expect(transcript.getBranch()).toMatchObject([{ type: "message", message: assistant }]);
-  } finally { await runtime.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("recordings made by the retired oracle remain readable", () => {
@@ -213,13 +162,12 @@ test("recordings made by the retired oracle remain readable", () => {
 });
 
 test("a failed terminal record remains uncertain, not a successful helper or task", async () => {
-  const runtime = new AuxiliaryRuntime({ settings: { expert: { model: "model", timeout_secs: 30, max_turns: 2, max_parallel: 1 } },
-    provider: "fixture", model: "parent", sessionId: () => "parent",
+  const runtime = new AuxiliaryRuntime({ timeoutSecs: 30, searchModel: () => ({ provider: "fixture", model: "model" }), sessionId: () => "parent",
     record: async value => { if (value.action === "finish") throw new Error("record unavailable"); return { session_id: value.request, session_file: "/unused/reference" }; },
     execute: async () => ({ outcome: "completed", text: "Returned response" }),
   });
-  await expect(runtime.run("expert", "one", "Question")).rejects.toThrow("record unavailable");
+  await expect(runtime.run("web_search", "one", "Question")).rejects.toThrow("record unavailable");
   expect(runtime.inspections()[0]?.phase).toBe("uncertain"); expect(runtime.inspections()[0]?.error).toBe("record unavailable");
-  expect(runtime.inspection()[0]).toMatchObject({ state: "uncertain", parent: "parent", sessionFile: "/unused/reference" });
+  expect(runtime.inspection()[0]).toMatchObject({ state: "uncertain", parent: "parent" });
   await runtime.close();
 });

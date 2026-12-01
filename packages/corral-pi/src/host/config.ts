@@ -3,7 +3,6 @@ import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { z } from "zod";
 
 import type { AwsBinding } from "../auth/aws.ts";
 import type { CapabilityGuidance } from "../capabilities/guidance.ts";
@@ -13,6 +12,7 @@ import type { CapabilitySet, HostIdentity } from "../roles/types.ts";
 import { WebSettingsSchema } from "../extensions/web/settings.ts";
 import { McpSettingsSchema } from "./mcp-settings.ts";
 import { JobSettingsSchema } from "../extensions/jobs/settings.ts";
+import { ExploreConfigSchema } from "../extensions/subagent/settings.ts";
 import { LlamaCppSettingsSchema, type LlamaCppSettings } from "../auth/local.ts";
 import { parseHostedTools, type HostedSettings } from "./hosted-settings.ts";
 import { parseFallbackSettings, type FallbackSettings } from "./fallback-settings.ts";
@@ -167,15 +167,6 @@ const ABILITIES: Readonly<Record<"worker" | "reviewer" | "assistant" | "build", 
   build: [...COMMON_ABILITIES, ...WORK_ABILITIES, "lsp"],
 };
 
-const ExploreConfigSchema = z.strictObject({
-  model: z.string().max(256).refine(selector => qualifiedModel(selector) !== undefined, "expected a known <provider>/<model>").optional(),
-  max_turns: z.number().int().min(1).max(64).optional(),
-  timeout_secs: z.number().int().min(1).max(600).optional(),
-}).optional();
-/** Research ceilings, not targets: most runs stop well before them. */
-export const EXPLORE_DEFAULT_MAX_TURNS = 24;
-export const EXPLORE_DEFAULT_TIMEOUT_SECS = 300;
-
 export function workspaceSettings(_root: string, role: keyof typeof ABILITIES, run: string | undefined, raw: Json, workspaceBound = false) {
   const hosted = workspaceBound ? parseHostedTools(raw.hosted_tools) : undefined;
   const enabled = [...ABILITIES[role]];
@@ -183,7 +174,6 @@ export function workspaceSettings(_root: string, role: keyof typeof ABILITIES, r
   if (raw.bash_rules !== undefined) enabled.push("bash_rules");
   if (raw.hooks !== undefined && role === "worker") enabled.push("hooks");
   if (raw.browser !== undefined && role !== "reviewer") enabled.push("browser");
-  if (role === "assistant" && raw.expert !== undefined) enabled.push("expert");
   const web = raw.web === undefined ? undefined : WebSettingsSchema.parse(raw.web);
   if (web) enabled.push("web.enabled");
   const configuredMcp = raw.mcp === undefined ? undefined : McpSettingsSchema.parse(raw.mcp);
@@ -192,8 +182,7 @@ export function workspaceSettings(_root: string, role: keyof typeof ABILITIES, r
   const local = raw.llama_cpp === undefined ? undefined : LlamaCppSettingsSchema.parse(raw.llama_cpp);
   if (local) enabled.push("llama_cpp.enabled");
   const fallbackPolicy = parseFallbackSettings(raw.fallback);
-  const standaloneExplore = role === "assistant" || role === "worker";
-  const explore = ExploreConfigSchema.safeParse(standaloneExplore ? raw.explore : undefined);
+  const explore = ExploreConfigSchema.safeParse(raw.explore === undefined ? {} : raw.explore);
   if (!explore.success) {
     throw new Error(`Profile config [explore]: ${explore.error.issues.map(issue => issue.message).join("; ")}`);
   }
@@ -203,10 +192,8 @@ export function workspaceSettings(_root: string, role: keyof typeof ABILITIES, r
       ...Object.fromEntries(["lsp", "browser", "hooks", "bash_rules"].flatMap(key =>
         raw[key] && typeof raw[key] === "object" ? [[key, raw[key] as Json]] : [])),
       ...(enabled.includes("subagents") ? {
-        subagents: { model: explore.data?.model ?? null, max_parallel: DEFAULT_MAX_PARALLEL,
-          max_turns: explore.data?.max_turns ?? EXPLORE_DEFAULT_MAX_TURNS, timeout_secs: explore.data?.timeout_secs ?? EXPLORE_DEFAULT_TIMEOUT_SECS },
+        subagents: { ...explore.data, max_parallel: DEFAULT_MAX_PARALLEL },
       } : {}),
-      ...(enabled.includes("expert") ? { expert: raw.expert as Json } : {}),
       ...(enabled.includes("background_shell") ? { background_shell: JobSettingsSchema.parse(raw.background_shell ?? {
         max_jobs: 4, max_output_bytes: 8 * 1024 * 1024, max_runtime_secs: 3600, wait_ms: 10_000,
       }) } : {}),

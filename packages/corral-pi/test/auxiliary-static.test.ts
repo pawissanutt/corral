@@ -30,7 +30,7 @@ test("auxiliary static deltas record actual host prompts and tool schemas for al
       const network = guardedFetch(transport);
       globalThis.fetch = network.fetch;
       const identity = { store: "st-demo", project: "demo", role, task: "T-571", run: "R1" };
-      async function profile(enabled: string[], expertSettings = true) {
+      async function profile(enabled: string[]) {
         const model = "gpt-6.1-sol";
         const snapshot = resolvedProfile({ model: `openai-codex/${model}`, config: enabled.some(name => name === "fleet" || name === "subagents") ? {
           name: "coding", mcp: { servers: {} }, explore: { max_turns: 12, timeout_secs: 120 },
@@ -46,9 +46,7 @@ test("auxiliary static deltas record actual host prompts and tool schemas for al
         if (build) saveSession(cwd, build.session);
         const host = await HostSession.create({ sdk, identity, cwd, agentDir: join(cwd, "agent"), model, modules, profile: snapshot, build,
           network, events: new EventLog(), capabilities: { catalog: 6, digest: "a".repeat(64), preset: "full", enabled },
-          guidance: { projectText: false, settings: {
-            ...settings.guidance.settings,
-            ...(expertSettings ? { expert: { model, max_turns: 24, timeout_secs: 600, max_parallel: 1 } } : {}) } },
+          guidance: { projectText: false, settings: settings.guidance.settings },
           client: new CorralClient({ corral: "/unused", root: cwd, cwd, identity }),
           sessionManager: sdk.SessionManager.inMemory(cwd),
         });
@@ -76,14 +74,7 @@ test("auxiliary static deltas record actual host prompts and tool schemas for al
         expect(fleet.tools.filter(tool => ["agent_wait", "agent_cancel"].includes(tool.name))).toHaveLength(2);
         expect(fleet.prompt).toContain("Trace code paths");
       }
-      if (role === "assistant") {
-        const beforeExpert = await profile([], false);
-        expect(base).toEqual(beforeExpert);
-        expect(base.tools.some(tool => tool.name === "corral_expert")).toBe(false);
-        const expert = await profile(["expert"]);
-        expect(expert.tools.filter(tool => tool.name === "corral_expert")).toHaveLength(1);
-        expect(expert.tools.filter(tool => tool.name !== "corral_expert")).toEqual(base.tools);
-      }
+      expect(fleet.tools.some(tool => ["explore", "corral_expert"].includes(tool.name))).toBe(false);
       for (const preset of ["strict", "standard", "full"]) {
         const explore = preset !== "strict" && role !== "reviewer";
         const enabled = explore ? ["subagents"] : [];

@@ -425,7 +425,7 @@ async function residentHost() {
     host = await HostSession.create({ sdk, identity, cwd: work, agentDir: join(work, "agent"), model: "gpt-6.1-sol", modules,
       client, events: new EventLog(), network: guardedFetch(transport, undefined, "openai-codex"), ui: "plain",
       capabilities: { catalog: 7, digest: "a".repeat(64), preset: "full", enabled: ["subagents"] },
-      guidance: { projectText: false, settings: { subagents: { max_parallel: 1, model: "gpt-6.1-sol", max_turns: 1, timeout_secs: 30 } } },
+      guidance: { projectText: false, settings: { subagents: { max_parallel: 1, max_turns: 1, timeout_secs: 30 } } },
       sessionManager: sdk.SessionManager.create(work, join(work, "sessions")) });
     await host.session.bindExtensions({});
     return { host, work, cleanup };
@@ -462,15 +462,24 @@ test("a committed host model change closes the resident and the next Claude call
 });
 
 test("real host shutdown and child-session end close entries without the idle timer", async () => {
-  const { host, work, cleanup } = await residentHost();
+  const { host, cleanup } = await residentHost();
   try {
     const run = fakeSdk(async function* (_options, control) { yield* reply(control.message); });
     const { send } = await lane(undefined, true);
     await send({ messages: [user("parent")] }, { sessionId: host.sessionId() });
-    await send({ messages: [user("child")] }, { sessionId: "resident-child" });
-    fixtureTransport().script([{ text: "child done" }]);
-    await host["auxiliary"]!["options"].execute({ request: "resident-child", sessionId: "resident-child", kind: "explore",
-      provider: "openai-codex", model: "gpt-6.1-sol", prompt: "Reply briefly", sessionFile: join(work, "child.jsonl"), maxTurns: 1 }, new AbortController().signal);
+    const fixture = fixtureTransport();
+    fixture.script([{ text: "child done" }]);
+    fixture.holdNext();
+    const held = fixture.whenHeld();
+    const fleet = host["fleet"]!;
+    await fleet.start("task", [{ id: "resident-child", kind: "explore", profile: "default", title: "Child", brief: "Reply briefly", owns: [] }]);
+    try {
+      await held;
+      const sessionId = fleet.snapshot().children[0]?.sessionId;
+      if (!sessionId) throw new Error("Fleet child has no session identity");
+      await send({ messages: [user("child")] }, { sessionId });
+    } finally { if (fixture.held) fixture.release(); }
+    await fleet.wait(["resident-child"]);
     expect(run.closeCalls).toEqual([0, 1]);
     await host.session.reload();
     expect(run.closeCalls).toEqual([1, 1]);

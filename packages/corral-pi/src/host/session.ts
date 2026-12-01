@@ -120,9 +120,7 @@ import { MONITOR_ENTRY, type MonitorFact } from "../extensions/jobs/monitors.ts"
 import { JobSettingsSchema } from "../extensions/jobs/settings.ts";
 import type { HelperInspection } from "../extensions/subagent/inspection.ts";
 import { AuxiliaryRuntime } from "../extensions/subagent/runtime.ts";
-import { auxiliarySettings } from "../extensions/subagent/settings.ts";
-import { expertTool, exploreTool } from "../extensions/subagent/index.ts";
-import { runAuxiliarySession } from "../extensions/subagent/session.ts";
+import { ExploreSettingsSchema } from "../extensions/subagent/settings.ts";
 import { FleetRuntime } from "../extensions/fleet/runtime.ts";
 import { fleetTools } from "../extensions/fleet/tools.ts";
 import { boundFleetSettings } from "../extensions/fleet/settings.ts";
@@ -617,8 +615,8 @@ export class HostSession {
     });
     const childPolicy = childFallbackPolicy(options.fallbackPolicy, options.noFallback);
     const childHosted = (child: { kind: "slice" | "review" | "explore"; owns: readonly string[] }) => this.hostedTools(child);
-    const helperModel = options.workerLaunch ?? { provider: this.provider, model: options.model, effort: options.effort };
-    const launchModel = options.build?.session.route ?? options.parentLaunch ?? helperModel;
+    const launchModel = options.build?.session.route ?? options.parentLaunch ?? options.workerLaunch
+      ?? { provider: this.provider, model: options.model, effort: options.effort };
     const parent = { ...launchModel, model: launchModel.model.startsWith(`${launchModel.provider}/`)
       ? launchModel.model.slice(launchModel.provider.length + 1) : launchModel.model };
     const fleetSettings = boundFleetSettings(options.identity.role, options.capabilities?.enabled ?? [], options.guidance?.settings);
@@ -627,6 +625,8 @@ export class HostSession {
     const childProfiles = profileDelegation?.profiles ?? options.childProfiles ?? [];
     const childDelegation = { allowedKinds: fleetSettings.allowedKinds, profiles: childProfiles,
       delegation: profileDelegation?.delegation, defaultChild: profileDelegation?.defaultChild };
+    const research = options.capabilities?.enabled.includes("subagents")
+      ? { settings: ExploreSettingsSchema.parse(options.guidance?.settings.subagents) } : undefined;
     this.buildControls = options.build ? createBuildControls({
       sdk: options.sdk, context: options.build,
       models: () => {
@@ -636,8 +636,9 @@ export class HostSession {
       approved: () => this.buildProviders,
       parent,
       assetRoot: options.modules.assetRoot, agentDir: options.agentDir, wake: this.inputWake,
-      parentLoadout: [...(options.capabilities?.enabled.includes("codemode") ? [CODEMODE_TOOL] : []),
-        ...Object.entries(options.capabilities?.hosted_tools ?? {}).filter(([, route]) => route && route !== "off").map(([name]) => name)],
+      // Controls are created before the full loadout; the SDK runner reads it at child launch.
+      get parentLoadout() { return host.baseLoadout ?? options.modules.role.upstreamTools; },
+      research,
       hostedTools: childHosted,
       localTools: () => this.childLocalTools().filter(tool => !this.buildControls?.tools.includes(tool)),
       managedCommands: () => this.jobs && this.commands ? { jobs: this.jobs, commands: this.commands } : undefined,
@@ -788,9 +789,6 @@ export class HostSession {
     const configuredSearch = searchOverride && searchOverride !== "off" ? searchOverride : undefined;
     const subscriptionSearch = searchOverride === undefined && webEnabled && options.capabilities?.web?.search_provider === "subscription";
     const searchSettings = options.capabilities?.web ?? { hosts: [], max_bytes: 32768, timeout_ms: 60000, max_redirects: 0 };
-    const auxiliary = { ...auxiliarySettings(options.identity.role, options.capabilities?.enabled ?? [], options.guidance?.settings),
-      ...(subscriptionSearch || configuredSearch ? { web_search: { model: null, timeout_secs: searchSettings.timeout_ms / 1000 } } : {}),
-    };
     const record = async (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
       options.events.emit("auxiliary", payload);
       if (payload.action !== "prepare") return {};
@@ -798,7 +796,6 @@ export class HostSession {
       return { session_id: payload.request, session_file: this.local.auxiliaryTranscript(payload.request) };
     };
     if (!options.build) {
-      const host = this;
       this.fleet = new FleetRuntime({
         sdk: options.sdk,
         get models() {
@@ -816,7 +813,7 @@ export class HostSession {
         assetRoot: options.modules.assetRoot, agentDir: options.agentDir, bound: true, allowedKinds: fleetSettings.allowedKinds,
         requireTaskProfile: options.identity.role === "worker",
         maxTurns: fleetSettings.maxTurns, timeoutSecs: fleetSettings.timeoutSecs,
-        ...(auxiliary.explore ? { research: { settings: auxiliary.explore } } : {}),
+        research,
         hostedTools: childHosted,
         get parentLoadout() { return host.loadout; },
         get localTools() { return host.childLocalTools(); },
@@ -832,9 +829,9 @@ export class HostSession {
         },
       });
     }
-    if (auxiliary.explore || auxiliary.web_search || auxiliary.expert) {
+    if (subscriptionSearch || configuredSearch) {
       this.auxiliary = new AuxiliaryRuntime({
-        settings: auxiliary, provider: helperModel.provider, model: helperModel.model,
+        timeoutSecs: searchSettings.timeout_ms / 1000,
         changed: () => this.fleetChanged(),
         sessionId: () => this.sessionId(),
         searchModel: () => {
@@ -844,24 +841,10 @@ export class HostSession {
             ? { provider: model.provider, model: model.id } : undefined;
         },
         record,
-        retain: retained ? (helper, file, result) => retained.helper(helper, file, result) : undefined,
         execute: async (invocation, signal) => {
-          if (invocation.kind === "web_search") {
-            const models = this.searchModels ?? (configuredSearch ? await this.configuredSearchModels(configuredSearch) : undefined);
-            if (!models) throw new Error("web_search_unavailable: search runtime is not ready");
-            return runSubscriptionSearch({ sdk: options.sdk, models, cwd: options.cwd, settings: searchSettings }, invocation, signal);
-          }
-          if (!this.auxiliaryModels) throw new Error("auxiliary model runtime is not ready");
-          return runAuxiliarySession({ sdk: options.sdk, models: this.auxiliaryModels, provider: helperModel.provider,
-            assetRoot: options.modules.assetRoot, cwd: options.cwd, agentDir: options.agentDir,
-            parentLoadout: this.loadout, localTools: this.childLocalTools(), hostedTools: childHosted,
-            ...(childPolicy ? { fallbackPolicy: childPolicy } : {}),
-            onFallback: (from, model) => {
-              options.events.emit("model_fallback", {
-                auxiliary: invocation.request, kind: invocation.kind, from, model,
-                text: `Quota exhausted on ${from}; continuing on ${model}`,
-              });
-            } }, invocation, signal);
+          const models = this.searchModels ?? (configuredSearch ? await this.configuredSearchModels(configuredSearch) : undefined);
+          if (!models) throw new Error("web_search_unavailable: search runtime is not ready");
+          return runSubscriptionSearch({ sdk: options.sdk, models, cwd: options.cwd, settings: searchSettings }, invocation, signal);
         },
       });
     }
@@ -924,8 +907,6 @@ export class HostSession {
           writesPlan: (tool, input) => this.planMode?.writesPlan(tool, input) === true } } : {}),
       }) : []),
       ...(this.jobs ? jobTools(this.jobs, true, this.commands, this.inputWake).filter(tool => tool.name !== "bash" || role.upstreamTools.includes("bash")) : []),
-      ...(this.fleet && auxiliary.explore ? [exploreTool(this.fleet)] : []),
-      ...(this.auxiliary && auxiliary.expert ? [expertTool(this.auxiliary)] : []),
       ...(browser ? browserTools(browser, { cwd: options.cwd, registerCapability }) : [])];
     if (this.buildControls) this.localTools = [...this.localTools, ...this.buildControls.tools];
     if (this.fleet) this.localTools = [...this.localTools, ...fleetTools(this.fleet, fleetSettings.allowedKinds, this.inputWake)];
@@ -1999,11 +1980,8 @@ export class HostSession {
       const recording = this.retainedChildren?.recording(id, false);
       return recording?.file === current.sessionFile ? recording : undefined;
     }
-    const helper = this.auxiliary?.inspection().find(entry => entry.request === id);
-    if (helper) {
-      if (helper.kind === "web_search" || helper.parent !== this.boundSessionId) return undefined;
-      if (helper.sessionFile) return resolveChildRecording(root, id, { file: helper.sessionFile, session: helper.request });
-    }
+    // Hosted web searches have no child conversation available for readback.
+    if (this.auxiliary?.inspection().some(entry => entry.request === id)) return undefined;
     const archived = this.archivedFleet.find(entry => entry.id === id);
     if (archived) {
       const file = archived.sessionFile ?? join(root, "children", `${id}.jsonl`);
@@ -2781,7 +2759,7 @@ export class HostSession {
         model: session.model ? `${session.model.provider}/${session.model.id}` : null,
         tokens: this.panelStats.tokens, transcript: !!session.sessionFile && session.sessionId === this.boundSessionId },
         ...(this.auxiliary?.inspection() ?? []).map(child => ({ id: child.request, session: child.request,
-          parent: child.parent, kind: `native ${child.kind}`, state: child.state, model: child.model, transcript: child.kind !== "web_search" && !!child.sessionFile && child.parent === this.boundSessionId }))],
+          parent: child.parent, kind: `native ${child.kind}`, state: child.state, model: child.model, transcript: false }))],
       jobs, auxiliary: this.auxiliary?.state() ?? null, helpers: this.auxiliary?.inspections() ?? null,
       steering: session.getSteeringMessages().length, followUps: session.getFollowUpMessages().length,
       queue: this.queue.items(),
@@ -2899,7 +2877,7 @@ export class HostSession {
     return {
       role: this.options.identity.role,
       identity: this.options.identity,
-      native_children: this.auxiliary?.inspection().map(({ sessionFile: _file, ...child }) => child) ?? null,
+      native_children: this.auxiliary?.inspection() ?? null,
       fleet: this.fleet?.snapshot() ?? null,
       todo: this.loadout.includes("corral_todo"),
       // The plan the sidebar renders and the model summary names: one host ledger.

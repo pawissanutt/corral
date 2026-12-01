@@ -21,7 +21,7 @@ import { workerRole } from "../src/roles/worker/index.ts";
 import { PACKAGE_ROOT } from "./support/fixture-install.ts";
 import type { FleetSnapshot } from "../src/build/types.ts";
 
-test("an old full snapshot cannot run oracle; bound explore works across reload", async () => {
+test("an old full snapshot cannot run oracle; bound task explore works across reload", async () => {
   const assets = buildFixtureInstall();
   const cwd = mkdtempSync(join(tmpdir(), "corral-aux-host-"));
   const originalFetch = globalThis.fetch;
@@ -32,10 +32,11 @@ test("an old full snapshot cannot run oracle; bound explore works across reload"
     if (!transport) throw new Error("fixture transport missing");
     let requestCount = 0;
     const requests: { model: string; service_tier?: string }[] = [];
-    let holdOnRequest: number | undefined;
+    let holdScout = false;
     const network = guardedFetch((input, init) => {
-      requests.push(z.object({ model: z.string(), service_tier: z.string().optional() }).parse(requestBody(init)));
-      if (++requestCount === holdOnRequest) fixtureTransport().holdNext();
+      const request = z.object({ model: z.string(), service_tier: z.string().optional() }).parse(requestBody(init));
+      requests.push(request); requestCount++;
+      if (holdScout && request.model === "gpt-6-luna") { holdScout = false; fixtureTransport().holdNext(); }
       return transport(input, init);
     });
     globalThis.fetch = network.fetch;
@@ -45,13 +46,15 @@ test("an old full snapshot cannot run oracle; bound explore works across reload"
     const client = new CorralClient({ corral: corral.path, root: cwd, cwd, identity });
     host = await HostSession.create({ sdk, identity, cwd, agentDir: join(cwd, "agent"), model: "gpt-6.1-sol", modules: { ...modules, role: workerRole(PACKAGE_ROOT) },
       client, events, network, capabilities: { catalog: 7, digest: "a".repeat(64), preset: "full", enabled: ["subagents", "oracle"] },
-      guidance: { projectText: false, settings: { subagents: { max_parallel: 3, model: "gpt-6-luna", service_tier: "priority", max_turns: 12, timeout_secs: 30 },
+      childProfiles: [{ name: "scout", model: "openai-codex/gpt-6-luna", serviceTier: "priority" }],
+      guidance: { projectText: false, settings: { subagents: { max_parallel: 3, max_turns: 12, timeout_secs: 30 },
         oracle: { model: "gpt-6.1-sol", timeout_secs: 30 } } },
       sessionDir: join(cwd, "agent"), sessionManager: sdk.SessionManager.create(cwd, join(cwd, "sessions")),
     });
     await host.session.bindExtensions({});
     await host.startLocal();
-    expect(host.loadout).toContain("explore");
+    expect(host.loadout).toContain("task");
+    expect(host.loadout).not.toContain("explore");
     expect(host.loadout).not.toContain("oracle");
     const workbench = host.panels?.workbench;
     if (!workbench) throw new Error("Native workbench missing");
@@ -64,33 +67,37 @@ test("an old full snapshot cannot run oracle; bound explore works across reload"
     for (const stage of ["startup", "reload"]) {
       if (stage === "reload") {
         await host.session.reload();
-        expect((host.state().fleet as FleetSnapshot | null)?.children.some(child => child.call === previousExplore)).toBeTrue();
+        expect((host.state().fleet as FleetSnapshot | null)?.children.some(child => child.id === previousExplore)).toBeTrue();
       }
       expect(host.session.agent.state.tools.map(tool => tool.name)).not.toContain("oracle");
+      const id = `${stage}-scout`;
+      const brief = "research only";
+      const parent = `parent request ${stage}`;
       fixtureTransport().script([
-        { toolCalls: [{ callId: `${stage}-explore`, name: "explore", arguments: { prompt: "research only" } }] },
-        { toolCalls: [{ callId: "write", name: "write", arguments: { path: "bad", content: "bad" } }] },
-        { toolCalls: [{ callId: "recurse", name: "explore", arguments: { prompt: "no" } }] },
-        { text: "child findings" },
-        { toolCalls: [{ callId: `${stage}-oracle`, name: "oracle", arguments: { prompt: "consult only" } }] },
-        { text: "parent finished" },
+        { match: parent, toolCalls: [{ callId: `${stage}-task`, name: "task", arguments: {
+          agents: [{ id, title: "Scout", kind: "explore", profile: "scout", effort: "quick", brief, owns: [] }],
+        } }] },
+        { match: parent, toolCalls: [{ callId: `${stage}-wait`, name: "agent_wait", arguments: { ids: [id] } }] },
+        { match: brief, toolCalls: [{ callId: "write", name: "write", arguments: { path: "bad", content: "bad" } }] },
+        { match: brief, toolCalls: [{ callId: "recurse", name: "task", arguments: { agents: [] } }] },
+        { match: brief, text: "child findings" },
+        { match: parent, toolCalls: [{ callId: `${stage}-oracle`, name: "oracle", arguments: { prompt: "consult only" } }] },
+        { match: parent, text: "parent finished" },
       ]);
       const ended = nextEvent(events, (e) => e.kind === "turn_ended");
-      expect((await host.submitLocal({ text: stage, busyPolicy: "prompt", origin: "owner" })).disposition).toBe("started");
+      expect((await host.submitLocal({ text: parent, busyPolicy: "prompt", origin: "owner" })).disposition).toBe("started");
       await ended;
       await host.drained();
       const results = host.session.messages.filter((m) => m.role === "toolResult" && m.toolCallId.startsWith(`${stage}-`));
-      expect(results.map((m) => m.role === "toolResult" && m.isError)).toEqual([false, true]);
-      expect(results[1]).toMatchObject({ role: "toolResult", toolName: "oracle", content: [{ type: "text", text: "Tool oracle not found" }] });
+      expect(results.map((m) => m.role === "toolResult" && m.isError)).toEqual([false, false, true]);
+      expect(results[2]).toMatchObject({ role: "toolResult", toolName: "oracle", content: [{ type: "text", text: "Tool oracle not found" }] });
       const prepared = events.since(0, 64 * 1024).events.filter(event => event.kind === "auxiliary" && event.action === "prepare");
       const beforeInspection = requestCount;
       const exploreReference = prepared.findLast(event => event.usage_kind === "explore")?.request;
       if (typeof exploreReference !== "string") throw new Error("Explore reference missing");
       const fleet = host.state().fleet as FleetSnapshot | null;
-      const researchResult = results.find(message => message.role === "toolResult" && message.toolName === "explore");
-      if (researchResult?.role !== "toolResult") throw new Error("Explore tool result missing");
-      const explore = fleet?.children.find(child => child.call === researchResult.toolCallId);
-      previousExplore = researchResult.toolCallId;
+      const explore = fleet?.children.find(child => child.id === id);
+      previousExplore = id;
       expect(explore).toMatchObject({ kind: "explore", state: "done", brief: "research only", report: "child findings" });
       const transcript = join(cwd, "agent", "auxiliary", `${exploreReference}.jsonl`);
       expect(explore?.sessionFile).toBe(transcript);
@@ -99,7 +106,7 @@ test("an old full snapshot cannot run oracle; bound explore works across reload"
       if (!file) throw new Error("Parent Pi transcript missing");
       const recorded = sdk.SessionManager.open(file).getBranch().flatMap(entry => entry.type === "message"
         && entry.message.role === "toolResult" && entry.message.toolCallId.startsWith(`${stage}-`) ? [entry.message.details] : []);
-      expect(recorded[0]).toMatchObject({ conversationId: explore?.id });
+      expect(recorded[1]).toMatchObject({ children: [{ id, sessionFile: transcript, messages: [] }] });
       expect(explore?.messages.some(message => message.text.includes("child findings"))).toBeTrue();
       expect(explore?.messages.some(message => message.tool === "write" && message.text.includes("Tool write not found"))).toBeTrue();
       workbench.openChild(explore!.id);
@@ -119,18 +126,20 @@ test("an old full snapshot cannot run oracle; bound explore works across reload"
     // Fence/stop while the third child is actually streaming. Subscribe before the exact
     // provider barrier; final close aborts the parent too, so no follow-up request escapes.
     const before = requestCount;
-    holdOnRequest = before + 2;
+    holdScout = true;
     fixtureTransport().script([
-      { toolCalls: [{ callId: "fence-explore", name: "explore", arguments: { prompt: "hold child response" } }] },
-      { text: "partial child findings" },
+      { match: "hold child", toolCalls: [{ callId: "fence-task", name: "task", arguments: {
+        agents: [{ id: "fence-scout", kind: "explore", profile: "scout", title: "Hold scout", brief: "Pause the research stream", owns: [] }],
+      } }] },
+      { match: "hold child", toolCalls: [{ callId: "fence-wait", name: "agent_wait", arguments: { ids: ["fence-scout"] } }] },
+      { match: "Pause the research stream", text: "partial child findings" },
     ]);
     const held = fixtureTransport().whenHeld();
     expect((await host.submitLocal({ text: "hold child", busyPolicy: "prompt", origin: "owner" })).disposition).toBe("started");
     await held;
     await host.close();
-    expect(requestCount - before).toBe(2);
-    expect(host.state().auxiliary).toEqual({ explore: { running: 0, queued: 0 },
-      web_search: { running: 0, queued: 0 }, stopped: true });
+    expect(requestCount - before).toBe(3);
+    expect(host.state().auxiliary).toBeNull();
     expect((host.state().fleet as FleetSnapshot | null)?.children.every(child => !["running", "queued", "needs"].includes(child.state))).toBeTrue();
     const terminal = events.since(0, 64 * 1024).events.findLast(event => event.kind === "auxiliary" && event.action === "finish");
     expect(terminal).toMatchObject({ usage_kind: "explore", outcome: "uncertain" });

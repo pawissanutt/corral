@@ -26,8 +26,8 @@ export interface HelperMessage {
   readonly at?: number;
 }
 export interface HelperInspection {
-  /** Oracle can appear in historical records but is not an executable auxiliary kind. */
-  readonly request: string; readonly kind: AuxiliaryKind | "oracle"; readonly model: string;
+  /** Includes fleet research and retired tools that still appear in recordings. */
+  readonly request: string; readonly kind: AuxiliaryKind | "explore" | "expert" | "oracle"; readonly model: string;
   readonly serviceTier?: "priority";
   readonly prompt: string; readonly phase: "preparing" | "queued" | "running" | Outcome;
   readonly createdAt: number; readonly startedAt?: number; readonly endedAt?: number;
@@ -66,31 +66,22 @@ function activityLine(text: string, max = 200): string {
 export class AuxiliaryHistory {
   private readonly entries = new Map<string, Retained>();
   private notificationError: string | undefined;
-  private readonly listeners = new Set<() => void>();
   private disposed = false;
   constructor(private readonly changed: () => void = () => {}, private readonly now: () => number = Date.now) {}
-  subscribe(changed: () => void): () => void {
-    if (!this.disposed) this.listeners.add(changed);
-    return () => { this.listeners.delete(changed); };
-  }
-  dispose(): void { this.disposed = true; this.listeners.clear(); }
+  dispose(): void { this.disposed = true; }
   private notify(): void {
     if (this.disposed) return;
     this.notificationError = undefined;
-    this.notifyListener(this.changed);
-    for (const changed of this.listeners) this.notifyListener(changed);
-  }
-  private notifyListener(changed: () => void): void {
     // Inspection is observational: a broken renderer must never interrupt billing or cleanup.
-    try { changed(); }
+    try { this.changed(); }
     catch (error) { this.notificationError = `Inspector refresh failed: ${diagnostic(error)}`.slice(0, HELPER_TEXT_LIMIT); }
   }
   private clip(entry: Retained, text: string): string {
     if (text.length > HELPER_TEXT_LIMIT) entry.truncated = true;
     return text.slice(0, HELPER_TEXT_LIMIT);
   }
-  begin(request: string, kind: AuxiliaryKind, model: string, prompt: string, serviceTier?: "priority"): void {
-    const entry: Retained = { request, kind, model, ...(serviceTier ? { serviceTier } : {}), prompt: "", phase: "preparing", createdAt: this.now(), messages: [], sequence: 0, size: 0, truncated: false };
+  begin(request: string, kind: HelperInspection["kind"], model: string, prompt: string): void {
+    const entry: Retained = { request, kind, model, prompt: "", phase: "preparing", createdAt: this.now(), messages: [], sequence: 0, size: 0, truncated: false };
     entry.prompt = this.clip(entry, prompt);
     this.entries.set(request, entry);
     while (this.entries.size > HELPER_HISTORY_LIMIT) {

@@ -237,7 +237,7 @@ async function childGuard(kind: ChildKind = "slice"): Promise<Guard> {
   }));
   try {
     const runner = createSdkRunner({ sdk: fakeSdk, models: { getModel: () => ({}) } as unknown as ModelRuntime,
-      context: { ...context, dir }, agentDir: dir, localTools,
+      context: { ...context, dir }, agentDir: dir, localTools, parentLoadout: ["read", "grep", "find"],
       shellRefusal: command => command.includes(".corral") ? "Reserved .corral path" : undefined });
     const handle = runner.run(spec("guard", { kind }), { profile: "default", provider: "approved", model: "parent" },
       { onEvent() {}, onToolStart() {}, onTurn() {}, async ask() { return ""; },
@@ -290,10 +290,10 @@ test("child Git guard retains quoted global-option values and checks compound co
 
 test("explore children cannot edit, write, run shell commands, or delegate", async () => {
   const guard = await childGuard("explore");
-  for (const toolName of ["edit", "write", "bash", "task", "agent_wait", "agent_cancel"]) {
+  for (const toolName of ["edit", "write", "bash", "task", "agent_wait", "agent_cancel", "agent_message", "agent_roster", "ls"]) {
     expect(guard({ toolName, input: { path: "src/file.ts", command: "git status" } })?.block).toBe(true);
   }
-  for (const toolName of ["read", "grep", "find", "ls", "agent_message", "agent_roster"]) {
+  for (const toolName of ["read", "grep", "find"]) {
     expect(guard({ toolName, input: {} })).toBeUndefined();
   }
 });

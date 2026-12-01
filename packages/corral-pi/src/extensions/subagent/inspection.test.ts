@@ -31,26 +31,6 @@ test("retained size matches messages through deltas, replacement and eviction", 
   expect(history.snapshot()[0]!.truncated).toBe(true);
 });
 
-test("history subscriptions are synchronous, isolated and released on disposal", () => {
-  let original = 0;
-  let healthy = 0;
-  let released = 0;
-  const history = new AuxiliaryHistory(() => { original++; });
-  history.subscribe(() => { throw new Error("broken observer"); });
-  history.subscribe(() => { healthy++; });
-  const release = history.subscribe(() => { released++; });
-  history.begin("r", "explore", "fixture/model", "Question");
-  expect([original, healthy, released]).toEqual([1, 1, 1]);
-  expect(history.snapshot()[0]!.inspectionError).toContain("broken observer");
-  release(); release();
-  history.observe("r", { type: "assistant_delta", text: "reply" });
-  expect([original, healthy, released]).toEqual([2, 2, 1]);
-  history.dispose();
-  history.subscribe(() => { healthy++; });
-  history.observe("r", { type: "assistant_delta", text: "late" });
-  expect([original, healthy, released]).toEqual([2, 2, 1]);
-});
-
 test("latest activity survives transcript head clipping and stays a bounded visible line", () => {
   const history = new AuxiliaryHistory();
   history.begin("r", "explore", "fixture/model", "Question");

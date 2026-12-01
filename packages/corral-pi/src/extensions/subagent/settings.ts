@@ -1,29 +1,16 @@
 import { z } from "zod";
 import { MAX_PARALLEL_LIMIT } from "../../build/types.ts";
-import type { Role } from "../../roles/types.ts";
 
-const model = z.string().min(1).max(256).nullable();
+/** Research ceilings, not targets: most runs stop well before them. */
+export const EXPLORE_DEFAULT_MAX_TURNS = 24;
+export const EXPLORE_DEFAULT_TIMEOUT_SECS = 300;
+const max_turns = z.number().int().min(1).max(64);
 const timeout_secs = z.number().int().min(1).max(600);
-export const ExploreSettingsSchema = z.object({
-  max_parallel: z.number().int().min(1).max(MAX_PARALLEL_LIMIT), model,
-  max_turns: z.number().int().min(1).max(64), timeout_secs,
-  service_tier: z.enum(["default", "priority"]).optional(),
-}).strict();
-export const ExpertSettingsSchema = z.object({
-  model: z.string().min(1).max(256), max_turns: z.number().int().min(1).max(64),
-  timeout_secs, max_parallel: z.number().int().min(1).max(16),
-}).strict();
-export type ExpertSettings = z.infer<typeof ExpertSettingsSchema>;
+export const ExploreConfigSchema = z.strictObject({
+  max_turns: max_turns.default(EXPLORE_DEFAULT_MAX_TURNS),
+  timeout_secs: timeout_secs.default(EXPLORE_DEFAULT_TIMEOUT_SECS),
+});
+export const ExploreSettingsSchema = z.strictObject({
+  max_parallel: z.number().int().min(1).max(MAX_PARALLEL_LIMIT), max_turns, timeout_secs,
+});
 export type ExploreSettings = z.infer<typeof ExploreSettingsSchema>;
-export interface AuxiliarySettings {
-  readonly explore?: ExploreSettings;
-  readonly web_search?: { readonly model: null; readonly timeout_secs: number };
-  readonly expert?: ExpertSettings;
-}
-
-export function auxiliarySettings(role: Role, enabled: readonly string[], settings?: Readonly<Record<string, unknown>>): AuxiliarySettings {
-  return {
-    ...(enabled.includes("subagents") ? { explore: ExploreSettingsSchema.parse(settings?.subagents) } : {}),
-    ...(role === "assistant" && enabled.includes("expert") ? { expert: ExpertSettingsSchema.parse(settings?.expert) } : {}),
-  };
-}

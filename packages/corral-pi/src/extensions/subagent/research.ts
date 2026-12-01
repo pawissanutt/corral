@@ -1,13 +1,10 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
-export type ResearchProfile = "code" | "docs";
+export type ResearchFocus = "code" | "docs";
 export type ResearchEffort = "quick" | "standard" | "deep";
 export interface ResearchOptions {
-  readonly profile?: ResearchProfile;
+  readonly profile?: ResearchFocus;
   readonly effort?: ResearchEffort;
-  readonly scope?: string;
-  readonly starting_points?: string;
-  readonly constraints?: string;
 }
 /** How much the helper actually looked; lets the parent spot a thin answer. */
 export interface ResearchDepth {
@@ -39,14 +36,13 @@ export function researchBudget(options: ResearchOptions, maxTurns: number) {
   }
 }
 
-export const DEPTH_GUIDANCE: Record<ResearchEffort, string> = {
+const DEPTH_GUIDANCE: Record<ResearchEffort, string> = {
   quick: "Depth: quick. Focus on locating and citing the main answer.",
   standard: "Depth: standard. Trace the whole path the question names and verify it in the code; do not stop at the first plausible hit.",
   deep: "Depth: deep. Check relevant alternative implementations, error paths and edge cases that could change the answer.",
 };
 
-/** Shared method for every read-only code research child, standalone or Build. */
-export const CODE_METHOD = [
+const CODE_METHOD = [
   "Method:",
   "1. Start with the most relevant sources. If you have independent leads, batch their searches in one response instead of spending a turn on each. With eval_js, one cell can run several searches and filter the results.",
   "2. Read the functions or sections around relevant hits, not isolated lines.",
@@ -57,19 +53,15 @@ const DOCS_METHOD = "Prefer official, version-relevant documentation. Run indepe
 const STOPPING_RULE = "If a missing check could materially change the requested answer and is feasible with your current tools, time and budget, do it now. "
   + "If it is not feasible, name the blocker and what it leaves unverified; do not imply the check ran. "
   + "Stop searching when the requested answer is supported or no further material check is feasible.";
-/** The stopping rule and answer shape shared by research children. */
-export const ANSWER_FORMAT = `${STOPPING_RULE}\n\nAnswer with: the direct answer first; findings with path:line (or URL) evidence; the relevant files, each with a one-line role; coverage (what you examined) and remaining gaps or uncertainties. Distinguish observed behavior from inference. Do not implement changes.`;
+const ANSWER_FORMAT = `${STOPPING_RULE}\n\nAnswer with: the direct answer first; findings with path:line (or URL) evidence; the relevant files, each with a one-line role; coverage (what you examined) and remaining gaps or uncertainties. Distinguish observed behavior from inference. Do not implement changes.`;
 
 export function researchPrompt(prompt: string, options: ResearchOptions, cwd: string, tools: readonly string[], maxTurns: number,
   orientation?: string): string {
   const profile = options.profile ?? "code";
   const effort = options.effort ?? "standard";
   return [
-    `Research profile: ${profile}; effort: ${effort}; root: ${cwd}.`,
+    `Research focus: ${profile}; effort: ${effort}; root: ${cwd}.`,
     `Mission (at most ${maxTurns} model turns, including final synthesis; each turn may batch several tool calls):\n${prompt}`,
-    `Scope (advisory, not an additional sandbox): ${options.scope ?? "the supplied question within the current worktree"}`,
-    `Starting points: ${options.starting_points ?? "none supplied"}`,
-    `Relevant constraints supplied by parent: ${options.constraints ?? "none supplied; read relevant local guidance when needed"}`,
     `Available tools: ${tools.join(", ") || "none"}. No shell, writes, MCP, board authority or recursive delegation.`,
     ...(orientation && profile === "code" ? [orientation] : []),
     DEPTH_GUIDANCE[effort],
@@ -83,7 +75,7 @@ export const GAP_CHECK_PROMPT = "Before you finish: consider whether an unsuppor
   + `${STOPPING_RULE} Give your complete answer with evidence and any remaining uncertainty (it replaces the previous answer). `
   + "If there is no material gap, return the supported answer without further searching.";
 /** Tool calls below which a non-quick answer earns one gap check. */
-export const GAP_CHECK_MIN_CALLS = 8;
+const GAP_CHECK_MIN_CALLS = 8;
 /** The follow-up stops this long before the child deadline and falls back to the first answer. */
 export const GAP_CHECK_RESERVE_MS = 15_000;
 /** Longest the optional follow-up may run, including runs without a deadline. */
@@ -101,7 +93,7 @@ export function wantsGapCheck(input: { effort?: ResearchEffort; toolCalls: numbe
  * calls inside JavaScript cells, excluding the cells themselves); without it, direct tool-call
  * blocks are counted, which also includes refused calls.
  */
-export function researchDepth(messages: readonly AgentMessage[], observed?: number): ResearchDepth {
+function researchDepth(messages: readonly AgentMessage[], observed?: number): ResearchDepth {
   let turns = 0;
   let toolCalls = 0;
   let resultBytes = 0;

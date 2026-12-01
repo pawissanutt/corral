@@ -461,10 +461,10 @@ test("timed-out collection does not swallow a later settlement", async () => {
 test("sibling messages are framed and journaled without becoming owner steers", async () => {
   const { runtime, runner, delivered } = fixture();
   try {
-    await runtime.start("call", [spec("a", { kind: "explore" }), spec("b")]);
+    await runtime.start("call", [spec("a", { kind: "review" }), spec("b")]);
     const sent = await runner.children.get("a")!.hooks.message("b", "The API is in src/api.ts");
     expect(sent.message).toMatchObject({ seq: 1, from: "a", to: "b", delivery: "delivered" });
-    expect(runner.children.get("b")!.steers[0]).toContain("a (explore)");
+    expect(runner.children.get("b")!.steers[0]).toContain("a (review)");
     expect(runner.children.get("b")!.steers[0]).toContain("reply_to: 1");
     expect(runtime.snapshot().mail).toEqual([sent.message]);
     expect(runtime.snapshot().children[1]!.steers).toEqual([]);

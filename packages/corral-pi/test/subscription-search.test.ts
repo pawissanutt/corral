@@ -89,8 +89,7 @@ async function fixture(provider: "openai-codex" | "anthropic" | "openai" | "anth
   }
   const refs: Record<string, unknown>[] = [];
   let binding = { provider, model: selected ?? (provider === "openai-codex" ? "gpt-6.1-sol" : provider === "openai" ? "gpt-5.4" : provider === "anthropic-api" ? "claude-sonnet-4-6" : "claude-sonnet-5-5") };
-  const runtime = new AuxiliaryRuntime({ provider, model: binding.model,
-    settings: { web_search: { model: null, timeout_secs: 5 } }, sessionId: () => "parent",
+  const runtime = new AuxiliaryRuntime({ timeoutSecs: 5, sessionId: () => "parent",
     searchModel: () => binding,
     async record(payload) { refs.push(payload); return { session_id: payload.request, session_file: join(cwd, `${payload.request}.jsonl`) }; },
     execute: (invocation, signal) => runSubscriptionSearch({ sdk, models, cwd, settings }, invocation, signal),
@@ -113,9 +112,9 @@ test("Codex forces hosted search through OAuth, returns deduplicated sources and
     return codexReply();
   });
   const result = await fx.run("one");
-  expect(result.conversationId).toBeUndefined();
-  expect(result.sessionFile).toBeUndefined();
-  expect(fx.runtime.inspection()[0]?.sessionFile).toBeUndefined();
+  expect("conversationId" in result).toBeFalse();
+  expect("sessionFile" in result).toBeFalse();
+  expect("sessionFile" in fx.runtime.inspection()[0]!).toBeFalse();
   expect(JSON.parse(result.text)).toMatchObject({ configured: true, provider: "openai-codex", answer: "A sourced answer",
     results: [{ title: "Guide", url: "https://docs.example.org/guide" }], truncated: true });
   expect((await fx.run("one")).request).toBe(result.request);
@@ -303,8 +302,7 @@ test("bound host search stays subscription-backed for direct and nested calls ac
       expect(result?.role === "toolResult" && result.isError).toBeFalse();
       const content = result?.role === "toolResult" ? result.content.find((part) => part.type === "text") : undefined;
       expect(JSON.parse(content?.type === "text" ? content.text : "null").provider).toBe("openai-codex");
-      expect(host.state().auxiliary).toEqual({ explore: { running: 0, queued: 0 },
-        web_search: { running: 0, queued: 0 }, stopped: false });
+      expect(host.state().auxiliary).toEqual({ web_search: { running: 0, queued: 0 }, stopped: false });
     }
     expect(searches).toBe(4);
     const records = events.since(0, 64 * 1024).events.filter(event => event.kind === "auxiliary" && event.usage_kind === "web_search");

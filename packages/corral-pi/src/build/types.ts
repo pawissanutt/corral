@@ -2,6 +2,7 @@
 // imports the host session, the SDK runtime or the UI, so every build module can depend on it.
 import type { AwsBinding } from "../auth/aws.ts";
 import type { HelperMessage } from "../extensions/subagent/inspection.ts";
+import type { ResearchFocus, ResearchReport } from "../extensions/subagent/research.ts";
 import type { BuildRecord } from "./record-types.ts";
 import type { ProviderId } from "../auth/providers.ts";
 import type { ModelChoice } from "../host/config.ts";
@@ -182,6 +183,8 @@ export interface ChildSpec {
   readonly after?: readonly string[];
   /** Explore only: research depth. It sets a thinking floor; a stronger profile effort is kept. */
   readonly effort?: "quick" | "standard" | "deep";
+  /** Explore only: code (default) or documentation research. */
+  readonly focus?: ResearchFocus;
 }
 
 export interface ChildEdit {
@@ -307,6 +310,8 @@ export interface ChildSnapshot {
   readonly question?: ChildQuestion;
   /** Its final answer, capped at 32,768 characters. */
   readonly report?: string;
+  readonly researchReport?: ResearchReport;
+  readonly truncated?: boolean;
   readonly error?: string;
   readonly sessionFile?: string;
   /** SDK recording identity, absent in legacy snapshots. */

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { boundFleetSettings } from "./settings.ts";
 
-const explore = { model: null, max_parallel: 2, max_turns: 20, timeout_secs: 300 };
+const explore = { max_parallel: 2, max_turns: 20, timeout_secs: 300 };
 
 test("fleet permissions never grant implementation or review to other roles", () => {
   expect(boundFleetSettings("worker", ["fleet", "subagents"], { subagents: explore }).allowedKinds).toEqual(["explore", "slice", "review"]);

@@ -191,7 +191,7 @@ test("fleet child fallback switches when children = true without forwarding prio
   try {
     const { host } = await f.start("chat", []);
     const makeHooks = (name: string, fallbacks: [string, string][]): ChildHooks => ({
-      execution: { sessionFile: join(f.dir, `${name}.jsonl`), sessionId: `child-${name}`, maxTurns: 4, serviceTier: "priority" },
+      execution: { sessionFile: join(f.dir, `${name}.jsonl`), sessionId: `child-${name}`, maxTurns: 4 },
       onEvent() {}, onToolStart() {}, onTurn() {},
       async ask() { return ""; }, openingPrompt() { return ""; }, reviewVerdict() {},
       async message() { throw new Error("unused"); }, roster() { return ""; },
@@ -210,7 +210,7 @@ test("fleet child fallback switches when children = true without forwarding prio
     const ok = await runnerOn.run(
       // This fixture exercises the fallback request, not the optional research follow-up.
       { id: "c1", title: "Child 1", brief: "Do research", owns: [], kind: "explore", effort: "quick" },
-      { profile: "explore", provider: "openai-codex", model: "gpt-6.1-sol" },
+      { profile: "explore", provider: "openai-codex", model: "gpt-6.1-sol", serviceTier: "priority" },
       makeHooks("c1", enabledFallbacks),
       new AbortController().signal,
     ).done;
@@ -230,7 +230,7 @@ test("fleet child fallback switches when children = true without forwarding prio
     f.subscription.script([quota]);
     const stopped = await runnerOff.run(
       { id: "c2", title: "Child 2", brief: "Do research", owns: [], kind: "explore", effort: "quick" },
-      { profile: "explore", provider: "openai-codex", model: "gpt-6.1-sol" },
+      { profile: "explore", provider: "openai-codex", model: "gpt-6.1-sol", serviceTier: "priority" },
       makeHooks("c2", disabledFallbacks),
       new AbortController().signal,
     ).done;

@@ -4,7 +4,7 @@ import { CredentialsUnavailable } from "../src/auth/paths.ts";
 import { PROVIDER_IDS, type ProviderId, PROVIDERS } from "../src/auth/providers.ts";
 import type { AuthModule } from "../src/auth/types.ts";
 import { boundFleetSettings } from "../src/extensions/fleet/settings.ts";
-import { auxiliarySettings } from "../src/extensions/subagent/settings.ts";
+import { ExploreSettingsSchema } from "../src/extensions/subagent/settings.ts";
 import { childProfileProviders, providerCapabilities, providerTransport, sessionRoutes } from "../src/host/capabilities.ts";
 import { workspaceSettings } from "../src/host/config.ts";
 import { guardedFetch } from "../src/host/restrict.ts";
@@ -39,7 +39,8 @@ test("standalone worker and assistant child limits match the engine capability d
   for (const role of ["worker", "assistant"] as const) {
     const { capabilities, guidance } = workspaceSettings("/unused", role, undefined, {});
     expect(boundFleetSettings(role, capabilities.enabled, guidance.settings).maxParallel).toBe(fleet.settings.max_parallel);
-    expect(auxiliarySettings(role, capabilities.enabled, guidance.settings).explore).toEqual(subagents.settings);
+    const { max_parallel, max_turns, timeout_secs } = subagents.settings;
+    expect(ExploreSettingsSchema.parse(guidance.settings.subagents)).toEqual({ max_parallel, max_turns, timeout_secs });
   }
 });
 

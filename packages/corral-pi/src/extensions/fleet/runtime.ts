@@ -3,18 +3,15 @@ import { randomUUID } from "node:crypto";
 import { join, relative, resolve, sep } from "node:path";
 import type * as Sdk from "@earendil-works/pi-coding-agent";
 import type { ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { isApiProvider, isProviderId } from "../../auth/providers.ts";
 import { assertApiEffort } from "../../host/api-providers.ts";
 import { codexFailureCopyFromText } from "../../host/codex-failure-copy.ts";
 import { AGENT_JOURNAL_MAX, AGENT_MESSAGE_MAX, AGENT_SEND_BUDGET, MAX_CHILDREN_PER_CALL, MAX_PARALLEL_LIMIT,
   type AgentMessage, type BuildProfile, type ChildKind, type ChildQuestion, type ChildSnapshot, type ChildSpec,
   type FleetControl, type FleetSnapshot, type MessageOutcome, type RosterEntry } from "../../build/types.ts";
 import { AuxiliaryHistory } from "../subagent/inspection.ts";
-import type { AuxiliaryResponse, Outcome } from "../subagent/runtime.ts";
-import { RetainedConversationError } from "../subagent/conversation.ts";
-import type { ExploreSettings } from "../subagent/settings.ts";
+import type { Outcome } from "../subagent/runtime.ts";
+import { EXPLORE_DEFAULT_MAX_TURNS, EXPLORE_DEFAULT_TIMEOUT_SECS, type ExploreSettings } from "../subagent/settings.ts";
 import { researchBudget, type ResearchOptions, type ResearchReport } from "../subagent/research.ts";
-import type { HelperInspection } from "../subagent/inspection.ts";
 
 import { createSdkRunner, type ChildHandle, type ChildRunner } from "./child.ts";
 import type { FallbackSettings } from "../../host/fallback-settings.ts";
@@ -55,7 +52,7 @@ export interface FleetOptions {
   readonly timeoutSecs?: number;
   readonly fallbackPolicy?: FallbackSettings;
   readonly onChildFallback?: (event: { readonly child: string; readonly from: string; readonly model: string }) => void;
-  readonly research?: { readonly settings: ExploreSettings };
+  readonly research?: { readonly settings: Pick<ExploreSettings, "max_turns" | "timeout_secs"> };
   readonly record?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
   readonly retained?: { has(id: string): boolean; child(child: ChildSnapshot): boolean };
 }
@@ -74,7 +71,6 @@ interface Entry {
   pulseBucket: number;
   historyBucket: number;
   complete: boolean;
-  retained?: boolean;
   collected: boolean;
   collectors: number;
   delivered: boolean;
@@ -84,20 +80,12 @@ interface Entry {
   readonly research?: ResearchOptions;
   readonly maxTurns?: number;
   readonly deadlineAt?: number;
-  readonly serviceTier?: "priority";
   readonly noFallback: boolean;
   timer?: ReturnType<typeof setTimeout>;
   prepared: boolean;
   admitted?: boolean;
   admission?: Promise<void>;
   started: boolean;
-  researchReport?: ResearchReport;
-  truncated?: boolean;
-}
-interface LegacyExploreExecution {
-  readonly request: string;
-  readonly research: ResearchOptions;
-  readonly model: ResolvedModel;
 }
 interface BuildHandoff {
   readonly context?: string;
@@ -138,7 +126,6 @@ export class FleetRuntime implements FleetControl {
   private readonly now: () => number;
   private readonly mail: AgentMessage[] = [];
   private readonly replies = new Set<ReplyWait>();
-  private readonly requests = new Map<string, { child: string; done: Promise<AuxiliaryResponse> }>();
   private sequence = 0;
   private active = 0;
   private pumping = false;
@@ -162,9 +149,6 @@ export class FleetRuntime implements FleetControl {
       if (!model) throw new Error(`Model ${choice.provider}/${choice.model} is unavailable in this session`);
       childThinking(choice.effort, choice.provider);
       assertApiEffort(model, choice.effort);
-      if (kind === "explore" && this.options.research?.settings.service_tier === "priority" && choice.provider !== "openai-codex") {
-        throw new Error("Explore priority service tier requires the openai-codex provider");
-      }
       return choice;
     } catch (error) {
       const others = profiles.filter(profile => profile.name.trim() && profile.name !== "default" && profile.name !== spec.profile)
@@ -224,63 +208,6 @@ export class FleetRuntime implements FleetControl {
       + `Messages are limited to ${AGENT_MESSAGE_MAX} characters; you may send ${AGENT_SEND_BUDGET} messages. Never delegate, wait for agents with agent_wait, or cancel agents.`
       + (inbox ? `\n\nQueued peer messages:\n${inbox}` : "");
   }
-  watch(_kind: "explore", id: string, changed: (inspection: HelperInspection) => void): () => void {
-    return this.subscribe(() => {
-      const request = this.requests.get(id);
-      if (!request) return;
-      const inspection = this.entries.get(request.child)?.history.snapshot()[0];
-      if (inspection) changed(inspection);
-    });
-  }
-  /** One blocking research call; retries in this runtime share the same child. */
-  explore(id: string, prompt: string, signal?: AbortSignal, research: ResearchOptions = {}): Promise<AuxiliaryResponse> {
-    const settings = this.options.research?.settings;
-    if (!settings) throw new Error("explore is disabled");
-    const previous = this.requests.get(id);
-    if (previous) return previous.done;
-    const request = randomUUID();
-    const child = `e-${request.slice(0, 30)}`;
-    const { promise, resolve, reject } = Promise.withResolvers<AuxiliaryResponse>();
-    this.requests.set(id, { child, done: promise });
-    void this.performExplore(id, request, child, settings, prompt, signal, research).then(resolve, reject);
-    return promise;
-  }
-  private async performExplore(id: string, request: string, child: string, settings: ExploreSettings,
-    prompt: string, signal: AbortSignal | undefined, research: ResearchOptions): Promise<AuxiliaryResponse> {
-    if (!prompt.trim() || prompt.length > 32768) throw new Error("auxiliary prompt must be 1-32768 characters");
-    signal?.throwIfAborted();
-    const { provider, model: parentModel } = this.options.parent;
-    if (settings.service_tier === "priority" && provider !== "openai-codex") throw new Error("Explore priority service tier requires the openai-codex provider");
-    const configured = settings.model;
-    const slash = configured?.indexOf("/") ?? -1;
-    const configuredProvider = slash > 0 ? configured?.slice(0, slash) : undefined;
-    // An override never changes the parent's authentication or billing route.
-    const model = isProviderId(configuredProvider) && configuredProvider !== provider ? parentModel : configured ?? parentModel;
-    const selector = model.startsWith(`${provider}/`) ? model : `${provider}/${model}`;
-    const choice = resolveModelSelector(selector, this.options.approved);
-    // Standalone Explore keeps its legacy depth-only effort; API routes already default to off.
-    const effort = isProviderId(provider) && isApiProvider(provider) ? undefined : "off";
-    await this.admit(id, [{ id: child, kind: "explore", title: prompt.slice(0, 120), brief: prompt, owns: [] }],
-      undefined, { request, research, model: { ...choice, effort } });
-    const entry = this.entries.get(child)!;
-    // Reserve collection before any asynchronous settlement can notify the parent.
-    entry.collected = true;
-    const cancel = () => this.cancel(child);
-    signal?.addEventListener("abort", cancel, { once: true });
-    try {
-      if (signal?.aborted) cancel();
-      await entry.settled.promise;
-      if (entry.value.state === "failed" && !entry.researchReport) {
-        const error = new Error(`Research failed; request ${request}. ${entry.value.error ?? ""}`);
-        throw entry.retained ? new RetainedConversationError(child, error) : error;
-      }
-      return { request, sessionFile: entry.value.sessionFile, ...(entry.retained ? { conversationId: child } : {}),
-        outcome: entry.value.state === "done" ? "completed" : "uncertain",
-        text: entry.value.report ?? "No findings were produced. Inspect the child transcript before retrying.",
-        truncated: entry.truncated ?? false, turns: entry.value.usage.turns,
-        report: entry.researchReport ?? { status: "failed", stopReason: entry.value.error?.includes("timeout") ? "timeout" : "cancelled" } };
-    } finally { signal?.removeEventListener("abort", cancel); }
-  }
   async wait(ids: readonly string[], signal?: AbortSignal, until: "all" | "any" = "all"): Promise<readonly ChildSnapshot[]> {
     const entries = [...new Set(ids)].map(id => {
       const entry = this.entries.get(id);
@@ -327,11 +254,14 @@ export class FleetRuntime implements FleetControl {
     if (this.closed) throw new Error("Fleet is closed");
     const sender = this.entries.get(from);
     if (from !== "parent" && (!sender || !live(sender))) throw new Error(`Sender ${from} is not live`);
+    if (sender?.value.kind === "explore" || this.entries.get(to)?.value.kind === "explore") {
+      throw new Error("Explore children use their brief and final report, not agent_message");
+    }
     if (!text.length || text.length > AGENT_MESSAGE_MAX) throw new Error(`Agent messages must contain 1 to ${AGENT_MESSAGE_MAX} characters`);
     if (sender && sender.sent >= AGENT_SEND_BUDGET) throw new Error(`Agent ${from} exceeded its ${AGENT_SEND_BUDGET}-message send budget`);
     if (sender) sender.sent++;
     const recipients = to === "all"
-      ? ["parent", ...[...this.entries.values()].filter(live).map(entry => entry.spec.id)].filter(id => id !== from)
+      ? ["parent", ...[...this.entries.values()].filter(entry => live(entry) && entry.value.kind !== "explore").map(entry => entry.spec.id)].filter(id => id !== from)
       : [to];
     const message: Mutable<AgentMessage> = { seq: ++this.sequence, at: this.now(), from, to, text, delivery: "undeliverable",
       ...(options.replyTo === undefined ? {} : { replyTo: options.replyTo }) };
@@ -399,13 +329,12 @@ export class FleetRuntime implements FleetControl {
     return this.admit(call, specs, build);
   }
 
-  private async admit(call: string, specs: readonly ChildSpec[], build?: BuildHandoff,
-    execution?: LegacyExploreExecution): Promise<readonly ChildSnapshot[]> {
+  private async admit(call: string, specs: readonly ChildSpec[], build?: BuildHandoff): Promise<readonly ChildSnapshot[]> {
     if (this.closed) throw new Error("Fleet is closed");
     if (specs.length > MAX_CHILDREN_PER_CALL) throw new Error(`A task call supports at most ${MAX_CHILDREN_PER_CALL} children`);
     const batch = new Map<string, ChildSpec>();
     const models = new Map<string, ResolvedModel>();
-    const workerTask = this.requireTaskProfile && execution === undefined;
+    const workerTask = this.requireTaskProfile;
     for (const spec of specs) {
       if (!/^[a-z][a-z0-9-]{0,31}$/.test(spec.id)) throw new Error(`Invalid child id: ${spec.id}`);
       if (this.entries.has(spec.id) || batch.has(spec.id)) throw new Error(`Duplicate child id: ${spec.id}`);
@@ -418,9 +347,12 @@ export class FleetRuntime implements FleetControl {
       if (spec.effort !== undefined && (kind !== "explore" || !["quick", "standard", "deep"].includes(spec.effort))) {
         throw new Error(`Child ${spec.id}: effort applies only to explore children (quick, standard or deep)`);
       }
+      if (spec.focus !== undefined && (kind !== "explore" || !["code", "docs"].includes(spec.focus))) {
+        throw new Error(`Child ${spec.id}: focus applies only to explore children (code or docs)`);
+      }
       if (["parent", "all", "owner"].includes(spec.id)) throw new Error(`Reserved child id: ${spec.id}`);
       batch.set(spec.id, spec);
-      models.set(spec.id, execution?.model ?? (workerTask ? this.workerTaskModel(spec, kind) : resolveModel(spec.profile, this.choices, this.options.approved)));
+      models.set(spec.id, workerTask ? this.workerTaskModel(spec, kind) : resolveModel(spec.profile, this.choices, this.options.approved));
     }
     for (const spec of specs) for (const id of spec.after ?? []) {
       if (!batch.has(id) && !this.entries.has(id)) throw new Error(`Child ${spec.id} has unknown dependency: ${id}`);
@@ -452,17 +384,15 @@ export class FleetRuntime implements FleetControl {
       const history = new AuxiliaryHistory(() => {}, this.now);
       history.begin(spec.id, "explore", model.model, spec.brief);
       const bucket = Math.max(0, Math.floor((at - this.startedAt!) / 5000));
-      const researchSettings = spec.kind === "explore" ? this.options.research?.settings : undefined;
-      const research: ResearchOptions | undefined = researchSettings
-        ? { ...execution?.research, ...(spec.effort && !execution?.research.effort ? { effort: spec.effort } : {}) } : undefined;
-      const maxTurns = research && researchSettings ? researchBudget(research, researchSettings.max_turns).maxTurns : this.options.maxTurns;
-      const timeoutSecs = researchSettings?.timeout_secs ?? this.options.timeoutSecs;
+      const researchSettings = this.options.research?.settings;
+      const research: ResearchOptions | undefined = spec.kind === "explore" ? { profile: spec.focus, effort: spec.effort } : undefined;
+      const maxTurns = research ? researchBudget(research, researchSettings?.max_turns ?? EXPLORE_DEFAULT_MAX_TURNS).maxTurns : this.options.maxTurns;
+      const timeoutSecs = research ? researchSettings?.timeout_secs ?? EXPLORE_DEFAULT_TIMEOUT_SECS : this.options.timeoutSecs;
       const entry: Entry = { spec, model, controller: new AbortController(), history, settled: Promise.withResolvers<void>(), modelVersion: 0, pulseBucket: 0, historyBucket: bucket,
-        request: execution?.request ?? randomUUID(),
-        research,
+        request: randomUUID(), research,
         maxTurns, deadlineAt: timeoutSecs === undefined ? undefined : this.now() + timeoutSecs * 1000,
-        serviceTier: researchSettings?.service_tier === "priority" ? "priority" : undefined, noFallback: workerTask, prepared: false, started: false,
-        complete: false, collected: execution !== undefined, collectors: 0, delivered: false, sent: 0, inbox: [],
+        noFallback: workerTask, prepared: false, started: false,
+        complete: false, collected: false, collectors: 0, delivered: false, sent: 0, inbox: [],
         value: { id: spec.id, kind: spec.kind, call, title: spec.title, brief: spec.brief, owns: spec.owns, after: spec.after, profile: model.profile,
           model: `${model.provider}/${model.model}`, effort: model.effort, state: "queued", createdAt: at, edits: [], steers: [], steeredAt: [], usage: { input: 0, output: 0, turns: 0 }, pulse: [], history: " ".repeat(Math.min(239, bucket)) + "q", messages: [] } };
       this.entries.set(spec.id, entry); added.push(entry);
@@ -508,19 +438,32 @@ export class FleetRuntime implements FleetControl {
       entry.value.endedAt = this.now();
       this.refreshUsage(entry);
       entry.history.finish(entry.spec.id, "uncertain", entry.value.report);
-      this.touch(entry);
     }
-    entry.retained = this.retain(entry);
+    this.finalizeResearch(entry);
+    this.retain(entry);
     clearTimeout(entry.timer);
+    this.touch(entry);
     entry.settled.resolve();
     for (const wait of [...this.replies]) {
       if (wait.recipients.has(entry.spec.id) || wait.from === entry.spec.id) wait.finish({ unanswered: "recipient_finished", report: entry.value.report });
     }
     this.deliverReport(entry);
   }
-  private retain(entry: Entry): boolean {
-    try { return this.options.retained?.child(this.copy(entry)) ?? false; }
-    catch { return false; /* A readback failure cannot change child execution or settlement. */ }
+  private finalizeResearch(entry: Entry): void {
+    const child = entry.value;
+    if (child.kind !== "explore") return;
+    const research = child.researchReport;
+    const stopReason: ResearchReport["stopReason"] = child.state === "cancelled"
+      ? child.error === "Child timeout" ? "timeout" : "cancelled"
+      : research?.stopReason ?? (child.state === "failed" ? "provider_error" : child.report ? "completed" : "empty_response");
+    const status = research?.stopReason === stopReason ? research.status
+      : stopReason === "completed" ? "completed" : research?.status === "failed" || !child.report ? "failed" : "partial";
+    const depth = research?.depth ?? { turns: child.usage.turns, toolCalls: child.usage.toolCalls ?? 0, resultBytes: 0 };
+    child.researchReport = Object.freeze({ status, stopReason, depth: Object.freeze({ ...depth }) });
+  }
+  private retain(entry: Entry): void {
+    try { this.options.retained?.child(this.copy(entry)); }
+    catch { /* A readback failure cannot change child execution or settlement. */ }
   }
   private async recordFinish(entry: Entry): Promise<void> {
     if (!entry.prepared || !this.options.record) return;
@@ -582,9 +525,6 @@ export class FleetRuntime implements FleetControl {
           const failed = dependencies.find(dependency => dependency.value.state === "failed" || dependency.value.state === "cancelled" || dependency.value.state === "stopping");
           if (failed) { this.finish(entry, "cancelled", `Dependency ${failed.spec.id} ${failed.value.state}`); again = true; continue; }
           if (dependencies.some(dependency => dependency.value.state !== "done" || !dependency.complete) || this.active >= this.options.context.settings.maxParallel) continue;
-          const exploreCap = this.options.research?.settings.max_parallel;
-          if (entry.value.kind === "explore" && exploreCap !== undefined
-            && [...this.entries.values()].filter(child => child.value.kind === "explore" && child.value.startedAt !== undefined && !child.complete).length >= exploreCap) continue;
           this.launch(entry);
         }
       }
@@ -615,7 +555,7 @@ export class FleetRuntime implements FleetControl {
         entry.handle = this.runner.run(entry.spec, entry.model, {
           onImageSaved: path => { noteEdit(path); this.touch(entry, true); },
           execution: { sessionFile: entry.value.sessionFile!, sessionId: entry.request, maxTurns: entry.maxTurns, deadlineAt: entry.deadlineAt,
-            research: entry.research, serviceTier: entry.serviceTier, noFallback: entry.noFallback },
+            research: entry.research, noFallback: entry.noFallback },
           onEvent: event => {
             if (!live(entry)) return;
             entry.history.observe(entry.spec.id, event);
@@ -661,8 +601,10 @@ export class FleetRuntime implements FleetControl {
         // A synchronous observer may have cancelled this child during setup.
         if (!live(entry)) entry.controller.abort();
         const result = await entry.handle.done;
-        entry.researchReport = result.researchReport;
-        entry.truncated = result.truncated ?? result.report.length > 32768;
+        if (entry.value.kind === "explore") {
+          entry.value.researchReport = result.researchReport;
+          if (result.truncated || result.report.length > 32768) entry.value.truncated = true;
+        }
         const report = result.report.trim() ? result.report : undefined;
         if (live(entry)) {
           const verdictFailure = entry.value.kind === "review" && !entry.value.verdict

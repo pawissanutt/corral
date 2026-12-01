@@ -1,208 +1,105 @@
-import { afterEach, expect, jest, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import type * as Sdk from "@earendil-works/pi-coding-agent";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import type { ChildSpec } from "../../build/types.ts";
 import { workspaceSettings } from "../../host/config.ts";
-import { exploreTool } from "../subagent/index.ts";
-import { researchBudget } from "../subagent/research.ts";
-import { auxiliarySettings, ExploreSettingsSchema, type ExploreSettings } from "../subagent/settings.ts";
+import { ExploreSettingsSchema } from "../subagent/settings.ts";
 import type { ChildHandle, ChildHooks } from "./child.ts";
-import type { ResolvedModel } from "./profiles.ts";
 import { FleetRuntime } from "./runtime.ts";
+import { fleetTools } from "./tools.ts";
 
-type ResearchResult = Awaited<ChildHandle["done"]>;
-interface ResearchCall { spec: ChildSpec; model: ResolvedModel; hooks: ChildHooks }
-const settings: ExploreSettings = { max_parallel: 3, model: null, max_turns: 12, timeout_secs: 30 };
-function fixture(execute: (call: ResearchCall, signal: AbortSignal) => Promise<ResearchResult>, explore = settings,
-  provider = "openai-codex", requireTaskProfile = false) {
+type Result = Awaited<ChildHandle["done"]>;
+const context = undefined as never;
+function fixture(execute: (id: string, hooks: ChildHooks, signal: AbortSignal) => Promise<Result>, timeoutSecs = 30) {
+  const { guidance } = workspaceSettings("/repo", "worker", undefined, { explore: { max_turns: 12, timeout_secs: timeoutSecs } });
   const records: Record<string, unknown>[] = [];
-  const calls: ResearchCall[] = [];
-  const runtime = new FleetRuntime({ sdk: {} as typeof Sdk, models: {} as ModelRuntime,
-    approved: [provider], parent: { provider, model: "normal" }, agentDir: "/unused", localTools: [],
-    context: { dir: "/private", session: { worktree: "/repo", name: "parent" }, settings: { maxParallel: explore.max_parallel, profiles: [] } },
-    allowedKinds: ["explore"], research: { settings: explore }, requireTaskProfile,
-    changed() {}, deliverToParent() { throw new Error("Blocking research must not be redelivered"); },
+  const calls: string[] = [];
+  const runtime = new FleetRuntime({ sdk: {} as typeof Sdk, models: { getModel: () => ({}) } as unknown as ModelRuntime,
+    approved: ["openai-codex"], parent: { provider: "openai-codex", model: "normal" }, agentDir: "/unused", localTools: [],
+    context: { dir: "/private", session: { worktree: "/repo", name: "parent" }, settings: { maxParallel: 1, profiles: [] } },
+    allowedKinds: ["explore"], research: { settings: ExploreSettingsSchema.parse(guidance.settings.subagents) }, requireTaskProfile: true,
+    changed() {}, deliverToParent() {},
     async record(payload) {
       records.push(payload);
       return { session_file: `/private/${payload.request}.jsonl`, session_id: payload.request };
     },
-    runner: { run(spec, model, hooks, signal) {
-      const call = { spec, model, hooks };
-      calls.push(call);
-      return { done: execute(call, signal), usage: () => ({ input: 1, output: 2, turns: 3 }),
+    runner: { run(spec, _model, hooks, signal) {
+      calls.push(spec.id);
+      return { done: execute(spec.id, hooks, signal), usage: () => ({ input: 1, output: 2, turns: 1 }),
         async steer() {}, async setModel() { return "applied"; } };
     } },
   });
-  return { runtime, calls, records };
-}
-function cancelled(signal: AbortSignal): Promise<ResearchResult> {
-  const { promise, resolve } = Promise.withResolvers<ResearchResult>();
-  signal.addEventListener("abort", () => resolve({ report: "cancelled" }), { once: true });
-  return promise;
-}
-afterEach(() => { jest.useRealTimers(); });
-
-test("four explore requests queue at three, preserve attribution, deduplicate and close children", async () => {
-  const three = Promise.withResolvers<void>(), four = Promise.withResolvers<void>(), first = Promise.withResolvers<ResearchResult>();
-  const fx = fixture((call, signal) => {
-    if (fx.calls.length === 3) three.resolve();
-    if (fx.calls.length === 4) four.resolve();
-    return call.spec.brief === "0" ? first.promise : cancelled(signal);
-  });
-  const requests = [0, 1, 2, 3].map(id => fx.runtime.explore(String(id), String(id)));
-  expect(fx.runtime.explore("0", "duplicate")).toBe(requests[0]!);
-  try {
-    await three.promise;
-    expect(fx.calls).toHaveLength(3);
-    expect(fx.runtime.snapshot().children.map(child => child.state)).toEqual(["running", "running", "running", "queued"]);
-    first.resolve({ report: "0", researchReport: { status: "completed", stopReason: "completed" } });
-    await four.promise;
-    expect((await requests[0])?.request).toBe(fx.records[0]?.request);
-    expect(fx.runtime.snapshot().children.filter(child => child.state === "running")).toHaveLength(3);
-    await fx.runtime.close();
-    const results = await Promise.all(requests);
-    expect(results.map(result => result.outcome)).toEqual(["completed", "uncertain", "uncertain", "uncertain"]);
-    expect(fx.records.filter(record => record.action === "prepare")).toHaveLength(4);
-    expect(fx.records.filter(record => record.action === "finish" && record.outcome === "uncertain")).toHaveLength(3);
-    expect(fx.runtime.snapshot().children.map(child => child.state)).toEqual(["done", "cancelled", "cancelled", "cancelled"]);
-    for (const [index, call] of fx.calls.entries()) {
-      expect(call.hooks.execution?.sessionId).toBe(results[index]!.request);
-      expect(call.hooks.execution?.sessionFile).toBe(`/private/${results[index]!.request}.jsonl`);
-      expect(results[index]!.sessionFile).toBe(call.hooks.execution?.sessionFile);
-    }
-    await expect(fx.runtime.explore("new", "no")).rejects.toThrow("closed");
-  } finally { first.resolve({ report: "0" }); await fx.runtime.close(); }
-});
-
-test("fresh fleets allocate distinct transcripts even when tool and child IDs are reused", async () => {
-  const answer = async (): Promise<ResearchResult> => ({ report: "answer", researchReport: { status: "completed", stopReason: "completed" } });
-  const launch = async () => {
-    const fx = fixture(answer);
-    try {
-      const research = await fx.runtime.explore("research", "question");
-      await fx.runtime.start("task", [{ id: "named", kind: "explore", title: "Question", brief: "question", owns: [] }]);
-      const [named] = await fx.runtime.wait(["named"]);
-      return { research, named };
-    } finally { await fx.runtime.close(); }
+  const tools = fleetTools(runtime, ["explore"]);
+  const executeTool = (name: string, params: unknown) => tools.find(tool => tool.name === name)!.execute(name, params, undefined, undefined, context);
+  return { runtime, calls, records,
+    task: (...ids: string[]) => executeTool("task", { agents: ids.map(id => ({ id, kind: "explore", title: id,
+      brief: "Find official docs", owns: [], profile: "default", focus: "docs", effort: "quick" })) }),
+    wait: (id: string) => executeTool("agent_wait", { ids: [id] }),
+    cancel: (id: string) => executeTool("agent_cancel", { id }),
   };
-  const first = await launch();
-  const second = await launch();
-  expect(second.research.request).not.toBe(first.research.request);
-  expect(second.research.sessionFile).toBe(`/private/${second.research.request}.jsonl`);
-  expect(first.named).toMatchObject({ id: "named", state: "done" });
-  expect(second.named).toMatchObject({ id: "named", state: "done" });
-  expect(typeof first.named?.sessionFile).toBe("string");
-  expect(typeof second.named?.sessionFile).toBe("string");
-  expect(second.named?.sessionFile).not.toBe(first.named?.sessionFile);
-});
+}
+function cancelled(signal: AbortSignal): Promise<Result> {
+  return new Promise(resolve => signal.addEventListener("abort", () => resolve({ report: "" }), { once: true }));
+}
 
-test("queued explore cancellation and close never launch and settle canonical not-started records", async () => {
-  const three = Promise.withResolvers<void>();
-  const fx = fixture((_call, signal) => { if (fx.calls.length === 3) three.resolve(); return cancelled(signal); });
-  const controller = new AbortController();
-  const requests = [0, 1, 2, 3, 4].map(id => fx.runtime.explore(String(id), "question", id === 3 ? controller.signal : undefined));
+test("task explore queues at the parent cap and agent_wait returns bounded findings, not child activity", async () => {
+  const started = Promise.withResolvers<ChildHooks>(), next = Promise.withResolvers<void>(), first = Promise.withResolvers<Result>();
+  const fx = fixture((id, hooks, signal) => {
+    if (id !== "one") { next.resolve(); return cancelled(signal); }
+    hooks.onEvent({ type: "tool", id: "read", name: "read", phase: "completed", text: "PRIVATE_TOOL_OUTPUT" });
+    started.resolve(hooks);
+    return first.promise;
+  });
   try {
-    await three.promise;
-    controller.abort();
-    const queued = await requests[3]!;
-    expect(queued.outcome).toBe("uncertain");
-    expect(queued.report).toMatchObject({ status: "failed", stopReason: "cancelled" });
-    expect(fx.calls).toHaveLength(3);
-    expect(fx.runtime.snapshot().children[3]?.state).toBe("cancelled");
-    expect(queued.sessionFile).toBe(`/private/${queued.request}.jsonl`);
-    expect(fx.records.filter(record => record.request === queued.request).map(record => [record.action, record.outcome])).toEqual([
-      ["prepare", undefined], ["finish", "not_started"],
-    ]);
-    await fx.runtime.close();
-    const closed = await requests[4]!;
-    expect(closed.report).toMatchObject({ status: "failed", stopReason: "cancelled" });
-    expect(fx.records.filter(record => record.request === closed.request).map(record => [record.action, record.outcome])).toEqual([
-      ["prepare", undefined], ["finish", "not_started"],
-    ]);
-    expect(fx.calls).toHaveLength(3);
-  } finally { await fx.runtime.close(); await Promise.all(requests); }
+    await fx.task("one", "two");
+    const hooks = await started.promise;
+    expect(hooks.execution).toMatchObject({ maxTurns: 4, research: { profile: "docs", effort: "quick" } });
+    expect(fx.calls).toEqual(["one"]);
+    expect(fx.runtime.snapshot().children.map(child => child.state)).toEqual(["running", "queued"]);
+    await expect(hooks.message("parent", "Unsettled findings")).rejects.toThrow("not agent_message");
+    const waiting = fx.wait("one");
+    const depth = { turns: 1, toolCalls: 1, resultBytes: 1024 };
+    first.resolve({ report: "e".repeat(32769), researchReport: { status: "partial", stopReason: "turn_limit", depth } });
+    const result = await waiting;
+    await next.promise;
+    expect(fx.calls).toEqual(["one", "two"]);
+    expect(result.details).toMatchObject({ children: [{ messages: [], truncated: true, researchReport: { depth } }] });
+    const text = result.content.find(block => block.type === "text")?.text;
+    expect(text).toContain("Research partial; stop: turn_limit.\nDepth: 1 turns, 1 tool calls, 1 KB");
+    expect(text).toContain(`Transcript: ${hooks.execution?.sessionFile}\nFindings truncated`);
+    expect(JSON.stringify(result)).not.toContain("PRIVATE_TOOL_OUTPUT");
+    expect(JSON.stringify(result)).not.toContain("e".repeat(32769));
+    expect(fx.runtime.snapshot().children[0]?.messages[0]?.text).toBe("PRIVATE_TOOL_OUTPUT");
+  } finally { first.resolve({ report: "" }); await fx.runtime.close(); }
 });
 
-test("explore timeout cancels the runner and records uncertain spend exactly once", async () => {
+test("queued task explore cancellation settles without a started record or a provider call", async () => {
+  const started = Promise.withResolvers<void>();
+  const fx = fixture((_id, _hooks, signal) => { started.resolve(); return cancelled(signal); });
+  try {
+    await fx.task("one", "two");
+    await started.promise;
+    expect((await fx.cancel("two")).details).toMatchObject({ cancelled: true });
+    const [, queued] = fx.runtime.snapshot().children;
+    expect(queued).toMatchObject({ state: "cancelled", researchReport: { status: "failed", stopReason: "cancelled" } });
+    expect(fx.calls).toEqual(["one"]);
+    expect(fx.records.filter(record => record.request === queued?.sessionId).map(record => [record.action, record.outcome])).toEqual([
+      ["prepare", undefined], ["finish", "not_started"],
+    ]);
+  } finally { await fx.runtime.close(); }
+});
+
+test("task explore timeout cancels the runner and records uncertain spend exactly once", async () => {
   jest.useFakeTimers();
   const started = Promise.withResolvers<void>();
-  const fx = fixture((_call, signal) => { started.resolve(); return cancelled(signal); }, { ...settings, timeout_secs: 1 });
+  const fx = fixture((_id, _hooks, signal) => { started.resolve(); return cancelled(signal); }, 1);
   try {
-    const request = fx.runtime.explore("timeout", "question");
+    await fx.task("timed");
     await started.promise;
+    const waiting = fx.wait("timed");
     jest.advanceTimersByTime(1000);
-    const result = await request;
-    expect(result).toMatchObject({ outcome: "uncertain", report: { status: "failed", stopReason: "timeout" } });
-    expect(fx.records.map(record => record.action)).toEqual(["prepare", "started", "finish"]);
-    expect(fx.records.at(-1)?.outcome).toBe("uncertain");
-  } finally { await fx.runtime.close(); }
-});
-
-test("workspace Explore model applies only to standalone calls on the configured provider", async () => {
-  const { capabilities, guidance } = workspaceSettings("/unused", "worker", undefined, {
-    explore: { model: "openai-codex/gpt-6-luna" },
-  });
-  const explore = auxiliarySettings("worker", capabilities.enabled, guidance.settings).explore;
-  if (!explore) throw new Error("Explore is disabled");
-  const answer = async (): Promise<ResearchResult> => ({ report: "answer" });
-  const codex = fixture(answer, explore);
-  const anthropic = fixture(answer, explore, "anthropic", true); // Standalone Worker explore does not use task's profile policy.
-  try {
-    await codex.runtime.explore("standalone", "research");
-    await codex.runtime.start("task", [{ id: "named", kind: "explore", title: "Research", brief: "research", owns: [] }]);
-    await codex.runtime.wait(["named"]);
-    await anthropic.runtime.explore("standalone", "research");
-    expect(codex.calls.map(call => call.model)).toMatchObject([
-      { provider: "openai-codex", model: "gpt-6-luna" },
-      { provider: "openai-codex", model: "normal" },
+    expect((await waiting).details).toMatchObject({ children: [{ state: "cancelled", researchReport: { status: "failed", stopReason: "timeout" } }] });
+    expect(fx.records.map(record => [record.usage_kind, record.action, record.outcome])).toEqual([
+      ["explore", "prepare", undefined], ["explore", "started", undefined], ["explore", "finish", "uncertain"],
     ]);
-    expect(anthropic.calls[0]?.model).toMatchObject({ provider: "anthropic", model: "normal" });
-  } finally { await Promise.all([codex.runtime.close(), anthropic.runtime.close()]); }
-});
-
-test("Explore priority is validated and restricted to the Codex research runner", async () => {
-  const explore: ExploreSettings = { ...settings, model: "gpt-6-luna", service_tier: "priority" };
-  expect(ExploreSettingsSchema.parse(explore).service_tier).toBe("priority");
-  expect(() => ExploreSettingsSchema.parse({ ...explore, service_tier: "fast" })).toThrow();
-  const answer = async (): Promise<ResearchResult> => ({ report: "answer", researchReport: { status: "completed", stopReason: "completed" } });
-  const priority = fixture(answer, explore);
-  const other = fixture(answer, explore, "anthropic");
-  const standard = fixture(answer, { ...explore, service_tier: "default" });
-  try {
-    await priority.runtime.explore("one", "research");
-    expect(priority.calls[0]?.model).toMatchObject({ provider: "openai-codex", model: "gpt-6-luna" });
-    expect(priority.calls[0]?.hooks.execution?.serviceTier).toBe("priority");
-    await expect(other.runtime.explore("one", "research")).rejects.toThrow("requires the openai-codex provider");
-    expect(other.calls).toHaveLength(0);
-    expect(other.records).toHaveLength(0);
-    await standard.runtime.explore("one", "standard research");
-    expect(standard.calls[0]?.hooks.execution?.serviceTier).toBeUndefined();
-  } finally { await Promise.all([priority.runtime.close(), other.runtime.close(), standard.runtime.close()]); }
-});
-
-test("research presets and exploreTool preserve ceilings, context, partial status, identity and truncation", async () => {
-  expect(researchBudget({ effort: "quick" }, 12)).toEqual({ maxTurns: 4, thinkingLevel: "off" });
-  expect(researchBudget({ effort: "quick" }, 2).maxTurns).toBe(2);
-  expect(researchBudget({ effort: "deep" }, 12)).toEqual({ maxTurns: 12, thinkingLevel: "high" });
-  const fx = fixture(async () => ({ report: "e".repeat(32769), truncated: true, researchReport: { status: "partial", stopReason: "turn_limit" } }));
-  try {
-    const tool = exploreTool(fx.runtime);
-    const result = await tool.execute("docs", { prompt: "Verify API", profile: "docs", effort: "quick",
-      starting_points: "https://example.com/docs", constraints: "Version 2 only" }, undefined, undefined, undefined as never);
-    expect(fx.calls[0]?.spec.brief).toBe("Verify API");
-    expect(fx.calls[0]?.model).toMatchObject({ model: "normal", provider: "openai-codex" });
-    expect(fx.calls[0]?.hooks.execution).toMatchObject({ maxTurns: 4,
-      research: { profile: "docs", effort: "quick", starting_points: "https://example.com/docs", constraints: "Version 2 only" } });
-    expect(result.details).toMatchObject({ request: fx.records[0]?.request, truncated: true, report: { status: "partial" } });
-    const text = result.content.filter(block => block.type === "text").map(block => block.text).join("\n");
-    const identity = fx.records[0]?.request;
-    expect(typeof identity).toBe("string");
-    expect(text).toContain(String(identity));
-    expect(text).toContain("partial");
-    expect(text).toContain("turn_limit");
-    expect(text).toContain(`/private/${identity}.jsonl`);
-    expect(text).not.toContain("e".repeat(32769));
-    await expect(tool.execute("oversized", { prompt: "p".repeat(32768), constraints: "x" }, undefined, undefined, undefined as never)).rejects.toThrow("total");
-    expect(fx.calls).toHaveLength(1);
-  } finally { await fx.runtime.close(); }
+  } finally { await fx.runtime.close(); jest.useRealTimers(); }
 });

@@ -3,10 +3,29 @@ import { Type } from "typebox";
 import { AGENT_MESSAGE_MAX, LIVE_CHILD_STATES, MAX_CHILDREN_PER_CALL, type ChildKind, type ChildSnapshot, type ChildSpec, type FleetControl, type MessageOutcome } from "../../build/types.ts";
 import { INPUT_QUEUED_NOTICE, type InputWake, wakeableWait } from "../input-wake.ts";
 import type { FleetRuntime } from "./runtime.ts";
+import { depthLine } from "../subagent/research.ts";
 import { BUILD_CHILD_KINDS } from "./settings.ts";
+
+// The owner can inspect the full child history; a model gets just the bounded research result.
+function toolChild(child: ChildSnapshot): ChildSnapshot {
+  if (child.kind !== "explore") return child;
+  const { activity, error, dropped, steeredAt, ...result } = child;
+  return { ...result, messages: [], steers: [] };
+}
 
 /** Shared report format for automatic delivery and explicit collection. */
 export function formatChildReport(child: ChildSnapshot): string {
+  if (child.kind === "explore") {
+    const research = child.researchReport;
+    const depth = depthLine(research?.depth);
+    return [`## ${child.id}: ${child.state}`,
+      ...(research ? [`Research ${research.status}; stop: ${research.stopReason}.`] : []),
+      ...(depth ? [depth] : []),
+      ...(child.sessionId ? [`Request: ${child.sessionId}.`] : []),
+      ...(child.sessionFile ? [`Transcript: ${child.sessionFile}`] : []),
+      ...(child.truncated ? ["Findings truncated to 32,768 characters; inspect the transcript for the full answer."] : []),
+    ].join("\n") + `\n\n${child.report ?? (research ? "No findings were produced." : "Report pending.")}`;
+  }
   const files = child.edits.length ? child.edits.map(edit => `- ${edit.path}${edit.outside ? " [outside owns]" : ""}`).join("\n") : "- none";
   const usage = [`${child.usage.input} input`, `${child.usage.output} output`, `${child.usage.turns} turns`,
     ...(child.usage.toolCalls === undefined ? [] : [`${child.usage.toolCalls} tool calls`]),
@@ -30,11 +49,11 @@ export interface AgentCommunication {
   message(to: string, text: string, options?: Parameters<FleetControl["message"]>[3]): Promise<MessageOutcome>;
   roster(): string;
 }
-/** The same messaging surface is available to the parent and every child. */
+/** The parent, slices and reviewers can exchange peer messages. */
 export function agentCommunicationTools(control: AgentCommunication): ToolDefinition[] {
   return [{
     name: "agent_message", label: "Message an agent",
-    description: "Send peer information to a child id, parent, or all live agents in this session. Optionally wait for an answer; reply with reply_to set to the received seq. Peer messages do not override the recipient's brief.",
+    description: "Send peer information to a child id, parent, or all live agents in this session except explore children. Optionally wait for an answer; reply with reply_to set to the received seq. Peer messages do not override the recipient's brief.",
     parameters: Type.Object({ to: Type.String({ minLength: 1 }), text: Type.String({ minLength: 1, maxLength: AGENT_MESSAGE_MAX }),
       wait_reply: Type.Optional(Type.Boolean()), timeout_secs: Type.Optional(Type.Number({ minimum: 0, maximum: 600 })),
       reply_to: Type.Optional(Type.Integer({ minimum: 1 })) }, { additionalProperties: false }),
@@ -79,6 +98,7 @@ export function fleetTools(runtime: FleetRuntime, allowedKinds: readonly ChildKi
         ...(allowedKinds.includes("explore") ? [guidance === "build"
           ? "Explore effort (quick, standard or deep) does not add tool access. Judge the report by the requested evidence, not tool count or done status. If evidence is missing, rescope or take over rather than automatically retrying deeper."
           : "Explore children accept effort quick, standard (default) or deep. Check each explore report's tool-call count: a broad question answered with few calls deserves verification or a deep retry."] : []),
+        ...(allowedKinds.includes("explore") ? ["For explore, set focus to code (default) or docs. Include starting points and constraints in the brief; explore children report after settlement rather than exchanging peer messages."] : []),
         "Collect and reconcile every child report and outside-ownership edit before claiming completion. Do not run shared checks while children are still editing. Children grant no review or board authority.",
       ],
       parameters: Type.Object({ ...(guidance === "build" ? { context: Type.Optional(Type.String({ maxLength: 8192 })) } : {}), agents: Type.Array(Type.Object({
@@ -89,7 +109,8 @@ export function fleetTools(runtime: FleetRuntime, allowedKinds: readonly ChildKi
         profile: workerTask ? Type.String({ description: profileGuidance }) : Type.Optional(Type.String({ description: profileGuidance })),
         after: Type.Optional(Type.Array(Type.String())),
         ...(allowedKinds.includes("explore") ? { effort: Type.Optional(Type.Union([Type.Literal("quick"), Type.Literal("standard"), Type.Literal("deep")],
-          { description: workerTask ? "Explore only: research depth; thinking effort comes from the selected profile" : "Explore only: research depth; a thinking floor that never lowers the profile's effort" })) } : {}),
+          { description: workerTask ? "Explore only: research depth; thinking effort comes from the selected profile" : "Explore only: research depth; a thinking floor that never lowers the profile's effort" })),
+          focus: Type.Optional(Type.Union([Type.Literal("code"), Type.Literal("docs")], { description: "Explore only: code (default) or documentation research" })) } : {}),
       }, { additionalProperties: false }), { minItems: 1, maxItems: MAX_CHILDREN_PER_CALL }) }, { additionalProperties: false }),
       async execute(id, params: { agents: ChildSpec[]; context?: string }, signal) {
         const agents = params.agents.map(agent => {
@@ -99,7 +120,7 @@ export function fleetTools(runtime: FleetRuntime, allowedKinds: readonly ChildKi
         });
         const children = await runtime.start(id, agents, signal, undefined, guidance === "build" ? { proactive, context: params.context } : undefined);
         const text = children.map(child => `## ${child.id}: ${child.state}`).join("\n") + "\n\nReports arrive as messages. Use agent_wait to collect reports explicitly.";
-        return { content: [{ type: "text", text }], details: { children } };
+        return { content: [{ type: "text", text }], details: { children: children.map(toolChild) } };
       },
     },
     ...communication,
@@ -118,7 +139,7 @@ export function fleetTools(runtime: FleetRuntime, allowedKinds: readonly ChildKi
         const interrupted = wait.interrupted() && (until === "any" ? !children.length : children.some(child => LIVE_CHILD_STATES.includes(child.state)));
         const reports = children.map(formatChildReport).join("\n\n") || (until === "any" ? "No newly settled reports." : "No children to collect.");
         return { content: [{ type: "text", text: interrupted ? `${INPUT_QUEUED_NOTICE}\n\n${reports}` : reports }],
-          details: { children, ...(interrupted ? { interrupted: true } : {}) } };
+          details: { children: children.map(toolChild), ...(interrupted ? { interrupted: true } : {}) } };
       },
     },
     {
