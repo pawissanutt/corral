@@ -9,7 +9,7 @@ import { normalizeTerminalOutput } from "../../node_modules/@earendil-works/pi-t
 import { loadAllHighlightLanguages } from "../../node_modules/@earendil-works/pi-coding-agent/dist/utils/syntax-highlight.js";
 import { ansi, resolvePalette, type PanelPalette } from "./appearance.ts";
 import { panelTheme } from "./panels-theme.ts";
-import { canvasInk, DEFAULT_READING, installReadingHooks, setReading, setReadingPalette, type MarkdownStyle } from "./reading-theme.ts";
+import { canvasInk, DEFAULT_READING, highlightFence, installReadingHooks, setReading, setReadingPalette, type MarkdownStyle } from "./reading-theme.ts";
 import { themeCatalog } from "./theme-catalog.ts";
 
 const DARK = resolvePalette("dark", { colors: "catalog", appearance: "dark" });
@@ -131,10 +131,12 @@ test("a fence's multiline comment closes its ink on every row; Pi paints a langu
   paint(DARK, "colorful");
   const comment = ansi(canvasInk("corral-dark", "syntax_comment")), string = ansi(canvasInk("corral-dark", "syntax_string"));
   const rows = rowsOf("```ts\n/* one\ntwo */ const a = 1;\n```\n\nafter");
-  for (const key of ["/* one", "two */ const a = 1;"]) {
-    expect(rows.get(key)).toContain(comment);
-    expect(rows.get(key)!.trimEnd().endsWith("\x1b[39m")).toBeTrue();
-  }
+  for (const key of ["/* one", "two */ const a = 1;"]) expect(rows.get(key)).toContain(comment);
+  // The hook's own rows: one per source line, the same text, and every ink closed on the row that opens it.
+  const source = "/* one\n\ttwo */ `a\n\nb` ;\n";
+  const lines = highlightFence(source, "ts");
+  expect(lines.map(line => stripTerminalSequences(line))).toEqual(source.split("\n"));
+  for (const line of lines) expect(line.replace(/\x1b\[38;2;[\d;]+m[^\x1b]*\x1b\[39m/g, "")).not.toContain("\x1b");
   expect(rows.get("after")).not.toContain(comment);
   expect(rowsOf("```coffeescript\nx = \"corral\"\n```").get("x = \"corral\"")).toContain(string);
   expect(rowsOf("```nolang\nx = \"corral\"\n```").get("x = \"corral\"")).not.toContain(string);
