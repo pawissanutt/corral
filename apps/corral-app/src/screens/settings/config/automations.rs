@@ -56,10 +56,14 @@ pub fn part(app: AppState, live: Memo<Live>) -> AnyElement {
     let agent_name = signal(String::new());
     let rule_name = signal(String::new());
     let schedule = signal(ScheduleState::default());
-    dynamic(move || {
+    let timing = super::schedule::inputs(app);
+    // Held apart so the feed's every update does not build the part again, only a change here.
+    let editable = computed(move || app.automations_available());
+    let preview = computed(move || app.automation_preview());
+    let body = dynamic(move || {
         let layout = shape.get();
-        let editable = app.automations_available();
-        let preview = app.automation_preview();
+        let editable = editable.get();
+        let preview = preview.get();
         untracked(move || {
             let Ok((agents, profiles, rules)) = layout else {
                 return cell(
@@ -77,7 +81,6 @@ pub fn part(app: AppState, live: Memo<Live>) -> AnyElement {
                 parts.push(cell(app, automation::UNAVAILABLE, Token::Ink2, false));
             }
             parts.push(cell(app, automation::AUTHORITY, Token::Ink2, false));
-            parts.push(super::schedule::timetable(app, schedule));
             parts.push(h3(app, "Agents", None));
             if agents.is_empty() {
                 parts.push(cell(
@@ -126,7 +129,15 @@ pub fn part(app: AppState, live: Memo<Live>) -> AnyElement {
                 ));
             }
             for (id, trigger) in rules {
-                parts.push(rule(app, id, trigger, &agents, editable, live, schedule));
+                parts.push(rule(
+                    app,
+                    id,
+                    trigger,
+                    &agents,
+                    editable,
+                    live,
+                    (schedule, timing),
+                ));
             }
             view()
                 .test_id("config-automations")
@@ -135,8 +146,15 @@ pub fn part(app: AppState, live: Memo<Live>) -> AnyElement {
                 .children(parts)
                 .into_element()
         })
-    })
-    .into_element()
+    });
+    // The Schedule reads only the saved set, so an unsaved draft that is not valid TOML
+    // leaves it in place.
+    view()
+        .min_w(px(0.0))
+        .gap(px(10.0))
+        .child(super::schedule::timetable(app, schedule, timing))
+        .child(body)
+        .into_element()
 }
 
 fn add(
@@ -252,7 +270,7 @@ fn rule(
     agents: &[String],
     editable: bool,
     live: Memo<Live>,
-    schedule: Signal<ScheduleState>,
+    (schedule, timing): (Signal<ScheduleState>, super::schedule::Inputs),
 ) -> AnyElement {
     let cron = trigger == Trigger::Cron;
     let summary_id = id.clone();
@@ -271,7 +289,7 @@ fn rule(
         })
         .into_element(),
         health(app, id.clone()),
-        super::schedule::preview(app, schedule, id.clone()),
+        super::schedule::preview(app, schedule, timing, id.clone()),
     ];
     if trigger == Trigger::Interval {
         parts.push(interval(app, id.clone()));

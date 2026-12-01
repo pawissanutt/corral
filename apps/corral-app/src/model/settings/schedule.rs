@@ -10,7 +10,7 @@ use jiff::{Timestamp, ToSpan, Zoned};
 use toml_edit::{DocumentMut, Item};
 
 use super::automation::{self, path};
-use super::document;
+use super::document::{self, Path};
 
 /// More than this many slots of one rule in one day fold into one entry.
 pub const DENSE_AT: usize = 4;
@@ -22,6 +22,7 @@ pub const DAY_SHOWN: usize = 6;
 pub const NEXT: usize = 3;
 pub const PREDICTION: &str = "Scheduled slots are predictions from the saved rules, not run history: a slot does not mean an agent ran or finished.";
 pub const OBSERVED: &str = "Observed outcomes come from the host. \"sent\" means the host accepted the input, not that the work completed.";
+pub const NEVER: &str = "No upcoming slot: the scheduler finds no time this trigger matches.";
 pub const NOTHING: &str = "No time rule is scheduled in this week.";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -70,9 +71,10 @@ pub enum Action {
 impl State {
     pub fn act(&mut self, action: Action) {
         match action {
-            Action::Earlier => self.week -= 1,
-            Action::Later => self.week += 1,
-            Action::Today => self.week = 0,
+            // A slot belongs to the week it was picked in.
+            Action::Earlier => (self.week, self.picked) = (self.week - 1, None),
+            Action::Later => (self.week, self.picked) = (self.week + 1, None),
+            Action::Today => (self.week, self.picked) = (0, None),
             Action::Zone(zone) => self.zone = zone,
             Action::Layout(layout) => self.layout = Some(layout),
             Action::Pick(pick) => {
@@ -335,9 +337,29 @@ pub fn week(rules: &[Rule], state: &State, local: &TimeZone, now: u64) -> Week {
         .checked_sub(back.days())
         .and_then(|date| date.checked_add((state.week * 7).days()))
         .unwrap_or(today);
+    // One search per rule for the week: a pattern that never matches (`0 9 31 2 *`) costs the
+    // scheduler's whole bounded search, which must not run again for every day.
+    let bound = |date: Date| {
+        date.to_zoned(zone.clone())
+            .ok()
+            .map(|start| minute_of(&start))
+    };
+    let start = bound(monday);
+    let end = monday.checked_add(7.days()).ok().and_then(bound);
+    let due: Vec<&Rule> = match (start, end) {
+        (Some(start), Some(end)) => rules
+            .iter()
+            .filter(|rule| {
+                rule.time()
+                    .and_then(|trigger| trigger.next_after((start - 1).max(now_minute)))
+                    .is_some_and(|first| first < end)
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     let days = (0..7)
         .filter_map(|n| monday.checked_add(n.days()).ok())
-        .map(|date| day(rules, date, &zone, today, now_minute))
+        .map(|date| day(&due, date, &zone, today, now_minute))
         .collect::<Vec<_>>();
     let range = match (days.first(), days.last()) {
         (Some(first), Some(last)) => format!(
@@ -351,11 +373,11 @@ pub fn week(rules: &[Rule], state: &State, local: &TimeZone, now: u64) -> Week {
         range,
         zone: zone_name(state, local),
         days,
-        quiet: quiet(rules),
+        quiet: quiet(rules, now_minute),
     }
 }
 
-fn day(rules: &[Rule], date: Date, zone: &TimeZone, today: Date, now: i64) -> Day {
+fn day(rules: &[&Rule], date: Date, zone: &TimeZone, today: Date, now: i64) -> Day {
     let bound = |date: Date| {
         date.to_zoned(zone.clone())
             .ok()
@@ -398,12 +420,15 @@ fn day(rules: &[Rule], date: Date, zone: &TimeZone, today: Date, now: i64) -> Da
     }
 }
 
-fn quiet(rules: &[Rule]) -> Vec<Quiet> {
+fn quiet(rules: &[Rule], now: i64) -> Vec<Quiet> {
     rules
         .iter()
         .filter_map(|rule| {
             let words = match (&rule.when, rule.enabled) {
-                (When::Time { .. }, true) => return None,
+                (When::Time { trigger, .. }, true) if trigger.next_after(now).is_some() => {
+                    return None;
+                }
+                (When::Time { words, .. }, true) => format!("{words} {NEVER}"),
                 (When::Blocked, true) => {
                     "When a task becomes blocked: event-driven, no clock time.".into()
                 }
@@ -458,6 +483,11 @@ pub fn detail(
     let When::Time { trigger, words, .. } = &rule.when else {
         return None;
     };
+    // Only a slot the saved rule still has ahead of now: a pick outlives a save that moved it.
+    let ahead = pick.minute > i64::try_from(now / 60).unwrap_or(i64::MAX);
+    if !rule.enabled || !ahead || trigger.next_after(pick.minute - 1) != Some(pick.minute) {
+        return None;
+    }
     let instructions = document::get(doc, &path("agents", &rule.agent, "instructions"))
         .and_then(Item::as_str)
         .map_or_else(
@@ -477,7 +507,8 @@ pub fn detail(
             ..
         }) => vec![match last_at {
             Some(last) => format!("Last observed: {outcome} at {}", observed_at(last)),
-            None => format!("Last observed: {outcome}"),
+            // Without a time it is the host's report on the rule now (`blocked`), not a firing.
+            None => format!("Host reports: {outcome}. No firing observed."),
         }],
         Some(AutomationHealth {
             last_at: Some(last),
@@ -545,6 +576,21 @@ fn key(doc: &DocumentMut, id: &str) -> (Option<String>, bool) {
     (source, enabled.unwrap_or(false))
 }
 
+/// The rule's timing keys alone, as a small document: what its preview reads, so the preview
+/// is worked out again only when they change, not on every edit elsewhere.
+pub fn rule_source(doc: &DocumentMut, id: &str) -> String {
+    let mut only = DocumentMut::new();
+    let at = Path::of(&["automation", "rules", id]);
+    if let Some(table) = document::table_mut(only.as_table_mut(), &at.0, true) {
+        for key in ["event", "cron", "interval", "enabled"] {
+            if let Some(item) = document::get(doc, &path("rules", id, key)) {
+                table.insert(key, item.clone());
+            }
+        }
+    }
+    only.to_string()
+}
+
 pub fn preview(
     saved: Option<&DocumentMut>,
     draft: &DocumentMut,
@@ -557,10 +603,14 @@ pub fn preview(
         When::Unsupported(why) => Preview::Unsupported(why),
         When::Time { trigger, .. } => {
             let (_, enabled) = key(draft, id);
+            let dates = next(&trigger, now, zone);
+            if dates.is_empty() {
+                return Preview::Unsupported(NEVER.into());
+            }
             Preview::Dates {
                 draft: saved.is_none_or(|saved| key(saved, id) != key(draft, id)),
                 paused: !enabled,
-                dates: next(&trigger, now, zone),
+                dates,
             }
         }
     }

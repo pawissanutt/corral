@@ -47,11 +47,15 @@ impl IntervalSchedule {
 
     /// First scheduled Unix minute strictly after the supplied one.
     pub fn next_minute_after(self, utc_minute: i64) -> Option<i64> {
-        if utc_minute < self.anchor_minute {
-            Some(self.anchor_minute)
+        let minute = if utc_minute < self.anchor_minute {
+            self.anchor_minute
         } else {
             self.slot_at_or_before(utc_minute)?
-                .checked_add(self.every_minutes)
-        }
+                .checked_add(self.every_minutes)?
+        };
+        // A slot past the calendar jiff can represent never comes.
+        Timestamp::from_second(minute.checked_mul(60)?)
+            .is_ok()
+            .then_some(minute)
     }
 }

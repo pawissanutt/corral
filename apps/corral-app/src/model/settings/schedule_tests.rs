@@ -263,3 +263,85 @@ fn picking_a_slot_again_closes_it() {
     assert_eq!(state.layout(true), Layout::Agenda);
     assert_eq!(state.layout(false), Layout::Week);
 }
+
+/// A pattern the parser accepts but no date matches, and an interval past the calendar, are
+/// told as having no upcoming slot rather than drawn with empty dates.
+#[test]
+fn a_trigger_with_no_upcoming_slot_says_so() {
+    let now = second("2026-12-01T12:00:00Z");
+    let never = doc(&format!(
+        "{}{}",
+        rule("never", "cron = '0 9 31 2 *'", true),
+        rule(
+            "far",
+            "interval = { every_hours = 4294967295, anchor = '2026-11-30T09:00:00Z' }",
+            true
+        )
+    ));
+    let rules = rules(&never);
+    let week = week(&rules, &State::default(), &TimeZone::UTC, now);
+    assert!(week.is_empty());
+    let quiet: Vec<_> = week.quiet.iter().map(|quiet| quiet.rule.as_str()).collect();
+    assert_eq!(quiet, ["never", "far"]);
+    assert!(week.quiet.iter().all(|quiet| quiet.words.ends_with(NEVER)));
+    for id in ["never", "far"] {
+        let shown = preview(None, &never, id, &TimeZone::UTC, now);
+        assert_eq!(shown, Preview::Unsupported(NEVER.into()), "{id}");
+    }
+}
+
+/// A slot picked before the rule was saved with another time no longer has details.
+#[test]
+fn a_pick_the_saved_rule_no_longer_has_shows_nothing() {
+    let now = second("2026-12-01T12:00:00Z");
+    let pick = Pick {
+        rule: "review".into(),
+        minute: second("2026-12-02T09:00:00Z") as i64 / 60,
+    };
+    let moved = doc(&rule("review", "cron = '30 9 * * *'", true));
+    assert_eq!(
+        detail(&moved, &rules(&moved), &pick, &TimeZone::UTC, now, None),
+        None
+    );
+    let paused = doc(&rule("review", "cron = '0 9 * * *'", false));
+    assert_eq!(
+        detail(&paused, &rules(&paused), &pick, &TimeZone::UTC, now, None),
+        None
+    );
+    let mut state = State {
+        picked: Some(pick),
+        ..State::default()
+    };
+    state.act(Action::Later);
+    assert_eq!(state.picked, None);
+}
+
+#[test]
+fn an_untimed_report_is_not_called_an_observed_firing() {
+    let saved = doc(&rule("review", "cron = '0 9 * * *'", true));
+    let pick = Pick {
+        rule: "review".into(),
+        minute: second("2026-12-02T09:00:00Z") as i64 / 60,
+    };
+    let health = AutomationHealth {
+        rule: "review".into(),
+        last_at: None,
+        outcome: Some("blocked".into()),
+        error: None,
+        chat: None,
+        next_run_utc: None,
+    };
+    let now = second("2026-12-01T12:00:00Z");
+    let shown = detail(
+        &saved,
+        &rules(&saved),
+        &pick,
+        &TimeZone::UTC,
+        now,
+        Some(&health),
+    );
+    assert_eq!(
+        shown.unwrap().observed,
+        ["Host reports: blocked. No firing observed."]
+    );
+}

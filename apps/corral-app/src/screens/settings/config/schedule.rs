@@ -39,24 +39,38 @@ fn line(
         .into_element()
 }
 
-fn local(app: AppState) -> TimeZone {
-    app.feed
-        .with(|feed| feed.time_zone.clone())
-        .unwrap_or(TimeZone::UTC)
+/// What the schedule reads, each held apart so a draft keystroke or the feed's clock tick works
+/// nothing out again unless the saved set, the minute or the zone changed.
+#[derive(Clone, Copy)]
+pub struct Inputs {
+    saved: Memo<Option<String>>,
+    now: Memo<u64>,
+    local: Memo<TimeZone>,
+}
+
+pub fn inputs(app: AppState) -> Inputs {
+    Inputs {
+        saved: computed(move || app.settings.with(|state| state.config.saved_view())),
+        now: computed(move || app.feed.with(|feed| feed.now / 60 * 60)),
+        local: computed(move || {
+            app.feed
+                .with(|feed| feed.time_zone.clone())
+                .unwrap_or(TimeZone::UTC)
+        }),
+    }
 }
 
 /// The saved rules as the schedule reads them, or why there are none to read.
-fn saved(app: AppState) -> Result<toml_edit::DocumentMut, &'static str> {
-    app.settings.with(|state| {
-        let text = state
-            .config
-            .saved_view()
+fn saved(inputs: Inputs) -> Result<toml_edit::DocumentMut, &'static str> {
+    inputs.saved.with(|text| {
+        let text = text
+            .as_deref()
             .ok_or("The saved configuration is not loaded yet.")?;
-        document::parse(&text).map_err(|_| "The saved configuration is not valid TOML.")
+        document::parse(text).map_err(|_| "The saved configuration is not valid TOML.")
     })
 }
 
-pub fn timetable(app: AppState, state: Signal<State>) -> AnyElement {
+pub fn timetable(app: AppState, state: Signal<State>, inputs: Inputs) -> AnyElement {
     let room = signal(None::<f32>);
     let narrow = computed(move || match app.form {
         Form::Terminal => term::page_columns(app) < NARROW_CELLS,
@@ -65,9 +79,9 @@ pub fn timetable(app: AppState, state: Signal<State>) -> AnyElement {
     });
     let week = computed(move || {
         let shown = state.with(|state| (state.week, state.zone));
-        let doc = saved(app)?;
-        let now = app.feed.with(|feed| feed.now);
-        let local = local(app);
+        let doc = saved(inputs)?;
+        let now = inputs.now.get();
+        let local = inputs.local.get();
         let rules = schedule::rules(&doc);
         let state = State {
             week: shown.0,
@@ -128,9 +142,9 @@ pub fn timetable(app: AppState, state: Signal<State>) -> AnyElement {
         })
         .child(h3(app, "Schedule", None))
         .child(cell(app, PREDICTION, Token::Ink3, false))
-        .child(controls(app, state, week))
+        .child(controls(app, state, week, layout))
         .child(body)
-        .child(detail(app, state))
+        .child(detail(app, state, inputs))
         .child(quiet)
         .into_element()
 }
@@ -139,6 +153,7 @@ fn controls(
     app: AppState,
     state: Signal<State>,
     week: Memo<Result<Week, &'static str>>,
+    layout: Memo<Layout>,
 ) -> AnyElement {
     let act = move |action: Action| state.update(|state| state.act(action));
     let step = [
@@ -201,7 +216,7 @@ fn controls(
                     app,
                     "View",
                     &[(Layout::Week, "Week"), (Layout::Agenda, "Agenda")],
-                    move || state.with(|state| state.layout.unwrap_or(Layout::Week)),
+                    move || layout.get(),
                     move |layout| act(Action::Layout(layout)),
                     "seg-schedule-view",
                 )),
@@ -300,22 +315,33 @@ fn agenda(app: AppState, state: Signal<State>, week: &Week) -> AnyElement {
         .into_element()
 }
 
-fn detail(app: AppState, state: Signal<State>) -> AnyElement {
-    let shown = computed(move || {
-        let (pick, zone) = state.with(|state| (state.picked.clone(), state.clone()));
-        let pick = pick?;
-        let doc = saved(app).ok()?;
-        let rules = schedule::rules(&doc);
-        let zone = zone.zone(&local(app));
+fn detail(app: AppState, state: Signal<State>, inputs: Inputs) -> AnyElement {
+    let picked = computed(move || state.with(|state| state.picked.clone()));
+    let health = computed(move || {
+        let rule = picked.get()?.rule;
         app.feed.with(|feed| {
-            let health = feed.settings.as_ref().and_then(|settings| {
-                settings
-                    .automations
-                    .iter()
-                    .find(|health| health.rule == pick.rule)
-            });
-            schedule::detail(&doc, &rules, &pick, &zone, feed.now, health)
+            feed.settings
+                .as_ref()?
+                .automations
+                .iter()
+                .find(|health| health.rule == rule)
+                .cloned()
         })
+    });
+    let shown = computed(move || {
+        let pick = picked.get()?;
+        let zone = state.with(|state| state.zone(&inputs.local.get()));
+        let doc = saved(inputs).ok()?;
+        let rules = schedule::rules(&doc);
+        let health = health.get();
+        schedule::detail(
+            &doc,
+            &rules,
+            &pick,
+            &zone,
+            inputs.now.get(),
+            health.as_ref(),
+        )
     });
     dynamic(move || {
         let shown = shown.get();
@@ -398,20 +424,30 @@ fn panel(app: AppState, state: Signal<State>, detail: Detail) -> AnyElement {
 }
 
 /// A time rule's next slots as its draft stands, labelled as a draft until it is saved.
-pub fn preview(app: AppState, state: Signal<State>, id: String) -> AnyElement {
+pub fn preview(app: AppState, state: Signal<State>, inputs: Inputs, id: String) -> AnyElement {
     let test_id = format!("config-automation-preview-{id}");
     let line_id = format!("{test_id}-line");
-    let shown = computed(move || {
-        let zone = state.with(|state| state.zone(&local(app)));
-        let now = app.feed.with(|feed| feed.now);
+    // Only this rule's timing keys: an edit elsewhere in the draft works nothing out below.
+    let rule = id.clone();
+    let draft = computed(move || {
         app.settings.with(|settings| {
-            let draft = document::parse(&settings.config.view()).ok()?;
-            let saved = settings
-                .config
-                .saved_view()
-                .and_then(|text| document::parse(&text).ok());
-            Some(schedule::preview(saved.as_ref(), &draft, &id, &zone, now))
+            document::parse(&settings.config.view())
+                .ok()
+                .map(|doc| schedule::rule_source(&doc, &rule))
         })
+    });
+    let rule = id.clone();
+    let kept = computed(move || {
+        saved(inputs)
+            .ok()
+            .map(|doc| schedule::rule_source(&doc, &rule))
+    });
+    let shown = computed(move || {
+        let zone = state.with(|state| state.zone(&inputs.local.get()));
+        let draft = document::parse(&draft.get()?).ok()?;
+        let saved = kept.get().and_then(|text| document::parse(&text).ok());
+        let now = inputs.now.get();
+        Some(schedule::preview(saved.as_ref(), &draft, &id, &zone, now))
     });
     dynamic(move || {
         let shown = shown.get();
