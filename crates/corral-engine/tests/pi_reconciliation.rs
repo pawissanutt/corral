@@ -154,6 +154,7 @@ fn sync_observes_idle_pi_with_oversized_diagnostics() {
         task: task.id.clone(),
         role: Role::Worker,
         profile: "pi".into(),
+        profile_snapshot: None,
         harness: "pi".into(),
         model: None,
         effort: None,

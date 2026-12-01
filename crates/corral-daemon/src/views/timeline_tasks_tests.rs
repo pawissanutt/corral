@@ -47,6 +47,7 @@ fn timeline_serves_nested_plan_context_and_hides_a_landing_after_move_back() {
                 task: "T-2".into(),
                 role: Role::Worker,
                 profile: "worker".into(),
+                profile_snapshot: None,
                 harness: String::new(),
                 model: None,
                 effort: None,

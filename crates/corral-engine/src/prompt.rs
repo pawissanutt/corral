@@ -348,6 +348,7 @@ mod tests {
             task: "T-1".into(),
             role,
             profile: "test".into(),
+            profile_snapshot: None,
             harness: "test".into(),
             model: None,
             effort: None,

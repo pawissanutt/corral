@@ -20,7 +20,7 @@ pub struct BuildLaunch<'a> {
     pub project: Option<&'a str>,
     pub name: Option<&'a str>,
     pub here: bool,
-    pub profile: Option<&'a str>,
+    pub profile_file: Option<&'a Path>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub fallback: &'a [String],
@@ -103,11 +103,14 @@ impl PiRunner<'_> {
             .env_remove("CORRAL_TASK")
             .env_remove("CORRAL_RUN")
             .env_remove("CORRAL_FRESH");
+        if let Some(path) = launch.profile_file {
+            ensure!(path.is_absolute(), "Pi profile file path is not absolute");
+            command.arg("--profile-file").arg(path);
+        }
         if !launch.resume {
             for (flag, value) in [
                 ("--project", launch.project),
                 ("--name", launch.name),
-                ("--profile", launch.profile),
                 ("--model", launch.model),
                 ("--effort", launch.effort),
             ] {

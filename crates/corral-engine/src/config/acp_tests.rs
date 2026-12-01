@@ -176,6 +176,7 @@ fn acp_launch_guards_refuse_even_with_a_shell_command_and_pi_name() {
             socket_root: None,
             harness,
             profile,
+            profile_file: None,
             task: None,
             project: None,
             automation: None,

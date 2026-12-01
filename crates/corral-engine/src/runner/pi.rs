@@ -28,7 +28,8 @@ use sha2::{Digest, Sha256};
 use super::{
     InputTag, LaunchSpec, Origin, Runner, SessionRef, SessionStatus, UncertainWriterLaunch,
 };
-use crate::{config::shell_quote, refuse};
+use crate::config::{ResolvedProfile, shell_quote};
+use crate::refuse;
 
 mod activity;
 pub(crate) use activity::{Activity, InputState, Pickup, ReminderNotSent};
@@ -36,6 +37,7 @@ pub(super) mod build;
 pub use build::{BuildLaunch, build_session, build_socket, is_build_id, pi_data_root};
 
 mod chat;
+pub(crate) mod profile_file;
 #[cfg(unix)]
 mod task_host;
 pub use chat::{ChatLaunch, chat_session};
@@ -614,6 +616,7 @@ impl<'a> PiRunner<'a> {
     pub(crate) fn start_with(
         &self,
         spec: &LaunchSpec,
+        profile: Option<&ResolvedProfile>,
         prepare: impl FnOnce(&mut LaunchSpec) -> Result<()>,
     ) -> Result<SessionRef> {
         let reviewer = spec
@@ -653,6 +656,12 @@ impl<'a> PiRunner<'a> {
         launch.command.push_str(&quoted_path(&dir)?);
         launch.command.push_str(" --socket ");
         launch.command.push_str(&quoted_path(&socket)?);
+        if let Some(profile) = profile {
+            launch.command.push_str(" --profile-file ");
+            launch
+                .command
+                .push_str(&quoted_path(&profile_file::write(&dir, profile)?)?);
+        }
         prepare(&mut launch)?;
         let inner = self.inner.start(&launch)?;
         if let Err(error) = self.wait_for_hello(&client, &inner) {
@@ -673,7 +682,7 @@ impl<'a> PiRunner<'a> {
 
 impl Runner for PiRunner<'_> {
     fn start(&self, spec: &LaunchSpec) -> Result<SessionRef> {
-        self.start_with(spec, |_| Ok(()))
+        self.start_with(spec, None, |_| Ok(()))
     }
 
     fn status(&self, session: &SessionRef) -> Result<SessionStatus> {

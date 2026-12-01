@@ -51,6 +51,7 @@ fn hook_nudges_the_daemon_and_syncs_when_the_socket_is_absent() {
             task: task.id.clone(),
             role: Role::Worker,
             profile: "generic".into(),
+            profile_snapshot: None,
             harness: "generic".into(),
             model: None,
             effort: None,

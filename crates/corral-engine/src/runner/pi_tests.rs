@@ -198,7 +198,7 @@ fn pi_worker_lifecycle_and_controls_use_the_socket() {
         },
     );
     let session = runner
-        .start_with(&launch, |spec| {
+        .start_with(&launch, None, |spec| {
             spec.command = crate::config::render_wrap(
                 "env FOO=1 sh -c {command}",
                 &spec.command,
@@ -719,7 +719,7 @@ fn build_launch_passes_id_socket_data_dir_and_model() {
             project: Some("demo"),
             name: Some("walk"),
             here: true,
-            profile: Some("api"),
+            profile_file: None,
             model: Some("anthropic-api/claude-opus-5-5"),
             effort: Some("high"),
             fallback: &["openai/gpt-5.4".into()],

@@ -27,8 +27,6 @@ mod land;
 mod lens_tasks;
 pub mod model;
 #[cfg(unix)]
-pub mod pi_hosted_tools;
-#[cfg(unix)]
 pub mod pi_preferences;
 #[cfg(unix)]
 pub mod pi_startup;
@@ -63,6 +61,11 @@ pub use error::{as_refusal, refuse};
 pub use model::*;
 pub use runner::{LaunchSpec, Runner};
 pub use store::Store;
+
+/// Write the resolved launch profile in a private Pi session directory.
+pub fn write_profile_file(dir: &Path, profile: &config::ResolvedProfile) -> Result<PathBuf> {
+    runner::pi::profile_file::write(dir, profile)
+}
 
 pub mod testing {
     pub use crate::runner::FakeRunner;
@@ -283,6 +286,19 @@ impl Engine {
     /// Open an engine view without running schema setup or allowing database writes.
     pub fn open_read_only(root: impl AsRef<Path>) -> Result<Self> {
         Self::open_with(root.as_ref(), None, true)
+    }
+
+    pub(crate) fn live_session<'a>(&self, run: &'a Run) -> Result<Option<&'a SessionRef>> {
+        let Some(session) = run.session.as_ref().filter(|_| run.ended.is_none()) else {
+            return Ok(None);
+        };
+        let live = if matches!(session, SessionRef::Acp { .. }) {
+            runner::acp::observe_run(run).map(|_| true)
+        } else {
+            self.session_runner().is_live(session)
+        }
+        .with_context(|| format!("read session {}:{}", run.task, run.id))?;
+        Ok(live.then_some(session))
     }
 
     /// Route existing hosted sessions through the v2 bridge and ordinary sessions

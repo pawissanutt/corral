@@ -8,13 +8,15 @@ use crate::{
     Actor, Engine, LaunchSpec, Next, Op, Origin, Outcome, Role, Run, Runner, SessionRef, Status,
     Store, Task, TaskEdit, as_refusal,
     checkout::Checkout,
-    config::{CommandContext, EffectiveProject, render_command, render_wrap, valid_env_key},
+    config::{
+        CommandContext, EffectiveProject, HarnessKind, render_command, render_wrap, valid_env_key,
+    },
     events::EventKind,
     prompt::{PromptReferences, write_prompt},
     refuse,
     runner::{
-        InputTag, acp,
-        pi::{PiRunner, SubmitReply},
+        InputTag,
+        pi::{PiRunner, SubmitReply, profile_file},
     },
     tasks::{next_retry, set_lifecycle},
 };
@@ -634,6 +636,8 @@ impl Engine {
         if worker.is_none() || role != Role::Worker {
             definition.reject_acp_launch(Some(harness))?;
         }
+        let pi = definition.kind(Some(harness)) == HarnessKind::Pi;
+        let resolved = profile_file::resolve(&self.config, profile, role, pi)?;
         pending.reserve_checkout(self.checkout_repo_writer(&checkout.repo, &task.id)?);
         let mut run = Run {
             id: store.next_run_id(&task.id)?,
@@ -643,6 +647,11 @@ impl Engine {
             harness: definition.harness.clone(),
             model: definition.model.clone(),
             effort: definition.effort.clone(),
+            profile_snapshot: resolved
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()
+                .context("serialize run profile snapshot")?,
             worktree: checkout.path.clone(),
             branch: checkout.branch.clone(),
             base: checkout.base.clone(),
@@ -659,7 +668,6 @@ impl Engine {
         let parent = self.state_dir.join("runs").join(&task.id);
         fs::create_dir_all(&parent).context("create task run directory")?;
         let dir = parent.join(&run.id);
-        let pi = harness.kind(&definition.harness) == crate::config::HarnessKind::Pi;
         if pi || worker.is_some() {
             crate::runner::pi::private_dir(&dir, false)?;
         } else {
@@ -764,7 +772,8 @@ impl Engine {
             Ok(())
         };
         let session = if pi {
-            self.session_runner().start_with(&spec, prepare)
+            self.session_runner()
+                .start_with(&spec, resolved.as_ref(), prepare)
         } else {
             prepare(&mut spec)?;
             self.runner.start(&spec)
@@ -812,19 +821,6 @@ impl Engine {
             .filter(|name| self.config.projects.contains_key(*name))
             .map(|name| self.config.effective_project(name))
             .transpose()
-    }
-
-    pub(crate) fn live_session<'a>(&self, run: &'a Run) -> Result<Option<&'a SessionRef>> {
-        let Some(session) = run.session.as_ref().filter(|_| run.ended.is_none()) else {
-            return Ok(None);
-        };
-        let live = if matches!(session, SessionRef::Acp { .. }) {
-            acp::observe_run(run).map(|_| true)
-        } else {
-            self.session_runner().is_live(session)
-        }
-        .with_context(|| format!("read session {}:{}", run.task, run.id))?;
-        Ok(live.then_some(session))
     }
 
     fn supersede_runs(

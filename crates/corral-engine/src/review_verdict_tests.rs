@@ -7,6 +7,7 @@ use serde_json::json;
 fn authorize(cx: &Fixture, reviewer: &mut Run, socket: &Path) -> String {
     let task = cx.task(&reviewer.task);
     reviewer.harness = "pi".into();
+    reviewer.profile_snapshot = None; // Synthetic legacy reviewer.
     if !matches!(reviewer.session, Some(SessionRef::Pi { .. })) {
         let dir = cx
             .engine

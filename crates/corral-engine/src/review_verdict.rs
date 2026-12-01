@@ -263,7 +263,10 @@ pub(crate) fn is_pi_reviewer(run: &Run) -> bool {
     // For launch preparation the placement is not yet recorded. Once an ACP
     // placement is explicit, a reused/edited harness name cannot grant Pi authority.
     run.role == Role::Reviewer
-        && run.harness == "pi"
+        && run.profile_snapshot.as_ref().map_or_else(
+            || run.harness == "pi",
+            |snapshot| snapshot.get("kind").and_then(serde_json::Value::as_str) == Some("pi"),
+        )
         && !matches!(run.session, Some(SessionRef::Acp { .. }))
 }
 

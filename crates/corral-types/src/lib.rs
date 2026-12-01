@@ -210,6 +210,8 @@ pub struct Run {
     pub task: String,
     pub role: Role,
     pub profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_snapshot: Option<serde_json::Value>,
     pub harness: String,
     pub model: Option<String>,
     pub effort: Option<String>,

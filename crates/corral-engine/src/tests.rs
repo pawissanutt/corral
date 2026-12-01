@@ -42,6 +42,7 @@ pub(crate) fn run(task: &str, id: &str) -> Run {
         task: task.to_owned(),
         role: Role::Worker,
         profile: "generic".to_owned(),
+        profile_snapshot: None,
         harness: "generic".to_owned(),
         model: None,
         effort: None,

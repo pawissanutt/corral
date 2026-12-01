@@ -9,6 +9,7 @@ pub struct ChatLaunch<'a> {
     pub socket_root: Option<&'a Path>,
     pub harness: &'a Harness,
     pub profile: &'a Profile,
+    pub profile_file: Option<&'a Path>,
     pub task: Option<&'a str>,
     pub project: Option<&'a str>,
     /// Owner-saved policy for this rule-bound invocation only.
@@ -34,6 +35,7 @@ impl PiRunner<'_> {
             socket_root,
             harness,
             profile,
+            profile_file,
             task,
             project,
             automation,
@@ -69,6 +71,10 @@ impl PiRunner<'_> {
             .env_remove("CORRAL_RUN")
             .env_remove("CORRAL_FRESH")
             .env_remove("CORRAL_PI_AUTOMATION_POLICY");
+        if let Some(path) = profile_file {
+            ensure!(path.is_absolute(), "Pi profile file path is not absolute");
+            command.arg("--profile-file").arg(path);
+        }
         if let Some(policy) = automation {
             command.env(
                 "CORRAL_PI_AUTOMATION_POLICY",

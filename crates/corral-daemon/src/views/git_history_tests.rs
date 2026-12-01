@@ -33,6 +33,7 @@ fn run(
         task: task.into(),
         role,
         profile: "worker".into(),
+        profile_snapshot: None,
         harness: String::new(),
         model: None,
         effort: None,

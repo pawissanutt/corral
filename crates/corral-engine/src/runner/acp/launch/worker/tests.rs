@@ -61,6 +61,7 @@ impl Fixture {
             task: "T-14".into(),
             role: Role::Worker,
             profile: "example".into(),
+            profile_snapshot: None,
             harness: "example-acp".into(),
             model: Some("native-model".into()),
             effort: Some("native-effort".into()),

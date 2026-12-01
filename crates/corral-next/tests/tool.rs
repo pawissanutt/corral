@@ -124,6 +124,7 @@ fn tool_receives_submitted_head_after_worktree_moves() {
             task: task.id.clone(),
             role: Role::Worker,
             profile: "generic".into(),
+            profile_snapshot: None,
             harness: "generic".into(),
             model: None,
             effort: None,
