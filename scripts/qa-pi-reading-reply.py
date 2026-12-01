@@ -177,8 +177,6 @@ def run(style, appearance='dark'):
                    COLORTERM='truecolor', WT_SESSION='qa-osc52-only')
         installed = json.loads(subprocess.check_output(['bun', '--no-env-file', str(package / 'test/support/prepare-workbench.ts'), str(work)],
                                                        cwd=repo, env=env, stdin=subprocess.DEVNULL))
-        # The fixture install copies only src/ and the role assets; the host also reads the theme catalog and Unicode tables.
-        shutil.copytree(package / 'assets', Path(installed['assets']) / 'assets', dirs_exist_ok=True)
         prefs = work / 'data' / 'corral' / 'corral-pi' / 'preferences'
         prefs.mkdir(parents=True, exist_ok=True)
         (prefs / 'markdown.json').write_text(json.dumps(style))

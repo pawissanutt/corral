@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Production-host PTY proof: bound Chat startup, F3 filtering, Tab focus and persistent run-end rows.
+"""Drive `corral-pi run` in a private PTY with the real workbench, Git and local jobs.
 
-Offline fixture I/O only; owned Git changes and background jobs still exercise the real workbench.
+The copied CLI uses a synthetic provider transport, a fixture role (to script
+responses), and a fake Corral CLI. This is not engine/candidate, daemon, provider
+or restart/replay evidence. Run inside the repo's isolated test-herdr subshell.
 """
 import argparse
-import ctypes
+import codecs
+import errno
 import fcntl
 import json
 import os
@@ -12,269 +15,483 @@ from pathlib import Path
 import pty
 import re
 import selectors
-import shutil
+import shlex
 import signal
+import socket
 import struct
 import subprocess
 import tempfile
 import termios
 import time
+import unicodedata
 
-parser = argparse.ArgumentParser()
-parser.add_argument('output', type=Path)
-parser.add_argument('--activity-only', action='store_true', help='Exercise the agents view and jobs without candidate-diff fixtures')
-args = parser.parse_args()
-args.output.mkdir(parents=True, exist_ok=True)
-repo = Path(__file__).resolve().parents[1]
-package = repo / 'packages/corral-pi'
-work = Path(tempfile.mkdtemp(prefix='cpn-'))
-master = slave = watch = None
-proc = None
-selector = selectors.DefaultSelector()
-log = bytearray()
-# Bound role, explicit binding word and full-width generation; ANSI styling may separate each cell.
-BOUND = re.compile(rb' WORKER (?:\x1b\[[\d;:]*m| )*\xe2\x97\x8f(?:\x1b\[[\d;:]*m)* bound(?:\x1b\[[\d;:]*m)* \xc2\xb7 (?:\x1b\[[\d;:]*m)*gen 1\b')
-# The Changes comparison row's label: the comparison's name, then its ▾. A task-bound session opens on the committed
-# candidate, whose row always shows (its exact base and head stay on screen); other comparisons name themselves too.
-CHIP = re.compile(rb'(candidate|since session|working tree|unstaged|staged) \xe2\x96\xbe')
-# The Changes list's path-search row: a blank cell, `/` in muted, then the query in the text colour (styling between).
-QUERY = re.compile(rb' (?:\x1b\[[\d;:]*m)*/(?:\x1b\[[\d;:]*m)*notification(?:\x1b\[[\d;:]*m)* ')
-SGR = re.compile(rb'\x1b\[[\d;:]*m')
-# The composer box's top border, `╭─ Message` up to its `╮` on the same row; the working indicator sits near its right corner.
-TOP = re.compile(rb'\xe2\x95\xad\xe2\x94\x80 (?:\x1b\[[\d;:]*m)*Message(?:(?!\x1b\[\d+;\d+H)[^\r\n])*?\xe2\x95\xae')
-# The indicator while a turn runs (from 105 columns): spinner frame, `Working`, what the agent does, the phase's elapsed time.
-WORKING = re.compile(r'[⠋⠙⠹⠸⠼⠴⠦⠧●] Working · [^·]+ · \d+(?:s|m \d+s|h \d+m)\b')
-# The job's completion notice, drawn as one row: `✗ job j1-1 exited 7 · <size> output` (a nonzero exit is a failure).
-JOB_NOTICE = re.compile(rb'\xe2\x9c\x97 (?:\x1b\[[\d;:]*m)*job j1-1 exited 7\b')
-# The backgrounded command's own row once its job exits: `✗ bash printf 'BUILD_WAIT (+2 lines) · exit 7`, the reason after `·`.
-FAILED_ROW = re.compile(rb'\xe2\x9c\x97 (?:\x1b\[[\d;:]*m)*bash (?:\x1b\[[\d;:]*m)*printf \'BUILD_WAIT[^\x1b]*(?:\x1b\[[\d;:]*m)* \xc2\xb7 (?:\x1b\[[\d;:]*m)*exit 7\b')
-try:
-    env = {key: value for key, value in os.environ.items() if not key.startswith(('HERDR_', 'CORRAL_', 'PI_'))}
-    env.update(HOME=str(work / 'home'), XDG_CONFIG_HOME=str(work / 'config'), XDG_DATA_HOME=str(work / 'data'),
-               XDG_STATE_HOME=str(work / 'state'), XDG_CACHE_HOME=str(work / 'cache'), TERM='xterm-256color')
-    installed = json.loads(subprocess.check_output(['bun', '--no-env-file', str(package / 'test/support/prepare-workbench.ts'), str(work)], cwd=repo, env=env))
-    for command in [['init', '-q'], ['config', 'user.name', 'Native TUI fixture'], ['config', 'user.email', 'fixture@example.invalid']]:
-        subprocess.run(['git', '-C', str(work), *command], check=True, env=env)
-    (work / '.gitignore').write_text('*\n!.gitignore\n!notification.ts\n!new-file.ts\n')
-    os.mkfifo(work / 'monitor-gate'); os.mkfifo(work / 'exit-gate'); os.mkfifo(work / 'indicator-gate')
-    candidate = work / 'notification.ts'
-    candidate.write_text('export const quietHours = false;\n')
-    subprocess.run(['git', '-C', str(work), 'add', 'notification.ts'], check=True, env=env)
-    subprocess.run(['git', '-C', str(work), '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'fixture base'], check=True, env=env)
-    candidate.write_text('export const quietHours = true;\n')
-    launch = dict(version=1, store='st-0123456789abcdef', project='demo', role='worker', task='T-001', run='R1',
-                  generation=1, pane='private-pty', root=str(work), cwd=str(work), corral=installed['corral'],
-                  assets=installed['assets'], runtime_dir=str(work / 'run'), session_dir=str(work / 'sessions'),
-                  model='gpt-6.1-sol', ui='rich', capabilities=dict(catalog=2,digest='b'*64,preset='standard',enabled=['background_shell'],project_text=False,settings=dict(background_shell=dict(max_jobs=2,max_output_bytes=8192,max_runtime_secs=60))), secrets=dict(host_cap='h'*64, ctl_cap='c'*64, bind_nonce='n'*64))
-    master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 46, 140, 0, 0))
-    read_fd, write_fd = os.pipe()
-    libc = ctypes.CDLL(None, use_errno=True)
-    watch = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
-    if watch < 0 or libc.inotify_add_watch(watch, str(work).encode(), 0x100 | 0x2 | 0x8) < 0:
-        raise RuntimeError('owned fixture event watch unavailable')
-    selector.register(master, selectors.EVENT_READ, 'terminal')
-    selector.register(watch, selectors.EVENT_READ, 'fixture')
-    def setup():
-        os.setsid()
-        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-    proc = subprocess.Popen(['bun', '--no-env-file', str(Path(installed['assets']) / 'src/host/main.ts'), '--launch-fd', str(read_fd)],
-                            cwd=work, env=env, stdin=slave, stdout=slave, stderr=slave,
-                            pass_fds=(read_fd,), preexec_fn=setup)
-    os.close(slave); slave = None
-    os.close(read_fd)
-    os.write(write_fd, json.dumps(launch).encode()); os.close(write_fd)
-    def calls():
-        path = work / 'calls.jsonl'
-        if not path.exists(): return []
-        return [json.loads(json.loads(line)['stdin']) for line in path.read_text().splitlines(keepends=True) if line.endswith('\n')]
-    def prompt_ends():
-        path = work / 'ui-events.jsonl'
-        return len(path.read_text().splitlines()) if path.exists() else 0
-    def until(predicate, reason, timeout=12):
+
+# pi-tui uses synchronized differential writes, not one full redraw per frame.
+# Model its unstyled cells (absolute cursor moves, erases and text); ignore OSC,
+# SGR and input modes. Captures retain the exact terminal bytes as well.
+TOKEN = re.compile(r'\x1b\[([<=>?]?)([0-9;:]*)[ -/]*([@-~])|\x1b[\]_P^].*?(?:\x07|\x1b\\)|\x1b[()].|\x1b.|[\x00-\x1f\x7f]|[^\x00-\x1f\x7f\x1b]+', re.S)
+PARTIAL = re.compile(r'\x1b(?:\[[0-?]*[ -/]*|[\]_P^](?:[^\x07\x1b]|\x1b(?!\\))*\x1b?|[()])?\Z', re.S)
+WORKING = re.compile(r'([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]) Working · [^·]+ · \d+(?:s|m \d+s|h \d+m)\b')
+DRAFT = 'Keep native draft'
+PROMPT = 'Reply only NATIVE_PTY_OK.'
+
+
+class Screen:
+    def __init__(self, columns, rows):
+        self.row = self.col = self.frames = 0
+        self.pending = ''
+        self.cells = []
+        self.resize(columns, rows)
+
+    def resize(self, columns, rows):
+        self.cells = [(line[:columns] + [' '] * columns)[:columns] for line in self.cells[:rows]]
+        self.cells.extend([[' '] * columns for _ in range(rows - len(self.cells))])
+        self.columns, self.rows = columns, rows
+        self.row, self.col = min(self.row, rows - 1), min(self.col, columns)
+
+    def feed(self, data):
+        data = self.pending + data
+        tail = PARTIAL.search(data)
+        self.pending, data = (data[tail.start():], data[:tail.start()]) if tail else ('', data)
+        for match in TOKEN.finditer(data):
+            token = match.group()
+            prefix, params, final = match.groups()
+            if token == '\x1b[?2026l':
+                self.frames += 1
+            elif token == '\x1b[?1049h' or (not prefix and final == 'J' and params in ('2', '3')):
+                self.cells = [[' '] * self.columns for _ in range(self.rows)]
+            elif not prefix and final in ('H', 'f'):
+                row, _, col = params.partition(';')
+                self.row = min(self.rows - 1, (int(row or 0) or 1) - 1)
+                self.col = min(self.columns - 1, (int(col or 0) or 1) - 1)
+            elif not prefix and final == 'K':
+                start, end = (0, self.columns) if params == '2' else (0, self.col + 1) if params == '1' else (self.col, self.columns)
+                self.cells[self.row][start:end] = [' '] * (end - start)
+            elif token == '\r':
+                self.col = 0
+            elif token == '\n':
+                self.row = min(self.rows - 1, self.row + 1)
+            elif ord(token[0]) >= 32 and token != '\x7f':
+                for char in token:
+                    if unicodedata.combining(char) or char == '\ufe0f':
+                        if self.col:
+                            lead = self.col - 1
+                            if lead and self.cells[self.row][lead] == '':
+                                lead -= 1
+                            self.cells[self.row][lead] += char
+                        continue
+                    width = 2 if unicodedata.east_asian_width(char) in 'WF' else 1
+                    if self.col + width <= self.columns:
+                        self.cells[self.row][self.col:self.col + width] = [char] + [''] * (width - 1)
+                        self.col += width
+
+    def text(self):
+        return '\n'.join(''.join(row).rstrip() for row in self.cells)
+
+
+def jsonl(path):
+    try:
+        complete, _, _ = path.read_bytes().rpartition(b'\n')
+    except FileNotFoundError:
+        return []
+    return [json.loads(line) for line in complete.splitlines()]
+
+
+def message_text(message):
+    content = message.get('content', '')
+    return content if isinstance(content, str) else ''.join(part.get('text', '') for part in content if part.get('type') == 'text')
+
+
+def fixture_environment(work):
+    # Allowlist (not inherited credentials, Git config, herdr, Pi or Corral state).
+    env = {key: os.environ[key] for key in ('PATH', 'LANG', 'LC_ALL', 'LC_CTYPE') if key in os.environ}
+    for key, name in dict(HOME='home', XDG_CONFIG_HOME='config', XDG_DATA_HOME='data',
+                          XDG_STATE_HOME='state', XDG_CACHE_HOME='cache', XDG_RUNTIME_DIR='xdg-run', TMPDIR='tmp').items():
+        path = work / name
+        path.mkdir(mode=0o700)
+        env[key] = str(path)
+    env.update(TERM='xterm-256color', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_AUTHOR_NAME='Native TUI fixture', GIT_AUTHOR_EMAIL='fixture@example.invalid',
+               GIT_COMMITTER_NAME='Native TUI fixture', GIT_COMMITTER_EMAIL='fixture@example.invalid')
+    return env
+
+
+class Terminal:
+    def __init__(self, output):
+        self.output = output
+        self.screen = Screen(140, 46)
+        self.decoder = codecs.getincrementaldecoder('utf-8')('replace')
+        self.log = bytearray()
+        self.master = None
+        self.proc = None
+        self.eof = False
+        self.transcript = None
+        self.selector = selectors.DefaultSelector()
+        self.scenes = []
+
+    def launch(self, argv, cwd, env):
+        self.master, slave = pty.openpty()
+        try:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 46, 140, 0, 0))
+
+            def setup():
+                os.setsid()
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+            self.proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave, preexec_fn=setup)
+        finally:
+            os.close(slave)
+        self.selector.register(self.master, selectors.EVENT_READ)
+
+    def pump(self, timeout):
+        for key, _ in self.selector.select(timeout):
+            try:
+                chunk = os.read(key.fd, 65536)
+            except OSError as error:
+                if error.errno != errno.EIO:
+                    raise
+                chunk = b''  # Linux PTY master sees EIO once its slave closes.
+            if chunk:
+                self.log.extend(chunk)
+                self.screen.feed(self.decoder.decode(chunk))
+            else:
+                self.selector.unregister(key.fd)
+                self.eof = True
+
+    def until(self, predicate, reason, timeout=12, exiting=False):
         deadline = time.monotonic() + timeout
         while not predicate():
+            if self.eof and not exiting:
+                raise AssertionError('Host closed the PTY: ' + reason)
             remaining = deadline - time.monotonic()
-            if remaining <= 0: raise AssertionError('Timed out: ' + reason)
-            events = selector.select(remaining)
-            if not events: raise AssertionError('Timed out: ' + reason)
-            for key, _ in events:
-                if key.data == 'fixture': os.read(watch, 65536)
-                else:
-                    try: chunk = os.read(master, 65536)
-                    except OSError: chunk = b''
-                    log.extend(chunk)
-                    if not chunk and not predicate(): raise AssertionError('Host exited: ' + reason)
-    def save_frame(name):
-        until(lambda: log.endswith(b'\x1b[?2026l'), 'complete synchronized terminal frame')
-        (args.output / (name + '.ansi')).write_bytes(log)
-    def text(value, after=0): return value.encode() in log[after:]
-    def send(value): os.write(master, value)
-    def resize(columns, rows):
-        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
-        os.kill(proc.pid, signal.SIGWINCH)
-    def comparison(name, after=None):
-        """`c` cycles the Changes comparison until the comparison row names `name`; returns the log mark of the last step.
-        With `after`, the row is drawn after that mark (Changes just opened); without it, the row is already on screen
-        and Pi's differential renderer does not write it again, so the last label drawn so far names the comparison."""
-        if after is None: after = 0
-        else: until(lambda: CHIP.search(log, after) is not None, 'Changes comparison row')
-        shown = [match.group(1).decode() for match in CHIP.finditer(log, after)][-1]
-        for _ in range(5):
-            if shown == name: return after
-            previous, after = shown, len(log)
-            send(b'c')
-            # A chip repainted before `c` lands still names the previous comparison; the first other name is the new one.
-            until(lambda: any(match.group(1).decode() != previous for match in CHIP.finditer(log, after)), 'next comparison after c')
-            shown = next(match.group(1).decode() for match in CHIP.finditer(log, after) if match.group(1).decode() != previous)
-        raise AssertionError('comparison never reached ' + name)
-    def composer_top(after):
-        """The plain text of the last composer top border drawn after `after`, or None."""
-        tops = TOP.findall(log, after)
-        return SGR.sub(b'', tops[-1]).decode('utf-8', 'replace') if tops else None
-    def turns_settled():
-        kinds = [c['payload'].get('kind') for c in calls()]
-        return kinds.count('turn_started') == kinds.count('turn_ended')
+            if remaining <= 0:
+                raise AssertionError('Timed out: ' + reason)
+            # The session record and JSONL may change without a repaint. Also
+            # keeps draining PTY output while waiting for filesystem facts.
+            self.pump(min(remaining, 0.1))
 
-    until(lambda: BOUND.search(log) is not None, 'production workbench bound')
-    send(b'Reply only NATIVE_PTY_OK.\r')
-    until(lambda: any(call['payload'].get('kind') == 'turn_ended' for call in calls()), 'native response')
-    # The working indicator: while a turn runs, the composer's top border animates (spinner frame, elapsed time); the
-    # turn's end reads `✓ done · <time>` for the notice time, then the border is plain again. A reply held after its
-    # first chunk keeps the turn running for as long as the check needs.
-    held = work / 'indicator-held.log'
-    (work / 'indicator-steps.json').write_text(json.dumps([dict(chunks=['INDICATOR_HELD', ' INDICATOR_RELEASED'],
-                                                                hold=dict(gate=str(work / 'indicator-gate'), mark=str(held), label='indicator'))]))
-    send(b'/fixture-script ' + str(work / 'indicator-steps.json').encode() + b'\r')
-    mark=len(log); send(b'Hold the reply.\r')
-    until(lambda: held.exists() and text('INDICATOR_HELD', mark), 'reply held after its first chunk')
-    mark=len(log)
-    until(lambda: WORKING.search(composer_top(mark) or '') is not None, 'the composer border shows the working indicator')
-    first, since, mark = composer_top(mark), time.monotonic(), len(log)
-    until(lambda: time.monotonic() - since >= 0.3 and composer_top(mark) is not None, 'the composer border is redrawn 300 ms later')
-    second = composer_top(mark)
-    assert WORKING.search(second) and second != first, ('the working indicator did not move in 300 ms', first, second)
-    save_frame('indicator-working')
-    mark=len(log)
-    with open(work / 'indicator-gate', 'w') as gate: gate.write('go\n')
-    until(lambda: text('INDICATOR_RELEASED', mark) and turns_settled(), 'released reply ends its turn')
-    until(lambda: re.search(r'✓ done · \d', composer_top(mark) or '') is not None, 'turn end: the border reads ✓ done with the time')
-    until(lambda: re.search(rb' \xe2\x9c\x93 done \xc2\xb7 [^\x1b]*\b\d{2}:\d{2}\b', SGR.sub(b'', log[mark:])) is not None,
-          'the transcript keeps a quiet run-end row with its clock time, separate from the composer indicator')
-    mark=len(log)
-    until(lambda: re.fullmatch(r'╭─ Message ─+╮', composer_top(mark) or '') is not None, 'idle: the border has no indicator')
-    save_frame('indicator-idle')
-    send(b'Keep native draft')
-    until(lambda: text('Keep native draft'), 'composer draft')
-    save_frame('conversation')
-    if not args.activity_only:
-        # F7 opens Changes on the committed candidate: its row reads `candidate ▾  <base> → <head> …`.
-        mark=len(log); send(b'\x1b[18~')
-        mark=comparison('working tree', mark)
-        until(lambda: text('quietHours',mark), 'persistent Changes with real diff')
-        save_frame('changes-wide')
-        closed=prompt_ends(); send(b'\x1bOR')  # F3 filters; slash always starts a command.
-        until(lambda: text('Filter changed paths'), 'native path search')
-        mark=len(log); send(b'notification\r')
-        until(lambda: prompt_ends()>closed and QUERY.search(log,mark) is not None and text('notification.ts',mark) and text('Keep native draft',mark) and log.endswith(b'\x1b[?2026l'), 'filtered change list (the /query row, then the matching file) and restored editor')
-        save_frame('search')
-        # External edit should update data without replacing the currently inspected hunk.
-        candidate.write_text('export const quietHours = "updated";\n')
-        until(lambda: text('New diff available'), 'external-change indicator')
-        mark=len(log); send(b'r')
-        until(lambda: text('"updated"',mark), 'apply refreshed patch')
-        send(b'a')
-        until(lambda: text('Please review'), 'hunk reference appended, not submitted')
-        save_frame('ask-hunk')
-        send(b'\x03')  # Stock Pi clear, not a fixture-only editor.
-        mark=len(log); send(b'Keep native draft')
-        until(lambda: text('Keep native draft',mark), 'draft restored for resize proof')
-        mark=len(log); resize(80,34)
-        until(lambda: text('Keep native draft',mark) and log.endswith(b'\x1b[?2026l'), 'narrow Changes and real composer')
-        save_frame('changes-narrow')
-        mark=len(log); resize(52,24)
-        until(lambda: text('Keep native draft',mark) and log.endswith(b'\x1b[?2026l'), 'small Changes')
-        save_frame('changes-small')
-        # Switch to unstaged at 52 columns: its diff is the same text as the working-tree one, so only the
-        # full repaint of the 52→140 resize shows it again. The diff view titles a hunk by its count, not
-        # by its raw @@ header, so the wait reads the changed line itself. Changes already shows the
-        # working-tree row from the 52-column repaint; F7 keeps Changes, and each `c` redraws the row.
-        send(b'\x1b[18~')
-        comparison('unstaged')
-        mark=len(log); resize(140,46)
-        until(lambda: text('Keep native draft',mark) and text('unstaged ▾',mark) and text('"updated"',mark) and log.endswith(b'\x1b[?2026l'), 'wide draft continuity and the loaded unstaged comparison')
-        save_frame('comparison')
-    # Return to actual editor and submit one scripted offline provider sequence.
-    send(b'\t\x15/fixture-workbench-jobs\r')
-    send(b'Start the owned background scenario.\r')
-    until(lambda: any(call.get('op')=='job_monitor' or call['payload'].get('on')=='line' for call in calls()), 'line monitor registration')
-    mark=len(log); send(b'\x1b[19~')  # F8: the agents view; with no helper calls its first entry is the job row.
-    until(lambda: text('Commands',mark) and text('MONITOR_READY/ armed',mark) and text('BUILD_WAIT',mark), 'command row selected: preview and armed watch')
-    save_frame('activity-running')
-    with open(work/'monitor-gate','w') as gate: gate.write('ready\n')
-    until(lambda: text('MONITOR_READY/ matched',mark), 'watch match in the job detail')
-    save_frame('activity-matched')
-    mark=len(log); send(b'\r')
-    until(lambda: text('‹ Agents',mark) and text('following tail',mark), 'Enter opens the live command page')
-    save_frame('job-output')
-    mark=len(log); send(b'\x1b')
-    until(lambda: text('Commands',mark) and text('MONITOR_READY/ matched',mark), 'Esc returns to the selected command preview')
-    mark=len(log); started=[c['payload'].get('kind') for c in calls()].count('turn_started')
-    with open(work/'exit-gate','w') as gate: gate.write('done\n')
-    until(lambda: text('exit 7',mark) and text('exited',mark), 'actual failed process outcome, not command text')
-    save_frame('activity-exited')
-    # The exit reaches the agent as a completion notice that starts its own turn; the transcript draws it as one row
-    # (`✗ job j1-1 exited 7 · <size> output`), not as a `you` bubble. Let that turn end before typing.
-    until(lambda: JOB_NOTICE.search(log, mark) is not None and [c['payload'].get('kind') for c in calls()].count('turn_started') > started
-          and turns_settled(), 'completion notice row drawn and its turn ends')
-    send(b'\x1b[20~')  # Always return to Conversation, independently of composer focus.
-    # The backgrounded command's row absorbed the exit: a failed call reads ✗ with its reason after `·`.
-    until(lambda: FAILED_ROW.search(log, mark) is not None, 'the job_start row reads ✗ bash … · exit 7')
-    save_frame('failed-row')
-    send(b'\x15/fixture-native-confirm\r')
-    until(lambda: text('Native permission fixture'), 'permission dialog owns input')
-    save_frame('permission')
-    send(b'\x1b')
-    until(lambda: text('NATIVE_CANCELLED'), 'permission cancellation')
-    send(b'\x15\x04')
-    until(lambda: b'\x1b[?1049l' in log, 'terminal restored')
-    def wait_exit(timeout=30):
-        """Keep reading the PTY until the host exits: it still writes after restoring the terminal."""
-        exited = os.pidfd_open(proc.pid)
-        waiting = selectors.DefaultSelector()
-        waiting.register(exited, selectors.EVENT_READ, 'exit')
-        waiting.register(master, selectors.EVENT_READ, 'terminal')
-        deadline = time.monotonic() + timeout
+    def send(self, data):
+        if isinstance(data, str):
+            data = data.encode()
+        assert os.write(self.master, data) == len(data)
+
+    def resize(self, columns, rows):
+        self.screen.resize(columns, rows)
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
+
+    def frame(self, name, predicate, after=0):
+        def ready():
+            return self.screen.frames > after and self.log.endswith(b'\x1b[?2026l') and predicate(self.screen.text())
+
+        self.until(ready, name)
+        scene = dict(name=name, columns=self.screen.columns, rows=self.screen.rows, bytes=len(self.log))
+        self.scenes.append(scene)
+        (self.output / (name + '.txt')).write_text(self.screen.text() + '\n')
+        (self.output / (name + '.ansi')).write_bytes(self.log)
+
+    def release_fifo(self, path):
+        def release():
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError as error:
+                if error.errno == errno.ENXIO:
+                    return False
+                raise
+            try:
+                os.write(fd, b'go\n')
+            finally:
+                os.close(fd)
+            return True
+
+        self.until(release, 'owned FIFO reader: ' + path.name)
+
+    def close(self):
         try:
-            while proc.poll() is None:
-                remaining = deadline - time.monotonic()
-                events = waiting.select(remaining) if remaining > 0 else []
-                if not events: raise AssertionError('Timed out: host process exit after terminal restoration')
-                for key, _ in events:
-                    if key.data != 'terminal': continue
-                    try: chunk = os.read(master, 65536)
-                    except OSError: chunk = b''
-                    if chunk: log.extend(chunk)
-                    else: waiting.unregister(master)  # EOF/EIO: the host closed its PTY; its exit follows.
+            if self.proc and self.proc.poll() is None:
+                # Only our child PTY process group. Detached jobs use the host's
+                # lifeline: EOF kills their own group even on forced host exit.
+                for sig in (signal.SIGTERM, signal.SIGKILL):
+                    try:
+                        os.killpg(self.proc.pid, sig)
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        self.proc.wait(timeout=3)
+                        break
+                    except subprocess.TimeoutExpired:
+                        if sig == signal.SIGKILL:
+                            raise
         finally:
-            waiting.close(); os.close(exited)
-    wait_exit()
-    if proc.returncode != 0: raise AssertionError('host exit '+str(proc.returncode))
-    (args.output/'pty-session.ansi').write_bytes(log)
-    result=dict(status='PASS',production_entrypoint='src/host/main.ts',provider='offline fixtures; real owned Git and jobs',
-                checks=['native real composer', 'quiet transcript run-end row with clock time after the held reply',
-                        'working indicator in the composer border moves within 300 ms while a turn runs, reads ✓ done at its end, then is absent when idle',
-                        'F8 Agents selects the command row; Enter opens its command page', 'real background job output', 'armed and matched watch in the job detail', 'exit code 7, not task/gate PASS',
-                        'job completion notice drawn as one row (✗ job j1-1 exited 7)', 'failed job_start row reads ✗ with its reason (exit 7)', 'permission cancellation', 'clean terminal exit']
-                        + ([] if args.activity_only else ['persistent Changes, not modal', 'native path search', 'external refresh preserves hunk until applied', 'hunk reference without autosend', '140→80→52→140 draft retention', 'explicit comparison']))
-    (args.output/'result.json').write_text(json.dumps(result,indent=2)); print(json.dumps(result,indent=2))
-finally:
-    if proc and proc.poll() is None:
-        os.killpg(proc.pid, signal.SIGTERM)
-        try: proc.wait(timeout=3)
-        except subprocess.TimeoutExpired: os.killpg(proc.pid, signal.SIGKILL); proc.wait()
-    (args.output / 'pty-final.ansi').write_bytes(log)
-    selector.close()
-    for fd in [master, slave, watch]:
-        if fd is not None: os.close(fd)
-    shutil.rmtree(work)
+            self.selector.close()
+            if self.master is not None:
+                os.close(self.master)
+            (self.output / 'pty-final.ansi').write_bytes(self.log)
+            (self.output / 'pty-final.txt').write_text(self.screen.text() + '\n')
+            if self.transcript is not None and self.transcript.exists():
+                (self.output / 'session.jsonl').write_bytes(self.transcript.read_bytes())
+
+
+def proof(work, terminal, activity_only):
+    repo = Path(__file__).resolve().parents[1]
+    env = fixture_environment(work)
+    install = json.loads(subprocess.check_output(['bun', '--no-env-file',
+        str(repo / 'packages/corral-pi/test/support/prepare-workbench.ts'), str(work)], cwd=work, env=env, stdin=subprocess.DEVNULL))
+    checkout = work / 'checkout'
+    checkout.mkdir()
+
+    def git(*args):
+        subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', *args], cwd=checkout, env=env, stdin=subprocess.DEVNULL, check=True)
+
+    git('init', '-q')
+    candidate, other = checkout / 'notification.ts', checkout / 'other.ts'
+    candidate.write_text('export const quietHours = false;\n')
+    other.write_text('export const localNoise = false;\n')
+    git('add', 'notification.ts', 'other.ts')
+    git('commit', '-qm', 'fixture base')
+    candidate.write_text('export const quietHours = true;\n')
+    other.write_text('export const localNoise = true;\n')
+    for name in ('monitor-gate', 'exit-gate', 'indicator-gate', 'quit-gate'):
+        os.mkfifo(work / name, mode=0o600)
+    profile = work / 'profile.json'
+    profile.write_text(json.dumps(dict(v=1, name='fixture', extends=None, harness='pi', kind='pi', model=None, effort=None,
+        mode=None, args=[], fallback=None, service_tier=None, description=None, digest='1' * 64,
+        config=dict(name='fixture', mcp=dict(servers={}), delegation=None,
+                    bash_rules=dict(allow=[], ask=['*permission-sentinel*'], deny=[], default='allow'),
+                    background_shell=dict(max_jobs=2, max_output_bytes=8192, max_runtime_secs=60, wait_ms=0)))))
+    run = work / 'run' / 'R1'
+    run.parent.mkdir(mode=0o700, exist_ok=True)
+    socket_path = work / 'session.sock'
+    env.update(CORRAL_ACTOR='agent', CORRAL_TASK='T-001', CORRAL_RUN='R1')
+    terminal.launch(['bun', '--no-env-file', str(Path(install['assets']) / 'src/cli.ts'), 'run', '--dir', str(run),
+                     '--socket', str(socket_path), '--profile-file', str(profile), '--project', 'demo',
+                     '--corral', install['corral'], '--model', 'openai-codex/gpt-6.1-sol', '--no-fallback'], checkout, env)
+    send, until, frame = terminal.send, terminal.until, terminal.frame
+    frame('chat-start', lambda s: 'corral / T-001 · R1' in s and re.search(r'^  WORKER\b.*ctx', s, re.M)
+          and 'Waiting for corral' in s and '╭─ Message' in s and b'\x1b[?1049h' in terminal.log)
+    record_path = run / 'session.json'
+    record = json.loads(record_path.read_text())
+    assert (record['id'], record['role'], record['worktree'], record['socket'], record['pid']) == (
+        'T-001/R1', 'worker', str(checkout), str(socket_path), terminal.proc.pid), record
+    assert socket_path.is_socket()
+    transcript = Path(record['sessionFile'])
+    assert transcript.parent == run / 'sessions'
+    (terminal.output / 'session-record.json').write_bytes(record_path.read_bytes())
+    terminal.transcript = transcript
+
+    def facts(kind):
+        return [entry['data'] for entry in jsonl(transcript) if entry.get('customType') == kind and entry.get('type') == 'custom']
+
+    def turns():
+        return [mark for mark in facts('corral_mark') if mark['kind'] == 'turn_end']
+
+    def messages(role):
+        return [entry['message'] for entry in jsonl(transcript) if entry.get('type') == 'message' and entry['message'].get('role') == role]
+
+    def scripted_prompt(steps, prompt):
+        script = work / 'provider-steps.json'
+        script.write_text(json.dumps(steps))
+        send(f'/fixture-script {script}\r')
+        send(prompt + '\r')
+
+    send(PROMPT + '\r')
+    # Look for the assistant's standalone line, not the identical token in the owner's prompt.
+    frame('conversation', lambda s: PROMPT in s and re.search(r'^ +NATIVE_PTY_OK\s*(?:│|$)', s, re.M) and len(turns()) == 1)
+    assert [message_text(m) for m in messages('user')] == [PROMPT]
+    assert [message_text(m) for m in messages('assistant')] == ['NATIVE_PTY_OK']
+
+    held = work / 'indicator-held.log'
+    scripted_prompt([dict(chunks=['INDICATOR_HELD', ' INDICATOR_RELEASED'],
+        hold=dict(gate=str(work / 'indicator-gate'), mark=str(held), label='indicator'))], 'Hold the reply.')
+
+    def composer(s):
+        return next((row for row in s.splitlines() if '╭─ Message' in row), '')
+
+    def spinner(s):
+        return WORKING.search(composer(s))
+
+    frame('indicator-working', lambda s: held.exists() and 'INDICATOR_HELD' in s and spinner(s) and len(turns()) == 1)
+    first = spinner(terminal.screen.text()).group(1)
+    frame('indicator-moving', lambda s: (motion := spinner(s)) and motion.group(1) != first,
+          after=terminal.screen.frames)
+    terminal.release_fifo(work / 'indicator-gate')
+    frame('indicator-done', lambda s: 'INDICATOR_HELD INDICATOR_RELEASED' in s and '✓ done ·' in composer(s)
+          and re.search(r'^ +✓ done · .*\b\d{2}:\d{2}\b', s, re.M) and len(turns()) == 2 and turns()[-1]['reason'] == 'done')
+    frame('indicator-idle', lambda s: re.fullmatch(r'\s*╭─ Message ─+╮', composer(s)) and 'Idle' in s.splitlines()[0])
+
+    def draft(s):
+        return any('›' in row and DRAFT in row for row in s.splitlines())
+
+    send(DRAFT)
+    frame('draft-chat', draft)
+    if not activity_only:
+        send(b'\x1b[18~')  # F7; the engine's canonical candidate is deliberately not supplied.
+        frame('changes-open', lambda s: 'keys → Changes' in s and draft(s))
+        for _ in range(5):
+            comparison = re.compile(r'(candidate|since session|working tree|unstaged|staged) ▾')
+            selected = comparison.search(terminal.screen.text())
+            if selected and selected[1] == 'working tree':
+                break
+            send('c')
+            until(lambda: (label := comparison.search(terminal.screen.text())) and (not selected or label[1] != selected[1]),
+                  'Changes comparison after c')
+        frame('changes-wide', lambda s: all(token in s for token in ('working tree ▾', 'notification.ts', 'other.ts', 'quietHours = true;')) and draft(s))
+        send(b'\x1bOR')  # F3
+        frame('search-open', lambda s: 'Filter changed paths' in s)
+        opened = time.monotonic()
+        send('notification')
+        frame('search-input', lambda s: 'Filter changed paths' in s and '› notification' in s)
+        # The native card rejects Enter for 400 ms after opening.
+        until(lambda: time.monotonic() - opened >= 0.4, 'native dialog opening guard')
+        send('\r')
+        frame('search', lambda s: '/notification' in s and 'notification.ts' in s and 'other.ts' not in s and draft(s))
+        candidate.write_text('export const quietHours = "updated";\n')
+        frame('changes-stale', lambda s: 'New diff available' in s and 'quietHours = true;' in s and '"updated"' not in s and draft(s))
+        send('r')
+        frame('changes-refreshed', lambda s: 'quietHours = "updated";' in s and 'quietHours = true;' not in s
+              and 'New diff available' not in s and draft(s))
+        send('a')
+        frame('ask-hunk', lambda s: 'Please review "notification.ts"' in s
+              and '> +export const quietHours = "updated";' in s and draft(s))
+        assert len(turns()) == len(messages('user')) == 2, 'Changes/search/hunk actions must not send a prompt'
+        send(b'\t')
+        frame('draft-refocused', lambda s: draft(s) and 'working tree ▾' in s and 'keys → Changes' not in s)
+        send('EDITOR_FOCUS_TOKEN')
+        frame('draft-edited', lambda s: 'EDITOR_FOCUS_TOKEN' in s and draft(s) and 'working tree ▾' in s)
+        send(b'\x03')  # Pi clear: Ctrl+U would clear only the current line of the hunk.
+        until(lambda: DRAFT not in terminal.screen.text() and 'Please review' not in terminal.screen.text(), 'clear multi-line draft')
+        send(DRAFT)
+        frame('draft-retyped', draft)
+        for name, columns, rows in [('changes-narrow', 80, 34), ('changes-small', 52, 24), ('changes-restored', 140, 46)]:
+            mark = terminal.screen.frames
+            terminal.resize(columns, rows)
+            role = 'WRK' if columns < 64 else 'WORKER'
+            frame(name, lambda s: draft(s) and 'working tree ▾' in s and re.search(rf'^  {role}\b', s, re.M), after=mark)
+    send(b'\x1b[20~')  # F9 returns to the real composer.
+    frame('chat-return', lambda s: 'INDICATOR_HELD INDICATOR_RELEASED' in s and draft(s))
+    assert len(turns()) == len(messages('user')) == 2, 'the draft was sent instead of retained'
+    send(b'\x15')
+
+    # The offline provider requests real jobs; no fake CLI runs the command or knows its result.
+    command = "printf 'BUILD_WAIT\\n'\nIFS= read -r ready < " + shlex.quote(str(work / 'monitor-gate')) + (
+        "\nprintf 'MONITOR_READY\\n'\nIFS= read -r done < " + shlex.quote(str(work / 'exit-gate')) + '\nexit 7')
+
+    def call(call_id, name, **arguments):
+        return dict(toolCalls=[dict(callId=call_id, name=name, arguments=arguments)])
+
+    def job_started(call_id):
+        result = next(m for m in messages('toolResult') if m['toolCallId'].split('|', 1)[0] == call_id)
+        assert not result['isError'] and result['details']['state'] == 'running', result
+        details = result['details']
+        assert re.fullmatch(r'j[0-9a-f-]+', details['job'])
+        assert Path(details['output_file']) == run / 'runtime' / 'jobs' / (details['job'] + '.log')
+        return details['job'], Path(details['output_file'])
+
+    scripted_prompt([call('background-start', 'job_start', command=command), dict(text='BACKGROUND_STARTED')],
+                    'Start the owned background scenario.')
+    until(lambda: len(turns()) == 3, 'background start turn finished')
+    job, job_log = job_started('background-start')
+    until(lambda: job_log.read_text() == 'BUILD_WAIT\n', 'job writes the first line before its monitor is armed')
+    scripted_prompt([call('background-monitor', 'corral_job_monitor', job=job, on='line', pattern='^MONITOR_READY$', timeout_secs=45),
+                     dict(text='MONITOR_ARMED')], 'Watch the owned job.')
+    until(lambda: len(turns()) == 4 and any(f['job'] == job and f['on'] == 'line' and not f.get('result')
+                                         for f in facts('corral_command_monitor')), 'session journal records the armed line monitor')
+    send(b'\x1b[19~')  # F8 Agents; its initial Open-an-agent row precedes Commands.
+    frame('activity-open', lambda s: all(t in s for t in ('keys → Agents', 'Commands', 'BUILD_WAIT')))
+    send('j')
+    frame('activity-running', lambda s: all(t in s for t in ('Commands', 'BUILD_WAIT', '/^MONITOR_READY$/ armed')))
+    send('\r')
+    frame('job-output', lambda s: all(t in s for t in ('‹ Agents', 'following tail', 'BUILD_WAIT')))
+    terminal.release_fifo(work / 'monitor-gate')
+    frame('job-output-matched', lambda s: '‹ Agents' in s and re.search(r'\b2 │ MONITOR_READY +│', s))
+    until(lambda: any(f['job'] == job and f.get('result') == 'matched: MONITOR_READY' and f['delivered']
+                      for f in facts('corral_command_monitor')) and len(turns()) == 5, 'journaled monitor match and agent wake')
+    send(b'\x1b')
+    frame('activity-return', lambda s: 'Commands' in s and 'keys → Agents' in s and '‹ Agents' not in s)
+    terminal.release_fifo(work / 'exit-gate')
+    frame('activity-exited', lambda s: 'Commands' in s and 'exit 7' in s)
+    until(lambda: any(f['job'] == job and f.get('delivery') == 'notice' and f['consumed']
+                       and f['result']['exit_code'] == 7 and f['result']['group_clear']
+                       for f in facts('corral_command')) and len(turns()) == 6, 'journaled process outcome and completion wake')
+    assert job_log.read_text() == 'BUILD_WAIT\nMONITOR_READY\n'
+    send(b'\x1b[20~')
+    frame('failed-row', lambda s: f'✓ job {job} printed the watched line: MONITOR_READY' in s and f'✗ job {job} exited 7' in s
+          and re.search(r'✗ bash .*BUILD_WAIT.*· exit 7\b', s))
+
+    # Default-No is a real bash-rule path, not a fixture confirm dialog. Esc only
+    # closes the card; production /questions cancel records cancellation.
+    cooked = 'printf forbidden > permission-sentinel'
+    sentinel = checkout / 'permission-sentinel'
+    scripted_prompt([call('permission', 'job_start', command=cooked), dict(text='PERMISSION_PROBED')], 'Probe the shell permission.')
+    frame('permission-waiting', lambda s: 'An owner question is waiting' in s and 'Allow this job_start command once?' in s
+          and len(turns()) == 7 and len(facts('corral_owner_question')) == 1)
+    question, = facts('corral_owner_question')
+    assert question['status'] == 'pending' and question['tool'] == 'bash' and cooked in question['questions'][0]['question']
+    assert not sentinel.exists()
+    assert any(m.get('isError') and 'Waiting for owner approval ' + question['id'] in message_text(m) and 'nothing ran' in message_text(m)
+               for m in messages('toolResult'))
+    send(f'/questions {question["id"]}\r')
+    frame('permission', lambda s: 'Allow this job_start command once?' in s and cooked in s and 'deny' in s and 'allow' in s)
+    send(b'\x1b')
+    frame('permission-dismissed', lambda s: 'An owner question is waiting' in s and '╭─ Message' in s)
+    assert facts('corral_owner_question') == [question] and not sentinel.exists(), 'Esc must not answer or authorize'
+    send(f'/questions cancel {question["id"]}\r')
+    frame('permission-cancelled', lambda s: 'An owner question is waiting' not in s and '╭─ Message' in s
+          and facts('corral_owner_question')[-1]['status'] == 'cancelled')
+    assert not sentinel.exists() and {f['job'] for f in facts('corral_command')} == {job}
+
+    # Leave a second command held at a FIFO across Ctrl+D to prove host teardown.
+    scripted_prompt([call('quit-job', 'job_start', command="printf 'QUIT_HELD\\n'\nIFS= read -r done < "
+                           + shlex.quote(str(work / 'quit-gate'))), dict(text='QUIT_JOB_STARTED')], 'Hold a job while quitting.')
+    until(lambda: len(turns()) == 8, 'quit job start turn finished')
+    quit_job, quit_log = job_started('quit-job')
+    frame('quit-with-live-job', lambda s: 'QUIT_JOB_STARTED' in s and quit_log.read_text() == 'QUIT_HELD\n')
+    send(b'\x04')
+    until(lambda: terminal.eof and terminal.proc.poll() is not None, 'clean terminal/process exit', timeout=30, exiting=True)
+    assert terminal.proc.returncode == 0 and b'\x1b[?1049l' in terminal.log, 'host did not exit cleanly and restore the terminal'
+    result = next(f['result'] for f in reversed(facts('corral_command')) if f['job'] == quit_job and f.get('result'))
+    assert result['state'] == 'exited' and result['termination'] == 'host_stopped' and result['group_clear'], result
+    # InteractiveMode can exit without unlinking the socket inode; ensure nobody is listening.
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(1)
+        assert client.connect_ex(str(socket_path)) in (errno.ENOENT, errno.ECONNREFUSED), 'session socket still accepts connections'
+    (terminal.output / 'pty-session.ansi').write_bytes(terminal.log)
+    return dict(status='PASS', production_entrypoint='packages/corral-pi/src/cli.ts run',
+        fixtures=['offline synthetic provider with scripted replies and tool calls', 'fixture role commands', 'fake Corral CLI'],
+        checks=['worker Chat and session identity, exact local Pi user/assistant records', 'animated held reply, done then idle, journaled turn end',
+                'editor draft not submitted by view changes', 'real background job log, line monitor delivery and completion wake in Pi JSONL',
+                'Agents view and live command page; failed command row and quiet exit-7 notice',
+                'real worker shell approval is deferred, Esc does not answer it, explicit cancellation does not start a job',
+                'normal exit restores the terminal, stops the live job group and leaves no listening socket'] + ([] if activity_only else [
+                'real working-tree diff, F3 filters two changed paths, external edit retained until r',
+                'hunk appended without submitting, Tab and 140→80→52→140 draft continuity']),
+        not_proved=['real Corral backend, canonical candidate/proof or board state', 'provider credentials or network transport',
+                    'old binding/generation protocol, socket RPC, restart/replay or daemon delivery',
+                    'permission grants or behavior outside the shown worker policy', 'actual herdr-pane or general terminal compatibility'],
+        frames=terminal.scenes)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--activity-only', action='store_true', help='Skip the local Changes view assertions')
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    result_path = args.output / 'result.json'
+    result_path.unlink(missing_ok=True)
+    def interrupted(signum, _frame):
+        raise SystemExit(128 + signum)  # Still run the owned host and directory cleanup on SIGTERM.
+
+    signal.signal(signal.SIGTERM, interrupted)
+    with tempfile.TemporaryDirectory(prefix='cpn-', dir='/tmp') as temporary:
+        terminal = Terminal(args.output)
+        try:
+            result = proof(Path(temporary), terminal, args.activity_only)
+        finally:
+            terminal.close()
+    rendered = json.dumps(result, indent=2) + '\n'
+    result_path.write_text(rendered)
+    print(rendered, end='')
+
+
+if __name__ == '__main__':
+    main()

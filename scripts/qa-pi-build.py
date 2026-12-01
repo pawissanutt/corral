@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Owned PTY proof of a build session (`corral pi --build`) through the production build entry.
+"""Owned PTY proof of `corral-pi build` through the production CLI.
 
-Prepares a private fixture install, a private Git repository with one commit and private HOME and XDG
-directories, then starts packages/corral-pi/src/host/build.ts with an inherited launch descriptor in a
-private PTY. The launch asks for the default layout: the entry itself creates the private worktree
-`<repo>/.worktrees/build-qa` on branch `build/qa` (here=false); no Rust binary is involved. Real key
-bytes drive it. The offline fixture transport answers every model request, the parent's and the
-children's, from steps the driver writes; nothing reaches a network or a real provider.
+Prepares a private fixture install, Git repository, HOME and XDG directories, then starts
+packages/corral-pi/src/cli.ts in a private PTY. The default Git layout creates
+`<repo>/.worktrees/build-qa` on branch `build/qa`. This standalone build has no board or
+Corral engine. Real key bytes exercise the shipped UI and roles, with only the provider
+replaced by offline, scripted responses for the parent and its children.
 
 Usage: python3 scripts/qa-pi-build.py <output-dir>
 """
@@ -33,11 +32,12 @@ parser = argparse.ArgumentParser()
 parser.add_argument('output', type=Path)
 args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
+result_path = args.output / 'result.json'
+result_path.unlink(missing_ok=True)
 repo = Path(__file__).resolve().parents[1]
 package = repo / 'packages/corral-pi'
-work = Path(tempfile.mkdtemp(prefix='cpb-'))
+work: Path | None = None
 owned: list[int] = []
-gate: int | None = None
 proc: subprocess.Popen[bytes] | None = None
 selector = selectors.DefaultSelector()
 log = bytearray()
@@ -50,9 +50,8 @@ TOKEN = re.compile(r'\x1b\[([<=>?]?)([\d;:]*)[ -/]*([@-~])|\x1b[\]_P^].*?(?:\x07
 UNBOUND = re.compile(r'^  BUILD  │ \$\d+\.\d{2} │ ctx ')
 # The braille spinner a running agent shows in its state cell.
 SPIN = '[⠋⠙⠹⠸⠼⠴⠦⠧]'
-EXITS = ('Keep on the branch', 'Land after the gate', 'Ship through the board', 'Keep iterating')
-ALLOWED = ('Keep on the branch', 'Keep iterating')
-REFUSED = ('Land after the gate', 'Ship through the board')
+EXITS = ('Keep', 'Land', 'Iterate')
+OPTION = re.compile(r'^\s*│[▌ ](\d+) (Keep|Land|Iterate)\b')
 KEY = dict(f7='\x1b[18~', f8='\x1b[19~', f9='\x1b[20~', f10='\x1b[21~', esc='\x1b', alt_t='\x1bt', enter='\r')
 
 
@@ -63,6 +62,7 @@ class Screen:
         self.columns, self.rows, self.row, self.col, self.saved = columns, rows, 0, 0, (0, 0)
         self.cells = [[' '] * columns for _ in range(rows)]
         self.overflow, self.overflowed, self.pending, self.cleared = 0, None, '', False
+        self.restored = False
 
     def resize(self, columns, rows):
         self.cells = [[(self.cells[r][c] if r < len(self.cells) and c < len(self.cells[r]) else ' ') for c in range(columns)] for r in range(rows)]
@@ -71,11 +71,15 @@ class Screen:
         self.row, self.col = min(self.row, rows - 1), min(self.col, columns)
 
     def feed(self, data):
+        if self.restored: return  # The normal screen's shutdown output stays in the raw PTY log.
         data = self.pending + data
         tail = INCOMPLETE.search(data)  # A PTY read can end inside an escape sequence; finish it next read.
         self.pending, data = (data[tail.start():], data[:tail.start()]) if tail else ('', data)
         for match in TOKEN.finditer(data):
             token = match.group(0)
+            if token == '\x1b[?1049l':
+                self.restored = True
+                break
             if match.group(3) is not None:
                 self.csi(match.group(1), match.group(2), match.group(3))
             elif token == '\x1b7': self.saved = (self.row, self.col)
@@ -135,20 +139,42 @@ def check(condition, label):
     checks.append(label)
 
 
+cancelling = False
+
+
+def interrupted(signum, _frame):
+    global cancelling
+    if not cancelling:
+        cancelling = True  # A second TERM must not interrupt unwinding.
+        raise SystemExit(128 + signum)
+
+
 try:
-    # Private HOME and XDG roots; no ambient corral, herdr, Pi, provider, cloud or Git configuration survives.
-    secret = re.compile(r'API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL', re.I)
-    env = {key: value for key, value in os.environ.items()
-           if not key.startswith(('HERDR_', 'CORRAL_', 'PI_', 'AWS_', 'ANTHROPIC', 'OPENAI', 'GIT_')) and not secret.search(key)}
-    env.update(HOME=str(work / 'home'), XDG_CONFIG_HOME=str(work / 'config'), XDG_DATA_HOME=str(work / 'data'),
-               XDG_STATE_HOME=str(work / 'state'), XDG_CACHE_HOME=str(work / 'cache'), TERM='xterm-256color',
-               GIT_CONFIG_NOSYSTEM='1')
-    installed = json.loads(subprocess.check_output(['bun', '--no-env-file', str(package / 'test/support/prepare-workbench.ts'), str(work)],
-                                                   cwd=repo, env=env, stdin=subprocess.DEVNULL))
+    signal.signal(signal.SIGTERM, interrupted)
+    # Do not allow cancellation to arrive between creation and saving the owned path.
+    prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    try:
+        # Ignore caller TMPDIR; match the CLI's physical cwd for workspace discovery.
+        work = Path(tempfile.mkdtemp(prefix='cpb-', dir='/tmp'))
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+    work = work.resolve()
+    # Do not pass through ambient corral, herdr, Pi, provider, cloud or Git configuration.
+    env = dict(PATH=os.environ['PATH'], HOME=str(work / 'home'), XDG_CONFIG_HOME=str(work / 'config'),
+               XDG_DATA_HOME=str(work / 'data'), XDG_STATE_HOME=str(work / 'state'), XDG_CACHE_HOME=str(work / 'cache'),
+               XDG_RUNTIME_DIR=str(work / 'runtime'), TMPDIR=str(work), TERM='xterm-256color', LC_ALL='C.UTF-8',
+               GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1', GIT_CEILING_DIRECTORIES=str(work))
+    for key in ('HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR'):
+        Path(env[key]).mkdir(mode=0o700)
+    assets = Path(subprocess.check_output(['bun', '--no-env-file', str(package / 'test/support/prepare-build-qa.ts'), str(work)],
+                                          cwd=repo, env=env, stdin=subprocess.DEVNULL, text=True).strip())
+    candidate = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, env=env, stdin=subprocess.DEVNULL, text=True).strip()
 
     # A private repository with one commit; the build entry creates its worktree inside it.
     project = work / 'qa-repo'
     project.mkdir()
+    if any((parent / '.corral-next' / 'corral.toml').exists() for parent in (project, *project.parents)):
+        raise RuntimeError('private Build fixture unexpectedly lives in a Corral workspace')
     worktree = project / '.worktrees' / 'build-qa'
 
     def git(*argv, cwd=project):
@@ -159,33 +185,30 @@ try:
     (project / 'README.md').write_text('Build session QA fixture.\n')
     git('add', 'README.md')
     git('commit', '--quiet', '-m', 'base')
+    base = git('rev-parse', 'main')
 
     # Provider steps: the parent delegates two slices, each child writes its own file and parks inside its
-    # report stream until the driver closes the gate; then the parent replies. `match` keeps concurrent
-    # children's requests on their own steps.
-    held_log, gate_path, steps_path = work / 'held.log', work / 'child-gate', work / 'steps.json'
-    os.mkfifo(gate_path)
-    gate = os.open(gate_path, os.O_RDWR)  # Holds a writer open: the children's reads wait for our close.
+    # report stream until the driver releases it. `match` keeps concurrent requests on their own steps.
+    held_log, release_path, steps_path = work / 'held.log', work / 'release-children', work / 'steps.json'
     slices = [dict(id='alpha', title='Alpha slice', brief='QA_SLICE_ALPHA: create alpha.txt holding the line ALPHA_CONTENT.', owns=['alpha.txt']),
               dict(id='beta', title='Beta slice', brief='QA_SLICE_BETA: create beta.txt holding the line BETA_CONTENT.', owns=['beta.txt'])]
     steps = [dict(match='QA_PARENT_DELEGATE', toolCalls=[dict(callId='delegate', name='task', arguments=dict(agents=slices))]),
-             dict(match='QA_PARENT_DELEGATE', text='BUILD_INTEGRATED')]
+             dict(match='QA_PARENT_DELEGATE', text='DELEGATION_STARTED')]
     for child in ('alpha', 'beta'):
         token = 'QA_SLICE_' + child.upper()
+        report = child.upper() + '_REPORT'
         steps += [dict(match=token, toolCalls=[dict(callId=child + '-write', name='write',
                                                     arguments=dict(path=child + '.txt', content=child.upper() + '_CONTENT\n'))]),
-                  dict(match=token, chunks=[child.upper() + '_REPORT', ' wrote ' + child + '.txt'],
-                       hold=dict(gate=str(gate_path), mark=str(held_log), label=child))]
+                  dict(match=token, chunks=[report, ' wrote ' + child + '.txt'], hold=child),
+                  dict(match=report, text='PARENT_SAW_' + child.upper())]
     steps_path.write_text(json.dumps(steps))
 
     data_root = work / 'data' / 'corral' / 'corral-pi'
-    launch = dict(version=1, assets=installed['assets'], data_root=str(data_root), corral=installed['corral'],
-                  repo_root=str(project), here=False, name='qa', provider='openai-codex', model='gpt-6.1-sol',
-                  settings=dict(exit_policy='review', max_parallel=2, profiles=[]))
+    build_flags = ['build', '--name', 'qa', '--data-dir', str(data_root), '--profile-file', str(work / 'profile.json'),
+                   '--model', 'openai-codex/gpt-6.1-sol', '--no-fallback']
     master, slave = pty.openpty()
     owned += [master, slave]
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 46, 140, 0, 0))
-    read_fd, write_fd = os.pipe()
     libc = ctypes.CDLL(None, use_errno=True)
     watch = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
     if watch >= 0: owned.append(watch)
@@ -194,17 +217,21 @@ try:
     selector.register(master, selectors.EVENT_READ, 'terminal')
     selector.register(watch, selectors.EVENT_READ, 'fixture')
 
-    def setup():
-        os.setsid()
-        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-    entry = Path(installed['assets']) / 'src/host/build.ts'
-    proc = host = subprocess.Popen(['bun', '--no-env-file', str(entry), '--launch-fd', str(read_fd)],
-                                   cwd=project, env=env, stdin=slave, stdout=slave, stderr=slave, pass_fds=(read_fd,), preexec_fn=setup)
+    # Defer driver cancellation until there is a handle to the detached child.
+    prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    try:
+        def setup():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+            signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+        proc = host = subprocess.Popen(['bun', '--no-env-file', str(assets / 'src/cli.ts'), *build_flags],
+                                       cwd=project, env=env, stdin=slave, stdout=slave, stderr=slave, preexec_fn=setup)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
     owned.remove(slave); os.close(slave)
-    os.close(read_fd)
-    os.write(write_fd, json.dumps(launch).encode()); os.close(write_fd)
     decoder = codecs.getincrementaldecoder('utf-8')('replace')
-    candidate = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, stdin=subprocess.DEVNULL, text=True).strip()
+    exited = os.pidfd_open(host.pid); owned.append(exited)
+    selector.register(exited, selectors.EVENT_READ, 'exit')
 
     def until(predicate, reason, timeout=15):
         deadline = time.monotonic() + timeout
@@ -212,15 +239,19 @@ try:
             remaining = deadline - time.monotonic()
             events = selector.select(remaining) if remaining > 0 else []
             if not events: raise AssertionError('Timed out waiting for: ' + reason + dump())
-            for key, _ in events:
-                if key.data == 'fixture': os.read(watch, 65536); continue
-                if key.data == 'exit': continue
+            exited_now = any(key.data == 'exit' for key, _ in events)
+            if any(key.data == 'fixture' for key, _ in events): os.read(watch, 65536)
+            if any(key.data == 'terminal' for key, _ in events):
                 try: chunk = os.read(master, 65536)
-                except OSError: chunk = b''
+                except OSError: chunk = b''  # EOF/EIO: the host closed its PTY.
                 log.extend(chunk); screen.feed(decoder.decode(chunk))
-                if not chunk:
-                    selector.unregister(master)  # EOF/EIO: the host closed its PTY; keep waiting for its exit.
-                    if not predicate() and host.poll() is not None:
+                if not chunk: selector.unregister(master)
+            if exited_now:
+                host.wait()
+                # Drain queued terminal bytes first, including the host's launch error or quit message.
+                if master not in selector.get_map() or not any(key.data == 'terminal' for key, _ in events):
+                    selector.unregister(exited)
+                    if not predicate():
                         raise AssertionError(f'Host exited {host.returncode} while waiting for: ' + reason + dump())
 
     def send(value): os.write(master, value.encode())
@@ -252,9 +283,6 @@ try:
         return matches(r'✓ ' + re.escape(name) + r' finished · 1 file · ' + name.upper() + r'_REPORT\b')
     def tab_row(): return row_with('F9', 'F8', 'F7', 'F10')
     def header(): return row_with('build · qa')
-    def footer():
-        rows = [line for line in main_lines() if line.strip()]
-        return rows[-1] if rows else ''
     def composer_title():
         # The composer box's top border: `╭─ Message[ → receiver]` then dashes.
         return next((line for line in main_lines() if line.lstrip().startswith('╭─') and 'Message' in line), None)
@@ -265,10 +293,11 @@ try:
     def dialog_open(): return row_with('How should this leave') is not None
     def option_row(label):
         lines = main_lines()
-        index = next((i for i, line in enumerate(lines) if label in line), None)
+        index = next((i for i, line in enumerate(lines) if (option := OPTION.search(line))
+                      and option.groups() == (str(EXITS.index(label) + 1), label)), None)
         if index is None: return None, None
         following = lines[index + 1] if index + 1 < len(lines) else ''
-        return lines[index], (None if any(other in following for other in EXITS) else following)
+        return lines[index], (None if OPTION.search(following) else following)
 
     def save(name, scene):
         until(lambda: log.endswith(b'\x1b[?2026l'), 'a complete synchronized frame for ' + name)
@@ -283,15 +312,17 @@ try:
         screen.resize(columns, rows)
         os.kill(host.pid, signal.SIGWINCH)
 
+    def availability(label):
+        row, detail = option_row(label)
+        return None if row is None else 'unavailable' not in (row + (detail or ''))
+
+    def exit_ready():
+        # While the host prepares the candidate, every option is temporarily unavailable.
+        return dialog_open() and [availability(label) for label in EXITS] == [True, False, True]
+
     def exit_dialog_checks(size):
-        """The docked exit choice lists the four exits; outside a workspace only keep and iterate are available."""
-        for label in ALLOWED:
-            row, _ = option_row(label)
-            check(row is not None and 'unavailable' not in row, f'{size}: exit option "{label}" is offered and available')
-        for label in REFUSED:
-            row, detail = option_row(label)
-            refused = row is not None and ('unavailable' in row or (detail is not None and 'unavailable' in detail))
-            check(refused, f'{size}: exit option "{label}" keeps its row and is marked unavailable')
+        """The standalone Git worktree can only land a clean candidate."""
+        check(exit_ready(), f'{size}: Keep and Iterate are available; Land is displayed but unavailable')
 
     # Scene 1: ready.
     until(status_unbound, 'the BUILD status has cost and context but no binding segment', timeout=60)
@@ -304,14 +335,14 @@ try:
     for word in ('Inbox', 'Task', 'Proof'):
         check(re.search(r'\b' + word + r'\b', tabs) is None, f'the tab row has no {word} tab')
     check(re.search(r'F10\s*Plan', tabs) is not None, 'Plan sits on F10')
-    check(row_with('qa-repo · .worktrees/build-qa', 'exit policy: review required') is not None,
-          'header row 2 names the repository, the session worktree and the exit policy')
+    check(row_with('qa-repo · .worktrees/build-qa', 'bare · land: local fast-forward, no gate') is not None,
+          'header row 2 names the repository, the session worktree and the standalone Git landing policy')
     check(status_unbound(), 'BUILD goes directly to cost and context, without a binding segment')
-    check(worktree.is_dir() and git('rev-parse', '--abbrev-ref', 'HEAD', cwd=worktree) == 'build/qa',
-          'the entry created the private worktree .worktrees/build-qa on branch build/qa')
+    check(worktree.is_dir() and git('rev-parse', '--abbrev-ref', 'HEAD', cwd=worktree) == 'build/qa'
+          and git('rev-parse', 'HEAD', cwd=worktree) == base,
+          'the CLI created .worktrees/build-qa on build/qa at the starting commit')
 
     # Scene 2: delegation while the children run.
-    send('/fixture-script ' + str(steps_path) + '\r')
     send('Delegate both slices. QA_PARENT_DELEGATE')
     until(lambda: row_with('QA_PARENT_DELEGATE') is not None, 'the delegation prompt drafted in the composer')
     send(KEY['enter'])
@@ -346,12 +377,12 @@ try:
     # Scene 2 continued: the children finish, the card shows their results.
     send(KEY['f9'])
     until(lambda: row_with('task · 2 slices') is not None, 'F9 returns to Chat with the task card')
-    os.close(gate); gate = None
+    release_path.touch()
     until(lambda: card_row('✓', 'alpha') and card_row('✓', 'beta') and finished('alpha') and finished('beta')
-          and row_with('BUILD_INTEGRATED') is not None and 'Idle' in (header() or ''),
-          'both children done in the card, each posted its finished line under it, the parent replied, header Idle', timeout=45)
+          and row_with('PARENT_SAW_ALPHA') is not None and row_with('PARENT_SAW_BETA') is not None and 'Idle' in (header() or ''),
+          'both children finish with one file each and the parent receives and responds to both reports', timeout=45)
     save('02-delegation-done-140x46', 'delegation')
-    checks.append('the task card shows ✓ for alpha and beta; each posted "✓ <name> finished · 1 file · <report>" under it; the parent replied')
+    checks.append('the task card shows both completed slices and their reports; both reports reached the parent model')
 
     # Scene 4: Changes lists the children's files with their authors.
     send(KEY['f7'])
@@ -359,34 +390,33 @@ try:
           and matches(r'\ball 2\b.*\balpha 1\b.*\bbeta 1\b'),
           'F7 Changes lists alpha.txt and beta.txt with the author filter row "all 2 · alpha 1 · beta 1"')
     save('04-changes-140x46', 'changes')
-    send('f')
-    until(lambda: row_with('alpha.txt') is not None and row_with('beta.txt') is None, 'the "by agent" filter on alpha shows only alpha.txt')
-    save('04-changes-by-alpha-140x46', 'changes')
-    send('f')
-    until(lambda: row_with('beta.txt') is not None and row_with('alpha.txt') is None, 'the "by agent" filter on beta shows only beta.txt')
+    for child, other in (('alpha', 'beta'), ('beta', 'alpha')):
+        send('f')
+        until(lambda: row_with(f'{child}.txt ● {child}') is not None and row_with(f'+{child.upper()}_CONTENT') is not None
+              and row_with(f'{other}.txt') is None,
+              f'the {child} filter shows only its own file, with its author and added line in the diff')
+        save(f'04-changes-by-{child}-140x46', 'changes')
     send('f')
     until(lambda: row_with('alpha.txt') is not None and row_with('beta.txt') is not None, 'the filter cycles back to all files')
-    checks.append('Changes attributes alpha.txt to alpha and beta.txt to beta through the author filter')
+    checks.append('Changes attributes both files and shows each added line under the corresponding author filter')
 
-    # Scene 5: Board tasks outside a corral workspace.
+    # Scene 5: the bare Build has a Plan surface but no board integration.
     send(KEY['f10'])
-    until(lambda: row_with('The board is not available in this session.') is not None and matches(r'outside a corral workspace'),
-          'F10 Plan states that the session is outside a corral workspace')
+    until(lambda: row_with('No steps yet.') is not None, 'F10 Plan shows its empty steps ledger')
     save('05-plan-140x46', 'plan')
-    body = main_text()
-    for offer in ('Plan board tasks', 'details', 'refresh'):
-        check(offer not in body, f'Plan offers no "{offer}"')
+    check(not re.search(r'Board tasks|Plan board tasks|board status', main_text(), re.I),
+          'the bare Build Plan surface has no board section or actions')
 
     # Scene 6: /finish docks the exit choice.
     send(KEY['f9'])
     until(lambda: row_with('task · 2 slices') is not None, 'F9 returns to Chat')
     send('/finish\r')
-    until(lambda: row_with('How should this leave the build session?') is not None and all(row_with(label) for label in EXITS)
-          and row_with('Build finished · 2/2 slices') is not None,
-          '/finish docks the exit choice with its four options and posts the result card')
+    until(lambda: exit_ready() and row_with('Build finished · 2/2 slices') is not None,
+          '/finish docks the settled exit choice with its three options and posts the result card')
     save('06-exit-choice-140x46', 'exit')
     exit_dialog_checks('140x46')
-    check(row_with('unavailable: This session is outside a corral workspace.') is not None, 'the refusal states the session is outside a workspace')
+    check(row_with('unavailable:', 'uncommitted') is not None, 'Land explains that child edits are uncommitted')
+    check(row_with('landing fast-forwards main locally, no gate') is not None, 'the dialog explains the local Land policy')
     check('exit choice pending' not in (header() or ''), 'the header does not repeat the docked choice')
     send(KEY['esc'])
     until(lambda: not dialog_open(), 'Esc closes the exit choice without choosing')
@@ -404,7 +434,7 @@ try:
         send(KEY['f9'])
         until(lambda: not agent_row('✓', 'alpha') and composer_title() is not None, f'{size} back in Chat')
         send('/finish\r')
-        until(lambda: dialog_open() and all(row_with(label) for label in EXITS), f'{size} /finish docks the exit choice with all four options')
+        until(exit_ready, f'{size} /finish docks the settled exit choice with all three options')
         save(f'07-exit-choice-{size}', 'small terminals')
         exit_dialog_checks(size)
         send(KEY['esc'])
@@ -415,7 +445,7 @@ try:
     resize(140, 46)
     until(lambda: screen.cleared and tab_row() is not None and header() is not None, '140x46 redraw')
     send('/finish\r')
-    until(dialog_open, '/finish docks the exit choice again')
+    until(exit_ready, '/finish docks the settled exit choice again')
     send('1')
     until(lambda: not dialog_open() and 'kept on branch' in (header() or ''), 'keep closes the dialog and the header shows "Idle · kept on branch"')
     save('06-exit-kept-140x46', 'exit')
@@ -428,41 +458,56 @@ try:
     mark = len(log)
     send('\x15\x04')
     stopping = time.monotonic()
-    exited = os.pidfd_open(host.pid); owned.append(exited)
-    selector.register(exited, selectors.EVENT_READ, 'exit')
-    until(lambda: b'\x1b[?1049l' in log[mark:], 'Ctrl+D leaves the alternate screen', timeout=10)
-    until(lambda: host.poll() is not None, 'the host process exits within ten seconds of Ctrl+D',
-          timeout=max(0.1, 10 - (time.monotonic() - stopping)))
+    until(lambda: b'\x1b[?1049l' in log[mark:] and host.returncode is not None and master not in selector.get_map(),
+          'Ctrl+D restores the terminal and the host exits within ten seconds', timeout=10)
     elapsed = time.monotonic() - stopping
     if host.returncode != 0:
         raise AssertionError(f'host exit {host.returncode}: ' + log[log.rfind(b'\x1b[?1049l'):].decode(errors='replace'))
     checks.append(f'Ctrl+D left the alternate screen and the host exited 0 after {elapsed:.1f}s')
-    corral_dirs = [str(Path(root) / name) for root, dirs, _ in os.walk(project) for name in dirs if name == '.corral']
-    check(not corral_dirs, 'no .corral directory exists in the repository or its worktree')
-    calls_log = work / 'calls.jsonl'
-    corral_calls = [json.loads(line)['argv'] for line in calls_log.read_text().splitlines() if line.strip()] if calls_log.exists() else []
-
+    quit_output = log[log.rfind(b'\x1b[?1049l'):].decode(errors='replace')
+    check(f'{worktree} on branch build/qa' in quit_output and f'corral-pi build --resume {records[0]["id"]}' in quit_output,
+          'after terminal restoration the CLI prints the kept worktree and a resume command for its session')
+    # The model-picker cache may create .corral-next/model-favorites, but it is not a workspace binding.
+    check(not any('.corral' in dirs or (Path(root).name == '.corral-next' and 'corral.toml' in files)
+                  for root, dirs, files in os.walk(project)),
+          'neither checkout has a Corral workspace configuration')
+    check(git('rev-parse', 'main') == base and not any((project / name).exists() for name in ('alpha.txt', 'beta.txt'))
+          and all((worktree / name).is_file() for name in ('alpha.txt', 'beta.txt')),
+          'Keep retains the child edits in the build worktree without changing the base checkout')
     (args.output / 'pty-session.ansi').write_bytes(log)
     (args.output / 'captures.json').write_text(json.dumps(captures, indent=2))
     result = dict(status='PASS', candidate=candidate, initial_size=dict(columns=140, rows=46), resizes=resizes,
                   scenes=[dict(name=c['name'], scene=c['scene'], columns=c['columns'], rows=c['rows'], bytes=c['bytes']) for c in captures],
-                  production_entrypoint='src/host/build.ts --launch-fd', layout='private worktree <repo>/.worktrees/build-qa on build/qa (here=false)',
-                  input='real PTY key bytes', provider='offline fixture transport (parent and children); local control plane',
-                  recorded_corral_calls=corral_calls, checks=checks)
-    (args.output / 'result.json').write_text(json.dumps(result, indent=2)); print(json.dumps(result, indent=2))
+                  production_entrypoint='src/cli.ts build', layout='standalone Git worktree <repo>/.worktrees/build-qa on build/qa',
+                  input='real PTY key bytes', provider='offline fixture transport (parent and children)', checks=checks)
 except BaseException as error:
     failure = dict(status='FAIL', error=str(error), scenes=[dict(name=c['name'], scene=c['scene'], columns=c['columns'], rows=c['rows'])
                                                           for c in captures], checks=checks)
-    (args.output / 'result.json').write_text(json.dumps(failure, indent=2))
+    result_path.write_text(json.dumps(failure, indent=2))
     raise
 finally:
-    if proc and proc.poll() is None:
-        os.killpg(proc.pid, signal.SIGTERM)
-        try: proc.wait(timeout=3)
-        except subprocess.TimeoutExpired: os.killpg(proc.pid, signal.SIGKILL); proc.wait()
+    try:
+        cancelling = True  # Keep normal teardown non-interruptible by TERM, too.
+    finally:
+        try:
+            if proc and proc.poll() is None:
+                try: os.killpg(proc.pid, signal.SIGTERM)
+                except ProcessLookupError: pass
+                try: proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    try: os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError: pass
+                    proc.wait()
+        finally:
+            try:
+                selector.close()
+                for fd in owned:
+                    os.close(fd)
+            finally:
+                if work is not None:
+                    shutil.rmtree(work)
     (args.output / 'pty-final.ansi').write_bytes(log)
     (args.output / 'final.txt').write_text('\n'.join(screen.lines()) + '\n')
-    selector.close()
-    for fd in owned + ([gate] if gate is not None else []):
-        os.close(fd)
-    shutil.rmtree(work, ignore_errors=True)
+
+result_path.write_text(json.dumps(result, indent=2))
+print(json.dumps(result, indent=2))

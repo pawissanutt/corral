@@ -1,4 +1,4 @@
-// Builds a bounded temp asset directory from the package: src/, package.json and bun.lock,
+// Builds a bounded temp install from the package: src/, assets/, package.json and bun.lock,
 // the package's installed node_modules linked in, and (with overlays) fixture.json
 // plus the fixture role and auth modules copied to their fixed module paths. Fixture
 // modules exist only inside that temp directory, never in the package's own src/.
@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { CODING_SKILL_NAMES } from "../../src/roles/common/assets.ts";
 import { ROLES } from "../../src/roles/types.ts";
 import type { FakeStep } from "../fixtures/auth/fake-transport.ts";
 
@@ -67,13 +66,7 @@ function copy(from: string, to: string): void {
 export function buildFixtureInstall(options: FixtureOptions = {}): FixtureInstall {
   const dir = mkdtempSync(join(options.parent ?? tmpdir(), "corral-pi-assets-"));
   for (const file of ["package.json", "bun.lock"]) copy(join(PACKAGE_ROOT, file), join(dir, file));
-  copy(join(PACKAGE_ROOT, "src"), join(dir, "src"));
-  for (const name of CODING_SKILL_NAMES) {
-    const file = `assets/skills/${name}/SKILL.md`;
-    copy(join(PACKAGE_ROOT, file), join(dir, file));
-  }
-  const base = "assets/families/gpt/base.md";
-  copy(join(PACKAGE_ROOT, base), join(dir, base));
+  for (const tree of ["src", "assets"]) copy(join(PACKAGE_ROOT, tree), join(dir, tree));
   if (options.isolatePiState) {
     const main = join(dir, "src/host/main.ts");
     const source = readFileSync(main, "utf8");
@@ -121,7 +114,6 @@ export function buildFixtureInstall(options: FixtureOptions = {}): FixtureInstal
 /** Keep the shipped host and roles; script only the offline provider's responses. */
 export function scriptedFixtureInstall(parent: string, steps: readonly FakeStep[]): string {
   const assets = buildFixtureInstall({ parent, omit: ["role"] });
-  copy(join(PACKAGE_ROOT, "assets"), join(assets.dir, "assets"));
   appendFileSync(join(assets.dir, "src/auth/index.ts"), `\nfixtureTransport().script(${JSON.stringify(steps)});\n`);
   return assets.dir;
 }

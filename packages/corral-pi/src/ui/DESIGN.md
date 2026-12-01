@@ -303,4 +303,24 @@ bun test test/panel-shell.test.ts test/panel-composer.test.ts test/panel-host-pr
 
 `test/panel-host-proof.test.ts` exercises the native host layout. A reply is held after its first streamed delta while a real `read` result, inspection and 140→80→52→140 resizes are exercised. The bound session and generation are read back over the generation's own bridge, one composer submission is counted end to end, and a tool outside the loadout and a session replacement stay refused. Re-run this test after any Pi SDK pin bump.
 
-The Python PTY drivers are not runnable host checks. `qa-pi-build.py` invokes `src/host/build.ts` directly; `qa-pi-workbench.py`, `qa-pi-panel-shell.py`, `qa-pi-panel-proof.py`, `qa-pi-image-viewer.py`, `qa-pi-lifecycle.py`, `qa-pi-history.py`, `qa-pi-usage.py` and both artifact drivers invoke `src/host/main.ts` directly. Neither host module starts a host when invoked as a script. The entry point is `packages/corral-pi/src/cli.ts`.
+### Offline PTY drivers
+
+Run from the repository root, in a private `scripts/test-herdr.sh` subshell (see `AGENTS.md`), with the Pi package's locked dependencies installed. These PTY proofs target Linux (Build uses `inotify` and pidfds). Each driver takes an evidence output directory and drives `packages/corral-pi/src/cli.ts` with real key bytes and offline provider steps:
+
+| Driver under `scripts/` | CLI route | Scope |
+|---|---|---|
+| `qa-pi-build.py` | `build` | Standalone Git Build: private worktree, child slices, Changes/Plan, exit decision and resize. |
+| `qa-pi-workbench.py` (`qa-corral-pi-panels.py` is an alias) | `run` | Private worker run: local Chat, Git diff, managed jobs and terminal exit, not a live daemon binding. |
+| `qa-pi-reading-reply.py` | `chat` | Rendering in a dedicated chat; compares a settled reply with replay of the same transcript. |
+
+The following legacy scripts are **not runnable proofs**. They still call `src/host/main.ts --launch-fd`; the host module no longer starts a host when executed directly. Merely changing the executable would leave stale assertions:
+
+| Legacy driver(s) under `scripts/` | Contract to revisit when porting |
+|---|---|
+| `qa-pi-appearance.py`, `qa-pi-image-viewer.py`, `qa-pi-panel-shell.py` | Replace the bound/generation startup marker with current frame readiness before exercising the native interactions. |
+| `qa-pi-panel-proof.py` | Replace the old authenticated `get_state` bridge, stale-generation request and hello count with current session identity, socket API and transcript/turn checks. |
+| `qa-pi-artifacts.py`, `qa-pi-lifecycle.py`, `qa-pi-usage.py` | Rebuild the control-plane fixtures around current panel data, not legacy generation-stamped calls. |
+| `qa-pi-handoff.py` | Reassess the old bound owner-input → `handoff_choice` contract before porting the sheet test. |
+| `qa-pi-resume.py` | The managed `--assistant-new`, generation-scoped switch request and exit `77` are retired. A dedicated chat reopened by directory tests transcript replay, not the old picker/supervisor handoff. |
+
+`qa-pi-code-switch.mjs` reaches the current `code` launcher and opens the resume picker, but still waits for the retired picker heading `Resume a stopped Code session`. `qa/pi-panel-screenshots.mjs` only renders existing captures; it is not a host proof. Its default expects old `qa-pi-panel-proof.py` captures, and other legacy modes also expect their original captures.
