@@ -94,13 +94,15 @@ Three layers, each with one owner:
 
 | Layer | Says | Lives in |
 |---|---|---|
-| Harness | How to launch an agent program and which jobs it can do | `corral.toml [harnesses]` |
-| Profile | Which agent: harness, model settings, selection | `corral.toml [profiles]` |
-| Delegation policy | Which children an agent may start, and when | `corral.toml [delegation]` |
+| Harness | How to launch an agent program and which jobs it can do | `[harnesses]` |
+| Profile | Which agent: harness, model settings, selection | `[profiles]` |
+| Delegation policy | Which children an agent may start, and when | `[delegation]` |
+| Inventory | What exists for the Pi harness to select from | `[mcp]`, `[skills]`, `[fallback]`, `[hosted_tools]` |
 | Use site | Where a profile is used | the table that uses it, by name |
 
-`pi.toml` remains the Pi harness's inventory: what exists (MCP server definitions, skill
-directories, provider fallbacks, hosted tool models). It defines no agents.
+The inventory tables are today's `pi.toml`: MCP server definitions, skill directories,
+provider fallbacks and hosted tool models. They define no agents. Which file holds a
+table is a separate question, answered under Files below.
 
 ```toml
 [harnesses.agy]
@@ -127,6 +129,49 @@ description = "Read-only execution-path tracing"
 [profiles.trace.use]
 mcp = []
 ```
+
+### Files
+
+Tables are the contract. Files are only grouping.
+
+Corral reads `.corral-next/corral.toml` and every `*.toml` in `.corral-next/config/` as one
+document. Tables merge key by key. A key set in two files is a config problem that names
+both files. Arrays never merge, so a policy's routes stay in one file, in one order. File
+names carry no meaning.
+
+```
+.corral-next/
+  corral.toml        board and engine: projects, limits, defaults, routing, daemon
+  config/
+    agents.toml      [harnesses] [profiles] [delegation]
+    pi.toml          Pi inventory: [mcp] [skills] [fallback] [hosted_tools], limits
+```
+
+That layout is a starting point, not a rule. Splitting `config/pi.toml` into `mcp.toml`,
+`skills.toml`, `fallback.toml` and `limits.toml` is moving tables between files, with no
+schema or code change. Keeping everything in one file is equally valid.
+
+- **Reading.** The engine loads the set once, checks its own tables and every name that
+  crosses files (a profile's `use.mcp` against `[mcp.servers]`), and rejects a top-level
+  table that neither the engine nor the Pi host owns. The Pi host gets its tables from
+  the merged set, not from a path. Today about twenty Rust files and the Pi host name
+  `corral.toml` or `pi.toml` directly.
+- **Writing.** `config.get` and `config.put` carry one whole document and one revision
+  today (`ConfigDocument` in `crates/corral-protocol/src/config.rs`). They gain a file
+  name; each file keeps its own revision, and a put is checked against the merged set
+  before it is written. An edit to one file no longer conflicts with an edit to another.
+  A new entry goes to the file that already holds its table.
+- **Finding.** A config problem names its file and line, `corral-next config where <key>`
+  prints the file that sets a key, and the app shows it beside each entry. With more than
+  one file these are required, not optional.
+
+A change that spans two files is two writes. The candidate set is checked first, and an
+interruption between the writes leaves a set the config check reports. `corral.toml` and
+`pi.toml` already have this property through `[startup].ask_profile`.
+
+The file model is independent of everything else here: no other section depends on which
+file a table is in. It is the last phase, where `.corral-next/pi.toml` moves to
+`config/pi.toml` and the agent tables may leave `corral.toml`.
 
 ### Harness kind
 
@@ -195,21 +240,22 @@ Changed:
 
 | Today | After |
 |---|---|
-| `pi.toml [build.profiles.<name>]` | `corral.toml [profiles.<name>]` |
+| `pi.toml [build.profiles.<name>]` | `[profiles.<name>]` |
 | child offered because it sits in `[build.profiles]` | `children = ["trace", ...]` in a `[delegation.<name>]` policy |
 | child named `default`, or `[build.profiles.default]` | keyword `default`; optional `default_child` in the policy |
 | child named `review` | optional `review_child` in the policy |
 | the `explore` and `corral_expert` tools | `task` with `kind = "explore"`, then `agent_wait` |
 | `[explore].model`, pinned to the parent's provider | a profile, named by a delegation route |
 | `[expert]`, on the parent's provider | a profile, named by a delegation route |
-| `pi.toml [build.delegation]`, one for the workspace, Build only | `corral.toml [delegation.<name>]`, chosen per profile, every role that delegates |
+| `pi.toml [build.delegation]`, one for the workspace, Build only | `[delegation.<name>]`, chosen per profile, every role that delegates |
 | `[startup].build_model` | `[startup].build_profile` |
 | `[startup].model` | `[startup].profile` |
 | `BuildStart.harness_profile` and `.profile` | one `profile`; `model`, `effort`, `mode`, `fallback` stay as overrides |
 
 A policy's `children` is the explicit list of profiles a parent on that policy may
 delegate to. It keeps three things bounded that membership in `[build.profiles]` bounds
-today: the list shown to the parent, the names a route may use, and the providers a worker loads for its children
+today: the list shown to the parent, the names a route may use, and the providers a
+worker loads for its children
 (`childProfileProviders` in `host/capabilities.ts`). Without it, merging the namespaces
 would load every profile's provider, including metered ones, into worker sessions.
 
@@ -227,11 +273,10 @@ Hosted tool backends (`[hosted_tools]`) stay raw models. They are not agents.
 
 Every agent a session starts is a child: a separate session that runs a profile from
 its parent's delegation policy under the ceiling of its kind (`slice`, `explore` or
-`review`). The profile's `use` selection applies to it. `task` is the only tool that starts a child and
-`agent_wait` collects its report.
+`review`). The profile's `use` selection applies to it. `task` is the only tool that
+starts a child and `agent_wait` collects its report.
 
 ```toml
-# corral.toml
 [profiles.trace]
 harness = "pi"
 model = "openai-codex/gpt-6-luna"
@@ -293,9 +338,9 @@ What replaces each removed piece:
   routes. A profile with no `delegation` uses `[defaults].delegation`; with neither, only
   the keyword `default` is available. `extends` inherits the parent's policy like any
   other field.
-- **Policies live in `corral.toml`.** A policy names profiles and a profile names a
-  policy, so one file holds both and the engine checks every name when the config is
-  checked. `pi.toml` then holds no agent wiring.
+- **Policies are engine tables.** A policy names profiles and a profile names a policy,
+  so the engine checks every name when the config is checked, whichever file each is in.
+  The Pi inventory then holds no agent wiring.
 - **The role still filters.** Each role sees its policy's routes for the kinds it may
   start: Build all three, a worker `slice`, `review` and `explore`, chat `explore` and
   `review`. A reviewer starts none. A child never delegates, so a policy matters only for
@@ -328,7 +373,7 @@ Both routers keep their own rules and now name the same profiles.
   to a worker profile, after a dispatch override and a saved task override and before the
   project and workspace defaults (`resolve_worker_route`). A rule's profile is checked
   against the worker row of the eligibility table when the config is checked.
-- **Delegation routing** (`[[delegation.<name>.routes]]` in `corral.toml`) is the parent
+- **Delegation routing** (`[[delegation.<name>.routes]]`) is the parent
   model, in any role that delegates, judging an assignment against each route's `match`
   text in its profile's policy to pick a child kind and profile. A route's profile must
   be in that policy's `children` or be `default`.
@@ -394,7 +439,7 @@ from the snapshot, so "same name, different agent" is visible.
   `review_child = "review"`.
 - `acp_mode` becomes `mode`. Startup models become profiles named after the model,
   reusing an existing profile when one resolves identically.
-- `[build.delegation]` moves to `[delegation.main]` in `corral.toml` with its fields
+- `[build.delegation]` moves to `[delegation.main]` with its fields
   unchanged, and `[defaults] delegation = "main"` is set. Every profile then delegates as
   it does today; no profile gets a `delegation` field.
 - `[explore].model` and `[expert].model` each become a profile in that policy's `children`
@@ -438,6 +483,10 @@ Each phase lands on its own and leaves the system working.
 7. **App.** One Profiles screen showing kind, eligible jobs, what extends what and where
    each profile is used; every start sheet picks a profile first and offers overrides.
 
+8. **Files.** The merged config set, per-file `config.get` and `config.put`,
+   `config where`, file names in config problems and in the app. `pi.toml` moves into
+   `config/`. Check: one fixture resolves identically as one file and split into four.
+
 Rename `SummaryProfile` and `ResearchProfile` in whichever phase touches those files.
 
 ## 8. Open questions
@@ -447,7 +496,8 @@ Rename `SummaryProfile` and `ResearchProfile` in whichever phase touches those f
    it needs that binary to resolve children. Recommended: require it, and a bare session
    without it offers only `default` and says why. The alternative is a second resolver in
    TypeScript held to shared test vectors. Whether the two binaries always install together
-   is not confirmed.
+   is not confirmed. The merged config set raises the same need for the Pi host's own
+   tables.
 2. **Saving a raw model as a default.** The terminal startup picker saves a catalog model
    today. With `[startup].profile` it would save a profile. Recommended: the picker lists
    profiles first, a raw model remains a per-launch override, and "save as profile" creates
@@ -464,6 +514,9 @@ Rename `SummaryProfile` and `ResearchProfile` in whichever phase touches those f
 6. **No prompt text in a profile.** Recommended, not yet confirmed by the owner. The cost
    is that a per-model nudge has no home; if one proves necessary it returns as a field
    that applies to every child of that profile in every role.
+7. **File model.** Recommended and not yet confirmed: one merged set where files carry no
+   meaning. The alternative is fixed files, one per topic, which is less code in the app
+   but makes every later split a migration.
 
 ## Not audited
 
