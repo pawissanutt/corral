@@ -79,4 +79,12 @@ fn a_track_ends_at_now_and_tells_an_empty_record_from_none_yet() {
     let run = lanes[0].track.segments()[0].clone();
     assert_eq!((run.kind, run.from, run.to), (Kind::Run, 0.25, 1.0));
     assert_eq!(lanes[1].track, Track::Recorded(Vec::new()));
+
+    // A stale read still draws what it held, but no longer vouches for what it lacks.
+    for cache in feed.details.values_mut() {
+        cache.stale = true;
+    }
+    let (lanes, _) = super::lanes(&feed, &Scope::All);
+    assert_eq!(lanes[0].track.segments().len(), 1);
+    assert_eq!(lanes[1].track, Track::Unavailable);
 }

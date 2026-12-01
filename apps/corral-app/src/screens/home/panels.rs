@@ -177,7 +177,16 @@ fn track(form: Form, track: &home::Track) -> AnyElement {
                     .border_1()
                     .border_color(color(Token::Rule)),
             )
-            .children(track.segments().iter().map(span).collect::<Vec<_>>()),
+            // Instants first, so a brief span at the same minute stays drawn over its mark.
+            .children(
+                track
+                    .segments()
+                    .iter()
+                    .filter(|segment| segment.instant())
+                    .chain(track.segments().iter().filter(|segment| !segment.instant()))
+                    .map(span)
+                    .collect::<Vec<_>>(),
+            ),
     };
     tip(form, drawn, track.words().into()).into_element()
 }
@@ -185,17 +194,19 @@ fn track(form: Form, track: &home::Track) -> AnyElement {
 /// One span in its phase's shape.
 fn span(segment: &home::Segment) -> AnyElement {
     let ink = hue_ink(segment.hue());
-    if segment.brief() || instant(segment.kind) {
-        let ink = match segment.kind {
-            Kind::Idle => color(Token::Ink3),
-            _ => ink,
-        };
+    let (inset, fill, outline) = phase_shape(segment.kind);
+    if segment.instant() || segment.brief() {
+        // An instant stands taller than the band; a brief span keeps its phase's height.
+        let inset = if segment.instant() { 1.0 } else { inset };
         let mark = view()
             .absolute()
-            .top(px(1.0))
-            .bottom(px(1.0))
+            .top(px(inset))
+            .bottom(px(inset))
             .w(px(2.0))
-            .bg(ink);
+            .bg(match fill {
+                Fill::Quiet => color(Token::Ink3),
+                Fill::Ink | Fill::Ground => ink,
+            });
         // Past the middle the mark ends at its instant, so one at now stays inside the track.
         return if segment.from > 0.5 {
             mark.right(relative(1.0 - segment.from))
@@ -204,7 +215,6 @@ fn span(segment: &home::Segment) -> AnyElement {
         }
         .into_element();
     }
-    let (inset, fill, outline) = phase_shape(segment.kind);
     view()
         .absolute()
         .top(px(inset))
@@ -235,11 +245,6 @@ enum Outline {
     None,
     Solid,
     Dashed,
-}
-
-/// An instant phase is drawn as a mark whatever its recorded length.
-fn instant(kind: Kind) -> bool {
-    matches!(kind, Kind::Gate | Kind::Land | Kind::Drop | Kind::Reopen)
 }
 
 /// A lasting phase's inset from the track's top and bottom, its fill and its outline.
@@ -279,18 +284,21 @@ fn legend(form: Form, kinds: &[Kind], brief: bool) -> AnyElement {
         kind,
         label: String::new(),
     };
+    let mark = |kind: Kind| home::Segment {
+        from: 0.5,
+        to: 0.5,
+        ..whole(kind)
+    };
     let mut keys: Vec<AnyElement> = kinds
         .iter()
-        .filter(|kind| !instant(**kind))
+        .filter(|kind| !mark(**kind).instant())
         .map(|kind| swatch(whole(*kind), kind.label()))
         .collect();
-    if brief || kinds.iter().any(|kind| instant(*kind)) {
-        let mark = home::Segment {
-            from: 0.5,
-            to: 0.5,
-            ..whole(Kind::Gate)
-        };
-        keys.push(swatch(mark, "check, landing or brief span"));
+    if kinds.iter().any(|kind| mark(*kind).instant()) {
+        keys.push(swatch(mark(Kind::Gate), "check or landing"));
+    }
+    if brief {
+        keys.push(swatch(mark(Kind::Run), "too short to scale"));
     }
     view()
         .test_id("working-key")
@@ -326,7 +334,12 @@ fn cell_track(track: &home::Track) -> AnyElement {
     let mut cells: Vec<Option<Kind>> = vec![None; TRACK_CELLS];
     for segment in track.segments() {
         let first = ((segment.from * TRACK_CELLS as f32).floor() as usize).min(TRACK_CELLS - 1);
-        let last = ((segment.to * TRACK_CELLS as f32).ceil() as usize).max(first + 1);
+        // A span shorter than a Cell takes only the Cell it starts in, never two joined ones.
+        let last = if (segment.to - segment.from) * (TRACK_CELLS as f32) < 1.0 {
+            first + 1
+        } else {
+            ((segment.to * TRACK_CELLS as f32).ceil() as usize).max(first + 1)
+        };
         for cell in cells.iter_mut().take(last.min(TRACK_CELLS)).skip(first) {
             *cell = Some(segment.kind);
         }
