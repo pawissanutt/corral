@@ -211,8 +211,9 @@ fn pi_hosted_tools_form_saves_and_reopens_both_routes() {
         app.type_text(&format!("id:field-pi-hosted-tools-{tool}-model"), model)
             .unwrap();
     }
-    app.press("id:btn-pi-hosted-tools-save").unwrap();
-    app.wait_for("text:Hosted tools saved.").unwrap();
+    // The routes joined the configuration draft; the save bar sends them with the rest.
+    app.press("id:btn-config-save").unwrap();
+    app.wait_for("text:/Saved corral.toml/").unwrap();
     app.back().unwrap();
     app.back().unwrap();
     open_capability_sets(&mut app);

@@ -1,5 +1,11 @@
-//! One config's hosted tools (`[configs.<name>.hosted_tools]`), saved independently of the
-//! configuration draft through `config.pi_hosted_tools`, which names the config.
+//! One config's hosted tools (`[configs.<name>.hosted_tools]`): each route is a key of the
+//! configuration draft (`configs.<name>.hosted_tools.<web_search|image_gen>`), changed by a
+//! draft edit (`Editor::edit`, `editor/caps.rs`) and sent with Save, so it works for a set not
+//! saved yet. The panel's editor follows the draft (`Editor::follow_draft`) and keeps a route
+//! or model being typed until it is a valid selector; a route's models are listed under a
+//! saved config (`configs::models_listing`), typed when there is none. Reading and saving the
+//! routes through `config.pi_hosted_tools` (`sent`, `settle`, `change`) remains for the
+//! daemon's own answer.
 use corral_protocol::config::{
     CONFIG_CONFIGS_V1, PI_HOSTED_TOOLS_V1, PiHostedToolsChange, PiHostedToolsConfig,
 };
@@ -9,7 +15,7 @@ use crate::model::{
     daemon::{Feed, Operation},
 };
 
-pub const NOTE: &str = "For sessions of the profiles that use this config. Takes effect when a host starts or resumes.";
+pub const NOTE: &str = "For sessions of the profiles that use this config. Takes effect when a host starts or resumes. Changes join the draft and go out with Save.";
 
 /// Where the routes are saved, beside the panel's heading.
 pub fn table(config: &str) -> String {
@@ -44,12 +50,62 @@ pub struct Editor {
     just_saved: bool,
     /// Each tool's model list, by `Tool` index; kept across Save and Reload.
     pub models: [super::pi_hosted_tool_models::Discovery; 2],
-    /// The `[configs.<name>]` the routes belong to; empty until one is chosen, which corrald
-    /// refuses.
+    /// The saved `[configs.<name>]` models are listed under; empty when there is none, which
+    /// corrald refuses.
     pub config: String,
+    /// The routes the configuration draft holds, by `Tool` index, as last followed.
+    drafted: [Option<String>; 2],
 }
 
 impl Editor {
+    /// Follows the configuration draft's routes for the set, `listing` the saved config to list
+    /// models under (none: models are typed). A tool whose shown route and model still mean
+    /// the drafted value, or are being typed while the drafted value stands, keeps them; else
+    /// it shows the drafted value (a discard, a reload, an edit in File).
+    pub fn follow_draft(
+        &mut self,
+        listing: Option<String>,
+        web_search: Option<String>,
+        image_gen: Option<String>,
+    ) {
+        self.config = listing.clone().unwrap_or_default();
+        self.saved = listing.map(|_| PiHostedToolsConfig {
+            revision: String::new(),
+            web_search: web_search.clone(),
+            image_gen: image_gen.clone(),
+        });
+        for (tool, value) in [(Tool::Search, web_search), (Tool::Image, image_gen)] {
+            let index = tool as usize;
+            let means = self.draft[index].value(tool).ok();
+            let moved = self.drafted[index] != value;
+            if means.as_ref() != Some(&value) && (moved || means.is_some()) {
+                self.draft[index] = Selector::read(tool, value.as_deref());
+            }
+            self.drafted[index] = value;
+        }
+    }
+
+    /// The route `tool` shows, as its selector's provider word (`""` clears it).
+    pub fn tool_route(&self, tool: Tool) -> &'static str {
+        tool.routes()
+            .get(self.draft[tool as usize].route)
+            .map_or("", |route| route.0)
+    }
+
+    /// The draft edit for `tool` in `set` once the shown route and model are a valid selector
+    /// other than the drafted one; none while it is incomplete or unchanged.
+    pub fn edit(&self, set: &str, tool: Tool) -> Option<super::editor::Edit> {
+        let index = tool as usize;
+        let value = self.draft[index].value(tool).ok()?;
+        (value != self.drafted[index]).then(|| {
+            super::editor::Edit::Caps(super::editor::caps::Change::Hosted {
+                set: set.to_owned(),
+                tool: tool.key(),
+                selector: value,
+            })
+        })
+    }
+
     pub fn for_config(config: String) -> Self {
         Self {
             config,
@@ -180,6 +236,14 @@ impl Tool {
         }
     }
 
+    /// The key under `hosted_tools`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Search => "web_search",
+            Self::Image => "image_gen",
+        }
+    }
+
     pub fn id(self) -> &'static str {
         match self {
             Self::Search => "web-search",
@@ -307,6 +371,43 @@ mod tests {
                 .iter()
                 .all(|route| !route.0.starts_with("anthropic"))
         );
+    }
+
+    /// The panel edits the configuration draft: a route picked before its model is typed stays
+    /// shown without writing a half selector, a complete one is one draft edit, and a discard
+    /// (the drafted value moving back) shows the drafted route again.
+    #[test]
+    fn routes_join_the_draft_once_complete_and_follow_a_discard() {
+        use super::super::editor::{Edit, caps::Change};
+        let mut editor = Editor::default();
+        editor.follow_draft(None, Some("off".into()), None);
+        let search = Tool::Search as usize;
+        assert_eq!(
+            editor.draft[search].value(Tool::Search),
+            Ok(Some("off".into()))
+        );
+        assert_eq!(editor.edit("fresh", Tool::Search), None);
+
+        editor.draft[search] = Selector::read(Tool::Search, Some("openai"));
+        editor.draft[search].model.clear();
+        editor.follow_draft(None, Some("off".into()), None);
+        assert_eq!(editor.tool_route(Tool::Search), "openai");
+        assert_eq!(editor.edit("fresh", Tool::Search), None);
+
+        editor.draft[search].model = "gpt-search".into();
+        assert_eq!(
+            editor.edit("fresh", Tool::Search),
+            Some(Edit::Caps(Change::Hosted {
+                set: "fresh".into(),
+                tool: "web_search",
+                selector: Some("openai/gpt-search".into()),
+            }))
+        );
+        editor.follow_draft(None, Some("openai/gpt-search".into()), None);
+        assert_eq!(editor.edit("fresh", Tool::Search), None);
+        // Discard: the draft holds `off` again.
+        editor.follow_draft(None, Some("off".into()), None);
+        assert_eq!(editor.tool_route(Tool::Search), "off");
     }
 
     #[test]

@@ -17,7 +17,7 @@ pub mod inherit;
 pub mod kinds;
 pub mod labels;
 pub mod live;
-pub mod pi_app_startup;
+pub mod live_check;
 pub mod pi_hosted_tool_models;
 pub mod pi_hosted_tools;
 pub mod profiles;
@@ -26,6 +26,7 @@ pub mod qr;
 pub mod resolved;
 pub mod route_preview;
 pub mod routing;
+pub mod save_review;
 pub mod schedule;
 pub mod search;
 pub mod skills;
@@ -47,4 +48,6 @@ pub struct State {
     pub skill_fixture: skills::Fixture,
     /// Agents › Task routing's tester: its sample task and the draft's last route preview.
     pub route_tester: route_preview::Tester,
+    /// The live check of the configuration draft (`config.check`).
+    pub live_check: live_check::Check,
 }

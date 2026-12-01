@@ -349,6 +349,10 @@ fn config_label(keys: &[Option<&str>]) -> Option<Words> {
             Some("When off, only bundled skills load."),
         ),
         [Some("skills"), Some("user_dirs")] => ("User skill folders", None),
+        [Some("skills"), Some("disabled")] => (
+            "Switched-off skills",
+            Some("Skills this set does not load; the Skills switches edit this list."),
+        ),
         [Some("hosted_tools"), Some("web_search")] => (
             "Web search",
             Some("Choose a provider/model or turn the hosted tool off."),

@@ -2,15 +2,18 @@
 //! Overview lands; Agents (Who runs what, Profiles, Capability sets, Runtimes, Task routing)
 //! and Advanced (Limits and defaults, Artifacts, the File as text) choose a part with a sub-tab
 //! strip (the phone pushes a list of them, then the part); Projects, Automations and
-//! Extensions show their one part. A save bar is pinned under every Workspace section: what is
-//! unsaved, Save, Discard and Read again. A refused save leaves the draft and lists its reasons
-//! at the top, each naming a field a button to it (in its section and part; a syntax error's
-//! to File), and on the field itself. Over them the page says when the file changed elsewhere
-//! since it was read (with Read again) and when the file on disk does not parse (opening File).
-//! IDs: `tab-<agents|advanced>-<n>` for a section's parts, `settings-part-<sub>` for the
-//! phone's rows of them, `seg-config-<part>-<name>` for an entry, `btn-config-save`,
-//! `btn-config-discard`, `btn-config-reload`, `btn-config-reread`, `btn-config-reason-<n>`,
-//! `field-config-file`.
+//! Extensions show their one part. A save bar is pinned under every Workspace section
+//! (`config/save_bar.rs`): what is unsaved, Review, Discard, Save and Read again; Review shows
+//! the draft's diff per file (`config/review.rs`; the phone's page shows it in the part's
+//! place). A refused save leaves the draft and lists its reasons at the top, each naming a
+//! field a button to it (in its section and part; a syntax error's to File), and on the field
+//! itself; the live check's problems with the draft as it is now are listed apart
+//! (`config-check`), each also on its field. Over them the page says when the file changed
+//! elsewhere since it was read (with Read again) and when the file on disk does not parse
+//! (opening File). IDs: `tab-<agents|advanced>-<n>` for a section's parts,
+//! `settings-part-<sub>` for the phone's rows of them, `seg-config-<part>-<name>` for an entry,
+//! `btn-config-save`, `btn-config-discard`, `btn-config-reload`, `btn-config-review`,
+//! `btn-config-reread`, `btn-config-reason-<n>`, `btn-config-check-<n>`, `field-config-file`.
 
 use nsh_core::prelude::*;
 
@@ -24,6 +27,8 @@ mod schedule;
 mod configs;
 mod extensions;
 mod harnesses;
+mod review;
+mod save_bar;
 mod skills;
 use crate::model::settings::document::Path;
 use crate::model::settings::editor::{self, Edit, Part};
@@ -36,15 +41,11 @@ use crate::ui::composer::copyable_input;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with, tab_strip};
 use crate::ui::kit::notice::error;
-use crate::ui::kit::page::{body, measure, measured_bar, pane};
+use crate::ui::kit::page::{body, measure, pane};
 use crate::ui::kit::rows::list_row;
 use crate::ui::kit::text::h3;
 use crate::ui::term;
 use crate::ui::tokens::{FONT_MONO, FONT_TEXT, MEASURE_FORM, Token, color};
-
-/// The save bar's measure: the section's, with the 24 pt the bar and the body each pad their
-/// sides with, so Save stands under the section's left edge.
-const BAR_MEASURE: f32 = MEASURE_FORM + 2.0 * 24.0;
 
 /// Desktop and terminal: a Workspace section, scrolling over the save bar pinned under it.
 pub fn screen(app: AppState, section: SettingsSection) -> AnyElement {
@@ -62,7 +63,7 @@ pub fn screen(app: AppState, section: SettingsSection) -> AnyElement {
         .flex_1()
         .min_h(px(0.0))
         .child(body(app, "settings-body", content))
-        .child(save_bar(app))
+        .child(save_bar::bar(app))
         .into_element()
 }
 
@@ -70,31 +71,61 @@ pub fn screen(app: AppState, section: SettingsSection) -> AnyElement {
 /// of Agents' or Advanced's parts (each pushed in turn, `part_phone`), or the section's one part.
 pub fn phone(app: AppState, section: SettingsSection) -> PhonePage {
     open(app);
-    let (body, scroll) = match section {
-        SettingsSection::Overview => (super::overview::page(app), true),
-        section if Part::of(section).len() > 1 => (part_list(app, section), false),
-        section => (shown_part(app, section), true),
-    };
-    phone_page(app, section.label(), body, scroll)
+    let scroll = section == SettingsSection::Overview || Part::of(section).len() <= 1;
+    phone_page(
+        app,
+        section.label(),
+        move || match section {
+            SettingsSection::Overview => super::overview::page(app),
+            section if Part::of(section).len() > 1 => part_list(app, section),
+            section => shown_part(app, section),
+        },
+        scroll,
+    )
 }
 
 /// The phone's pushed part of Agents or Advanced, over the list of the section's parts.
 pub fn part_phone(app: AppState, part: Part) -> PhonePage {
     open(app);
-    phone_page(app, part.label(), shown_part(app, part.section()), true)
+    phone_page(
+        app,
+        part.label(),
+        move || shown_part(app, part.section()),
+        true,
+    )
 }
 
-fn phone_page(app: AppState, title: &str, body: AnyElement, scroll: bool) -> PhonePage {
+/// The phone's Workspace page: its content, or Review in its place while Review is open (in a
+/// scroll of its own on a page that does not scroll), and the save bar in place of the tabs.
+fn phone_page(
+    app: AppState,
+    title: &str,
+    content: impl Fn() -> AnyElement + 'static,
+    scrolls: bool,
+) -> PhonePage {
+    let reviewing = review::open(app);
+    let body = dynamic(move || {
+        if reviewing.get() {
+            let page = untracked(|| review::page(app));
+            return if scrolls {
+                page
+            } else {
+                scroll().flex_1().min_h(px(0.0)).child(page).into_element()
+            };
+        }
+        untracked(&content)
+    })
+    .into_element();
     PhonePage {
         title: title.to_owned(),
         body,
         trailing: None,
         bar: Some(PhoneBar {
             shown: computed(move || app.settings.with(|state| state.config.saved.is_some())),
-            view: save_bar(app),
+            view: save_bar::bar(app),
         }),
         ask: false,
-        scroll,
+        scroll: scrolls,
     }
 }
 
@@ -322,6 +353,12 @@ fn notices(app: AppState) -> AnyElement {
                 parts.push(error(app, &vec![span(problem)], again));
                 parts.push(space(app, 10.0));
             }
+            let (live, reasons): (Vec<_>, Vec<_>) =
+                reasons.into_iter().partition(|reason| reason.live);
+            if !live.is_empty() {
+                parts.push(checked(app, live));
+                parts.push(space(app, 10.0));
+            }
             if !reasons.is_empty() {
                 let mut lines: Vec<AnyElement> =
                     vec![cell(app, form::REFUSED, Token::Ink, true).into_element()];
@@ -348,9 +385,48 @@ fn notices(app: AppState) -> AnyElement {
     .into_element()
 }
 
+/// The live check's problems with the draft as it is now (`config-check`): those on a field a
+/// press to it (`btn-config-check-<n>`), the rest in words.
+fn checked(app: AppState, live: Vec<editor::Reason>) -> AnyElement {
+    let count = live.len();
+    let mut lines: Vec<AnyElement> = vec![
+        cell(
+            app,
+            format!(
+                "The live check found {} in the draft. Save is off until they are fixed.",
+                crate::model::settings::save_review::plural(count, "problem")
+            ),
+            Token::Ink,
+            true,
+        )
+        .into_element(),
+    ];
+    for (at, reason) in live.into_iter().enumerate() {
+        let line = reason
+            .line
+            .strip_prefix(editor::LIVE)
+            .unwrap_or(&reason.line)
+            .to_owned();
+        lines.push(match reason.at {
+            Some(path) => reason_press(app, format!("btn-config-check-{at}"), Some(path), line),
+            None => cell(app, line, Token::Fail, false).into_element(),
+        });
+    }
+    view()
+        .test_id("config-check")
+        .min_w(px(0.0))
+        .gap(px(4.0))
+        .children(lines)
+        .into_element()
+}
+
 /// A reason with a place: on a key, where it is and what is wrong, pressing it shows that
 /// field; at a line and column, pressing it shows the File.
 fn reason_button(app: AppState, at: usize, path: Option<Path>, line: String) -> AnyElement {
+    reason_press(app, format!("btn-config-reason-{at}"), path, line)
+}
+
+fn reason_press(app: AppState, id: String, path: Option<Path>, line: String) -> AnyElement {
     let label = match &path {
         Some(path) => format!("{}: {line}", form::place(path)),
         None => line,
@@ -361,7 +437,7 @@ fn reason_button(app: AppState, at: usize, path: Option<Path>, line: String) -> 
             app,
             label,
             ButtonKind::Quiet,
-            format!("btn-config-reason-{at}"),
+            id,
             move || match path.clone() {
                 Some(path) => app.act(app.settings, move |state, _| state.show_config(&path)),
                 None => app.show_part(Part::File),
@@ -672,85 +748,4 @@ fn file(app: AppState) -> AnyElement {
         .child(file_choice(app))
         .child(field)
         .into_element()
-}
-
-/// The save bar: Save, Discard and Read again, with what is unsaved beside them.
-fn save_bar(app: AppState) -> AnyElement {
-    let state = computed(move || {
-        app.settings.with(|state| {
-            let editor = &state.config;
-            let live = Live::of(editor);
-            (
-                editor.dirty(),
-                crate::model::settings::automation::save_blocked(
-                    app.automations_available(),
-                    editor.saved_view().as_deref(),
-                    &editor.view(),
-                ),
-                editor.waiting.is_some(),
-                editor.saved.is_some(),
-                form::status(editor, &live),
-            )
-        })
-    });
-    dynamic(move || {
-        let (dirty, automation_blocked, waiting, loaded, status) = state.get();
-        untracked(move || {
-            let wide = app.form == Form::Phone;
-            let action = |label: &'static str,
-                          kind: ButtonKind,
-                          id: &'static str,
-                          disabled: bool,
-                          run: fn(AppState)| {
-                button_with(
-                    app,
-                    label,
-                    kind,
-                    ButtonOptions {
-                        disabled,
-                        wide,
-                        // Ctrl+S saves from any field (`state::keys`); the terminal shows it.
-                        key_hint: (id == "btn-config-save" && app.form == Form::Terminal)
-                            .then_some("^S"),
-                        ..ButtonOptions::default()
-                    },
-                    id,
-                    move || run(app),
-                )
-            };
-            let actions = vec![
-                action(
-                    "Save",
-                    ButtonKind::Primary,
-                    "btn-config-save",
-                    !dirty || waiting || automation_blocked,
-                    |app| app.save_config(),
-                ),
-                action(
-                    "Discard",
-                    ButtonKind::Ghost,
-                    "btn-config-discard",
-                    !dirty || waiting,
-                    |app| app.act(app.settings, |state, _| state.discard_config()),
-                ),
-                action(
-                    "Read again",
-                    ButtonKind::Quiet,
-                    "btn-config-reload",
-                    dirty || waiting || !loaded,
-                    |app| app.act(app.settings, |state, _| state.reload_config()),
-                ),
-            ];
-            let words = text(if automation_blocked {
-                crate::model::settings::automation::UNAVAILABLE.into()
-            } else {
-                status
-            })
-            .test_id("config-status")
-            .number_of_lines(1u32)
-            .text_color(color(if dirty { Token::Ink } else { Token::Ink3 }));
-            measured_bar(app, BAR_MEASURE, actions, Some(words.into_element()))
-        })
-    })
-    .into_element()
 }

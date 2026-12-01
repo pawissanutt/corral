@@ -1,7 +1,8 @@
 //! The Workspace sections' requests and their one question: `config.get` and `config.put` go
 //! to corrald (or the sample preview's engine) under the editor's key, the answer settles the
 //! editor, the editor shows the part the navigation shows, and leaving the Workspace sections
-//! with unsaved edits asks once before they are dropped.
+//! with unsaved edits asks once before they are dropped. Save is not sent while the live check
+//! of the draft as it is now found problems (`state/live_check.rs`).
 
 use nsh_core::prelude::*;
 
@@ -35,32 +36,26 @@ impl AppState {
             ) {
                 return state.config_unsent(automation::UNAVAILABLE.into());
             }
+            // The live check found problems in the draft as it is now: corrald would refuse it.
+            let blocking = state.live_blocking();
+            if blocking > 0 {
+                return state.config_unsent(format!(
+                    "Not sent: {}.",
+                    crate::model::settings::live_check::fix_first(blocking)
+                ));
+            }
             state.save_config()
         });
     }
 
-    /// Sends a typed Pi preference operation, or answers it in the explicit fixture.
-    pub fn pi_hosted_tools(
-        &self,
-        request_id: String,
-        request: corral_protocol::config::PiHostedToolsRequest,
-    ) -> bool {
-        if !self.feed.with_untracked(|feed| {
-            feed.ready() && feed.capable(corral_protocol::config::PI_HOSTED_TOOLS_V1)
-        }) {
-            return false;
-        }
-        if self.fixture() {
-            self.feed.update(|feed| {
-                crate::model::preview::pi_hosted_tools(feed, Id::from(request_id), request);
-            });
-            true
-        } else {
-            requests::send(ClientRequest::PiHostedTools {
-                request_id,
-                request,
-            })
-        }
+    /// Opens Review over the Workspace section; `Review`'s press and the phone's.
+    pub fn open_review(&self) {
+        self.act(self.settings, |state, _| state.open_review());
+    }
+
+    /// Closes Review; the keyboard returns to the control that opened it (the screen's).
+    pub fn close_review(&self) {
+        self.act(self.settings, |state, _| state.close_review());
     }
 
     /// Asks corrald for a hosted tool route's models: `None` when this connection cannot list
@@ -294,13 +289,11 @@ impl AppState {
             || self.menus.get_untracked() > 0
             || self.sidebar_peek.get_untracked();
         !covered
-            && self
-                .nav
-                .with_untracked(|nav| {
-                    nav.pages.is_empty()
-                        && on_config(nav)
-                        && nav.settings_part() == Some(Part::Profiles)
-                })
+            && self.nav.with_untracked(|nav| {
+                nav.pages.is_empty()
+                    && on_config(nav)
+                    && nav.settings_part() == Some(Part::Profiles)
+            })
             && self.back_to_profiles()
     }
 }

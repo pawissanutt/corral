@@ -153,6 +153,7 @@ impl Editor {
             Edit::Rules(_) => key(&["routing"]),
             Edit::Route(name, _) => key(&["configs", name, "delegation"]),
             Edit::Startup(change) => change.key().0,
+            Edit::Caps(change) => change.key().0,
             Edit::Automation(change) => change.scope().0,
         };
         self.holder(&path)
@@ -163,7 +164,7 @@ impl Editor {
         self.holder(&Path::of(&[root]).0)
     }
 
-    pub(super) fn files_dirty(&self) -> bool {
+    pub(in crate::model::settings) fn files_dirty(&self) -> bool {
         self.files.iter().any(|file| file.saved != file.draft)
     }
 

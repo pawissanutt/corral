@@ -170,13 +170,13 @@ impl AppState {
                 corral_protocol::config::CONFIG_ROUTE_PREVIEW,
                 value(request),
             ),
-            ClientRequest::PiAppStartup {
+            ClientRequest::ConfigCheck {
                 request_id,
                 request,
             } => self.operation(
                 feed,
                 request_id,
-                corral_protocol::config::PI_APP_STARTUP,
+                corral_protocol::config::CONFIG_CHECK,
                 value(request),
             ),
             ClientRequest::Detail {

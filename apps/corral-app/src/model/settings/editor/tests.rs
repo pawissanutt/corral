@@ -55,6 +55,7 @@ fn moving_and_removing_rules_reindex_open_editor_raw_values_and_refusals() {
         at: Some(Path::rule(1, "profile")),
         line: String::new(),
         position: None,
+        live: false,
     });
     editor.rule_layout(&RuleEdit::Move(0, false), 2, 2);
     assert_eq!(editor.open_rule, Some(1));

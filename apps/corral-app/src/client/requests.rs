@@ -125,10 +125,10 @@ pub enum ClientRequest {
         request_id: String,
         request: corral_protocol::config::ConfigRoutePreviewRequest,
     },
-    /// The app-managed Ask/Chat and Build startup defaults (`config.pi_app_startup`).
-    PiAppStartup {
+    /// The live check of the configuration draft (`config.check`), read-only.
+    ConfigCheck {
         request_id: String,
-        request: corral_protocol::config::PiAppStartupRequest,
+        request: corral_protocol::config::ConfigCheckRequest,
     },
     /// Owner input to a session (`session.send`), kept in this device's outbox until corrald
     /// answered it; its command id is its input id and the key its reply is read under.

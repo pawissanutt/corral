@@ -1,160 +1,109 @@
-use corral_protocol::config::{PiHostedToolsChange, PiHostedToolsRequest};
+//! One capability set's hosted tools: each tool's route and model, read from the configuration
+//! draft and written to it (`configs.<set>.hosted_tools.<tool>`) once the shown route and model
+//! are a valid selector, so the save bar counts the change and Save sends it. A route's models
+//! are listed under a saved config (`configs::models_listing`); without one the model is typed.
+//! IDs: `btn-pi-hosted-tools-<tool>-route`, `seg-pi-hosted-tools-<tool>-<route>`,
+//! `field-pi-hosted-tools-<tool>-model` and the model picker's (`pi_hosted_tool_models.rs`).
+
 use nsh_core::prelude::*;
 
 use super::pi_hosted_tool_models as models;
-use super::{AppState, Token, button_row, cell, panel as boxed};
-use crate::client::requests;
-use crate::model::{
-    Id,
-    settings::pi_hosted_tool_models::listable,
-    settings::pi_hosted_tools::{Editor, NOTE, Tool, table, unavailable},
+use super::{AppState, Token, cell, panel as boxed};
+use crate::model::settings::{
+    configs, document,
+    pi_hosted_tools::{Editor, NOTE, Tool, table},
 };
-use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with};
+use crate::screens::settings::config_fields::edit;
 use crate::ui::kit::text::h3_flush;
 use crate::ui::kit::{button::menu_trigger, overlay::counted};
 use nsh_base::{menu, menu_item};
 
-fn send(app: AppState, editor: Signal<Editor>, change: Option<PiHostedToolsChange>) {
-    if app.feed.with_untracked(unavailable).is_some()
-        || editor.with_untracked(|editor| editor.pending().is_some())
-    {
-        return;
-    }
-    let request_id = requests::new_id();
-    let key = Id::from(request_id.clone());
-    let saving = change.is_some();
-    let config = editor.with_untracked(|editor| editor.config.clone());
-    let sent = app.pi_hosted_tools(request_id, PiHostedToolsRequest { config, change });
-    editor.update(|editor| editor.sent(key, saving, sent));
+/// The routes the draft holds for `set` and the saved config to list models under.
+fn drafted(app: AppState, set: &str) -> (Option<String>, Option<String>, Option<String>) {
+    app.settings.with(|state| {
+        let listing = configs::models_listing(&state.config, set);
+        let Ok(doc) = document::parse(&state.config.view()) else {
+            return (listing, None, None);
+        };
+        (
+            listing,
+            configs::hosted_route(&doc, set, Tool::Search.key()),
+            configs::hosted_route(&doc, set, Tool::Image.key()),
+        )
+    })
 }
 
-/// The hosted tools of the saved config `config`, which every request names; mounted again
-/// for another config.
-pub(in crate::screens::settings::config) fn panel(app: AppState, config: String) -> AnyElement {
-    let heading = table(&config);
-    let editor = signal(Editor::for_config(config.clone()));
-    let reason = computed(move || app.feed.with(unavailable));
-    // Another source, store, enrolment or capability set starts over: a draft or a list read
-    // from one daemon never reaches another, and replies to the old one are dropped.
-    let source = computed(move || {
-        let data = app.data.get();
-        app.feed.with(|feed| {
-            (
-                data,
-                unavailable(feed),
-                feed.store.clone(),
-                feed.session
-                    .as_ref()
-                    .map(|session| session.device.id.clone()),
-                listable(feed),
-            )
-        })
-    });
+/// The hosted tools of the set `set`; mounted again for another set.
+pub(in crate::screens::settings::config) fn panel(app: AppState, set: String) -> AnyElement {
+    let heading = table(&set);
+    let editor = signal(Editor::for_config(String::new()));
+    let followed = set.clone();
+    let draft = computed(move || drafted(app, &followed));
+    // What the editor showed after it last followed the draft: a change since is the owner's.
+    let shown = signal(editor.with_untracked(|editor| editor.draft.clone()));
     effect(move || {
-        let ready = source.with(|source| source.1.is_none());
+        let (listing, web_search, image_gen) = draft.get();
         untracked(|| {
-            editor.set(Editor::for_config(config.clone()));
-            if ready {
-                send(app, editor, None);
+            editor.update(|editor| editor.follow_draft(listing, web_search, image_gen));
+            shown.set(editor.with(|editor| editor.draft.clone()));
+        });
+    });
+    let pushed = set.clone();
+    effect(move || {
+        let now = editor.with(|editor| editor.draft.clone());
+        if untracked(|| shown.get()) == now {
+            return;
+        }
+        untracked(|| {
+            shown.set(now);
+            for tool in [Tool::Search, Tool::Image] {
+                if let Some(change) = editor.with(|editor| editor.edit(&pushed, tool)) {
+                    edit(app, change);
+                }
             }
         });
     });
-    effect(move || {
-        let Some(key) = editor.with(|editor| editor.pending().cloned()) else {
-            return;
-        };
-        let reply = app
-            .feed
-            .with(|feed| feed.operations.get(&key).filter(|op| !op.loading).cloned());
-        if let Some(reply) = reply {
-            editor.update(|editor| editor.settle(reply));
-            // A save changed the configuration set: the editor reads it again unless it
-            // holds unsaved edits, which then hear that the file changed elsewhere.
-            if !app.automation_preview() && editor.with_untracked(Editor::just_saved) {
-                untracked(|| app.act(app.settings, |state, _| state.reload_config()));
-            }
-        }
-    });
     models::settle(app, editor);
-    let body = dynamic(move || {
-        if let Some(reason) = reason.get() {
-            return cell(app, reason, Token::Ink3, false).into_element();
-        }
-        untracked(|| {
-            let loaded = computed(move || editor.with(|editor| editor.saved.is_some()));
-            let field = dynamic(move || {
-                if !loaded.get() {
-                    return view().into_element();
-                }
-                untracked(|| {
-                    view()
-                        .child(tool_row(app, editor, Tool::Search))
-                        .child(tool_row(app, editor, Tool::Image))
-                        .into_element()
-                })
-            });
-            let status = dynamic(move || {
-                let (note, error) = editor.with(Editor::status);
-                cell(
-                    app,
-                    note,
-                    if error { Token::Held } else { Token::Ink2 },
-                    false,
-                )
-                .into_element()
-            });
-            let controls = dynamic(move || {
-                let (waiting, can_save) =
-                    editor.with(|editor| (editor.pending().is_some(), editor.change().is_some()));
-                untracked(|| {
-                    button_row(
-                        app,
-                        vec![
-                            button_with(
-                                app,
-                                "Save hosted tools",
-                                ButtonKind::Primary,
-                                ButtonOptions {
-                                    disabled: !can_save,
-                                    ..Default::default()
-                                },
-                                "btn-pi-hosted-tools-save",
-                                move || {
-                                    let change = editor.with_untracked(Editor::change);
-                                    if change.is_some() {
-                                        send(app, editor, change);
-                                    }
-                                },
-                            ),
-                            button_with(
-                                app,
-                                "Reload",
-                                ButtonKind::Ghost,
-                                ButtonOptions {
-                                    disabled: waiting,
-                                    ..Default::default()
-                                },
-                                "btn-pi-hosted-tools-reload",
-                                move || send(app, editor, None),
-                            ),
-                        ],
-                    )
-                })
-            });
-            view()
-                .min_w(px(0.0))
-                .child(field)
-                .child(status)
-                .child(controls)
-                .into_element()
+    // A refusal's or the live check's words about either route.
+    let keys = [Tool::Search, Tool::Image].map(|tool| {
+        configs::path(
+            &set,
+            &[
+                crate::model::settings::editor::caps::HOSTED_TOOLS,
+                tool.key(),
+            ],
+        )
+    });
+    let marks = computed(move || {
+        app.settings.with(|state| {
+            keys.iter()
+                .flat_map(|key| state.config.reasons_at(key).map(str::to_owned))
+                .collect::<Vec<_>>()
         })
     });
     boxed(
         app,
         vec![
-            h3_flush(app, "Hosted tools", Some(heading.into())),
+            h3_flush(app, "Hosted tools", Some(heading)),
             cell(app, NOTE, Token::Ink3, false).into_element(),
-            body.into_element(),
+            view()
+                .min_w(px(0.0))
+                .child(tool_row(app, editor, Tool::Search))
+                .child(tool_row(app, editor, Tool::Image))
+                .into_element(),
+            dynamic(move || {
+                let marks = marks.get();
+                untracked(move || {
+                    view()
+                        .children(
+                            marks
+                                .into_iter()
+                                .map(|line| cell(app, line, Token::Fail, false).into_element()),
+                        )
+                        .into_element()
+                })
+            })
+            .into_element(),
         ],
     )
 }

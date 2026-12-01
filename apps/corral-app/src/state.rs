@@ -17,6 +17,7 @@ mod help;
 mod inbox;
 mod keys;
 mod live;
+mod live_check;
 mod ops;
 mod palette;
 mod pane;
@@ -417,6 +418,7 @@ impl AppState {
         app.follow_agents();
         app.follow_dock();
         app.settle_config();
+        app.follow_live_check();
         skills::settle(app);
         app.follow_cached_feed();
         app.watch_device_receipts();

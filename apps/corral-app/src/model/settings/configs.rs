@@ -4,8 +4,11 @@
 //! (`configs.main.delegation.children`, `configs.main.delegation.routes[0].profile`); the
 //! listing says which profiles use each set, what it extends, its MCP servers, children and
 //! delegation hints (the `delegation.routes`, which the parent agent reads: guidance, not
-//! rules). Skills and hosted tools act on the chosen set once it is saved, under
-//! `config.configs.v1`.
+//! rules). Skills switches and hosted tools routes are draft edits of the set's `skills` and
+//! `hosted_tools` keys (`editor/caps.rs`), sent with Save, under `config.configs.v1`; listing
+//! the skills and a route's models still asks corrald, naming a saved config
+//! (`skills_listing`, `models_listing`). A set without delegation gets one with
+//! `RouteEdit::AddDelegation`.
 
 use corral_protocol::config::CONFIG_CONFIGS_V1;
 use corral_types::ConfigProblem;
@@ -13,6 +16,7 @@ use serde_json::Value as Json;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 
 use super::document::{self, Path, Seg};
+use super::editor::caps::{HOSTED_TOOLS, SKILLS};
 use super::editor::{Editor, Part};
 use super::form::{Field, Group, Kind};
 use crate::model::daemon::Feed;
@@ -21,13 +25,15 @@ pub const ROOT: &str = "configs";
 pub const NOTE: &str = "A capability set is which MCP servers, skills, hosted tools and children a Pi profile gets. A profile without one gets none of them.";
 pub const EMPTY: &str =
     "No capability sets: no profile uses MCP servers, user skills, hosted tools or children.";
-/// Under a set the daemon has not saved yet, where its skills and hosted tools would be.
-pub const UNSAVED: &str = "Save to set skills and hosted tools for a new set.";
+/// Under a set whose skills cannot be listed yet: no saved config has its skill folders.
+pub const UNLISTED: &str = "Skills list once this set is saved: no saved capability set has its skill folders (skills.user_dirs) yet. Its switches still edit the draft.";
 /// Above a set's delegation hints, which are not matched by the engine.
 pub const HINTS: &str = "Delegation hints";
 pub const HINTS_NOTE: &str = "The parent agent reads these in order; they are guidance, not rules.";
 /// Where a set has no `delegation` table.
 pub const NO_DELEGATION: &str = "No delegation table: sessions with this set get no task tool.";
+/// The button beside it, which adds an empty one.
+pub const ADD_DELEGATION: &str = "Add delegation";
 pub const TOO_OLD: &str =
     "This daemon is too old for per-config skills and hosted tools. Update corrald.";
 
@@ -44,10 +50,15 @@ fn label(key: &str) -> &'static str {
     match key {
         "extends" => "Extends",
         "mcp" => "MCP servers",
-        "children" => "Children",
+        "children" => "Child profiles",
         "default_child" => "Default child",
-        "review_child" => "Review child",
-        "mode" => "Delegation mode",
+        "review_child" => "Reviewer child",
+        "mode" => "Delegation style",
+        "skills" => "Skills",
+        "disabled" => "Switched-off skills",
+        "hosted_tools" => "Hosted tools",
+        "web_search" => "Web search",
+        "image_gen" => "Image generation",
         "match" => "Hint: when",
         "kind" => "Hint kind",
         "profile" => "Hint profile",
@@ -77,9 +88,11 @@ pub fn route(name: &str, index: usize, key: &str) -> Path {
     path
 }
 
-/// Whether the set has a `delegation` table; without one its sessions get no `task` tool.
+/// Whether the set has a `delegation` table, its own or the one it extends (inherited whole);
+/// without one its sessions get no `task` tool.
 pub fn has_delegation(doc: &DocumentMut, name: &str) -> bool {
-    document::get(doc, &path(name, &["delegation"])).is_some_and(Item::is_table_like)
+    super::resolved::config_item(doc, name, "delegation")
+        .is_some_and(|(_, item)| item.is_table_like())
 }
 
 pub fn route_count(doc: &DocumentMut, name: &str) -> usize {
@@ -96,9 +109,20 @@ pub enum RouteEdit {
     /// A route after the others: an explore route to the default child, its text still blank.
     Add,
     Remove(usize),
+    /// An empty `delegation` table for a set that has none (its header shown though empty), so
+    /// its sessions get the `task` tool.
+    AddDelegation,
 }
 
 pub fn edit_routes(doc: &mut DocumentMut, name: &str, edit: &RouteEdit) {
+    if *edit == RouteEdit::AddDelegation {
+        if document::get(doc, &path(name, &["delegation"])).is_none()
+            && let Some(set) = document::table_mut(doc.as_table_mut(), &path(name, &[]).0, true)
+        {
+            set.insert("delegation", Item::Table(Table::new()));
+        }
+        return;
+    }
     let Some(delegation) =
         document::table_mut(doc.as_table_mut(), &path(name, &["delegation"]).0, true)
     else {
@@ -136,6 +160,7 @@ pub fn edit_routes(doc: &mut DocumentMut, name: &str, edit: &RouteEdit) {
             }
             _ => {}
         },
+        RouteEdit::AddDelegation => {}
     }
 }
 
@@ -214,7 +239,7 @@ pub fn groups(doc: &DocumentMut, name: &str) -> Vec<Group> {
                         "default_child",
                         "One of the children; unset, a route or the parent names one.",
                     ),
-                    "Children",
+                    "Child profiles",
                     children.clone(),
                 ),
                 offer(
@@ -223,7 +248,7 @@ pub fn groups(doc: &DocumentMut, name: &str) -> Vec<Group> {
                         "review_child",
                         "One of the children, asked for reviews.",
                     ),
-                    "Children",
+                    "Child profiles",
                     children,
                 ),
                 offer(
@@ -256,7 +281,7 @@ pub fn groups(doc: &DocumentMut, name: &str) -> Vec<Group> {
                 ),
                 offer(
                     text(at("profile"), "profile", "One of the children, or default."),
-                    "Children",
+                    "Child profiles",
                     targets.clone(),
                 ),
                 offer(
@@ -280,6 +305,12 @@ pub fn anchors(doc: &DocumentMut) -> Vec<Path> {
     for name in document::names(doc, ROOT) {
         anchors.push(path(&name, &[]));
         anchors.extend(KEYS.iter().map(|key| path(&name, &[key])));
+        anchors.push(path(&name, &[SKILLS, "disabled"]));
+        anchors.extend(
+            ["web_search", "image_gen"]
+                .iter()
+                .map(|key| path(&name, &[HOSTED_TOOLS, key])),
+        );
         anchors.extend(
             DELEGATION_KEYS
                 .iter()
@@ -326,6 +357,72 @@ pub fn saved_choice(editor: &Editor) -> Option<String> {
     let name = chosen(editor)?;
     let saved = editor.saved_view()?;
     names(&saved).contains(&name).then_some(name)
+}
+
+/// The value `set` has at `section.key`, its own section or the one it inherits whole.
+fn effective<'a>(doc: &'a DocumentMut, set: &'a str, section: &str, key: &str) -> Option<&'a Item> {
+    super::resolved::config_item(doc, set, section)?
+        .1
+        .as_table_like()?
+        .get(key)
+}
+
+/// The skills `set` turns off in the draft (`skills.disabled`, its own or inherited).
+pub fn disabled_skills(doc: &DocumentMut, set: &str) -> Vec<String> {
+    document::lines(effective(doc, set, SKILLS, "disabled"))
+}
+
+/// A hosted tool's route in the draft (`hosted_tools.<tool>`, its own or inherited).
+pub fn hosted_route(doc: &DocumentMut, set: &str, tool: &str) -> Option<String> {
+    effective(doc, set, HOSTED_TOOLS, tool)
+        .and_then(Item::as_str)
+        .map(str::to_owned)
+}
+
+/// The skill folders `set` adds (`skills.user_dirs`), which with the project decide what the
+/// catalog lists.
+fn user_dirs(doc: &DocumentMut, set: &str) -> Vec<String> {
+    document::lines(effective(doc, set, SKILLS, "user_dirs"))
+}
+
+/// The saved configs, the one `set` extends first, then the rest in order.
+fn saved_candidates(
+    editor: &Editor,
+    set: &str,
+    draft: &DocumentMut,
+) -> Option<(DocumentMut, Vec<String>)> {
+    let saved = document::parse(&editor.saved_view()?).ok()?;
+    let mut names = document::names(&saved, ROOT);
+    let parent = document::get(draft, &path(set, &["extends"])).and_then(Item::as_str);
+    for first in [parent, Some(set)].into_iter().flatten() {
+        if let Some(at) = names.iter().position(|name| name == first) {
+            let name = names.remove(at);
+            names.insert(0, name);
+        }
+    }
+    Some((saved, names))
+}
+
+/// The saved config to list `set`'s skills against: corrald lists only a config it has saved,
+/// and the list depends on nothing of it but its skill folders, so the set itself when saved
+/// with the folders it has in the draft, else a saved config with the same folders (the one it
+/// extends first); none when no saved config has them. Which skills are on is read from the
+/// draft, not the list.
+pub fn skills_listing(editor: &Editor, set: &str) -> Option<String> {
+    let draft = document::parse(&editor.view()).ok()?;
+    let wanted = user_dirs(&draft, set);
+    let (saved, names) = saved_candidates(editor, set, &draft)?;
+    names
+        .into_iter()
+        .find(|name| user_dirs(&saved, name) == wanted)
+}
+
+/// The saved config to list a hosted tool's models under: the list depends only on the host's
+/// provider login, and corrald asks for a config it knows; the set itself when saved, else the
+/// one it extends, else the first saved.
+pub fn models_listing(editor: &Editor, set: &str) -> Option<String> {
+    let draft = document::parse(&editor.view()).ok()?;
+    saved_candidates(editor, set, &draft)?.1.into_iter().next()
 }
 
 fn names(text: &str) -> Vec<String> {

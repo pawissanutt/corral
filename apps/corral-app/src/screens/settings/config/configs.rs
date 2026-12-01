@@ -3,8 +3,9 @@
 //! delegation hints (`config-summary-<name>`); the chosen set's keys through the document
 //! form, then its Delegation hints (`config-hints-note`; a set without a `delegation` table
 //! says it gets no `task` tool, `config-no-delegation`), a hint removed with
-//! `btn-config-route-remove-<n>` and added with `btn-config-route-add`; then, once corrald has
-//! the set saved, its skills and hosted tools (`config-panels`), each request naming it.
+//! `btn-config-route-remove-<n>` and added with `btn-config-route-add`; a set without
+//! delegation gets an empty table with `btn-config-add-delegation`; then its skills and hosted
+//! tools (`config-panels`), edits of the draft like the rest, saved or not.
 
 use nsh_core::prelude::*;
 
@@ -140,18 +141,19 @@ fn summaries(app: AppState) -> AnyElement {
     .into_element()
 }
 
-/// The sentence for a set with no `delegation` table (its sessions get no `task` tool), read
-/// from the draft as it is typed; nothing once the table exists. There is no Add action: the
-/// form has no edit that creates the table on its own, and typing in a field above makes it.
+/// The sentence for a set with no `delegation` table (its sessions get no `task` tool) with
+/// Add delegation beside it, read from the draft as it is typed; nothing once the table exists.
 fn no_delegation(app: AppState, name: String) -> AnyElement {
+    let read = name.clone();
     let missing = computed(move || {
         app.settings.with(|state| {
             document::parse(&state.config.view())
-                .is_ok_and(|doc| !configs::has_delegation(&doc, &name))
+                .is_ok_and(|doc| !configs::has_delegation(&doc, &read))
         })
     });
     dynamic(move || {
         let missing = missing.get();
+        let name = name.clone();
         untracked(move || {
             let mut parts = Vec::new();
             if missing {
@@ -160,46 +162,47 @@ fn no_delegation(app: AppState, name: String) -> AnyElement {
                         .test_id("config-no-delegation")
                         .into_element(),
                 );
+                parts.push(route_button(
+                    app,
+                    configs::ADD_DELEGATION.into(),
+                    "btn-config-add-delegation".into(),
+                    false,
+                    Edit::Route(name, RouteEdit::AddDelegation),
+                ));
             }
-            view().min_w(px(0.0)).children(parts).into_element()
+            view()
+                .min_w(px(0.0))
+                .gap(px(4.0))
+                .children(parts)
+                .into_element()
         })
     })
     .into_element()
 }
 
-/// The chosen set's skills and hosted tools, mounted again for another set; a set corrald has
-/// not saved, or a daemon without per-config settings, says why instead.
+/// The chosen set's skills and hosted tools, saved or not, mounted again for another set; a
+/// daemon without per-config settings says why instead.
 pub(super) fn panels(app: AppState) -> AnyElement {
-    let chosen = computed(move || {
-        app.settings.with(|state| {
-            (
-                configs::chosen(&state.config),
-                configs::saved_choice(&state.config),
-            )
-        })
-    });
+    let chosen = computed(move || app.settings.with(|state| configs::chosen(&state.config)));
     let too_old = computed(move || app.feed.with(configs::too_old));
     dynamic(move || {
-        let (chosen, saved) = chosen.get();
+        let chosen = chosen.get();
         let too_old = too_old.get();
         untracked(move || {
             let mut parts = Vec::new();
-            if chosen.is_some() {
+            if let Some(name) = chosen {
                 parts.push(space(app, 16.0));
-                match (too_old, saved) {
-                    (Some(reason), _) => {
+                match too_old {
+                    Some(reason) => {
                         parts.push(cell(app, reason, Token::Ink3, false).into_element());
                     }
-                    (None, None) => {
-                        parts.push(cell(app, configs::UNSAVED, Token::Ink3, false).into_element());
-                    }
-                    (None, Some(name)) => {
+                    None => {
                         parts.push(h3_flush(
                             app,
                             "Skills",
-                            Some(format!("configs.{name}.skills").into()),
+                            Some(format!("configs.{name}.skills")),
                         ));
-                        parts.push(skills::panel(app));
+                        parts.push(skills::panel(app, name.clone()));
                         parts.push(space(app, 16.0));
                         parts.push(pi_hosted_tools::panel(app, name));
                     }

@@ -164,6 +164,8 @@ pub struct Reason {
     pub at: Option<Path>,
     pub line: String,
     pub position: Option<(usize, usize)>,
+    /// Found by the live check of the draft (`editor/live.rs`), not by a refused save.
+    pub live: bool,
 }
 
 /// How a typed field's text becomes a value.
@@ -199,6 +201,8 @@ pub enum Edit {
     Automation(super::automation::Change),
     /// Who runs what's edits a text edit cannot make: an explicit empty string, a review child.
     Startup(startup::Change),
+    /// A capability set's skill switch or hosted tool route (`editor/caps.rs`).
+    Caps(caps::Change),
     /// The whole file, from the plain-text view.
     File(String),
 }
@@ -247,6 +251,8 @@ pub struct Editor {
     pub files: Vec<SetFile>,
     /// The file the File part shows; none for corral.toml.
     pub file: Option<String>,
+    /// The file Review shows while it is open (`editor/review.rs`).
+    pub review: Option<String>,
 }
 
 impl Editor {
@@ -409,6 +415,7 @@ impl Editor {
             Edit::Route(name, edit) => self.route(&mut doc, name, edit),
             Edit::Automation(change) => super::automation::apply(&mut doc, change),
             Edit::Startup(change) => startup::apply(&mut doc, change),
+            Edit::Caps(change) => caps::apply(&mut doc, change),
             Edit::File(_) => {}
         }
         *self.text_mut(target) = doc.to_string();
@@ -473,6 +480,9 @@ impl Editor {
         use super::configs::{RouteEdit, edit_routes, route, route_count};
         edit_routes(doc, name, edit);
         match edit {
+            RouteEdit::AddDelegation => {
+                self.added = Some(super::configs::path(name, &["delegation", "children"]))
+            }
             RouteEdit::Add => {
                 let last = route_count(doc, name).saturating_sub(1);
                 self.added = Some(route(name, last, "match"));
@@ -527,6 +537,7 @@ impl Editor {
                 at: None,
                 line: refusal.reason.clone(),
                 position: None,
+                live: false,
             }];
             return;
         };
@@ -553,6 +564,7 @@ fn place(problem: &ConfigProblem, anchors: &[Path]) -> Reason {
             at: None,
             line: format!("{at}, column {column}: {}", problem.message),
             position: Some((line, column)),
+            live: false,
         };
     }
     // A problem in one file of a set says which.
@@ -565,6 +577,7 @@ fn place(problem: &ConfigProblem, anchors: &[Path]) -> Reason {
             at: None,
             line: message,
             position: None,
+            live: false,
         };
     };
     let found = anchors
@@ -583,11 +596,13 @@ fn place(problem: &ConfigProblem, anchors: &[Path]) -> Reason {
                 below => format!("{below}: {message}"),
             },
             position: None,
+            live: false,
         },
         None => Reason {
             at: None,
             line: format!("{key}: {message}"),
             position: None,
+            live: false,
         },
     }
 }
@@ -703,6 +718,7 @@ impl State {
                     | Edit::List(path, _)
                     | Edit::Pair(path, ..) => Some(path.clone()),
                     Edit::Startup(change) => Some(change.key()),
+                    Edit::Caps(change) => Some(change.key()),
                     _ => None,
                 };
                 if let Some(path) = changed {
@@ -773,6 +789,7 @@ impl State {
         self.config.focus_path = None;
         self.config.profile_focus = false;
         self.config.open_rule = None;
+        self.config.review = None;
         Vec::new()
     }
 
@@ -864,10 +881,14 @@ pub fn on_disk(problem: &ConfigProblem) -> String {
     }
 }
 
+pub mod caps;
 mod files;
+mod live;
 mod rename;
+mod review;
 pub mod startup;
 pub use files::{MAIN, SetFile};
+pub use live::LIVE;
 
 #[cfg(test)]
 mod tests;

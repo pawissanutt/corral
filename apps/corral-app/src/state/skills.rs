@@ -1,5 +1,6 @@
 //! Source-bound skill requests and replies, independent of the mounted Settings tab. Every
-//! request names the config Settings › Configuration › Configs shows.
+//! request names the saved config the set's skills are listed against (`skills::context`);
+//! switching a skill is a draft edit (`skills::switch`), not a request.
 use super::AppState;
 use crate::client::requests::{self, ClientRequest};
 use crate::model::{
@@ -65,12 +66,6 @@ fn send(app: AppState, ctx: &Context, action: impl FnOnce(&mut Editor) -> Option
     });
 }
 
-/// A switched skill changed the configuration set: the editor reads it again unless it holds
-/// unsaved edits, which then hear that the file changed elsewhere.
-fn reread_config(app: AppState) {
-    app.act(app.settings, |state, _| state.reload_config());
-}
-
 pub(crate) fn list(app: AppState, ctx: &Context) {
     send(app, ctx, |editor| editor.list(ctx));
 }
@@ -83,10 +78,6 @@ pub(crate) fn save(app: AppState, ctx: &Context) {
     send(app, ctx, |editor| editor.save(ctx));
 }
 
-pub(crate) fn toggle(app: AppState, ctx: &Context) {
-    send(app, ctx, |editor| editor.toggle(ctx));
-}
-
 pub(super) fn settle(app: AppState) {
     let reason = computed(move || app.feed.with(skills::unavailable));
     effect(move || {
@@ -95,33 +86,25 @@ pub(super) fn settle(app: AppState) {
                 .skills
                 .iter()
                 .filter_map(|(ctx, editor)| {
-                    let (key, request) = editor.pending.as_ref()?;
-                    Some((
-                        ctx.clone(),
-                        key.clone(),
-                        matches!(request, Request::Toggle(_)),
-                    ))
+                    let (key, _) = editor.pending.as_ref()?;
+                    Some((ctx.clone(), key.clone()))
                 })
                 .collect()
         });
         let replies = app.feed.with(|feed| {
             pending
                 .into_iter()
-                .map(|(ctx, key, toggle)| {
+                .map(|(ctx, key)| {
                     let reply = feed.operations.get(&key).filter(|op| !op.loading).cloned();
-                    (ctx, reply, toggle)
+                    (ctx, reply)
                 })
                 .collect::<Vec<_>>()
         });
         let unavailable = reason.get();
         untracked(|| {
-            for (ctx, reply, toggle) in replies {
+            for (ctx, reply) in replies {
                 if let Some(reply) = reply {
-                    let switched = toggle && reply.error.is_none();
                     edit(app, &ctx, |editor| editor.settle(reply));
-                    if switched {
-                        reread_config(app);
-                    }
                 } else if unavailable.is_some() {
                     edit(app, &ctx, |editor| {
                         editor.failed("Connection interrupted. Read again before retrying; unsaved Markdown is kept.".into())

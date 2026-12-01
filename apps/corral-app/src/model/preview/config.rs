@@ -2,9 +2,12 @@
 //! its revision, and `config.put` checks a candidate as corrald's engine does for the sample's
 //! keys, refusing with one problem per key (or a syntax error at its line and column) and
 //! leaving the text unchanged, or replaces it and re-projects the settings and project rows
-//! from it.
+//! from it; `config.check` runs the same check on a draft and changes nothing.
 
-use corral_protocol::config::{ConfigRoutePreview, ConfigRoutePreviewRequest};
+use corral_protocol::config::{
+    ConfigCheck, ConfigCheckProblem, ConfigCheckRequest, ConfigRoutePreview,
+    ConfigRoutePreviewRequest,
+};
 use corral_protocol::rows::{ExtensionHealth, SettingsSnapshot};
 use corral_types::{ConfigProblem, Refusal};
 use serde_json::{Map, Value, json};
@@ -314,6 +317,41 @@ pub fn config(feed: &mut Feed, key: &Id, put: Option<&str>) {
                     message: refusal.reason.clone(),
                 }),
             refusal,
+        },
+    );
+}
+
+/// Answers `config.check` under `key` with the check `config.put` runs (`check`), changing
+/// nothing: every problem named by its key, a syntax error with its line and column in its
+/// words. The sample set is corral.toml alone, so only its draft is checked.
+pub fn config_check(feed: &mut Feed, key: &Id, request: &ConfigCheckRequest) {
+    let problems: Vec<ConfigCheckProblem> = check(&request.toml)
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|problem| ConfigCheckProblem {
+            message: match (problem.line, problem.column) {
+                (Some(line), Some(column)) => {
+                    format!("line {line}, column {column}: {}", problem.message)
+                }
+                _ => problem.message,
+            },
+            file: problem.file,
+            key: problem.key,
+        })
+        .collect();
+    let answer = ConfigCheck {
+        ok: problems.is_empty(),
+        problems,
+    };
+    feed.operations.insert(
+        key.clone(),
+        Operation {
+            method: corral_protocol::config::CONFIG_CHECK.into(),
+            loading: false,
+            value: serde_json::to_value(answer).ok(),
+            error: None,
+            refusal: None,
         },
     );
 }

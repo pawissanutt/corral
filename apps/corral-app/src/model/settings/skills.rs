@@ -1,5 +1,10 @@
-//! Skill Markdown and workspace switches use independent revisions. Drafts belong to a
-//! store and a project context; changing tabs or sources does not send or discard them.
+//! A capability set's skills: corrald lists them (`config.pi_skills`, naming a saved config
+//! with the set's skill folders, `configs::skills_listing`) and serves each SKILL.md; which
+//! are on is the set's `skills.disabled` in the configuration draft, switched by a draft edit
+//! (`switch`, `editor/caps.rs`) that Save sends, so it works for a set not saved yet. Saving a
+//! SKILL.md writes the skill file at once under its own revision, not the configuration.
+//! Markdown drafts belong to a store and a project context; changing tabs or sources does
+//! not send or discard them.
 use std::collections::BTreeMap;
 mod fixture;
 pub use fixture::Fixture;
@@ -38,18 +43,48 @@ impl Request {
     }
 }
 
-/// The store, the project in scope and the `[configs.<name>]` the catalog belongs to.
+/// The store, the project in scope and the saved `[configs.<name>]` the catalog is listed
+/// against.
 pub type Context = (String, Option<String>, String);
 pub type Editors = BTreeMap<Context, Editor>;
 
-/// The skills of the config Settings › Configuration › Configs shows, once corrald has it
-/// saved: every request names that config.
+/// The skills of the set Capability sets shows, listed against a saved config with its skill
+/// folders (the set itself once saved): every request names that config. None until the
+/// store is known and such a config exists.
 pub fn context(
     store: Option<String>,
     project: Option<String>,
     config: &super::editor::Editor,
 ) -> Option<Context> {
-    Some((store?, project, super::configs::saved_choice(config)?))
+    let set = super::configs::chosen(config)?;
+    Some((
+        store?,
+        project,
+        super::configs::skills_listing(config, &set)?,
+    ))
+}
+
+/// `row` as the draft has it for a set that turns off `disabled`: a required skill is always
+/// on and a shadowed one never.
+pub fn in_draft(mut row: PiSkillRow, disabled: &[String]) -> PiSkillRow {
+    row.enabled = !row.shadowed && (row.required || !disabled.contains(&row.name));
+    row
+}
+
+/// Whether the owner can switch `row` in a set.
+pub fn switchable(row: &PiSkillRow) -> bool {
+    !row.required && !row.shadowed
+}
+
+/// The draft edit turning `row` (as the draft has it, `in_draft`) the other way in `set`.
+pub fn switch(set: &str, row: &PiSkillRow) -> Option<super::editor::Edit> {
+    switchable(row).then(|| {
+        super::editor::Edit::Caps(super::editor::caps::Change::Skill {
+            set: set.to_owned(),
+            name: row.name.clone(),
+            enabled: !row.enabled,
+        })
+    })
 }
 
 pub fn unavailable(feed: &Feed) -> Option<&'static str> {
@@ -128,24 +163,6 @@ impl Editor {
                 id: row.id.clone(),
                 text: self.draft.clone(),
                 revision: saved.revision.clone(),
-            })
-        })
-    }
-
-    /// Turns the open skill on or off in the config.
-    pub fn toggle(&self, ctx: &Context) -> Option<Request> {
-        let row = self.row()?;
-        (!self.dirty() && !row.required && !row.shadowed).then(|| {
-            Request::Toggle(PiSkillToggle {
-                config: ctx.2.clone(),
-                project: ctx.1.clone(),
-                name: row.name.clone(),
-                enabled: !row.enabled,
-                revision: self
-                    .catalog
-                    .as_ref()
-                    .map(|list| list.revision.clone())
-                    .unwrap_or_default(),
             })
         })
     }
@@ -260,10 +277,46 @@ mod tests {
         panel.settle(fixture.reply(&list));
         let id = panel.catalog.as_ref().unwrap().skills[0].id.clone();
         let get = panel.get(&ctx, &id).unwrap();
-        let toggle = panel.toggle(&ctx).unwrap();
-        for request in [list, get, toggle] {
+        for request in [list, get] {
             assert_eq!(request.wire().1["config"], "scout", "{request:?}");
         }
+    }
+
+    /// A set not saved yet lists its skills against the saved set it extends, and a switch is
+    /// a draft edit of its own `skills.disabled` (copying the inherited policy), sent with Save
+    /// rather than refused by corrald for an unknown config.
+    #[test]
+    fn a_switch_in_an_unsaved_set_edits_the_draft() {
+        use crate::model::settings::{State, configs, document, editor::Part};
+        let saved = "[configs.main]\n\n[configs.main.skills]\ndisabled = [\"frontend\"]\n";
+        let mut state = State::default();
+        state.config.saved = Some(saved.into());
+        state.config.draft = format!("{saved}\n[configs.fresh]\nextends = \"main\"\n");
+        state.config.chosen.insert(Part::Configs, "fresh".into());
+        let ctx = context(Some("store".into()), None, &state.config).unwrap();
+        assert_eq!(ctx.2, "main");
+
+        let row = |name: &str| PiSkillRow {
+            id: name.into(),
+            name: name.into(),
+            source: PiSkillSource::Builtin,
+            path: String::new(),
+            enabled: true,
+            editable: false,
+            required: false,
+            shadowed: false,
+        };
+        let doc = document::parse(&state.config.view()).unwrap();
+        let debugging = in_draft(row("debugging"), &configs::disabled_skills(&doc, "fresh"));
+        assert!(debugging.enabled);
+        state.edit_config(switch("fresh", &debugging).unwrap());
+        assert!(state.config.dirty());
+        let doc = document::parse(&state.config.view()).unwrap();
+        assert_eq!(
+            configs::disabled_skills(&doc, "fresh"),
+            ["frontend", "debugging"]
+        );
+        assert_eq!(configs::disabled_skills(&doc, "main"), ["frontend"]);
     }
 
     #[test]
