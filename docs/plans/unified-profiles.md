@@ -276,6 +276,11 @@ What replaces each removed piece:
   same fields. Each role sees the routes for the kinds it may start: Build all three, a
   worker `slice`, `review` and `explore`, chat `explore` and `review`. A reviewer starts
   none.
+- The child list and the delegation policy are workspace-wide, as `[build.profiles]` and
+  `[build.delegation]` are today. They are not part of a profile: every session that may
+  delegate reads the same routes, whatever profile it runs. A profile can narrow which
+  children its agent may use (section 4) and cannot add routes. A child never delegates,
+  so the policy matters only for the profile a top-level session runs.
 - `[explore] max_turns` and `timeout_secs` stay as the ceilings for every explore child.
   They limit the job, not the agent.
 - `web_search` is not a child. It is one hosted request, stays in `AuxiliaryRuntime` and
@@ -322,6 +327,7 @@ add anything.
 mcp = ["docs"]                          # only these [mcp.servers]; [] for none
 skills.disabled = ["frontend"]          # added to the workspace's disabled names
 abilities.disabled = ["web", "browser"] # optional abilities to switch off
+children = ["trace"]                    # only these [children] profiles; [] for none
 ```
 
 Effective setup = role ceiling ∩ workspace inventory ∩ profile selection. An absent key
@@ -333,6 +339,9 @@ selects everything allowed, so a profile without `use` behaves as it does today.
   cannot be switched off.
 - `abilities.disabled` accepts only abilities `workspaceSettings` treats as optional. The
   exact list is fixed when this phase is implemented.
+- `children` is an allowlist over `[children] profiles`. A route whose profile is outside
+  it is not shown to that session, and `default` stays available for the kinds that allow
+  it. An unknown name is a config problem.
 
 `use` is rejected on `acp` and `command` profiles: Corral cannot enforce another harness's
 configuration, and saying so is better than accepting a table that does nothing. Their
@@ -419,11 +428,12 @@ Rename `SummaryProfile` and `ResearchProfile` in whichever phase touches those f
    today. With `[startup].profile` it would save a profile. Recommended: the picker lists
    profiles first, a raw model remains a per-launch override, and "save as profile" creates
    one. This changes a daily interaction and needs the owner's agreement.
-3. **Selection shape.** `mcp` is an allowlist and the other two are deny lists. That
-   follows what each controls, at the cost of two conventions in one table.
+3. **Selection shape.** `mcp` and `children` are allowlists and the other two are deny
+   lists. That follows what each controls, at the cost of two conventions in one table.
 4. **One child list for every role.** `[children] profiles` is shared, so a worker may use
-   a consult profile that only chat reaches today. Recommended: start with one list and
-   add per-role lists only if cost shows a need.
+   a consult profile that only chat reaches today. Recommended: keep one list and one
+   policy, and narrow per profile with `use.children` where cost shows a need, not per
+   role. `use.children` is recommended and not yet confirmed by the owner.
 5. **Built-in profiles.** `omo`, `omp`, `claude`, `pi` and `generic` are profiles named
    after harnesses, and the built-in default is `omp-sol`. Whether to keep shipping them is
    separate from this design and not decided here.
