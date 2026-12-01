@@ -10,7 +10,9 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use corral_engine::{
-    Config, Runner, pi_startup, refuse,
+    Config, Runner,
+    config::HarnessKind,
+    pi_startup, refuse,
     runner::pi::{self, ChatLaunch, Client, PiRunner},
 };
 use corral_protocol::{
@@ -334,33 +336,35 @@ pub(crate) fn profile<'a>(
     &'a corral_engine::config::Harness,
     &'a corral_engine::config::Profile,
 )> {
-    let Some(profile) = config
+    let resolved = config
         .profiles
-        .get(name)
-        .filter(|profile| profile.harness == "pi")
-    else {
-        return Err(refuse(
+        .get_key_value(name)
+        .and_then(|(name, _)| config.resolved(name));
+    match resolved {
+        Some(resolved) if resolved.kind == HarnessKind::Pi => {
+            Ok((resolved.harness, resolved.profile))
+        }
+        Some(resolved) if resolved.kind == HarnessKind::Acp => {
+            Err(refuse("ACP chat profiles are not supported", vec![]))
+        }
+        _ => Err(refuse(
             format!("chat profile {name:?} must use the Pi harness"),
             vec![],
-        ));
-    };
-    let harness = config
-        .harnesses
-        .get("pi")
-        .context("Pi harness is not configured")?;
-    if harness.acp_argv.is_some() || profile.acp_mode.is_some() {
-        return Err(refuse("ACP chat profiles are not supported", vec![]));
+        )),
     }
-    Ok((harness, profile))
 }
 
 fn legacy_default_profile(config: &Config) -> &str {
-    let is_pi = |p: &corral_engine::config::Profile| p.harness == "pi" && p.acp_mode.is_none();
+    let is_pi = |name: &str| {
+        config
+            .resolved(name)
+            .is_some_and(|resolved| resolved.kind == HarnessKind::Pi)
+    };
     if let Some(name) = config
         .defaults
         .profile
         .as_deref()
-        .filter(|name| config.profiles.get(*name).is_some_and(is_pi))
+        .filter(|name| is_pi(name))
     {
         name
     } else {
@@ -368,7 +372,7 @@ fn legacy_default_profile(config: &Config) -> &str {
             .profiles
             .iter()
             .find(|(name, p)| {
-                is_pi(p)
+                is_pi(name)
                     && (*name != "pi"
                         || p.model.is_some()
                         || p.effort.is_some()

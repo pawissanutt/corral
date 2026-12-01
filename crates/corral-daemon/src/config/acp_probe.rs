@@ -16,7 +16,7 @@ use std::{
 };
 
 use anyhow::{Result, ensure};
-use corral_engine::{Config, refuse};
+use corral_engine::{Config, config::HarnessKind, refuse};
 use corral_protocol::acp::{
     AcpProbe, AcpProbeFailure, AcpProbeOutcome, AcpStartupOptions, HarnessAcpProbe,
 };
@@ -86,8 +86,12 @@ struct Effective<'a> {
 
 impl<'a> Effective<'a> {
     fn get(config: &'a Config, name: &'a str) -> Option<Self> {
-        let profile = config.profiles.get(name)?;
-        let harness = config.harnesses.get(&profile.harness)?;
+        let resolved = config.resolved(name)?;
+        if resolved.kind != HarnessKind::Acp {
+            return None;
+        }
+        let profile = resolved.profile;
+        let harness = resolved.harness;
         let argv = harness.acp_argv.as_deref()?;
         Some(Self {
             name,

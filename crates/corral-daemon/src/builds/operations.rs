@@ -4,6 +4,7 @@ use crate::views::json_len;
 use anyhow::anyhow;
 use corral_engine::{
     Config,
+    config::HarnessKind,
     runner::{
         acp as launcher,
         pi::{BuildLaunch, PiRefusal, PiRunner},
@@ -161,10 +162,8 @@ fn start_acp(
     let config = Config::load(&shared.root().join(crate::STATE_DIR).join("corral.toml"))
         .map_err(|_| refuse("ACP start requires valid saved workspace configuration; check Settings → Configuration", vec![]))?;
     if config
-        .profiles
-        .get(profile)
-        .and_then(|profile| config.harnesses.get(&profile.harness))
-        .is_none_or(|harness| harness.acp_argv.is_none())
+        .resolved(profile)
+        .is_none_or(|resolved| resolved.kind != HarnessKind::Acp)
     {
         return Err(refuse(
             "Select a configured ACP workspace profile in Settings → Configuration",
