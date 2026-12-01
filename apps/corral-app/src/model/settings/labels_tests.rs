@@ -33,6 +33,37 @@ fn the_sample_setting_forms_do_not_fall_back_to_raw_keys() {
 }
 
 #[test]
+fn every_home_opens_a_part_of_its_own_section() {
+    use Home::*;
+    for home in [
+        Overview,
+        Who,
+        Profiles,
+        CapabilitySets,
+        Runtimes,
+        TaskRouting,
+        Projects,
+        Automations,
+        Extensions,
+        Limits,
+        Artifacts,
+        File,
+        General,
+        Appearance,
+        Notifications,
+        Connection,
+        Devices,
+        Daemon,
+    ] {
+        let (section, part) = home.place();
+        assert!(
+            part.is_none_or(|part| part.section() == section),
+            "{home:?}"
+        );
+    }
+}
+
+#[test]
 fn app_startup_and_only_the_worker_default_move_out_of_limits() {
     assert_eq!(home(&Path::of(&["startup", "build_profile"])), Home::Who);
     assert_eq!(home(&Path::of(&["defaults", "profile"])), Home::Who);

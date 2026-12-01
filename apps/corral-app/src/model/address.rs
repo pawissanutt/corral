@@ -6,7 +6,9 @@
 use crate::model::files::{self, FileTarget};
 use crate::model::nav::{Area, TaskTab};
 use crate::model::review::impact;
+use crate::model::settings::document::{Path, Seg};
 use crate::model::settings::editor::Part;
+use crate::model::settings::{form, labels};
 use crate::model::system::View;
 use crate::model::{Destination, Form, Id, Live, NavState, Route, SettingsSection};
 
@@ -33,6 +35,9 @@ pub enum Place {
     /// (`settings/agents/profiles`); without one the section opens at the part it showed last,
     /// and on the phone at the list of its parts.
     Settings(SettingsSection, Option<Part>),
+    /// A Settings field (`settings/agents/profiles/worker#profiles.worker.model`): its page at
+    /// the field's entry, the field focused once it shows.
+    Field(Path),
     /// A task's page at one of its tabs.
     Task(Id, TaskTab),
     /// A task's Changes tab showing Impact, at a particular place on its map.
@@ -85,12 +90,11 @@ impl Place {
         match nav.destination {
             // The phone lists the sections first; which one is open is its shell's, and a
             // section's part only once the shell pushed it (`NavState::part`).
-            Destination::Settings if form == Form::Phone => {
-                shown.phone_section.map_or(
-                    Place::Destination(Destination::Settings),
-                    |section| Place::Settings(section, sub_part(section, nav.part)),
-                )
-            }
+            Destination::Settings if form == Form::Phone => shown
+                .phone_section
+                .map_or(Place::Destination(Destination::Settings), |section| {
+                    Place::Settings(section, sub_part(section, nav.part))
+                }),
             Destination::Settings => {
                 Place::Settings(nav.settings, sub_part(nav.settings, nav.settings_part()))
             }
@@ -160,6 +164,17 @@ impl Place {
                     None => format!("{settings}/{}", section.slug()),
                 }
             }
+            Place::Field(key) => {
+                let (page, entry) = field_page(key);
+                let mut path = page.path();
+                if let (Place::Settings(_, Some(_)), Some((_, entry))) = (&page, entry) {
+                    path.push('/');
+                    path.push_str(&escape_part(&entry));
+                }
+                path.push('#');
+                path.push_str(&fragment(key));
+                path
+            }
             Place::Task(id, TaskTab::Overview) => format!("{TASK}/{}", escape(id.as_str())),
             Place::Task(id, tab) => format!("{TASK}/{}/{}", escape(id.as_str()), tab.slug()),
             Place::TaskImpact(id, address) => {
@@ -183,6 +198,7 @@ impl Place {
 
     /// The place a path names; none for the site's root or a path that names nothing here.
     pub fn parse(path: &str) -> Option<Place> {
+        let (path, fragment) = path.split_once('#').unwrap_or((path, ""));
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
         let path = path.trim_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
@@ -260,6 +276,10 @@ impl Place {
                 // A part this section lacks (or a field's key after it) opens the section.
                 let (section, sub) = rest.split_once('/').unwrap_or((rest, ""));
                 SettingsSection::from_slug(section).map(|section| {
+                    // The field names its own page; the segments before it only say it.
+                    if let Some(key) = unescape(fragment).as_deref().and_then(field_key) {
+                        return Place::Field(key);
+                    }
                     let sub = sub.split('/').next().unwrap_or_default();
                     Place::Settings(section, Part::from_sub_slug(section, sub))
                 })
@@ -281,6 +301,11 @@ impl Place {
             // The phone's shell shows the list itself (`AppState::phone_lists`).
             Place::List(area) => nav.go(nav.page_of(area)),
             Place::Settings(section, part) => nav.go_settings_at(section, part),
+            Place::Field(key) => {
+                if let (Place::Settings(section, part), _) = field_page(&key) {
+                    nav.go_settings_at(section, part);
+                }
+            }
             Place::Task(id, tab) => open_task(nav, id, tab),
             Place::TaskImpact(id, _) => open_task(nav, id, TaskTab::Changes),
             Place::Session(id) => {
@@ -308,8 +333,20 @@ impl Place {
             )
             || matches!((self, other), (Place::Document(p, d, _), Place::Document(q, e, _)) if p == q && d == e)
             // A section's sub-tab, as a task page's tab, is not a step of its own.
-            || matches!((self, other), (Place::Settings(a, _), Place::Settings(b, _)) if a == b)
+            || matches!((self.section(), other.section()), (Some(a), Some(b)) if a == b)
             || matches!((self.task(), other.task()), (Some(a), Some(b)) if a == b)
+    }
+
+    /// The Settings section a section's or a field's address names.
+    fn section(&self) -> Option<SettingsSection> {
+        match self {
+            Place::Settings(section, _) => Some(*section),
+            Place::Field(key) => match field_page(key).0 {
+                Place::Settings(section, _) => Some(section),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     fn task(&self) -> Option<&Id> {
@@ -324,6 +361,54 @@ impl Place {
 /// it.
 fn sub_part(section: SettingsSection, part: Option<Part>) -> Option<Part> {
     part.filter(|part| part.section() == section && Part::of(section).len() > 1)
+}
+
+/// The page a field shows on, as [`Place::of`] names it, and the entry of a listing part it
+/// belongs to (`worker` of `profiles.worker.model`): where the editor shows it
+/// (`form::locate`), else where its label puts it (`labels::home`).
+pub fn field_page(key: &Path) -> (Place, Option<(Part, String)>) {
+    let (section, part, entry) = match form::locate(key) {
+        Some((part, _, _)) => {
+            let entry = match (part.root(), key.0.get(1)) {
+                (Some(_), Some(Seg::Key(name))) => Some((part, name.clone())),
+                _ => None,
+            };
+            (part.section(), Some(part), entry)
+        }
+        None => {
+            let (section, part) = labels::home(key).place();
+            (section, part, None)
+        }
+    };
+    (Place::Settings(section, sub_part(section, part)), entry)
+}
+
+/// A key in a fragment: the engine's notation, `%` escapes for anything else.
+fn fragment(key: &Path) -> String {
+    let mut out = String::new();
+    for byte in key.to_string().bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'~' | b'.' | b'[' | b']' => {
+                out.push(char::from(byte));
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// The key a fragment names (`routing[0].profile`); none for anything else.
+fn field_key(text: &str) -> Option<Path> {
+    let mut segs = Vec::new();
+    for part in text.split('.') {
+        let mut pieces = part.split('[');
+        let name = pieces.next().filter(|name| !name.is_empty())?;
+        segs.push(Seg::Key(name.to_owned()));
+        for index in pieces {
+            segs.push(Seg::Index(index.strip_suffix(']')?.parse().ok()?));
+        }
+    }
+    Some(Path(segs))
 }
 
 fn open_task(nav: &mut NavState, id: Id, tab: TaskTab) {
@@ -346,6 +431,20 @@ pub fn url_path(url: &str) -> &str {
         }
         _ => "",
     }
+}
+
+/// The path, query and fragment of an absolute URL: the address a Settings field's link names.
+pub fn url_address(url: &str) -> String {
+    let path = url_path(url);
+    match url.split_once('#') {
+        Some((_, fragment)) if !path.is_empty() => format!("{path}#{fragment}"),
+        _ => path.to_owned(),
+    }
+}
+
+/// The place a URL names, a Settings field's fragment included.
+pub fn url_place(url: &str) -> Option<Place> {
+    Place::parse(&url_address(url))
 }
 
 /// An id as path segments: its own slashes stay (a child's `B-1/child/c2` reads as it is),
@@ -551,14 +650,63 @@ mod tests {
                 settings(SettingsSection::Agents, Some(Part::Configs)),
             ),
             // Advanced has no Profiles: the section opens at its own part.
-            ("settings/advanced/profiles", settings(SettingsSection::Advanced, None)),
-            ("settings/projects", settings(SettingsSection::Projects, None)),
+            (
+                "settings/advanced/profiles",
+                settings(SettingsSection::Advanced, None),
+            ),
+            (
+                "settings/projects",
+                settings(SettingsSection::Projects, None),
+            ),
         ] {
             assert_eq!(Place::parse(path), place, "{path}");
         }
         let mut nav = NavState::new(Form::Desktop);
         Place::Settings(SettingsSection::Agents, Some(Part::Routing)).open(&mut nav);
         assert_eq!(nav.settings_part(), Some(Part::Routing));
+    }
+
+    /// A field's link names its page, its entry and the field: a reload has to open that page
+    /// and name the same field again, so a copied link keeps working.
+    #[test]
+    fn a_field_link_round_trips_and_opens_its_page() {
+        use SettingsSection::{Advanced, Agents};
+        for (path, section, part) in [
+            (
+                "settings/agents/profiles/worker#profiles.worker.model",
+                Agents,
+                Part::Profiles,
+            ),
+            (
+                "settings/advanced/limits#limits.running",
+                Advanced,
+                Part::Workspace,
+            ),
+            (
+                "settings/agents/routing#routing[1].profile",
+                Agents,
+                Part::Routing,
+            ),
+        ] {
+            let place = Place::parse(path).unwrap();
+            assert!(matches!(place, Place::Field(_)), "{path}");
+            assert_eq!(place.path(), path);
+            assert_eq!(
+                url_place(&format!("https://host/{path}")),
+                Some(place.clone())
+            );
+            let mut nav = NavState::new(Form::Desktop);
+            place.open(&mut nav);
+            assert_eq!(
+                (nav.destination, nav.settings, nav.settings_part()),
+                (Destination::Settings, section, Some(part))
+            );
+        }
+        // A fragment that names no key leaves the section's own address.
+        assert_eq!(
+            Place::parse("settings/advanced/limits#"),
+            Some(Place::Settings(Advanced, Some(Part::Workspace)))
+        );
     }
 
     /// The phone's open section was only "Settings" in the address, so a reload there showed

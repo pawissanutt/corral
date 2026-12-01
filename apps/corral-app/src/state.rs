@@ -25,6 +25,7 @@ mod projects;
 mod reading;
 mod route_preview;
 mod selection;
+mod settings_search;
 mod sidebar;
 pub(crate) mod skills;
 mod source;
@@ -196,6 +197,8 @@ pub struct AppState {
     /// Press-opened menus open now: the terminal's key line gives a menu's keys while any is.
     pub menus: Signal<u32>,
     key_focus: Signal<keys::KeyFocus>,
+    /// Settings search's query, highlight and keyboard, and the field the address names.
+    pub settings_search: settings_search::Search,
 }
 
 impl AppState {
@@ -392,6 +395,7 @@ impl AppState {
             phone_list_open: signal(launch_list),
             menus: signal(0),
             key_focus: signal(keys::KeyFocus::default()),
+            settings_search: settings_search::Search::new(launch.as_ref()),
         };
         app.follow_browser_pairing();
         if let Some((section, part)) = open_section {

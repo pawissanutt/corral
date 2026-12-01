@@ -6,7 +6,8 @@
 //! configuration set (`config`), this daemon, devices, pairing and push. Without a connection,
 //! Connection says how to connect, General and Appearance keep this device's preferences,
 //! Help reads the guides built into the app, and every other section says why it waits and
-//! leads to Connection.
+//! leads to Connection. Settings search (`search`) sits atop the phone's list, and stands in
+//! the page's place in a terminal or under a folded sidebar.
 
 mod appearance;
 mod config;
@@ -23,6 +24,7 @@ mod live_sections;
 mod overview;
 mod parts;
 mod qr;
+pub(crate) mod search;
 mod who_runs;
 
 use nsh_core::prelude::*;
@@ -45,6 +47,14 @@ pub fn screen(app: AppState) -> AnyElement {
         return root(app);
     }
     let section = computed(move || app.nav.with(|nav| nav.settings));
+    // Choosing a section shows it, not the search that stood in the page's place.
+    let seen = stored(section.get_untracked());
+    effect(move || {
+        let now = section.get();
+        if seen.replace(now) != now {
+            untracked(|| app.settings_search.open.set(false));
+        }
+    });
     view()
         .flex_1()
         .min_w(px(0.0))
@@ -54,7 +64,11 @@ pub fn screen(app: AppState) -> AnyElement {
         .child(dynamic(move || {
             let section = section.get();
             let data = app.data.get();
+            let searching = app.settings_search.open.get();
             untracked(move || {
+                if searching {
+                    return body(app, "settings-body", search::panel(app));
+                }
                 if section.is_workspace() && data != DataState::Disconnected {
                     return config::screen(app, section);
                 }
@@ -146,24 +160,27 @@ fn waiting(app: AppState, section: SettingsSection) -> AnyElement {
 /// the served feed says of it (or what waits for a connection) and a chevron; a row opens its
 /// section. It scrolls itself, the Ask clearance under it.
 fn root(app: AppState) -> AnyElement {
-    let groups = SettingsGroup::ALL
-        .into_iter()
-        .map(|group| {
-            view()
-                .child(group_heading(group))
-                .child(
-                    view()
-                        .border_t_1()
-                        .border_t_color(color(Token::Rule))
-                        .children(group.sections().map(|section| root_row(app, section))),
-                )
-                .into_element()
-        })
-        .collect::<Vec<_>>();
+    let groups = move || {
+        view()
+            .children(SettingsGroup::ALL.into_iter().map(|group| {
+                view()
+                    .child(group_heading(group))
+                    .child(
+                        view()
+                            .border_t_1()
+                            .border_t_color(color(Token::Rule))
+                            .children(group.sections().map(|section| root_row(app, section))),
+                    )
+            }))
+            .into_element()
+    };
     pane(
         app,
         "settings-root",
-        view().mt(px(8.0)).children(groups).into_element(),
+        view()
+            .mt(px(8.0))
+            .child(search::phone_root(app, groups))
+            .into_element(),
     )
 }
 

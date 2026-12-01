@@ -110,6 +110,18 @@ pub fn search(view: &DocumentMut, query: &str) -> Vec<Hit> {
     hits
 }
 
+/// What the search offers: every hit over the draft, or without one (no connection, the file
+/// not read yet) only the sections that do not edit the file.
+pub fn hits(view: Option<&DocumentMut>, query: &str) -> Vec<Hit> {
+    match view {
+        Some(view) => search(view, query),
+        None => search(&DocumentMut::new(), query)
+            .into_iter()
+            .filter(|hit| hit.key.0.is_empty() && !hit.home.in_file())
+            .collect(),
+    }
+}
+
 fn anchors(view: &DocumentMut) -> impl Iterator<Item = Path> + '_ {
     let startup =
         ["ask_profile", "build_profile", "profile"].map(|key| Path::of(&["startup", key]));

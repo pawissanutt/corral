@@ -10,7 +10,7 @@ use super::form::{Live, Shown, bytes};
 use crate::model::daemon::Feed;
 
 /// A served value in owner words; none for null or empty text.
-pub(super) fn json_words(value: &Json) -> Option<String> {
+pub(crate) fn json_words(value: &Json) -> Option<String> {
     match value {
         Json::Null => None,
         Json::Bool(true) => Some("on".into()),
@@ -69,17 +69,17 @@ pub fn unset(path: &Path, live: &Live, feed: &Feed) -> String {
     match keys.as_slice() {
         ["defaults", "base"] => "unset · each repository's default branch".into(),
         ["defaults", "profile"] => match built_in(feed, "defaults", "profile") {
-            Some(profile) => format!("unset · corral's default, {profile}"),
+            Some(profile) => format!("Inherits {profile} from built-in"),
             None => {
                 "unset · no workspace profile; routing, the project or dispatch names one".into()
             }
         },
         [table @ ("defaults" | "limits" | "artifacts"), key] => match built_in(feed, table, key) {
             Some(value) if *key == "max_bytes" => {
-                format!("unset · corral's default, {}", bytes(&value))
+                format!("Inherits {} from built-in", bytes(&value))
             }
-            Some(value) => format!("unset · corral's default, {value}"),
-            None => "unset · corral's default".into(),
+            Some(value) => format!("Inherits {value} from built-in"),
+            None => "Inherits the built-in default".into(),
         },
         ["projects", project, key] => project_unset(live, feed, project, key),
         ["extensions", rest @ ..] => super::extensions::unset(rest).unwrap_or("unset").into(),
@@ -106,7 +106,7 @@ fn project_unset(live: &Live, feed: &Feed, project: &str, key: &str) -> String {
     let drafted = |key: &str| {
         live.draft
             .get(&Path::of(&["defaults", key]))
-            .map(|shown| format!("inherits {} from Workspace", words(shown)))
+            .map(|shown| format!("Inherits {} from Workspace", words(shown)))
     };
     match key {
         "base" => drafted("base").unwrap_or_else(|| {
@@ -128,8 +128,8 @@ fn project_unset(live: &Live, feed: &Feed, project: &str, key: &str) -> String {
         }),
         "profile" | "max_rounds" | "branch_prefix" | "auto_dispatch" | "auto_land" => drafted(key)
             .unwrap_or_else(|| match project_default(feed, key) {
-                Some(value) => format!("inherits corral's default, {value}"),
-                None => "inherits corral's default".into(),
+                Some(value) => format!("Inherits {value} from built-in"),
+                None => "Inherits the built-in default".into(),
             }),
         "running" => match workspace_limit(live, feed) {
             Some(limit) => format!("unset · only the workspace limit of {limit} applies"),

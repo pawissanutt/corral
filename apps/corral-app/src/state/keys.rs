@@ -420,6 +420,8 @@ impl AppState {
             return;
         }
         match key {
+            // In Settings `/` searches the settings instead of opening Ask.
+            "/" if self.settings_search_key() => return,
             // Home docks Ask's composer at its foot: there `/` goes to that field.
             "/" if self.home_docks_composer() => {
                 self.focus_to

@@ -24,6 +24,8 @@ mod links;
 mod pane;
 #[path = "shell/places.rs"]
 mod places;
+#[path = "shell/settings_search.rs"]
+mod settings_search;
 #[path = "shell/timeline.rs"]
 mod timeline;
 #[path = "shell/work.rs"]

@@ -33,6 +33,7 @@ impl AppState {
             Action::Agents => self.open_agents(),
             Action::SidePane => self.toggle_pane(),
             Action::OpenFile => self.open_file_finder(),
+            Action::SettingSearch => self.open_settings_search(),
             Action::Theme(theme) => self.set_theme(theme),
             Action::Palette(appearance, id) => self.set_palette(appearance, id),
             Action::Markdown(style) => self.set_markdown_style(style),

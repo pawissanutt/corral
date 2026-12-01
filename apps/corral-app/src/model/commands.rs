@@ -31,6 +31,8 @@ pub const fn palette_hints(query_empty: bool) -> [(&'static str, &'static str); 
 
 /// The palette's global Open file row.
 pub const OPEN_FILE: &str = "Open file…";
+/// The palette's way into Settings search.
+pub const SETTING_SEARCH: &str = "Setting…";
 
 /// Live rows of one kind the palette lists without a query, and with one.
 const LIVE_IDLE: usize = 8;
@@ -122,6 +124,8 @@ pub enum Action {
     SidePane,
     /// Find a file of the project in view in Insight › Files.
     OpenFile,
+    /// Search the settings by label, key, note or value (`Setting…`).
+    SettingSearch,
     /// Change the persisted appearance.
     Theme(ThemeChoice),
     /// Draw a named palette (`None`: the original theme) in an appearance slot.
@@ -300,6 +304,13 @@ pub fn commands(
             Action::NewAssistant,
         ));
     }
+    rows.push(row(
+        "settings-search",
+        "Settings",
+        SETTING_SEARCH,
+        None,
+        Action::SettingSearch,
+    ));
     rows.extend(SettingsSection::ALL.into_iter().map(|section| {
         row(
             format!("settings:{}", section.slug()),

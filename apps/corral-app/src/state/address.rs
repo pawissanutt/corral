@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use nsh_core::url_scheme::HistoryBehavior;
 
 use super::AppState;
-use crate::model::address::{Place, Shown, url_path};
+use crate::model::address::{Place, Shown, field_page, url_address, url_place};
 use crate::model::files;
 use crate::model::{Destination, Form, Live, TaskTab};
 
@@ -20,7 +20,7 @@ pub(super) fn launched() -> Option<Place> {
     #[cfg(target_arch = "wasm32")]
     {
         let url = web_sys::window()?.location().href().ok()?;
-        Place::parse(url_path(&url))
+        url_place(&url)
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -104,12 +104,26 @@ impl AppState {
             let origin = app_url().await.as_deref().and_then(files::origin);
             ORIGIN.with(|known| *known.borrow_mut() = origin);
         });
+        // A field's link opened the page: the field takes the focus once it shows.
+        if let Some(key) = self.settings_search.linked.get_untracked() {
+            self.open_field(key);
+        }
+        let linked = self.settings_search.linked;
         let place = computed(move || self.nav.with(|nav| self.place_of(nav)));
         // The place the address already names: what the page was opened at, the last one
         // written, or the one the browser moved to.
         let named = stored(None::<Place>);
         effect(move || {
             let now = place.get();
+            // Another page forgets the field: coming back names the page alone. The phone's
+            // Settings list, shown before its section is pushed, is not another page.
+            if !matches!(
+                now,
+                Place::Field(_) | Place::Destination(Destination::Settings)
+            ) && linked.with_untracked(Option::is_some)
+            {
+                linked.set(None);
+            }
             let was = named.replace(Some(now.clone()));
             let dismissed = DISMISSING.with(|dismissing| dismissing.replace(false));
             let history = match &was {
@@ -157,7 +171,7 @@ impl AppState {
             let _ = set_app_url_with(href(&now), history);
         });
         let follow = move |url: String| {
-            let Some(target) = Place::parse(url_path(&url)) else {
+            let Some(target) = url_place(&url) else {
                 return;
             };
             // A former address names its new home: the entry takes the home's own path.
@@ -170,7 +184,7 @@ impl AppState {
             };
             // A former path (`/activity/system/runtime`) names a place whose own path differs:
             // the entry takes the place's own path, without a new entry.
-            if url_path(&url) != href(&target) {
+            if url_address(&url) != href(&target) {
                 let _ = set_app_url(href(&target));
             }
             // The entry has this address already: arriving there must not write another. Forward
@@ -234,6 +248,14 @@ impl AppState {
         });
     }
 
+    /// Tracked: the address of the page shown (`settings/advanced/limits`), without a field.
+    pub fn page_address(self) -> String {
+        match self.nav.with(|nav| self.place_of(nav)) {
+            Place::Field(key) => field_page(&key).0.path(),
+            place => place.path(),
+        }
+    }
+
     /// Tracked: the place `nav` shows, with what the shell shows over it.
     fn place_of(self, nav: &crate::model::NavState) -> Place {
         let shown = Shown {
@@ -241,6 +263,11 @@ impl AppState {
             phone_list: self.phone_list.get(),
         };
         let place = Place::of(nav, self.form, shown);
+        if matches!(place, Place::Settings(..))
+            && let Some(field) = self.linked_field(&place)
+        {
+            return field;
+        }
         let place = self.documents.with(|state| place.with_document(state));
         let place = self.files.page.with(|state| place.with_files(state));
         if matches!(place, Place::Task(_, TaskTab::Changes)) {
@@ -280,6 +307,7 @@ impl AppState {
             Place::List(area) if self.form == Form::Phone => self.phone_list_open.set(Some(area)),
             Place::List(area) => self.go_area(area),
             Place::Project(id) => self.open_project(id),
+            Place::Field(key) => self.open_field(key),
             Place::Document(project, id, revision) => self.open_document(project, id, revision),
             Place::Files(at) => {
                 self.files.settle_switches();

@@ -1,6 +1,8 @@
 //! Owner-facing names for settings keys, shared by forms, links and search.
 
 use super::document::{Path, Seg};
+use super::editor::Part;
+use crate::model::SettingsSection;
 
 /// The words above a field and what changing it does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +57,36 @@ impl Home {
             Self::Devices => "Devices",
             Self::Daemon => "This daemon",
         }
+    }
+
+    /// The section that opens it, at its part where the section has several.
+    pub const fn place(self) -> (SettingsSection, Option<Part>) {
+        use SettingsSection as S;
+        match self {
+            Self::Overview => (S::Overview, None),
+            Self::Who => (S::Agents, Some(Part::Who)),
+            Self::Profiles => (S::Agents, Some(Part::Profiles)),
+            Self::CapabilitySets => (S::Agents, Some(Part::Configs)),
+            Self::Runtimes => (S::Agents, Some(Part::Harnesses)),
+            Self::TaskRouting => (S::Agents, Some(Part::Routing)),
+            Self::Projects => (S::Projects, Some(Part::Projects)),
+            Self::Automations => (S::Automations, Some(Part::Automations)),
+            Self::Extensions => (S::Extensions, Some(Part::Extensions)),
+            Self::Limits => (S::Advanced, Some(Part::Workspace)),
+            Self::Artifacts => (S::Advanced, Some(Part::Artifacts)),
+            Self::File => (S::Advanced, Some(Part::File)),
+            Self::General => (S::General, None),
+            Self::Appearance => (S::Appearance, None),
+            Self::Notifications => (S::Notifications, None),
+            Self::Connection => (S::Connection, None),
+            Self::Devices => (S::Devices, None),
+            Self::Daemon => (S::Daemon, None),
+        }
+    }
+
+    /// Whether the section edits the configuration file, which waits for a connection.
+    pub fn in_file(self) -> bool {
+        self.place().0.is_workspace() && !matches!(self, Self::Overview)
     }
 }
 

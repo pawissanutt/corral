@@ -1,4 +1,5 @@
-//! The configuration form's fields: each a label beside its control (over it on a phone), with
+//! The configuration form's fields: each its title in words (`labels::label`, else the form's
+//! own label) over its key in mono, beside its control (over it on a phone), with
 //! the field's note, what it inherits while unset, and the reasons a refused save gave for it
 //! under the control. Every value is read live from the draft, so typing redraws the words and
 //! never the field being typed in. IDs: `field-config-<key>` for a field (`[<n>]` for a line,
@@ -13,7 +14,7 @@ use crate::model::Form;
 use crate::model::settings::document::{ListEdit, Path, Seg};
 use crate::model::settings::editor::{Edit, Typed};
 use crate::model::settings::form::{self, Field, Kind, Live};
-use crate::model::settings::inherit;
+use crate::model::settings::{inherit, labels};
 use crate::state::AppState;
 use crate::ui::composer::copyable_input;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
@@ -36,7 +37,33 @@ pub fn edit(app: AppState, edit: Edit) {
 /// A label beside its control: a 150 pt column on the desktop, 18 Cells in a terminal; the
 /// label over the control on a phone.
 pub fn row(app: AppState, label: impl Into<SharedString>, control: AnyElement) -> AnyElement {
-    let label = cell(app, label.into(), Token::Ink2, true);
+    let label = cell(app, label.into(), Token::Ink2, true).into_element();
+    labelled(app, label, control)
+}
+
+/// A field's title in words over its key in mono (`limits.running`), beside its control; both
+/// over it on a phone.
+pub fn keyed_row(
+    app: AppState,
+    title: &'static str,
+    key: &Path,
+    control: AnyElement,
+) -> AnyElement {
+    let label = view()
+        .min_w(px(0.0))
+        .gap(px(1.0))
+        .child(cell(app, title, Token::Ink2, true))
+        .child(mono_cell(app, key.to_string(), Token::Ink3))
+        .into_element();
+    labelled(app, label, control)
+}
+
+/// The field's title: its words in the label catalogue, else the form's own label.
+fn title(field: &Field) -> &'static str {
+    labels::label(&field.path).map_or(field.label, |label| label.title)
+}
+
+fn labelled(app: AppState, label: AnyElement, control: AnyElement) -> AnyElement {
     match app.form {
         Form::Phone => view()
             .min_w(px(0.0))
@@ -178,6 +205,7 @@ fn under(app: AppState, field: &Field, live: Memo<Live>) -> AnyElement {
     // An ACP option's control says its own note: only its free-text form shows this one.
     let note = field
         .note
+        .or_else(|| labels::label(&field.path).and_then(|label| label.note))
         .filter(|_| !matches!(field.kind, Kind::AcpOption { .. }));
     let typed = matches!(field.kind, Kind::Typed(_));
     let lines = computed(move || {
@@ -259,7 +287,7 @@ pub fn field(app: AppState, field: &Field, live: Memo<Live>) -> AnyElement {
                 live.with(|live| live.draft.text(&read))
             })
             .test_id(&id(&path))
-            .label(field.label)
+            .label(title(field))
             .multiline(true)
             .submit_behavior(SubmitBehavior::Newline)
             .on_change(move |text: &str| edit(app, Edit::Text(path.clone(), text.to_owned())))
@@ -278,15 +306,16 @@ pub fn field(app: AppState, field: &Field, live: Memo<Live>) -> AnyElement {
         }
         Kind::Typed(typed) => typed_field(app, field, *typed, live),
         Kind::Switch { inherit } => switch(app, &field.path, *inherit, live),
-        Kind::Lines { count, add } => lines(app, &field.path, field.label, *count, add, live),
+        Kind::Lines { count, add } => lines(app, &field.path, title(field), *count, add, live),
         Kind::Pairs { names } => pairs(app, &field.path, names, live),
         Kind::AcpOption { setting, profile } => {
             super::config::acp::option(app, field, *setting, profile, live)
         }
     };
-    row(
+    keyed_row(
         app,
-        field.label,
+        title(field),
+        &field.path,
         view()
             .min_w(px(0.0))
             .gap(px(if app.form == Form::Terminal { 0.0 } else { 4.0 }))
@@ -307,7 +336,7 @@ pub(in crate::screens::settings) fn text_field(
     let entry = entry_with(
         app,
         id(&path),
-        field.label,
+        title(field),
         move || live.with(|live| live.draft.text(&read)),
         move |text| edit(app, Edit::Text(path.clone(), text)),
         Some(handle),
@@ -353,7 +382,7 @@ fn typed_field(app: AppState, field: &Field, typed: Typed, live: Memo<Live>) -> 
     entry(
         app,
         id(&path),
-        field.label,
+        title(field),
         move || {
             app.settings
                 .with(|state| state.config.raw.get(&read).cloned())

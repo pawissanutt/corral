@@ -141,13 +141,16 @@ fn line(
         .filter(|item| !taken(item.key()))
         .map(|item| Entry::new(area_key(item), item.label()))
         .collect();
+    // In Settings `/` searches the settings rather than opening Ask.
+    let searches = destination == Destination::Settings && live.is_none();
     Line {
         own: legend
             .into_iter()
             .map(|(keys, name)| Entry::new(chord(keys), name))
+            .chain(searches.then(|| Entry::new(ASK_KEY, "search")))
             .collect(),
         destinations,
-        ask: Some(Entry::new(ASK_KEY, ASK_LABEL)),
+        ask: (!searches).then(|| Entry::new(ASK_KEY, ASK_LABEL)),
         agents: Some(Entry::new(AGENTS_CHORD, AGENTS_LABEL)),
         go_to: Some(go_to),
         sidebar: Some(Entry::new(SIDEBAR_CHORD, SIDEBAR_LABEL)),
@@ -264,6 +267,9 @@ fn open_surface(app: AppState) -> Option<Surface> {
     } else if app.work.with(|state| state.composer.is_some()) {
         Some(Surface::Form)
     } else if app.work.with(|state| state.menu.is_some()) || app.menus.get() > 0 {
+        Some(Surface::Menu)
+    } else if app.settings_search.typing.get() {
+        // Settings search's field walks its hits as a menu does.
         Some(Surface::Menu)
     } else if app.destination() == Destination::Artifacts && !app.is_open(Overlay::Ask) {
         app.artifacts.with(|state| {

@@ -733,43 +733,47 @@ fn page_rows(app: AppState, area: Area) -> AnyElement {
     })
 }
 
-/// The Settings sections under their groups' headings (Workspace, This device, Access).
+/// Settings search, then the sections under their groups' headings (Workspace, This device,
+/// Access), which its hits replace while a query is typed.
 fn settings_sections(app: AppState) -> AnyElement {
-    view()
-        .pl(px(SECTION_INDENT))
-        .gap(px(2.0))
-        .children(SettingsGroup::ALL.map(|group| {
-            view()
-                .gap(px(2.0))
-                .child(
-                    text(group.label())
-                        .role(AccessibilityRole::Header)
-                        .number_of_lines(1u32)
-                        .text_size(px(text_size(app.form) - 2.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(Token::ShellInk2))
-                        .pt(px(6.0))
-                        .pb(px(2.0))
-                        .px(px(8.0)),
-                )
-                .children(group.sections().map(|section| {
-                    nav_row(
-                        app,
-                        section.label(),
-                        format!("settings-{}", section.slug()),
-                        move || {
-                            app.nav.with(|nav| {
-                                nav.destination == Destination::Settings
-                                    && nav.settings == section
-                            })
-                        },
-                        None,
-                        move || app.go_settings(section),
+    let sections = move || {
+        view()
+            .pl(px(SECTION_INDENT))
+            .gap(px(2.0))
+            .children(SettingsGroup::ALL.map(|group| {
+                view()
+                    .gap(px(2.0))
+                    .child(
+                        text(group.label())
+                            .role(AccessibilityRole::Header)
+                            .number_of_lines(1u32)
+                            .text_size(px(text_size(app.form) - 2.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(Token::ShellInk2))
+                            .pt(px(6.0))
+                            .pb(px(2.0))
+                            .px(px(8.0)),
                     )
-                }))
-                .into_element()
-        }))
-        .into_element()
+                    .children(group.sections().map(|section| {
+                        nav_row(
+                            app,
+                            section.label(),
+                            format!("settings-{}", section.slug()),
+                            move || {
+                                app.nav.with(|nav| {
+                                    nav.destination == Destination::Settings
+                                        && nav.settings == section
+                                })
+                            },
+                            None,
+                            move || app.go_settings(section),
+                        )
+                    }))
+                    .into_element()
+            }))
+            .into_element()
+    };
+    screens::settings::search::sidebar(app, sections)
 }
 
 fn device_footer(app: AppState, ws: Workspace) -> AnyElement {

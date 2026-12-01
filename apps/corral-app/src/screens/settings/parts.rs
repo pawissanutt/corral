@@ -1,11 +1,14 @@
-//! What every Settings section shares: the section frame of each form, its spacing and focus
-//! ring, and the cells of its tables.
+//! What every Settings section shares: the section frame of each form with the page's
+//! copyable address (`settings-address`), its spacing and focus ring, and the cells of its
+//! tables.
 
 use nsh_core::element::StyleRefinement;
+use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 
 use crate::model::Form;
 use crate::state::AppState;
+use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with};
 use crate::ui::kit::page::measure;
 use crate::ui::kit::text::h3;
 use crate::ui::term;
@@ -83,21 +86,62 @@ pub fn frame(app: AppState, title: &'static str, gap: f32, parts: Vec<AnyElement
             app,
             MEASURE_FORM,
             view()
-                .child(heading(app, title))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(12.0))
+                        .min_w(px(0.0))
+                        .child(view().flex_1().min_w(px(0.0)).child(heading(app, title)))
+                        .child(address(app)),
+                )
                 .child(view().h(px(gap)).flex_shrink_0())
                 .children(parts)
                 .into_element(),
         ),
         Form::Terminal => term::framed(view().px(term::cells(1.0)).children(parts))
             .child(term::top_title(heading(app, title)))
+            .child(term::bottom_title(address(app)))
             .into_element(),
         Form::Phone => view()
             .px(px(18.0))
             .pt(px(14.0))
             .pb(px(24.0))
+            // Only a browser's page has an address to share.
+            .children((try_os() == Some(Os::Web)).then(|| {
+                view()
+                    .flex_row()
+                    .justify_end()
+                    .pb(px(8.0))
+                    .child(address(app))
+            }))
             .children(parts)
             .into_element(),
     }
+}
+
+/// The page's address (`settings/advanced/limits`) as a chip that copies a link to it, test id
+/// `settings-address`.
+pub fn address(app: AppState) -> AnyElement {
+    let path = computed(move || app.page_address());
+    dynamic(move || {
+        let path = path.get();
+        untracked(move || {
+            let link = format!("/{path}");
+            button_with(
+                app,
+                path,
+                ButtonKind::Quiet,
+                ButtonOptions {
+                    compact: true,
+                    ..ButtonOptions::default()
+                },
+                "settings-address",
+                move || app.copy_file_link(&link),
+            )
+        })
+    })
+    .into_element()
 }
 
 /// The text size of a table cell (`.qtable`, `.devtable`: 12.5 pt); a step up on the phone,
