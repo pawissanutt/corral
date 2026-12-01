@@ -183,7 +183,6 @@ Changed:
 | child named `review` | optional `[build] review_child = "<profile>"` |
 | `[startup].build_model` | `[startup].build_profile` |
 | `[startup].model` | `[startup].profile` |
-| `[explore].model` | `[explore].profile` |
 | `BuildStart.harness_profile` and `.profile` | one `profile`; `model`, `effort`, `mode`, `fallback` stay as overrides |
 
 `[build] children` is the explicit list of profiles a parent may delegate to. It keeps three
@@ -199,6 +198,37 @@ for that session and is recorded as an override. Interactive sessions can still 
 models; the profile is their starting setup.
 
 Hosted tool backends (`[hosted_tools]`) stay raw models. They are not agents.
+
+### Children and helpers
+
+The Pi host has two things called a subagent, and only one of them takes a profile.
+
+- **Children** (`extensions/fleet`) are separate sessions started by the `task` tool: Build
+  slices, explore and review children, and worker fleets. Each has its own provider, model
+  and effort. A child is an agent, so it runs a profile from `[build] children`, and that
+  profile's `use` selection applies to it under the ceiling of its kind.
+- **Helpers** (`extensions/subagent`) are the standalone `explore`, `web_search` and
+  `expert` tools. A helper is a side request inside its parent's session on the parent's
+  bound provider: `[explore].model` applies only when its provider matches the parent's,
+  and otherwise the helper inherits the parent's model. A helper cannot change harness or
+  login, so it is a tool setting like `[hosted_tools]` and `[explore].model` stays a model.
+
+### Two routers, one namespace
+
+Both routers keep their own rules and now name the same profiles.
+
+- **Board routing** (`[[routing]]` in `corral.toml`) is the engine matching task metadata
+  to a worker profile, after a dispatch override and a saved task override and before the
+  project and workspace defaults (`resolve_worker_route`). A rule's profile is checked
+  against the worker row of the eligibility table when the config is checked.
+- **Delegation routing** (`[[build.delegation.routes]]` in `pi.toml`) is the parent model
+  judging an assignment against each route's `match` text to pick a child kind and profile.
+  A route's profile must be in `[build] children` or be `default`.
+
+A setup that is defined twice today, once as a worker profile and once as a child profile
+with the same model and effort, becomes one profile named by a routing rule and by a
+delegation route. The routers themselves are not merged: one is rule matching by the
+engine, the other is judgment by a model.
 
 ## 4. Selection
 
@@ -249,13 +279,13 @@ from the snapshot, so "same name, different agent" is visible.
 - `[build.profiles.default]` becomes `[profiles.build-default]` with
   `default_child = "build-default"`. `[build.profiles.review]` becomes
   `review_child = "review"`.
-- `acp_mode` becomes `mode`. Startup and explore models become profiles named after the
-  model, reusing an existing profile when one resolves identically.
+- `acp_mode` becomes `mode`. Startup models become profiles named after the model,
+  reusing an existing profile when one resolves identically.
 - A name present in both tables with different content stops the migration and lists both.
   Nothing is renamed automatically.
 
-After the migration release, `[build.profiles]`, `acp_mode`, `[startup].model`,
-`[startup].build_model` and `[explore].model` are config errors that name this command,
+After the migration release, `[build.profiles]`, `acp_mode`, `[startup].model` and
+`[startup].build_model` are config errors that name this command,
 following the `RemovedModelOption` precedent in `build/profiles.ts`.
 
 ## 7. Phases
@@ -270,7 +300,7 @@ Each phase lands on its own and leaves the system working.
    `review_child`, the migration command and the removal errors. The Pi host drops its two
    parsers. Check: a migrated fixture resolves every child to the same provider, model,
    effort and tier as before.
-3. **References and wire.** Startup and explore name profiles; `BuildStart` takes one
+3. **References and wire.** Startup names profiles; `BuildStart` takes one
    `profile`, with `harness_profile` accepted as an alias until the app follows.
 4. **Records.** The snapshot column, the profile name in the Pi session record, and the
    changed-since marker.
