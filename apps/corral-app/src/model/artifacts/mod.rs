@@ -497,6 +497,12 @@ impl State {
             Action::Cite { reference, section } => {
                 if let Some(task) = Reference::parse(&reference).map(Reference::task) {
                     self.query = format!("task:{task} ");
+                } else if let Some((project, _)) = reference.split_once(':') {
+                    // A project's library item has no task detail to fall back on: the finder
+                    // asks for that library narrowed to the reference, every kind included, so
+                    // the item is served whatever was typed before.
+                    self.all = true;
+                    self.query = format!("task:{project} {reference} ");
                 }
                 self.selected = Some(reference.clone());
                 self.full = Some(reference);

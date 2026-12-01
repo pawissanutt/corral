@@ -143,3 +143,33 @@ fn a_project_reference_already_published_is_refused_and_cancel_returns() {
     app.wait_for("id:artifact-preview >> text:architecture-notes.md")
         .unwrap();
 }
+
+/// A project's own artifact published from its preview opens from the document's source link
+/// even once the finder's filter excludes it: the link does not depend on the loaded results.
+#[test]
+fn a_published_project_artifacts_source_opens_outside_the_finders_filter() {
+    let mut app = artifact(1440.0, "submit");
+    app.press("id:btn-add-to-documents").unwrap();
+    app.wait_for("id:documents-form >> text:/^Add corral:2 to Documents$/i")
+        .unwrap();
+    app.press("id:btn-documents-send").unwrap();
+    app.wait_for("id:documents-source >> text:corral:2")
+        .unwrap();
+    app.press("id:nav-activity").unwrap();
+    app.wait_for("id:nav-artifacts").unwrap();
+    app.press("id:nav-artifacts").unwrap();
+    app.wait_for("id:field-artifacts").unwrap();
+    app.type_text("id:field-artifacts", "-not-a-match").unwrap();
+    app.wait_for_gone("id:artifact-corral:2", Duration::from_secs(5))
+        .unwrap();
+    app.press("id:nav-insight").unwrap();
+    app.wait_for("id:nav-documents").unwrap();
+    app.press("id:nav-documents").unwrap();
+    app.wait_for("id:documents-source >> text:corral:2")
+        .unwrap();
+    app.press("id:btn-documents-source").unwrap();
+    app.wait_for("id:artifact-full").unwrap();
+    // The sample's `corral:2` by its catalog hash, not another artifact of that title.
+    app.wait_for(&format!("id:artifact-full >> text:{}", "5d17".repeat(16)))
+        .unwrap();
+}
