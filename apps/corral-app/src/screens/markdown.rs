@@ -44,7 +44,8 @@ mod grid;
 mod marks;
 #[path = "markdown_tables.rs"]
 mod tables;
-use tables::Measure;
+pub(crate) use tables::Overhang;
+use tables::{Measure, Reach};
 
 /// The tables a text view's document lifted out (`grid::lift`), drawn as the app's grid; a
 /// chat message's document replaces them each time it is built.
@@ -418,12 +419,18 @@ pub(crate) fn markdown(app: AppState, markdown: &str, streaming: bool) -> AnyEle
 /// A chat message's words: each table is the app's grid, its prose columns wrapping, where the
 /// width this message really has holds it comfortably, and records otherwise (and before it is first laid out), as
 /// [`chat_markdown_streaming`]'s are. A terminal's are records at every width.
-pub(crate) fn chat_markdown(app: AppState, markdown: &str, streaming: bool) -> AnyElement {
+pub(crate) fn chat_markdown(
+    app: AppState,
+    markdown: &str,
+    streaming: bool,
+    cap: Option<f32>,
+) -> AnyElement {
     let markdown = markdown.to_owned();
     chat_markdown_streaming(
         app,
         computed(move || markdown.clone()),
         computed(move || streaming),
+        cap,
     )
 }
 
@@ -521,11 +528,13 @@ struct Shape {
 /// once it resolves, and its details are kept loaded for as long as the words name it. A
 /// Mermaid fence is drawn as its diagram once its closing fence arrives (its source shows
 /// until then), so a finished diagram stays put while later words stream in, and the same
-/// words read back later draw the same diagram.
+/// words read back later draw the same diagram. `cap` is the paragraphs' measure: a table may
+/// reach past it to the message's width and the room its transcript leaves beside it.
 pub(crate) fn chat_markdown_streaming(
     app: AppState,
     markdown: Memo<String>,
     streaming: Memo<bool>,
+    cap: Option<f32>,
 ) -> AnyElement {
     let origin = mentions::scope();
     let linking = origin.is_some();
@@ -564,8 +573,9 @@ pub(crate) fn chat_markdown_streaming(
     });
     // Resizing does not reparse Markdown or replace unchanged blocks. Update the document only
     // when a table changes presentation, the words change, or a link resolves.
-    let measure = Measure::new();
+    let measure = Measure::new(cap);
     let plan = computed(move || minimums.with(|widths| measure.plan(widths)));
+    let reach = computed(move || measure.reach());
     let lifted = Lifted::default();
     let drawn = lifted.clone();
     let words = shown(
@@ -600,10 +610,19 @@ pub(crate) fn chat_markdown_streaming(
             }
             document
         }),
-        Some(lifted),
+        Some((lifted, Some(reach))),
         origin,
         false,
     );
+    // Paragraphs keep their measure; a table may reach past it (`grid::table`).
+    let words = match cap {
+        Some(cap) => view()
+            .min_w(px(0.0))
+            .max_w(px(cap))
+            .child(words)
+            .into_element(),
+        None => words,
+    };
     view()
         .min_w(px(0.0))
         .when(!terminal, |wrapper| measure.track(wrapper))
@@ -664,7 +683,7 @@ fn laid_out(
     shown(
         app,
         text_view().document(document),
-        Some(tables),
+        Some((tables, None)),
         origin,
         false,
     )
@@ -763,7 +782,7 @@ fn diagram_or_code(
 fn shown(
     app: AppState,
     words: TextViewElement,
-    artifact: Option<Lifted>,
+    artifact: Option<(Lifted, Option<Memo<Reach>>)>,
     origin: Option<Memo<Option<Origin>>>,
     guide: bool,
 ) -> AnyElement {
@@ -825,13 +844,13 @@ fn shown(
                 },
             );
         });
-    let rendered = if let Some(tables) = artifact {
+    let rendered = if let Some((tables, reach)) = artifact {
         words
             .render_code_block(move |code: &CodeBlock| code_block(app, code))
             .render_custom(move |node: &CustomNode| {
                 let tables = tables.borrow().clone();
                 if node.name == grid::TABLE
-                    && let Some(table) = grid::table(&tables, node, |document, classes| {
+                    && let Some(table) = grid::table(&tables, node, reach, |document, classes| {
                         grid::cell(app, document, classes, origin)
                     })
                 {

@@ -48,7 +48,7 @@ fn marked_app() -> AppState {
 
 #[component]
 fn MarkedChat() -> impl IntoElement {
-    view().child(chat_markdown(marked_app(), MARKED, false))
+    view().child(chat_markdown(marked_app(), MARKED, false, None))
 }
 
 #[component]

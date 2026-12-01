@@ -18,7 +18,12 @@ use super::{PARAGRAPH, Written};
 #[path = "prose_tests.rs"]
 mod tests;
 
-/// Leave room for two-column comparisons within a full-width conversation.
+#[cfg(test)]
+#[path = "prose_table_tests.rs"]
+mod table_tests;
+
+/// A reply's reading measure on the desktop: its paragraphs stop here, while a table may take
+/// the conversation's room beyond it (`markdown_tables.rs`).
 const PROSE_MEASURE: f32 = 700.0;
 
 /// One blink of the streaming caret, as the assistant thread's.
@@ -49,32 +54,37 @@ pub(super) fn caret(app: AppState) -> AnyElement {
 /// rest of a continued item stands. `live` is the words while they are still being
 /// written, drawn in a view that stays as they grow.
 pub(super) fn prose(app: AppState, words: &Prose, id: &str, live: Option<Written>) -> AnyElement {
+    // Paragraphs keep the measure; a table may take the conversation's room beyond it.
+    let cap = (app.form == Form::Desktop).then_some(PROSE_MEASURE);
     let body = match live {
-        Some(live) => chat_markdown_streaming(app, live.words, live.streaming),
-        None => chat_markdown(app, &words.markdown, words.streaming),
+        Some(live) => chat_markdown_streaming(app, live.words, live.streaming, cap),
+        None => chat_markdown(app, &words.markdown, words.streaming, cap),
     };
+    let after = view()
+        .min_w(px(0.0))
+        .when(cap.is_some(), |block| block.max_w(px(PROSE_MEASURE)));
     view()
         .min_w(px(0.0))
-        .when(app.form == Form::Desktop, |block| {
-            block.max_w(px(PROSE_MEASURE))
-        })
         .when(app.form != Form::Terminal, |block| block.mb(px(6.0)))
         .child(body)
-        .children(match live {
-            // The words keep their view when the reply ends; what they cite is listed
-            // then, beside them.
-            Some(live) => Some(dynamic(move || {
-                if live.streaming.get() {
-                    return None;
-                }
-                let words = live.words.get();
-                untracked(|| cited(app, &words))
-            })),
-            None => (!words.streaming)
-                .then(|| cited(app, &words.markdown))
-                .flatten(),
-        })
-        .children(state(app, &words.more, id, true))
+        .child(
+            after
+                .children(match live {
+                    // The words keep their view when the reply ends; what they cite is listed
+                    // then, beside them.
+                    Some(live) => Some(dynamic(move || {
+                        if live.streaming.get() {
+                            return None;
+                        }
+                        let words = live.words.get();
+                        untracked(|| cited(app, &words))
+                    })),
+                    None => (!words.streaming)
+                        .then(|| cited(app, &words.markdown))
+                        .flatten(),
+                })
+                .children(state(app, &words.more, id, true)),
+        )
         .into_element()
 }
 

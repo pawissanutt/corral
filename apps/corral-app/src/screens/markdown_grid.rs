@@ -18,6 +18,7 @@ use nsh_base::text_view::{
 };
 use nsh_core::{geometry::REM_SIZE, prelude::*};
 
+use super::tables::{DETAILS_INSET, LIST_INSET, QUOTE_INSET, Reach, note_inset};
 use crate::state::AppState;
 use crate::ui::tokens::{Token, color};
 
@@ -27,8 +28,11 @@ pub(super) const TABLE: &str = "corral-table";
 const AT: &str = "at";
 /// The attribute holding a digest of the table's content.
 const VERSION: &str = "v";
-/// The attribute marking a chat message's table, whose long columns keep [`COMFORT`] ems.
+/// The attribute marking a chat message's table, whose long columns keep [`COMFORT`] ems; it
+/// holds what the quotes, lists and notes around the table take of the message's width.
 const CHAT: &str = "chat";
+/// The widest a chat message's table grows to hold its lines whole, in points.
+const TABLE_MOST: f32 = 1200.0;
 /// A cell's padding on each side, and the room it takes of a column, in rem.
 const PAD_X: f32 = 12.0;
 const PADDING: f32 = 2.0 * PAD_X / 16.0;
@@ -48,14 +52,18 @@ const COMFORT: f32 = 11.0;
 /// message's nodes are marked [`CHAT`], so their long columns keep [`COMFORT`] ems.
 pub(super) fn lift(document: &mut Document, chat: bool) -> Rc<[Table]> {
     let mut tables = Vec::new();
+    let chat = chat.then_some(0.0);
     lift_blocks(&mut document.blocks, &mut tables, chat);
     for note in &mut document.footnotes {
-        lift_blocks(&mut note.children, &mut tables, chat);
+        let inset = chat.map(|_| note_inset(note.index));
+        lift_blocks(&mut note.children, &mut tables, inset);
     }
     tables.into()
 }
 
-fn lift_blocks(blocks: &mut [Block], tables: &mut Vec<Table>, chat: bool) {
+/// `chat` is what the blocks around these take of a chat message's width; `None` elsewhere.
+fn lift_blocks(blocks: &mut [Block], tables: &mut Vec<Table>, chat: Option<f32>) {
+    let within = |inset: f32| chat.map(|outer| outer + inset);
     for block in blocks {
         match block {
             Block::Table(table) => {
@@ -68,17 +76,20 @@ fn lift_blocks(blocks: &mut [Block], tables: &mut Vec<Table>, chat: bool) {
                 let mut node = CustomNode::new(TABLE)
                     .with_attribute(AT, at.to_string())
                     .with_attribute(VERSION, format!("{:x}", hash.finish()));
-                if chat {
-                    node = node.with_attribute(CHAT, "1");
+                if let Some(inset) = chat {
+                    node = node.with_attribute(CHAT, inset.to_string());
                 }
                 *block = Block::Custom(node);
             }
-            Block::Blockquote { children, .. } | Block::Details { children, .. } => {
-                lift_blocks(children, tables, chat);
+            Block::Blockquote { children, .. } => {
+                lift_blocks(children, tables, within(QUOTE_INSET));
+            }
+            Block::Details { children, .. } => {
+                lift_blocks(children, tables, within(DETAILS_INSET));
             }
             Block::List { items, .. } => {
                 for item in items {
-                    lift_blocks(&mut item.children, tables, chat);
+                    lift_blocks(&mut item.children, tables, within(LIST_INSET));
                 }
             }
             _ => {}
@@ -87,10 +98,13 @@ fn lift_blocks(blocks: &mut [Block], tables: &mut Vec<Table>, chat: bool) {
 }
 
 /// The table `node` names among `tables`: a grid as wide as the page, its columns sized by
-/// [`tracks`], the header on a quiet fill, every cell ruled; `cell` draws a cell's words.
+/// [`tracks`], the header on a quiet fill, every cell ruled; `cell` draws a cell's words. A
+/// chat message's table, given its `reach`, is at least as wide as its paragraphs and grows to
+/// hold its lines whole, up to [`TABLE_MOST`] and the room beside the message.
 pub(super) fn table(
     tables: &[Table],
     node: &CustomNode,
+    reach: Option<Memo<Reach>>,
     cell: impl Fn(Document, TextViewClasses) -> AnyElement,
 ) -> Option<AnyElement> {
     let table = tables.get(node.attributes.get(AT)?.parse::<usize>().ok()?)?;
@@ -169,7 +183,35 @@ pub(super) fn table(
         .border_l_1()
         .border_color(color(Token::Rule))
         .children(grid);
-    Some(scroll().horizontal().w_full().child(grid).into_element())
+    let grid = scroll().horizontal().w_full().child(grid);
+    let inset = node
+        .attributes
+        .get(CHAT)
+        .and_then(|inset| inset.parse::<f32>().ok());
+    Some(match (reach, inset) {
+        // Wider than the paragraphs' measure, the table reaches past their right edge.
+        (Some(reach), Some(inset)) => {
+            let natural = natural(table).min(TABLE_MOST);
+            view()
+                .flex_shrink_0()
+                .w(move || {
+                    let reach = reach.get();
+                    let room = (reach.room - inset).max(0.0);
+                    px(natural.max(reach.inner - inset).min(room))
+                })
+                .child(grid)
+                .into_element()
+        }
+        _ => grid.into_element(),
+    })
+}
+
+/// The width in points that holds every column's widest line whole (a long one at most
+/// [`SHARE_MOST`] ems), with its padding and the outer rules.
+fn natural(table: &Table) -> f32 {
+    let (line, _) = measured(table);
+    let rem: f32 = line.iter().map(|line| line.min(SHARE_MOST) + PADDING).sum();
+    (rem * REM_SIZE.0).ceil() + 2.0
 }
 
 /// The grid's column tracks and the sum of their least widths in rem. A column whose widest

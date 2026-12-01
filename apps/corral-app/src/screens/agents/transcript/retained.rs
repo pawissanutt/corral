@@ -102,6 +102,9 @@ pub(super) fn render(
     provide_styles(app);
     // Rows away from the reader are unmounted: what the owner opened in them is kept here.
     provide_context(reader.kept.clone());
+    // A reply's table may use the pane beside the centred column, where paragraphs do not.
+    let overhang = crate::screens::markdown::Overhang::new();
+    provide_context(overhang);
     let terminal = app.form == Form::Terminal;
     let sides = if app.form == Form::Phone { 16.0 } else { 24.0 };
     let edge = move |content| view().flex_row().px(px(sides)).py(px(4.0)).child(content);
@@ -268,12 +271,11 @@ pub(super) fn render(
     if terminal {
         column.into_element()
     } else {
-        view()
-            .w_full()
-            .items_center()
+        overhang
+            .pane(view().w_full().items_center())
             .child(
-                column
-                    .w_full()
+                overhang
+                    .column(column.w_full())
                     .max_w(px(MEASURE_CONVERSATION))
                     .pt(px(if app.form == Form::Phone { 8.0 } else { 16.0 }))
                     .pb(px(10.0)),

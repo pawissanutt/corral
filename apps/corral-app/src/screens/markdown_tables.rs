@@ -1,7 +1,9 @@
 //! Which of a chat message's tables are laid out as the app's grid and which as records.
 //!
 //! The width that matters is the one the message really has (not the window's, not the form's):
-//! the message's wrapper reports it after layout, and each table is judged against it. A table
+//! the message's wrapper reports it after layout, with the room a transcript leaves beside its
+//! centred column ([`Overhang`]), and each table is judged against both; paragraphs keep their
+//! measure while a table may reach that far (T-2256). A table
 //! is a grid (the app's, `markdown_grid.rs`, its prose columns wrapping) only where the width
 //! holds each column at a comfortable measure, so it never scrolls sideways; anything else, and
 //! every table before the first layout, is records: one bullet per row, each field on its own
@@ -21,33 +23,110 @@ use nsh_core::prelude::*;
 
 use super::{record_blocks, record_row};
 /// What a list item, a quote and a disclosure take of the message's width, in points.
-const LIST_INSET: f32 = 24.0;
-const QUOTE_INSET: f32 = 16.0;
-const DETAILS_INSET: f32 = 16.0;
+pub(super) const LIST_INSET: f32 = 24.0;
+pub(super) const QUOTE_INSET: f32 = 16.0;
+pub(super) const DETAILS_INSET: f32 = 16.0;
 
-/// The width a message really has, as its wrapper last laid out (0 until it has).
+/// What footnote `index`'s numbered label takes of the width: NSH places it beside the note
+/// in 13 pt type, with a 6 pt gap.
+pub(super) fn note_inset(index: u32) -> f32 {
+    6.0 + 13.0 * (index.to_string().len() + 1) as f32
+}
+
+/// `view` reporting its width to `width`, to the half point.
+fn report(view: View, width: Signal<f32>) -> View {
+    view.on_layout(move |frame: &Bounds<Points>| {
+        let now = frame.size.width.0;
+        if (width.get_untracked() - now).abs() >= 0.5 {
+            width.set(now);
+        }
+    })
+}
+
+/// The room beside a transcript's centred column (its conversation measure) in the pane that
+/// holds it: a chat message's table may reach that far past the column's right edge, where
+/// paragraphs keep their measure. Provided by the transcript; 0 where the column fills the pane.
 #[derive(Clone, Copy)]
-pub(super) struct Measure(Signal<f32>);
+pub(crate) struct Overhang {
+    pane: Signal<f32>,
+    column: Signal<f32>,
+}
 
-impl Measure {
-    pub(super) fn new() -> Self {
-        Self(signal(0.0f32))
+impl Overhang {
+    pub(crate) fn new() -> Self {
+        Self {
+            pane: signal(0.0f32),
+            column: signal(0.0f32),
+        }
     }
 
-    /// `wrapper` as wide as its parent and reporting that width, to the half point.
+    /// The pane, reporting its width.
+    pub(crate) fn pane(self, pane: View) -> View {
+        report(pane, self.pane)
+    }
+
+    /// The column centred in the pane, reporting its width.
+    pub(crate) fn column(self, column: View) -> View {
+        report(column, self.column)
+    }
+
+    fn get(self) -> f32 {
+        ((self.pane.get() - self.column.get()) / 2.0)
+            .floor()
+            .max(0.0)
+    }
+}
+
+/// Where a chat message's tables may reach, from the message's left edge: `inner`, the
+/// paragraph measure within the message's width, and `room`, the message's width with the
+/// transcript's [`Overhang`].
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Reach {
+    pub(super) inner: f32,
+    pub(super) room: f32,
+}
+
+/// The width a message really has, as its wrapper last laid out (0 until it has), its
+/// paragraphs' measure (`cap`) and the room its transcript leaves beside it.
+#[derive(Clone, Copy)]
+pub(super) struct Measure {
+    width: Signal<f32>,
+    cap: f32,
+    beside: Option<Overhang>,
+}
+
+impl Measure {
+    pub(super) fn new(cap: Option<f32>) -> Self {
+        Self {
+            width: signal(0.0f32),
+            cap: cap.unwrap_or(f32::INFINITY),
+            beside: use_context::<Overhang>(),
+        }
+    }
+
+    /// `wrapper` as wide as its parent and reporting that width.
     pub(super) fn track(self, wrapper: View) -> View {
-        let width = self.0;
-        wrapper.w_full().on_layout(move |frame: &Bounds<Points>| {
-            let now = frame.size.width.0;
-            if (width.get_untracked() - now).abs() >= 0.5 {
-                width.set(now);
-            }
-        })
+        report(wrapper.w_full(), self.width)
+    }
+
+    /// The width a table may take: none before the message is laid out.
+    pub(super) fn reach(self) -> Reach {
+        let width = self.width.get();
+        if width <= 0.0 {
+            return Reach {
+                inner: 0.0,
+                room: 0.0,
+            };
+        }
+        Reach {
+            inner: width.min(self.cap),
+            room: width + self.beside.map_or(0.0, Overhang::get),
+        }
     }
 
     pub(super) fn plan(self, minimums: &[f32]) -> Vec<bool> {
-        let width = self.0.get();
-        minimums.iter().map(|minimum| width >= *minimum).collect()
+        let room = self.reach().room;
+        minimums.iter().map(|minimum| room >= *minimum).collect()
     }
 }
 
@@ -74,9 +153,7 @@ pub(super) fn minimums(document: &Document) -> Vec<f32> {
     let mut widths = Vec::new();
     collect(&document.blocks, 0.0, &mut widths);
     for note in &document.footnotes {
-        // NSH places the numbered label beside the note in 13 pt type, with a 6 pt gap.
-        let label = 6.0 + 13.0 * (note.index.to_string().len() + 1) as f32;
-        collect(&note.children, label, &mut widths);
+        collect(&note.children, note_inset(note.index), &mut widths);
     }
     widths
 }
