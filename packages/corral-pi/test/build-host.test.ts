@@ -10,6 +10,7 @@ import { prepareWorktree } from "../src/build/worktree.ts";
 import type { BuildLaunch } from "../src/build/types.ts";
 import { buildHostConfig, validateBuildResume } from "../src/host/build.ts";
 import { resolveStartupModel } from "../src/host/startup-model.ts";
+import { resolvedProfile, writeFakeEngine } from "./support/fake-engine.ts";
 import { connect } from "./support/bridge-client.ts";
 import { scriptedFixtureInstall } from "./support/fixture-install.ts";
 import { launch } from "./support/pi-process.ts";
@@ -25,7 +26,8 @@ afterEach(() => { for (const dir of temporary.splice(0)) rmSync(dir, { recursive
 
 test("build flags retain paths, AWS settings and launch data", async () => {
   const dir = directory();
-  const { launch, local } = parseBuildFlags(["--data-dir", "data", "--here", "--name", "A Build", "--headless",
+  const engine = writeFakeEngine(dir, { "profiles resolve": { stdout: "null\n" }, "config get": { stdout: "null\n" } });
+  const { launch, local } = parseBuildFlags(["--corral", engine.path, "--data-dir", "data", "--here", "--name", "A Build", "--headless",
     "--provider", "amazon-bedrock", "--model", "amazon-bedrock/model", "--aws-profile", "sandbox", "--aws-region", "us-west-2"], dir,
     { CORRAL_NEXT_ROOT: dir }, dir);
   expect(launch).toMatchObject({ dataRoot: join(dir, "data"), repoRoot: dir, workspaceRoot: dir, here: true,
@@ -44,75 +46,54 @@ test("build infers the configured project through workspace and project aliases"
   execFileSync("git", ["init", "--quiet", repo]);
   symlinkSync(ws, alias, "dir");
   symlinkSync(repo, join(ws, "project-link"), "dir");
-  writeFileSync(join(ws, ".corral-next", "corral.toml"), '[projects.demo]\npath = "project-link"\n');
-  expect(parseBuildFlags([], "/assets", { CORRAL_NEXT_ROOT: alias }, repo).launch.project).toBe("demo");
+  const engine = writeFakeEngine(ws, { "profiles resolve": { stdout: "null\n" },
+    "config get": { result: { demo: { path: "project-link" } } } });
+  expect(parseBuildFlags(["--corral", engine.path], "/assets", { CORRAL_NEXT_ROOT: alias }, repo).launch.project).toBe("demo");
 });
 
-function writePiConfig(root: string, source: string): void {
-  mkdirSync(join(root, ".corral-next"), { recursive: true });
-  writeFileSync(join(root, ".corral-next", "pi.toml"), source);
-}
-
-test("standalone Build reads the Git root, or its start directory outside Git", () => {
+test("standalone Build uses the Git root, or its start directory outside Git", () => {
   const root = directory(), subdir = join(root, "nested");
   mkdirSync(subdir);
   execFileSync("git", ["init", "--quiet", root]);
-  writePiConfig(root, '[build]\nmax_parallel = 4\n[build.delegation]\nmode = "proactive"\n');
-  writePiConfig(subdir, '[build.delegation]\nmode = "wrong"\n');
   const nongit = directory();
-  writePiConfig(nongit, '[build]\nmax_parallel = 4\n[build.delegation]\nmode = "proactive"\n');
   for (const [cwd, repoRoot] of [[subdir, root], [nongit, nongit]] as const) {
     expect(parseBuildFlags([], "/assets", {}, cwd).launch).toMatchObject({ bare: true, repoRoot,
-      settings: { exitPolicy: "none", maxParallel: 4, profiles: [], delegation: { mode: "proactive", routes: [] } } });
+      settings: { exitPolicy: "none", maxParallel: 32, profiles: [], delegation: { mode: "standard", routes: [] } } });
   }
 });
 
-test("Build route settings retain order and reject invalid fields and profile references", () => {
+test("Build consumes routes in profile order and rejects invalid Build limits", () => {
   const root = directory();
-  const profile = '[build.profiles.fern]\nmodel = "openai-codex/example"\n';
-  const route = '[[build.delegation.routes]]\nmatch = "Trace calls crossing two package boundaries"\nkind = "explore"\nprofile = "fern"\n';
-  const second = '[[build.delegation.routes]]\nmatch = "Implement an independent migration"\nkind = "slice"\nprofile = "default"\nstrategy = "prefer_child"\n';
-  const parse = () => parseBuildFlags([], "/assets", { CORRAL_NEXT_ROOT: root }, root).launch.settings;
-  writePiConfig(root, profile + 'role = "Cite affected callers"\n' + route + second);
-  expect(parse().profiles[0]?.role).toBe("Cite affected callers");
-  expect(parse().delegation).toEqual({ mode: "standard", routes: [
+  const path = join(root, "profile.json");
+  const routes = [
     { match: "Trace calls crossing two package boundaries", kind: "explore", profile: "fern", strategy: "when_delegating" },
     { match: "Implement an independent migration", kind: "slice", profile: "default", strategy: "prefer_child" },
-  ] });
-  for (const [source, field] of [
-    ['[build.delegation]\nmode = "automatic"', "mode"],
-    ['[build]\ndelegation = true', "delegation"],
-    ['[build.delegation]\nroutes = "invalid"', "routes"],
-    [profile + `role = "${"x".repeat(2001)}"`, "role"],
-    [profile + route.replace('kind = "explore"', 'kind = "review"'), "kind"],
-    [profile + route.replace('match = "Trace calls crossing two package boundaries"', 'match = "  "'), "match"],
-    [profile + route.replace('profile = "fern"\n', ''), "profile"],
-    [route, "unknown Build child profile"],
-    [profile + route + 'strategy = "always"', "strategy"],
-    [profile + route + 'stratgey = "prefer_child"', "stratgey"],
-    ['[build]\nmax_parallel = 33', "max_parallel"],
-  ] as const) {
-    writePiConfig(root, source);
-    expect(parse).toThrow(field);
-  }
+  ] as const;
+  const parse = () => parseBuildFlags(["--profile-file", path], "/assets", {}, root).launch.settings;
+  const config = { name: "coding", mcp: { servers: {} }, delegation: {
+    mode: "standard" as const, default_child: null, review_child: "fern", routes: [...routes],
+    children: [{ name: "fern", model: "openai-codex/example", effort: null, description: "Cite affected callers", service_tier: null }],
+  } };
+  writeFileSync(path, JSON.stringify(resolvedProfile({ config })));
+  expect(parse().profiles[0]?.description).toBe("Cite affected callers");
+  expect(parse().delegation).toEqual({ mode: "standard", routes });
+  expect(parse().reviewChild).toBe("fern");
+  writeFileSync(path, JSON.stringify(resolvedProfile({ config: { ...config, build: { max_parallel: 33 } } })));
+  expect(parse).toThrow("max_parallel");
 });
 
-test("resume reads the current settings at the recorded workspace or standalone root", () => {
+test("resume uses its recorded profile settings rather than caller or workspace configuration", () => {
   const caller = directory(), workspace = directory(), repo = directory();
-  writePiConfig(caller, '[build.delegation]\nmode = "invalid caller setting"\n');
-  writePiConfig(repo, '[build]\nmax_parallel = 2\n');
-  for (const workspaceRoot of [workspace, undefined]) {
-    const start = parseBuildFlags([], "/assets", { CORRAL_NEXT_ROOT: workspaceRoot }, repo).launch;
-    const record = createSession({ ...start, ...fixtureModel }, { worktree: repo, branch: null, base: null });
-    const { launch } = parseBuildFlags(["--resume", record.id], "/assets", { CORRAL_NEXT_ROOT: caller }, caller);
-    writePiConfig(workspaceRoot ?? repo, '[build]\nmax_parallel = 7\n[build.delegation]\nmode = "proactive"\n');
-    const bound = bindBuildResume(launch, record);
-    expect(bound).toMatchObject({ repoRoot: repo, settings: { maxParallel: 7, delegation: { mode: "proactive", routes: [] } } });
-    expect(bound.workspaceRoot).toBe(workspaceRoot);
-    expect(bound.corral).toBe(workspaceRoot ? "corral-next" : undefined);
-    writePiConfig(workspaceRoot ?? repo, '[[build.delegation.routes]]\nmatch = "Trace a caller"\nkind = "explore"\nprofile = "missing"\n');
-    expect(() => bindBuildResume(launch, record)).toThrow("unknown Build child profile");
-  }
+  const start = parseBuildFlags([], "/assets", {}, repo).launch;
+  const profile = resolvedProfile({ config: { name: "coding", mcp: { servers: {} },
+    build: { max_parallel: 7 }, delegation: { children: [], default_child: null, review_child: null, mode: "proactive", routes: [] } } });
+  const record = { ...createSession({ ...start, ...fixtureModel }, { worktree: repo, branch: null, base: null }),
+    bare: false, workspaceRoot: workspace, profile_snapshot: profile };
+  const { launch } = parseBuildFlags(["--resume", record.id], "/assets", { CORRAL_NEXT_ROOT: caller }, caller);
+  const bound = bindBuildResume(launch, record);
+  expect(bound).toMatchObject({ repoRoot: repo, workspaceRoot: workspace, corral: "corral-next", profile,
+    settings: { maxParallel: 7, delegation: { mode: "proactive", routes: [] } } });
+  expect(bindBuildResume(launch, { ...record, profile_snapshot: undefined }).settings.maxParallel).toBe(32);
 });
 
 test("a build under a legacy installation leaves its saved logins reachable", () => {
@@ -212,12 +193,15 @@ test("a headless build takes --id and records its socket", async () => {
   mkdirSync(sessionDir(data, id), { recursive: true, mode: 0o700 });
   const assets = scriptedFixtureInstall(dir, [{ text: "ready" }]);
   const other = directory();
-  writePiConfig(other, '[build.delegation]\nmode = "invalid caller setting"\n');
+  const engine = writeFakeEngine(dir, { "config get": { stdout: "null\n" } });
   const startModel = "openai-codex/gpt-6.2-sol";
+  const profile = resolvedProfile({ model: startModel });
+  const profileFile = join(dir, "profile.json");
+  writeFileSync(profileFile, JSON.stringify(profile));
   const run = async (socket: string, args: string[], transcript?: string): Promise<string> => {
     const cwd = transcript ? other : dir;
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, CORRAL_NEXT_ROOT: cwd };
-    const child = launch(assets, ["build", "--headless", "--data-dir", data, "--socket", socket, "--corral", "/unused/corral", ...args], cwd, env);
+    const child = launch(assets, ["build", "--headless", "--data-dir", data, "--socket", socket, "--corral", engine.path, ...args], cwd, env);
     try {
       await child.output(/session socket ready/);
       const connection = await connect(socket);
@@ -231,7 +215,8 @@ test("a headless build takes --id and records its socket", async () => {
         expect(hello).toMatchObject({ role: "build", session_id: id, pid: child.child.pid });
         expect(await call("get_state")).toMatchObject({ mode: "headless", model: startModel });
         const record = loadSession(data, id);
-        expect(record).toMatchObject({ id, socket, sessionFile: hello.session_file, pid: child.child.pid, workspaceRoot: dir });
+        expect(record).toMatchObject({ id, socket, sessionFile: hello.session_file, pid: child.child.pid, workspaceRoot: dir,
+          profile: profile.name, profile_digest: profile.digest, profile_snapshot: profile });
         if (transcript === undefined) {
           expect((await call("submit_input", { text: "Fix the parser\nHandle empty input", origin: "owner", input_id: "build-first" })).disposition).toBe("started");
           await child.output(/turn 1 ended/);
@@ -248,9 +233,9 @@ test("a headless build takes --id and records its socket", async () => {
       } finally { connection.close(); }
     } finally { await child.stop(); }
   };
-  const transcript = await run(join(dir, "start.sock"), ["--here", "--id", id, "--model", startModel]);
-  // A pre-route record resumes its conversation, not the workspace's new default.
+  const transcript = await run(join(dir, "start.sock"), ["--here", "--id", id, "--profile-file", profileFile]);
+  // A pre-route record resumes its conversation, not a subsequently edited profile file.
   saveSession(data, { ...loadSession(data, id), route: undefined });
-  writePiConfig(dir, '[startup]\nmodel = "anthropic/no-such-model"\n');
+  writeFileSync(profileFile, JSON.stringify({ ...profile, model: "anthropic/no-such-model" }));
   await run(join(dir, "resume.sock"), ["--resume", id], transcript);
 }, 20_000);

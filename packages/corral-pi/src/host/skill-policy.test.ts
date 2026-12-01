@@ -5,26 +5,16 @@ import { join } from "node:path";
 import { explicitSkillPaths, readSkillPolicy } from "./skill-policy.ts";
 
 test("skill policy rejects malformed values and broad home roots without quoting the settings", () => {
-  const root = mkdtempSync(join(tmpdir(), "corral-pi-skill-policy-"));
-  const home = join(root, "home");
-  const file = join(root, ".corral-next/pi.toml");
-  try {
-    expect(readSkillPolicy(root, home)).toEqual({ disabled: new Set(), userDirs: [] });
-    mkdirSync(join(root, ".corral-next"));
-    for (const [source, error] of [
-      ['skills = "secret"', "skills must be a table"],
-      ['[skills]\ndisabled = [false]', "skills.disabled must be an array"],
-      ['[skills]\nuser_dirs = [true]', "skills.user_dirs must be an array"],
-      ['[skills]\nuser_dirs = ["relative"]', "must be absolute or start with ~/"],
-      ['[skills]\nuser_dirs = ["~/"]', "cannot include home"],
-      ['[skills]\nuser_dirs = ["/"]', "cannot include home"],
-    ] as const) {
-      writeFileSync(file, source);
-      expect(() => readSkillPolicy(root, home)).toThrow(error);
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  const home = join(tmpdir(), "corral-pi-home");
+  expect(readSkillPolicy(undefined, home)).toEqual({ disabled: new Set(), userDirs: [] });
+  for (const [raw, error] of [
+    ["secret", "skills must be a table"],
+    [{ disabled: [false] }, "skills.disabled must be an array"],
+    [{ user_dirs: [true] }, "skills.user_dirs must be an array"],
+    [{ user_dirs: ["relative"] }, "must be absolute or start with ~/"],
+    [{ user_dirs: ["~/"] }, "cannot include home"],
+    [{ user_dirs: ["/"] }, "cannot include home"],
+  ] as const) expect(() => readSkillPolicy(raw, home)).toThrow(error);
 });
 
 test("explicit user discovery skips symlinks and stops descending at a skill root", () => {

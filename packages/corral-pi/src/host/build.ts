@@ -4,9 +4,12 @@ import { join, resolve } from "node:path";
 import { buildIsRunning, errorMessage, hasOwnerMessage, inspectBuildCleanup, pruneBuildSession, pruneBuilds, removeBuild } from "../build/cleanup.ts";
 import { bindBuildResume, buildDataRoot, parseBuildFlags, parsePruneFlags, type LocalBuildOptions } from "../build/launch.ts";
 import { createSession, loadSession, saveSession, sessionDir } from "../build/session-store.ts";
+import { readBuildSettings } from "../build/settings.ts";
 import { prepareCodeCheckout, prepareWorktree } from "../build/worktree.ts";
 import type { BuildContext, BuildLaunchOptions, BuildRoute, BuildSessionRecord } from "../build/types.ts";
-import { RemovedModelOption, workspaceSettings, type HostConfig } from "./config.ts";
+import { mergeProfileFlags, modelSettings, RemovedModelOption, workspaceSettings, type HostConfig } from "./config.ts";
+import { profileSettings } from "./resolved-profile.ts";
+import { pickWorkspaceStartup } from "./startup-preference.ts";
 import { runHost } from "./main.ts";
 import { sendCodeLaunch, serializeCodeSeed, type CodeBootstrap, type CodeHandoffRequest, type CodeLaunch } from "./code-handoff.ts";
 import { headlessEnabled } from "./headless.ts";
@@ -117,7 +120,8 @@ export function buildHostConfig(launch: BuildLaunchOptions, record: BuildSession
   const route = record.route ?? launch;
   const noFallback = launch.noFallback === true || record.route?.noFallback === true;
   const fallback = launch.noFallback === true ? undefined : route.fallback;
-  const settings = workspaceSettings(record.workspaceRoot ?? record.repoRoot, "build", undefined, undefined, !!record.workspaceRoot && !record.bare);
+  const profile = record.profile_snapshot;
+  const settings = workspaceSettings(record.workspaceRoot ?? record.repoRoot, "build", undefined, profileSettings(profile), !!record.workspaceRoot && !record.bare);
   // Trusted Code shares the Build host but is a separate in-place session mode.
   const capabilities = record.trustedCode
     ? { ...settings.capabilities, enabled: settings.capabilities.enabled.filter(ability => ability !== "checkpoints") }
@@ -127,6 +131,7 @@ export function buildHostConfig(launch: BuildLaunchOptions, record: BuildSession
     pane: "", cwd: record.worktree, root: record.workspaceRoot ?? record.repoRoot, corral: launch.corral ?? "", assets,
     sessionDir: join(dir, "sessions"), runtimeDir: join(dir, "runtime"), ui: "rich",
     ...settings, capabilities,
+    ...(profile ? { profile } : {}),
     local: { dir, id: record.id, socket: local.socket ?? buildSocket(launch.dataRoot, record), headless: local.headless },
     provider: route.provider, model: route.model,
     effort: route.effort, fallback,
@@ -142,7 +147,7 @@ function refusalLines(error: unknown, resume: string | undefined, verb: BuildCom
   if (resume && error instanceof BridgeSocketLive) return [`Session ${resume} was opened elsewhere before this resume could bind its socket.`,
     "Continue in the app or the other terminal, or stop it there and try again."];
   if (error instanceof StartupModelRequired) return [`corral-pi ${verb} stopped: ${error.message}`,
-    "Set a startup model in Settings or pass an explicit --model."];
+    "Set a startup profile in the workspace or pass an explicit --model."];
   const message = error instanceof Error ? error.message : String(error);
   const command = `corral-pi ${verb}`;
   return [`${command} stopped: ${message}`, resume ? `Run ${resumeCommand(resume, verb)} to try again.`
@@ -199,8 +204,14 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
     const parsed = parseBuildFlags(argv, assets, process.env, process.cwd(), command, bootstrap?.workspaceRoot);
     let { launch } = parsed;
     let { local } = parsed;
-    const { startupModel } = parsed;
     resume = launch.resume;
+    const workspace = launch.workspaceRoot && launch.corral ? { root: launch.workspaceRoot, corral: launch.corral } : undefined;
+    const headless = local.headless || !process.stdout.isTTY;
+    if (!resume && !headless && workspace && !launch.profile && !launch.model && !launch.provider) {
+      const profile = await pickWorkspaceStartup(workspace.root, workspace.corral);
+      if (profile === null) return;
+      if (profile) launch = { ...launch, ...modelSettings(mergeProfileFlags(profile, local.startupFlags ?? {}), "startup"), profile };
+    }
     if (!resume && launch.provider === "llama.cpp") {
       throw new LaunchRefused("Local inference is unavailable in a build session", "Local inference (llama.cpp) is unavailable in a build session.",
         `Choose another provider with \`corral-pi ${command} --provider <provider>\`.`);
@@ -255,13 +266,13 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
         }
       };
       if (local.id) assertNewId(local.id);
-      const choice = await resolveStartupModel({ ...launch, role: "build", headless: local.headless || !process.stdout.isTTY,
-        ...(launch.workspaceRoot && launch.corral ? { workspace: { root: launch.workspaceRoot, corral: launch.corral, model: startupModel } } : {}),
+      const choice = await resolveStartupModel({ ...launch, role: "build", headless, workspace,
         ...(launch.bare ? { modelsPath: join(launch.dataRoot, "models.json") } : {}),
       });
       if (!choice) return;
-      const ready = { ...launch, ...choice };
-      const draft = createSession(ready, { worktree: launch.repoRoot, branch: null, base: null }, local.id);
+      launch = { ...launch, ...choice, settings: readBuildSettings(launch, launch.profile, choice) };
+      const draft = { ...createSession({ ...launch, ...choice }, { worktree: launch.repoRoot, branch: null, base: null }, local.id),
+        ...(launch.profile ? { profile_snapshot: launch.profile, profile: launch.profile.name, profile_digest: launch.profile.digest } : {}) };
       assertNewId(draft.id);
       writerLock = await taskWriterLock(launch.repoRoot, launch.corral, launch.workspaceRoot);
       try {
@@ -332,6 +343,7 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
           return { cwd: target.worktree, args, resumeStopped: true };
         }
         if (config.corral && config.corral !== "corral-next") args.push("--corral", config.corral);
+        if (config.profile && record.workspaceRoot) args.push("--profile", config.profile.name);
         if (config.noFallback) args.push("--no-fallback");
         args.push("--model", activeModel, "--effort", effort);
         if (config.identity.project) args.push("--project", config.identity.project);

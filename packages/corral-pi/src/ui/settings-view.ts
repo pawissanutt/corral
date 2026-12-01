@@ -25,8 +25,9 @@ export interface PersonalSettings {
 }
 /** One model a new chat or Build can start with, as the host lists it. */
 export interface StartupModelOption {
-  /** The value saved, `provider/id`. */
+  /** The value saved: a workspace profile name or personal `provider/id`. */
   readonly selector: string;
+  readonly title?: string;
   readonly provider: string;
   readonly id: string;
   /** The provider and billing route it runs on (`Anthropic · Claude subscription`). */
@@ -38,6 +39,7 @@ export type WorkspaceSettings =
     readonly editable: true;
     /** Where it is saved: the workspace's name, or the host's name for a session outside any workspace. */
     readonly name: string;
+    readonly kind?: "profile";
     /** `null`: Ask at launch. */
     readonly startupModel: string | null;
     /** Why the saved model cannot start a session now; a saved model no listed option offers is flagged too. */
@@ -273,7 +275,8 @@ export class SettingsPage {
     if (workspace.unavailable) return plainLabel(workspace.unavailable);
     const models = this.models;
     if (models?.state === "ready" && !models.value.some(model => model.selector === workspace.startupModel)) {
-      return "No signed-in provider offers it now; sign in again or choose another.";
+      return workspace.kind === "profile" ? "This profile is no longer available; choose another."
+        : "No signed-in provider offers it now; sign in again or choose another.";
     }
     return undefined;
   }
@@ -291,7 +294,7 @@ export class SettingsPage {
     if (!workspace) startup = { id: "startup", label: "Startup model", value: "not here", color: PANEL_MUTED };
     else {
       const unavailable = this.unavailable() !== undefined;
-      startup = { id: "startup", label: "Startup model", color: unavailable ? PANEL_WARNING : PANEL_BLUE,
+      startup = { id: "startup", label: workspace.kind === "profile" ? "Startup profile" : "Startup model", color: unavailable ? PANEL_WARNING : PANEL_BLUE,
         value: (workspace.startupModel === null ? "Ask at launch" : plainLabel(workspace.startupModel)) + (unavailable ? " · unavailable" : "") + saving("startup") };
     }
     return [startup, ...PERSONAL.map(spec => ({
@@ -315,7 +318,7 @@ export class SettingsPage {
     const models = this.models?.state === "ready" ? this.models.value : [];
     const list: Choice[] = [
       { value: ASK, label: "Ask at launch", note: "choose each time" },
-      ...models.map(model => ({ value: model.selector, label: `${plainLabel(model.provider)}/${plainLabel(model.id)}`, note: plainLabel(model.label) })),
+      ...models.map(model => ({ value: model.selector, label: plainLabel(model.title ?? `${model.provider}/${model.id}`), note: plainLabel(model.label) })),
     ];
     const saved = workspace.startupModel, reason = this.unavailable();
     if (saved !== null && reason && !list.some(choice => choice.value === saved)) {
@@ -524,7 +527,7 @@ export class SettingsPage {
       }
       if (this.query !== undefined && rows - lines.length >= 2) lines.push(this.searchRow(w));
       if (rows - lines.length >= 3) {
-        const label = this.choosing.id === "startup" ? "STARTUP MODEL" : PERSONAL.find(spec => spec.id === this.choosing?.id)?.label ?? "";
+        const label = this.choosing.id === "startup" ? this.startupHeading() : PERSONAL.find(spec => spec.id === this.choosing?.id)?.label ?? "";
         lines.push(groupRule("CHOOSE", label, w));
       }
       const compact = this.choiceLines(w, rows - lines.length);
@@ -600,19 +603,25 @@ export class SettingsPage {
     return { lines, at };
   }
 
+  private startupHeading(): string { return this.editable()?.kind === "profile" ? "STARTUP PROFILE" : "STARTUP MODEL"; }
+
   /** The selected setting: what is saved, what it does, the last save's outcome, and its choices while open. */
   private detailLines(width: number, budget: number): { readonly lines: string[]; readonly at: Map<number, number> } {
     const lines: string[] = [], at = new Map<number, number>(), snapshot = this.ready(), id = this.selected;
     if (!snapshot) return { lines, at };
     if (id === "startup") {
-      lines.push(groupRule("STARTUP MODEL", "", width));
+      lines.push(groupRule(this.startupHeading(), "", width));
       const workspace = this.editable();
       if (!workspace) lines.push(...wrap(muted(this.lockedReason()), width));
       else {
         const saved = workspace.startupModel, model = this.savedModel(), reason = this.unavailable();
         lines.push(...fact("saved", saved === null ? "Ask at launch" : saved, width, PANEL_BLUE));
         if (saved !== null) {
-          if (model) {
+          if (workspace.kind === "profile") {
+            if (model?.id) lines.push(...fact("model", model.provider ? `${model.provider}/${model.id}` : model.id, width));
+            if (model?.label) lines.push(...fact("profile", model.label, width));
+            if (this.models?.state === "error") lines.push(...fact("profile", this.models.error, width, PANEL_WARNING));
+          } else if (model) {
             lines.push(...fact("model", `${model.provider}/${model.id}`, width));
             lines.push(...fact("billing", model.label, width));
           } else if (this.models?.state === "loading") lines.push(...fact("billing", "checking signed-in providers…", width, PANEL_MUTED));
@@ -620,7 +629,7 @@ export class SettingsPage {
         }
         if (reason) lines.push(...fact("status", `unavailable · ${reason}`, width, PANEL_WARNING));
         lines.push(...fact("applies to", `New chats and Build in ${workspace.name}. Running sessions keep their model.`, width));
-        if (saved === null) lines.push(...fact("at launch", "Each new chat or Build asks which model to start with.", width));
+        if (saved === null) lines.push(...fact("at launch", `Each new chat or Build asks which ${workspace.kind ?? "model"} to start with.`, width));
       }
     } else if (id === "appearance") {
       const spec = PERSONAL.find(item => item.id === id)!;

@@ -5,24 +5,25 @@ import { join } from "node:path";
 import { authDir, corralPiRoot } from "../auth/paths.ts";
 import { FileCredentialStore } from "../auth/store.ts";
 import { terminalSettings } from "./terminal-settings.ts";
-import { resolveStartupModel, type StartupModel } from "./startup-model.ts";
+import { resolveStartupModel } from "./startup-model.ts";
 
 test("reopening settings during catalog validation cannot change the pending save's revision", async () => {
-  const pending = Promise.withResolvers<StartupModel[]>();
-  const selected = { selector: "openai-codex/next", provider: "openai-codex", id: "next", label: "ChatGPT subscription", savable: true } as const;
-  let disk = { revision: "old", model: "openai-codex/old" };
+  const selected = { name: "next", model: "openai-codex/next", effort: null, description: null };
+  const pending = Promise.withResolvers<(typeof selected)[]>();
+  let disk = { revision: "old", profile: "old" };
   const settings = terminalSettings("build", "/fixture", "test-engine", { io: {
     readWorkspaceStartup: async () => disk,
-    listStartupModels: () => pending.promise,
-    saveWorkspaceStartup: async (_root, _corral, expected, model) => {
+    listWorkspaceStartup: () => pending.promise,
+    listStartupModels: async () => [],
+    saveWorkspaceStartup: async (_root, _corral, expected, profile) => {
       if (expected.revision !== disk.revision) throw new Error("changed elsewhere");
-      disk = { revision: "written", model: model ?? "" };
+      disk = { revision: "written", profile: profile ?? "" };
       return disk;
     },
   } });
   await settings.read();
-  const saving = settings.setStartupModel(selected.selector);
-  disk = { revision: "external", model: "openai-codex/external" };
+  const saving = settings.setStartupModel(selected.name);
+  disk = { revision: "external", profile: "external" };
   await settings.read();
   pending.resolve([selected]);
   await expect(saving).rejects.toThrow("changed elsewhere");

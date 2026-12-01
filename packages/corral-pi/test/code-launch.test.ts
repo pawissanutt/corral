@@ -6,6 +6,7 @@ import { bindBuildResume, parseBuildFlags } from "../src/build/launch.ts";
 import { loadSession } from "../src/build/session-store.ts";
 import { prepareCodeCheckout } from "../src/build/worktree.ts";
 import { connect } from "./support/bridge-client.ts";
+import { resolvedProfile, writeFakeEngine } from "./support/fake-engine.ts";
 import { scriptedFixtureInstall } from "./support/fixture-install.ts";
 import { launch } from "./support/pi-process.ts";
 import { within } from "./support/wait.ts";
@@ -20,16 +21,17 @@ test("Code preserves invocation cwd in an unborn Git checkout", () => {
     mkdirSync(cwd);
     const code = parseBuildFlags([], "/assets", {}, cwd, "code");
     expect(code.launch).toMatchObject({ repoRoot: root, here: true, trustedCode: true });
-    mkdirSync(join(root, ".corral-next"));
-    writeFileSync(join(root, ".corral-next", "pi.toml"), '[startup]\nmodel = "openai-codex/gpt-6.2-sol"\n');
-    const managed = parseBuildFlags(["--headless", "--id", "B-code"], "/assets",
+    const profile = join(root, "profile.json");
+    writeFileSync(profile, JSON.stringify(resolvedProfile({ model: "openai-codex/gpt-6.2-sol" })));
+    const engine = writeFakeEngine(root, { "profiles resolve": { stdout: "null\n" }, "config get": { stdout: "null\n" } });
+    const managed = parseBuildFlags(["--headless", "--id", "B-code", "--corral", engine.path, "--profile-file", profile], "/assets",
       { CORRAL_PI_MANAGED_BUILD: "1" }, cwd, "code", root);
     expect(managed.launch).toMatchObject({ provider: "openai-codex", model: "openai-codex/gpt-6.2-sol", trustedCode: true, here: true });
     expect(managed.local.codeCwd).toBe(cwd);
     expect(code.local.codeCwd).toBe(cwd);
     // A terminal may have resumed into a different workspace (or an unbound Code session).
     const ambient = { CORRAL_NEXT_ROOT: join(root, "original-workspace") };
-    const next = (workspace: string | null) => parseBuildFlags([], "/assets", ambient, cwd, "code", workspace).launch;
+    const next = (workspace: string | null) => parseBuildFlags(workspace ? ["--corral", engine.path] : [], "/assets", ambient, cwd, "code", workspace).launch;
     expect(next(root).workspaceRoot).toBe(root);
     expect(next(null).workspaceRoot).toBeUndefined();
     expect(prepareCodeCheckout(code.launch.repoRoot, code.local.codeCwd!)).toEqual({

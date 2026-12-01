@@ -5,6 +5,7 @@ import type { HelperMessage } from "../extensions/subagent/inspection.ts";
 import type { BuildRecord } from "./record-types.ts";
 import type { ProviderId } from "../auth/providers.ts";
 import type { ModelChoice } from "../host/config.ts";
+import type { ResolvedProfile } from "../host/resolved-profile.ts";
 
 export interface BuildRoute {
   readonly provider: ProviderId;
@@ -49,6 +50,8 @@ export interface BuildSettings {
   /** Configured profiles. The runtime adds `default` (the parent's model) when it is absent. */
   readonly profiles: readonly BuildProfile[];
   readonly delegation?: BuildDelegation;
+  readonly defaultChild?: string;
+  readonly reviewChild?: string;
 }
 export const DEFAULT_MAX_PARALLEL = 32;
 export const MAX_PARALLEL_LIMIT = 32;
@@ -77,6 +80,7 @@ export interface BuildLaunchOptions extends Partial<BuildRoute> {
   readonly name?: string;
   /** A build session id to resume instead of starting one. */
   readonly resume?: string;
+  readonly profile?: ResolvedProfile;
   readonly settings: BuildSettings;
 }
 
@@ -119,6 +123,10 @@ export interface BuildSessionRecord {
   readonly cwd?: string;
   readonly role?: "build" | "code";
   readonly instanceId?: string;
+  /** Frozen Pi config and choice; older sessions did not record a profile. */
+  readonly profile_snapshot?: ResolvedProfile;
+  readonly profile?: string;
+  readonly profile_digest?: string;
   /** Frozen Pi route identity; resume does not consult mutable profile defaults. */
   readonly route?: BuildRoute;
   /** Actual bridge address, including any explicit --socket. */

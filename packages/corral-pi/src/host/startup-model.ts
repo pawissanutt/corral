@@ -61,7 +61,7 @@ interface StartupOptions extends ListOptions {
   readonly model?: string;
   readonly fallback?: readonly ModelChoice[];
   readonly headless: boolean;
-  readonly workspace?: { readonly root: string; readonly corral: string; readonly model: string | null };
+  readonly workspace?: { readonly root: string; readonly corral: string };
 }
 
 export class StartupModelRequired extends Error {
@@ -82,8 +82,7 @@ export async function resolveStartupModel(options: StartupOptions): Promise<Mode
   }
   // A provider-only flag explicitly requests selection within that provider, not a saved model.
   if (options.headless && options.provider) throw new StartupModelRequired();
-  const saved = options.provider ? null : options.workspace ? options.workspace.model
-    : (await import("./preferences.ts")).readPersonalPreferences().startupModel;
+  const saved = options.provider ? null : (await import("./preferences.ts")).readPersonalPreferences().startupModel;
   const savedChoice = saved ? qualifiedModel(saved) : undefined;
   if (options.headless && !savedChoice) throw new StartupModelRequired();
   // A bound local route has no reliable offline model advertisement. A manually configured
@@ -107,22 +106,13 @@ export async function resolveStartupModel(options: StartupOptions): Promise<Mode
   }
 
   let save: ((selector: string) => void | Promise<unknown>) | undefined;
-  const workspace = options.workspace;
-  if (workspace && candidates.some(model => model.savable)) {
-    const { readWorkspaceStartup, saveWorkspaceStartup } = await import("./startup-preference.ts");
-    try {
-      const baseline = await readWorkspaceStartup(workspace.root, workspace.corral);
-      if (baseline.model === workspace.model) {
-        save = selector => saveWorkspaceStartup(workspace.root, workspace.corral, baseline, selector);
-      }
-    } catch { /* An unavailable writer must not prevent a once-only choice. */ }
-  } else if (!workspace) {
+  if (!options.workspace) {
     const { savePersonalPreference } = await import("./preferences.ts");
     save = selector => savePersonalPreference("startupModel", selector);
   }
   const { pickStartupModel } = await import("./startup-picker.ts");
   const title = savedChoice && saved ? `Saved startup model ${saved} is unavailable. Choose a startup model.` : "Choose a startup model";
-  const picked = await pickStartupModel(candidates, title, save ? workspace ? "workspace" : "personal" : undefined);
+  const picked = await pickStartupModel(candidates, title, save ? "personal" : undefined);
   if (!picked) return undefined;
   if (picked.save) await save?.(picked.model.selector);
   return { provider: picked.model.provider, model: picked.model.selector };

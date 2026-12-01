@@ -4,24 +4,22 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 
 import { PLAN_SKILL_ASSET, WORKER_SKILL_ASSET } from "../roles/common/assets.ts";
-import { readPiSettings } from "./pi-settings-file.ts";
 
 export interface SkillPolicy {
   readonly disabled: ReadonlySet<string>;
   readonly userDirs: readonly string[];
 }
 
-export function readSkillPolicy(root: string, home: string): SkillPolicy {
-  const { skills } = readPiSettings(root);
+export function readSkillPolicy(skills: unknown, home: string): SkillPolicy {
   if (skills === undefined) return { disabled: new Set(), userDirs: [] };
   if (skills === null || typeof skills !== "object" || Array.isArray(skills)) {
-    throw new Error(".corral-next/pi.toml: skills must be a table");
+    throw new Error("Profile config: skills must be a table");
   }
   const { disabled, user_dirs } = skills as Record<string, unknown>;
   function strings(key: string, value: unknown): string[] {
     if (value === undefined) return [];
     if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !item || item.trim() !== item || item.includes("\0"))) {
-      throw new Error(`.corral-next/pi.toml: skills.${key} must be an array of nonempty strings`);
+      throw new Error(`Profile config: skills.${key} must be an array of nonempty strings`);
     }
     return value;
   }
@@ -33,12 +31,12 @@ export function readSkillPolicy(root: string, home: string): SkillPolicy {
   if (configured.length > 32) throw new Error("too many configured Pi skill directories");
   const userDirs = configured.flatMap((entry) => {
     if (!isAbsolute(entry) && !entry.startsWith("~/")) {
-      throw new Error(".corral-next/pi.toml: skills.user_dirs entries must be absolute or start with ~/");
+      throw new Error("Profile config: skills.user_dirs entries must be absolute or start with ~/");
     }
     const dir = resolve(entry.startsWith("~/") ? join(home, entry.slice(2)) : entry);
     const rel = relative(real(dir), actualHome);
     if (rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))) {
-      throw new Error(".corral-next/pi.toml: skills.user_dirs cannot include home or an ancestor of home");
+      throw new Error("Profile config: skills.user_dirs cannot include home or an ancestor of home");
     }
     try {
       for (let path = dir; ; path = dirname(path)) {

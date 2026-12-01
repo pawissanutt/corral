@@ -4,10 +4,9 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { corralPiDirectory } from "../auth/paths.ts";
-import { findWorkspaceRoot, modelFlags, modelSettings, qualifiedModel, rejectRemovedModelOptions, startupModelSetting } from "../host/config.ts";
-import { parseFallbackSettings } from "../host/fallback-settings.ts";
+import { findWorkspaceRoot, mergeProfileFlags, modelFlags, modelSettings, rejectRemovedModelOptions, type ModelFlags } from "../host/config.ts";
+import { corralConfigValue, launchProfileFile, PROFILE_WORKSPACE_REQUIRED, requirePiProfile, resolveProfile, ResolvedProfileSchema } from "../host/resolved-profile.ts";
 import type { BuildLaunchOptions, BuildSessionRecord } from "./types.ts";
-import { buildProfileArgs, readWorkspaceToml } from "./profiles.ts";
 import { validateBuildId } from "./session-store.ts";
 import { readBuildSettings } from "./settings.ts";
 
@@ -19,6 +18,7 @@ export interface LocalBuildOptions {
   readonly codeCwd?: string;
   /** `--plan`: start in plan mode. */
   readonly plan?: boolean;
+  readonly startupFlags?: ModelFlags;
 }
 
 export function buildDataRoot(value: string | undefined, env = process.env, cwd = process.cwd()): string {
@@ -47,11 +47,11 @@ function resolvedRepo(path: string): string | undefined {
 }
 
 export function parseBuildFlags(argv: readonly string[], assets: string, env = process.env,
-  cwd = process.cwd(), command: "build" | "code" = "build", inheritedWorkspace?: string | null): { launch: BuildLaunchOptions; local: LocalBuildOptions; startupModel: string | null } {
+  cwd = process.cwd(), command: "build" | "code" = "build", inheritedWorkspace?: string | null): { launch: BuildLaunchOptions; local: LocalBuildOptions } {
   rejectRemovedModelOptions(argv);
   const options = {
     ...modelFlags, "data-dir": { type: "string" }, socket: { type: "string" }, corral: { type: "string" },
-    project: { type: "string" }, profile: { type: "string" }, name: { type: "string" }, resume: { type: "string" },
+    project: { type: "string" }, profile: { type: "string" }, "profile-file": { type: "string" }, name: { type: "string" }, resume: { type: "string" },
     id: { type: "string" },
     here: { type: "boolean" }, headless: { type: "boolean" }, plan: { type: "boolean" },
   } as const;
@@ -64,6 +64,8 @@ export function parseBuildFlags(argv: readonly string[], assets: string, env = p
   const resume = values.resume;
   const resuming = resume !== undefined;
   if (resuming) validateBuildId(resume);
+  if (values.profile !== undefined && values["profile-file"] !== undefined) throw new Error("Send one of --profile and --profile-file");
+  if (resuming && values.profile !== undefined) throw new Error("--resume uses the recorded profile, not --profile");
   const trustedCode = command === "code";
   const git = resuming ? undefined : spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" });
   if (trustedCode && git && git.status !== 0 && !git.stderr?.includes("not a git repository")) {
@@ -73,58 +75,40 @@ export function parseBuildFlags(argv: readonly string[], assets: string, env = p
   const workspaceRoot = resuming || codeOutsideGit ? undefined
     : trustedCode && inheritedWorkspace !== undefined ? inheritedWorkspace ?? undefined : findWorkspaceRoot(env, cwd);
   const repoRoot = git?.status === 0 ? git.stdout.trim() : trustedCode && !resuming ? realpathSync(cwd) : cwd;
-  const projects = workspaceRoot && readWorkspaceToml(workspaceRoot, "corral.toml").projects as Record<string, { path?: string }> | undefined;
-  const project = values.project ?? (workspaceRoot && projects ? Object.entries(projects).find(([, entry]) =>
-    typeof entry.path === "string" && resolvedRepo(resolve(workspaceRoot, entry.path)) === repoRoot)?.[0] : undefined);
-  const corral = codeOutsideGit ? undefined : values.corral ? resolve(cwd, values.corral) : workspaceRoot ? "corral-next" : undefined;
+  const corral = codeOutsideGit ? undefined : values.corral !== undefined ? resolve(cwd, values.corral) : workspaceRoot ? "corral-next" : undefined;
   const dataRoot = buildDataRoot(values["data-dir"], env, cwd);
-  const profileArgs = values.profile && !resuming ? buildProfileArgs(workspaceRoot ?? cwd, values.profile) : [];
-  rejectRemovedModelOptions(profileArgs);
-  const profile = parseArgs({ args: profileArgs, options: modelFlags }).values;
-  const raw = resuming ? {} : readWorkspaceToml(workspaceRoot ?? repoRoot, "pi.toml");
-  if (!resuming) parseFallbackSettings(raw.fallback);
-  const settings = readBuildSettings({ workspaceRoot, repoRoot }, raw);
-  if (values["no-fallback"] && values.fallback?.length) {
-    throw new Error("--no-fallback cannot be combined with --fallback");
-  }
-  const flags = {
-    ...profile,
-    ...values,
-    ...(values["no-fallback"] ? { fallback: undefined } : {}),
-    ...(values.fallback?.length ? { "no-fallback": undefined } : {}),
-  };
   const managed = !resuming && values.headless === true && values.id !== undefined && env.CORRAL_PI_MANAGED_BUILD === "1";
+  if (values.profile !== undefined && (!workspaceRoot || !corral)) throw new Error(PROFILE_WORKSPACE_REQUIRED);
   if (managed && trustedCode && (!workspaceRoot || codeOutsideGit)) {
     throw new Error("Daemon Code requires a Git checkout in a Corral workspace");
   }
-  if (managed && flags.model === undefined && flags.provider === undefined) {
-    const startup = raw.startup as { model?: unknown; build_model?: unknown } | undefined;
-    const dedicated = !trustedCode && startup?.build_model !== undefined;
-    const saved = dedicated ? startup?.build_model : startup?.model;
-    if (saved !== undefined && !(dedicated && saved === "")) {
-      const key = dedicated ? "build_model" : "model";
-      const choice = typeof saved === "string" ? qualifiedModel(saved) : undefined;
-      if (typeof saved !== "string" || !choice) {
-        throw new Error(`.corral-next/pi.toml: startup.${key} must be a known <provider>/<model>`);
-      }
-      if (dedicated && (Buffer.byteLength(saved, "utf8") > 256 || choice.provider === "llama.cpp" || choice.provider === "amazon-bedrock")) {
-        throw new Error(".corral-next/pi.toml: startup.build_model must be a supported Build provider/model of at most 256 bytes");
-      }
-      flags.model = saved;
+  const profile = resuming ? null : values["profile-file"] !== undefined ? launchProfileFile(resolve(cwd, values["profile-file"]))
+    : corral && workspaceRoot ? requirePiProfile(values.profile !== undefined ? resolveProfile(corral, workspaceRoot, { name: values.profile })
+      : !managed ? resolveProfile(corral, workspaceRoot, { startup: "terminal" }) : null) : null;
+  let project = values.project;
+  if (project === undefined && workspaceRoot && corral) {
+    try {
+      const projects = corralConfigValue(corral, workspaceRoot, "projects") as Record<string, { path?: string }> | null;
+      project = projects ? Object.entries(projects).find(([, entry]) =>
+        typeof entry?.path === "string" && resolvedRepo(resolve(workspaceRoot, entry.path)) === repoRoot)?.[0] : undefined;
+    } catch (error) {
+      // Model-only terminal sessions can still start without a local engine binary.
+      if (managed || values.profile !== undefined || !(error instanceof Error) || error.message !== PROFILE_WORKSPACE_REQUIRED) throw error;
     }
   }
-  // Native daemon launches keep the behavior of the existing Project default route.
+  const flags = mergeProfileFlags(profile, values);
+  // Native daemon launches keep the historical implicit route when no profile or model is set.
   const route = managed ? modelSettings(flags) : modelSettings(flags, "startup");
+  const settings = readBuildSettings({ workspaceRoot }, profile, route.provider && route.model ? { provider: route.provider, model: route.model } : undefined);
   return {
     launch: { version: 1, assets, dataRoot, repoRoot, here: trustedCode || values.here === true,
       ...(trustedCode ? { trustedCode: true } : {}),
       ...route, ...(corral ? { corral } : { bare: true }),
       ...(workspaceRoot ? { workspaceRoot } : {}), ...(corral && project ? { project } : {}),
-      ...(values.name ? { name: values.name } : {}), ...(resuming ? { resume } : {}), settings },
-    local: { ...(trustedCode && !resuming ? { codeCwd: realpathSync(cwd) } : {}), headless: values.headless === true || !process.stdin.isTTY, ...(values.plan ? { plan: true } : {}),
+      ...(values.name ? { name: values.name } : {}), ...(resuming ? { resume } : {}), ...(profile ? { profile } : {}), settings },
+    local: { startupFlags: values, ...(trustedCode && !resuming ? { codeCwd: realpathSync(cwd) } : {}), headless: values.headless === true || !process.stdin.isTTY, ...(values.plan ? { plan: true } : {}),
       ...(values.id !== undefined ? { id: values.id } : {}),
       ...(values.socket ? { socket: resolve(cwd, values.socket) } : {}) },
-    startupModel: workspaceRoot ? startupModelSetting(raw) : null,
   };
 }
 
@@ -133,6 +117,9 @@ export function bindBuildResume(launch: BuildLaunchOptions, record: BuildSession
     throw new Error(`Session ${record.id} is a ${record.trustedCode ? "trusted Code" : "Build"} session; resume it with \`corral-pi ${record.trustedCode ? "code" : "build"} --resume ${record.id}\`.`);
   }
   // A pre-route record must use the transcript selection, never a model from today's flags or workspace.
+  const snapshot = record.profile_snapshot === undefined ? undefined : ResolvedProfileSchema.safeParse(record.profile_snapshot);
+  if (snapshot && !snapshot.success) throw new Error("The build session's recorded profile is invalid");
+  const profile = requirePiProfile(snapshot?.data);
   const noFallback = launch.noFallback === true || record.route?.noFallback === true;
   const fallback = launch.noFallback === true ? undefined : record.route?.fallback;
   return {
@@ -141,6 +128,6 @@ export function bindBuildResume(launch: BuildLaunchOptions, record: BuildSession
     fallback,
     repoRoot: record.repoRoot, workspaceRoot: record.workspaceRoot, project: record.project,
     here: record.here, bare: record.bare, corral: record.bare ? undefined : launch.corral ?? "corral-next",
-    settings: readBuildSettings(record),
+    profile, settings: readBuildSettings(record, profile, record.route),
   };
 }

@@ -40,8 +40,8 @@ export function landingDisabled(context: BuildContext): string | undefined {
   return undefined;
 }
 
-function targetConfig({ session }: BuildContext): Pick<LandingTarget, "configuredName" | "commands" | "gateInputFingerprint"> {
-  const project = session.bare ? {} : buildProject(session);
+function targetConfig({ session, corral }: BuildContext): Pick<LandingTarget, "configuredName" | "commands" | "gateInputFingerprint"> {
+  const project = session.bare ? {} : buildProject(session, corral);
   const commands = project.gate ?? [];
   if (!Array.isArray(commands) || commands.some(command => typeof command !== "string")) throw new Error("The project gate must be an array of commands.");
   const configuredName = session.bare ? session.baseBranch : project.base;

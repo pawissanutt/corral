@@ -8,6 +8,7 @@ import { loadSession } from "../src/build/session-store.ts";
 import type { BuildSessionRecord } from "../src/build/types.ts";
 import type { SessionCard } from "../src/host/remote/cards.ts";
 import { connect, type Reply } from "./support/bridge-client.ts";
+import { writeConfigEngine } from "./support/fake-engine.ts";
 import { scriptedFixtureInstall } from "./support/fixture-install.ts";
 import { launch } from "./support/pi-process.ts";
 import { within } from "./support/wait.ts";
@@ -36,7 +37,7 @@ async function withBuild(run: (fixture: Fixture) => Promise<void>) {
     const socket = join(root, "build.sock");
     const assets = scriptedFixtureInstall(root, []);
     const child = launch(assets, ["build", "--headless", "--name", "fixture", "--id", ID, "--project", "demo", "--data-dir", data,
-      "--model", "openai-codex/gpt-6.1-sol", "--socket", socket, "--corral", "/unused/corral"], repo, env);
+      "--model", "openai-codex/gpt-6.1-sol", "--socket", socket, "--corral", writeConfigEngine(root)], repo, env);
     try {
       await child.output(/session socket ready/);
       const client = await connect(socket);

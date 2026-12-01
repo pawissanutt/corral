@@ -7,19 +7,19 @@ import { restrictEnvironment } from "./host/restrict.ts";
 
 const usage = `Usage:
   corral-pi acp-host --spec <absolute-private-file>
-  corral-pi run --dir <run-dir> [--socket <path>] [--prompt-file <path>] [--corral <path>] [model flags]
-  corral-pi chat [--new | --dir <chat-dir>] [--plan] [--socket <path>] [--corral <path>] [model flags]
-  corral-pi build [--data-dir <path>] [--id <id>] [--name <name>] [--profile <name>] [--here] [--plan] [--socket <path>] [--corral <path>] [--headless] [model flags]
+  corral-pi run --dir <run-dir> [--profile-file <path>] [--socket <path>] [--prompt-file <path>] [--corral <path>] [model flags]
+  corral-pi chat [--new | --dir <chat-dir>] [--profile <name> | --profile-file <path>] [--plan] [--socket <path>] [--corral <path>] [model flags]
+  corral-pi build [--data-dir <path>] [--id <id>] [--name <name>] [--profile <name> | --profile-file <path>] [--here] [--plan] [--socket <path>] [--corral <path>] [--headless] [model flags]
   corral-pi build --resume <id> [--data-dir <path>] [--socket <path>] [--corral <path>] [--headless] [--no-fallback]
-  corral-pi code [--data-dir <path>] [--id <id>] [--name <name>] [--profile <name>] [--plan] [--socket <path>] [--corral <path>] [--headless] [model flags]
+  corral-pi code [--data-dir <path>] [--id <id>] [--name <name>] [--profile <name> | --profile-file <path>] [--plan] [--socket <path>] [--corral <path>] [--headless] [model flags]
   corral-pi code --resume <id> [--data-dir <path>] [--socket <path>] [--corral <path>] [--headless] [--no-fallback]
   corral-pi build --prune [--session <id> [--json]] [--dry-run] [--data-dir <path>]
   corral-pi login [--provider <id>] [--auth-dir <path>]
   corral-pi models [--provider <id>]
   corral-pi hosted-tool-models --root <root> --tool <web_search|image_gen> --provider <route>
 Model flags: --model [<provider>/]<id>, --provider <id>, --effort <level>, --aws-profile <name>, --aws-region <region>.
-New terminal chat and Build sessions use a saved startup model or ask you to choose one.\nFor new headless sessions without an available default, pass --model <provider/model>.
-Fallback: configure [fallback.providers] in .corral-next/pi.toml, repeat --fallback <provider>/<model>, or pass --no-fallback.
+New terminal sessions use the workspace startup profile or ask you to choose one.\nFor new headless sessions without an available default, pass --model <provider/model>.
+Fallback: set fallback providers on the profile's config, repeat --fallback <provider>/<model>, or pass --no-fallback.
 Sessions can also take --project <name> and --headless; non-interactive launches are headless by default.
 Code explicitly trusts the parent agent to work directly in the current directory with your permissions, without creating a worktree.
 --plan starts chat, Build or Code in plan mode: the agent plans with you and waits for your approval before changing anything.

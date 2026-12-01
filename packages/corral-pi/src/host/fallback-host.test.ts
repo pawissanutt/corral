@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as sdk from "@earendil-works/pi-coding-agent";
@@ -10,7 +10,7 @@ import { createSdkRunner, type ChildHooks } from "../extensions/fleet/child.ts";
 import { CorralClient } from "../tools/corral.ts";
 import fixtureAuth from "../../test/fixtures/auth/index.ts";
 import { fakeCodexTransport, requestBody } from "../../test/fixtures/auth/fake-transport.ts";
-import { writeFakeEngine } from "../../test/support/fake-engine.ts";
+import { resolvedProfile, writeFakeEngine } from "../../test/support/fake-engine.ts";
 import { buildFixtureInstall } from "../../test/support/fixture-install.ts";
 import { baseCalibration } from "../roles/common/family.ts";
 import { parseRunFlags } from "./config.ts";
@@ -21,12 +21,12 @@ import { guardedFetch } from "./restrict.ts";
 import { HostSession } from "./session.ts";
 import type { BuildProfile } from "../build/types.ts";
 
-function fixture(piToml?: string, options?: { readonly anthropic?: boolean }) {
+function fixture(fallback?: FallbackSettings, options?: { readonly anthropic?: boolean }) {
   const dir = mkdtempSync(join(tmpdir(), "corral-model-fallback-"));
-  if (piToml !== undefined) {
-    mkdirSync(join(dir, ".corral-next"), { recursive: true });
-    writeFileSync(join(dir, ".corral-next", "pi.toml"), piToml);
-  }
+  const profileFile = join(dir, "profile.json");
+  if (fallback) writeFileSync(profileFile, JSON.stringify(resolvedProfile({ config: {
+    name: "fallback", mcp: { servers: {} }, delegation: null, fallback,
+  } })));
   const assets = buildFixtureInstall({ parent: dir });
   const engine = writeFakeEngine(dir, {});
   const api = fakeCodexTransport(), subscription = fakeCodexTransport();
@@ -72,7 +72,7 @@ function fixture(piToml?: string, options?: { readonly anthropic?: boolean }) {
     flags: string[],
     extra?: { readonly capabilities?: boolean; readonly childProfiles?: readonly BuildProfile[]; readonly resume?: string },
   ) => {
-    const config = parseRunFlags(command, ["--dir", dir, "--corral", engine.path, ...flags], assets.dir,
+    const config = parseRunFlags(command, ["--dir", dir, "--corral", engine.path, ...(fallback ? ["--profile-file", profileFile] : []), ...flags], assets.dir,
       { CORRAL_NEXT_ROOT: dir, CORRAL_TASK: "T-1", CORRAL_RUN: "R1" }, dir);
     await host?.close();
     const sessionManager = extra?.resume ? sdk.SessionManager.open(extra.resume, config.sessionDir, dir)
@@ -148,7 +148,7 @@ test("quota without fallback surfaces even when a metered key is available", asy
 });
 
 test("workspace [fallback.providers] follows the active subscription provider after a model switch", async () => {
-  const f = fixture('[fallback.providers]\nopenai-codex = ["openai"]\nanthropic = ["anthropic-api"]\n', { anthropic: true });
+  const f = fixture({ children: false, providers: { "openai-codex": ["openai"], anthropic: ["anthropic-api"] } }, { anthropic: true });
   try {
     overrideSdk({
       query: () => Object.assign((async function* () {
@@ -173,7 +173,7 @@ test("workspace [fallback.providers] follows the active subscription provider af
 });
 
 test("--no-fallback disables workspace [fallback.providers] even when API credentials exist", async () => {
-  const f = fixture('[fallback.providers]\nopenai-codex = ["openai"]\n');
+  const f = fixture({ children: false, providers: { "openai-codex": ["openai"] } });
   try {
     const { host, events } = await f.start("chat", ["--no-fallback"]);
     expect(await host.session.modelRuntime.checkAuth("openai")).toBeDefined();
@@ -187,7 +187,7 @@ test("--no-fallback disables workspace [fallback.providers] even when API creden
 });
 
 test("fleet child fallback switches when children = true without forwarding priority serviceTier, and stays off when children = false", async () => {
-  const f = fixture('[fallback]\nchildren = true\n[fallback.providers]\nopenai-codex = ["openai"]\n');
+  const f = fixture({ children: true, providers: { "openai-codex": ["openai"] } });
   try {
     const { host } = await f.start("chat", []);
     const makeHooks = (name: string, fallbacks: [string, string][]): ChildHooks => ({
@@ -208,7 +208,8 @@ test("fleet child fallback switches when children = true without forwarding prio
     f.subscription.script([quota]);
     f.api.script([{ text: "Child API reply" }]);
     const ok = await runnerOn.run(
-      { id: "c1", title: "Child 1", brief: "Do research", owns: [], kind: "explore" },
+      // This fixture exercises the fallback request, not the optional research follow-up.
+      { id: "c1", title: "Child 1", brief: "Do research", owns: [], kind: "explore", effort: "quick" },
       { profile: "explore", provider: "openai-codex", model: "gpt-6.1-sol" },
       makeHooks("c1", enabledFallbacks),
       new AbortController().signal,
@@ -228,7 +229,7 @@ test("fleet child fallback switches when children = true without forwarding prio
     });
     f.subscription.script([quota]);
     const stopped = await runnerOff.run(
-      { id: "c2", title: "Child 2", brief: "Do research", owns: [], kind: "explore" },
+      { id: "c2", title: "Child 2", brief: "Do research", owns: [], kind: "explore", effort: "quick" },
       { profile: "explore", provider: "openai-codex", model: "gpt-6.1-sol" },
       makeHooks("c2", disabledFallbacks),
       new AbortController().signal,
@@ -240,7 +241,7 @@ test("fleet child fallback switches when children = true without forwarding prio
 });
 
 test("worker keeps fallback-only providers out of fleet child launch allowlist and model picker", async () => {
-  const f = fixture('[fallback]\nchildren = false\n[fallback.providers]\nopenai-codex = ["openai"]\n');
+  const f = fixture({ children: false, providers: { "openai-codex": ["openai"] } });
   try {
     const { host } = await f.start("run", [], {
       capabilities: true,
@@ -295,7 +296,7 @@ test("worker keeps fallback-only providers out of fleet child launch allowlist a
 });
 
 test("worker with configured paid child profile approves that child provider", async () => {
-  const f = fixture('[fallback]\nchildren = false\n[fallback.providers]\nopenai-codex = ["openai"]\n');
+  const f = fixture({ children: false, providers: { "openai-codex": ["openai"] } });
   try {
     const { host } = await f.start("run", [], {
       capabilities: true,
@@ -325,7 +326,7 @@ test("worker with configured paid child profile approves that child provider", a
 });
 
 test("worker restarts preserve the parent's fallback and model changes without moving children to the API", async () => {
-  const f = fixture('[fallback.providers]\nopenai-codex = ["openai"]\n');
+  const f = fixture({ children: false, providers: { "openai-codex": ["openai"] } });
   const childProfiles: readonly BuildProfile[] = [{ name: "subscription", model: "openai-codex/gpt-6.1-sol" }];
   try {
     const { host, config } = await f.start("run", [], { capabilities: true, childProfiles });

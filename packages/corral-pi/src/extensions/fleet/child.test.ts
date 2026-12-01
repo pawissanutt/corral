@@ -17,7 +17,6 @@ import { runAuxiliarySession } from "../subagent/session.ts";
 import { PACKAGE_ROOT } from "../../../test/support/fixture-install.ts";
 import type { ExtensionAPI, ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { parseBuildProfiles } from "../../build/profiles.ts";
 import { createSdkRunner, type ChildHooks, type SdkRunnerOptions } from "./child.ts";
 import { resolveModel } from "./profiles.ts";
 
@@ -208,7 +207,7 @@ for (const [kind, boundary] of cancellationCases) test(`owner Cancel at ${kind} 
 test("a Build Explore profile sends Codex priority and keeps its configured effort", async () => {
   const f = fixture();
   const codex = { provider: "openai-codex" };
-  const profiles = parseBuildProfiles({ luna: { model: "openai-codex/gpt-6-luna", effort: "low", service_tier: "priority" } });
+  const profiles = [{ name: "luna", model: "openai-codex/gpt-6-luna", effort: "low", serviceTier: "priority" }] as const;
   const model = resolveModel("luna", profiles, [codex.provider]);
   try {
     f.body(async () => {

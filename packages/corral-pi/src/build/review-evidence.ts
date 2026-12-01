@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Run } from "./corral-cli.ts";
 import type { LandingTarget } from "./prepare.ts";
-import { readWorkspaceToml } from "./profiles.ts";
+import { corralConfigValue } from "../host/resolved-profile.ts";
 import type { RecordReview } from "./record-types.ts";
 import type { BuildJournal } from "./record.ts";
 import type { BuildContext, PreparedLanding } from "./types.ts";
@@ -17,16 +17,11 @@ export function reviewCoversCandidate(review: RecordReview, candidate: PreparedL
       && evidence.context === journal.reviewContext().fingerprint);
 }
 
-export function reviewPolicy({ session, settings }: BuildContext, target: LandingTarget, branch: string) {
+export function reviewPolicy({ session, settings, corral }: BuildContext, target: LandingTarget, branch: string) {
   const { workspaceRoot, project, repoRoot, worktree } = session;
   if (session.bare || !workspaceRoot || !project) return;
-  const { build } = readWorkspaceToml(workspaceRoot, "pi.toml") as { build?: { review_neutral_docs?: unknown } };
-  const configured = build?.review_neutral_docs;
-  const key = `.corral-next/pi.toml: build.review_neutral_docs.${project}`;
-  if (configured !== undefined && (!configured || typeof configured !== "object" || Array.isArray(configured))) {
-    throw new Error(".corral-next/pi.toml: build.review_neutral_docs must be a table keyed by project.");
-  }
-  const entry = configured && Object.hasOwn(configured, project) ? (configured as Record<string, unknown>)[project] : [];
+  const key = `projects.${JSON.stringify(project)}.review_neutral_docs`;
+  const entry = corralConfigValue(corral, workspaceRoot, key) ?? [];
   const prose = /^docs\/(?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9_-]*\.md$/;
   const control = /(?:^|\/)(?:agents|claude|codex|copilot-instructions|gemini|instructions?|skill)\.md$/;
   if (!Array.isArray(entry) || entry.some(path => typeof path !== "string" || !prose.test(path) || control.test(path))) {

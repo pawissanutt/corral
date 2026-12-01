@@ -26,6 +26,7 @@ import { buildRole } from "../src/roles/build/index.ts";
 import { CorralClient } from "../src/tools/corral.ts";
 import type { BuildEntry } from "../src/ui/build/build-entries.ts";
 import { fixtureTransport } from "./fixtures/auth/index.ts";
+import { writeConfigEngine } from "./support/fake-engine.ts";
 import { buildFixtureInstall, PACKAGE_ROOT } from "./support/fixture-install.ts";
 import { connect, type TestClient } from "./support/bridge-client.ts";
 import { launch } from "./support/pi-process.ts";
@@ -48,7 +49,8 @@ class FakeRunner implements ChildRunner {
 
 function fixture(root: string, exit?: ExitRecord, workspace = false, bare = false, engine?: Run, binding?: { repo: string; checkout: ReturnType<typeof prepareWorktree>; finishReady?: () => boolean }) {
   const now = new Date().toISOString();
-  const context: BuildContext = { dir: sessionDir(root, "B-test"), corral: "/unused/corral",
+  const corral = workspace ? writeConfigEngine(root) : "/unused/corral";
+  const context: BuildContext = { dir: sessionDir(root, "B-test"), corral,
     settings: { maxParallel: 2, exitPolicy: binding ? "review" : "none", profiles: [] },
     session: { version: 1, id: "B-test", name: "test", created: now, updated: now, repoRoot: root, worktree: root,
       here: true, branch: "build/test", base: workspace ? "base" : null, ...(workspace ? { workspaceRoot: root, project: "app" } : {}),
@@ -193,7 +195,8 @@ test("a completed review survives a neutral base move but the replay needs its o
   git("-C", checkout.worktree, "add", "result"); git("-C", checkout.worktree, "commit", "-qm", "work");
   const head = git("-C", checkout.worktree, "rev-parse", "HEAD");
   const { controls, context, runner } = fixture(root, undefined, true, false, undefined, { repo, checkout });
-  writeFileSync(join(root, ".corral-next", "pi.toml"), `[build.review_neutral_docs]\napp = ["${notes}"]\n`);
+  const config = join(root, ".corral-next", "corral.toml");
+  writeFileSync(config, `${readFileSync(config, "utf8")}review_neutral_docs = ["${notes}"]\n`);
   try {
     const finish = controls.tools.find(tool => tool.name === "build_finish")!;
     const first = finish.execute("first", { title: "Build result" }, undefined, undefined, {} as never);

@@ -24,8 +24,12 @@ interface Fixture {
 
 async function fixture(run: (f: Fixture) => void | Promise<void>): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-prune-")));
+  const previous = process.env.CORRAL;
   try { await run(setup(root)); }
-  finally { rmSync(root, { recursive: true, force: true }); }
+  finally {
+    if (previous === undefined) delete process.env.CORRAL; else process.env.CORRAL = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 function setup(root: string): Fixture {
@@ -39,8 +43,19 @@ function setup(root: string): Fixture {
   const workspace = join(root, ".corral-next");
   mkdirSync(workspace);
   writeFileSync(join(workspace, "corral.toml"), '[defaults]\nbase = "main"\n[projects.demo]\npath = "repo"\n');
+  const corral = join(root, "corral-next");
+  writeFileSync(corral, `#!/bin/sh
+case "$3 $4 $5" in
+  'profiles resolve --startup') echo null;;
+  'config get projects') echo '{"demo":{"path":"repo"}}';;
+  'config get projects."demo"') echo '{"path":"repo"}';;
+  'config get defaults.base') echo '"main"';;
+  *) exit 2;;
+esac
+`, { mode: 0o700 });
+  process.env.CORRAL = corral;
   const build = (name: string) => {
-    const { launch } = parseBuildFlags(["--data-dir", data, "--name", name], root, {}, repo);
+    const { launch } = parseBuildFlags(["--corral", corral, "--data-dir", data, "--name", name], root, {}, repo);
     const record = createSession({ ...launch, provider: "openai-codex", model: "gpt-6.1-sol" }, prepareWorktree(repo, name, false));
     saveSession(data, record);
     return record;

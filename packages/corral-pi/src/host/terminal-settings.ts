@@ -6,9 +6,9 @@ import {
   type PersonalPreferences,
 } from "./preferences.ts";
 import { listStartupModels } from "./startup-model.ts";
-import { readWorkspaceStartup, saveWorkspaceStartup, type WorkspaceStartup } from "./startup-preference.ts";
+import { listWorkspaceStartup, readWorkspaceStartup, saveWorkspaceStartup, type WorkspaceStartup } from "./startup-preference.ts";
 
-const workspaceIO = { readWorkspaceStartup, saveWorkspaceStartup, listStartupModels };
+const workspaceIO = { readWorkspaceStartup, saveWorkspaceStartup, listWorkspaceStartup, listStartupModels };
 
 interface SettingsSource {
   readonly modelsPath?: string;
@@ -27,7 +27,11 @@ export function terminalSettings(role: HostIdentity["role"], root: string | unde
   let generation = 0;
   const canSetStartup = role === "assistant" || role === "build";
   const personalStartup = root === undefined && role === "build";
-  const choices = () => io.listStartupModels({ modelsPath });
+  const choices = () => root && corral ? io.listWorkspaceStartup(root, corral).then(profiles => profiles.map(profile => {
+    const slash = profile.model?.indexOf("/") ?? -1;
+    return { selector: profile.name, title: profile.name, provider: slash > 0 ? profile.model!.slice(0, slash) : "",
+      id: slash > 0 ? profile.model!.slice(slash + 1) : profile.model ?? "", label: [profile.description, profile.effort].filter(Boolean).join(" · ") };
+  })) : io.listStartupModels({ modelsPath });
   return {
     async read() {
       const reading = ++generation;
@@ -45,9 +49,10 @@ export function terminalSettings(role: HostIdentity["role"], root: string | unde
         try {
           const loaded = await io.readWorkspaceStartup(root, corral);
           if (reading === generation) startup = loaded;
-          workspace = { editable: true, name: basename(root) || root, startupModel: loaded.model };
+          const connected = { editable: true, name: basename(root) || root, startupModel: loaded.profile, kind: "profile" } as const;
+          workspace = connected;
         } catch (error) {
-          workspace = { editable: false, reason: error instanceof Error ? error.message : "Cannot read the workspace startup model." };
+          workspace = { editable: false, reason: error instanceof Error ? error.message : "Cannot read the workspace startup profile." };
         }
       }
       return { personal, reading: readingPreferences(personal), workspace };
@@ -57,10 +62,11 @@ export function terminalSettings(role: HostIdentity["role"], root: string | unde
       // Capture the selection's revision before any await. Reopening Settings may fetch a newer one.
       const expected = startup, expectedBare = bareModel, saving = generation;
       if (!canSetStartup || (personalStartup ? expectedBare === undefined : !root || expected === undefined)) {
-        throw new Error("The startup model is not editable here. Reopen Settings to try again.");
+        throw new Error("The startup choice is not editable here. Reopen Settings to try again.");
       }
       if (selector !== null && !(await choices()).some(model => model.selector === selector)) {
-        throw new Error("This model is not available for new sessions here. Sign in or choose another model.");
+        throw new Error(root ? "This profile is not available for new sessions here. Choose another profile."
+          : "This model is not available for new sessions here. Sign in or choose another model.");
       }
       if (personalStartup) {
         if (readPersonalPreferences(env).startupModel !== expectedBare) throw new Error("The startup model changed elsewhere; reopen Settings.");

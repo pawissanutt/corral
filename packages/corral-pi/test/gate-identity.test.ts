@@ -12,6 +12,7 @@ import { createJournal } from "../src/build/record.ts";
 import { createBuildEvidence } from "../src/build/tools.ts";
 import type { BuildContext, ChildSnapshot, ChildSpec } from "../src/build/types.ts";
 import { within } from "./support/wait.ts";
+import { writeConfigEngine } from "./support/fake-engine.ts";
 
 function fixture(tap?: (args: readonly string[], result: Awaited<ReturnType<Run>>) => Promise<void>, evidenceChanged = () => {}) {
   const root = mkdtempSync(join(tmpdir(), "build-gate-identity-"));
@@ -30,7 +31,7 @@ function fixture(tap?: (args: readonly string[], result: Awaited<ReturnType<Run>
   git("commit", "-qam", "Candidate");
   const head = git("rev-parse", "HEAD");
   const at = new Date().toISOString();
-  const context: BuildContext = { corral: "unused", dir: join(root, "session"), settings: { exitPolicy: "gate", maxParallel: 2, profiles: [] },
+  const context: BuildContext = { corral: writeConfigEngine(root), dir: join(root, "session"), settings: { exitPolicy: "gate", maxParallel: 2, profiles: [] },
     session: { version: 1, id: "B-gate", name: "test", created: at, updated: at, repoRoot: repo, worktree: repo, here: true,
       base, branch: "build/test", project: "app", workspaceRoot: root } };
   mkdirSync(join(root, ".corral-next"));

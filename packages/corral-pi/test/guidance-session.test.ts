@@ -100,6 +100,7 @@ interface Layout {
   readonly capabilities?: CapabilitySet;
   readonly cwd?: string;
   readonly home?: string;
+  readonly skills?: unknown;
 }
 
 async function start(role: Role, enabled: readonly string[], guidance?: CapabilityGuidance, layout: Layout = {}): Promise<Started> {
@@ -117,7 +118,7 @@ async function start(role: Role, enabled: readonly string[], guidance?: Capabili
   const host = await HostSession.create({
     sdk, identity: roleIdentity, cwd: cwdForSession, agentDir: join(dir, "agent"), model: "gpt-6.1-sol",
     capabilities: layout.capabilities ?? { ...snapshot(enabled), catalog: layout.catalog ?? 1 }, ...(guidance ? { guidance } : {}), root, home: layout.home ?? home,
-    exportDir: join(dir, "sessions", "exports"), runtimeDir: dir,
+    exportDir: join(dir, "sessions", "exports"), runtimeDir: dir, skills: layout.skills,
     modules, client, events, network, sessionManager: sdk.SessionManager.create(cwdForSession, join(dir, "sessions")),
   });
   return { host, corral, events, transport };
@@ -423,8 +424,7 @@ test("session exports reuse the same private HTML file until the branch advances
   }
 }, 120_000);
 
-test("workspace skill policy applies to new runtimes and hides disabled winners and their duplicates", async () => {
-  const settings = join(root, ".corral-next/pi.toml");
+test("profile skill policy applies to new runtimes and hides disabled winners and their duplicates", async () => {
   const explicit = join(home, "explicit-skills");
   const project = join(work, "policy-project");
   mkdirSync(join(project, ".git"), { recursive: true });
@@ -435,9 +435,10 @@ test("workspace skill policy applies to new runtimes and hides disabled winners 
   }
   skill(join(project, ".agents/skills"), "explicit-skill", "PROJECT-EXPLICIT-IMPOSTOR");
   skill(join(project, ".agents/skills"), "project-policy-skill");
-  put(settings, '[skills]\nuser_dirs = ["~/explicit-skills"]\ndisabled = ["debugging", "corral-diagrams", "project-policy-skill", "corral-worker", "0b101", "merge-name"]\n');
-  const { capabilities, guidance } = workspaceSettings(root, "worker");
-  const old = await start("worker", capabilities.enabled, guidance, { cwd: project, capabilities });
+  const configured = { user_dirs: ["~/explicit-skills"],
+    disabled: ["debugging", "corral-diagrams", "project-policy-skill", "corral-worker", "0b101", "merge-name"] };
+  const { capabilities, guidance, skills } = workspaceSettings(root, "worker", undefined, { skills: configured });
+  const old = await start("worker", capabilities.enabled, guidance, { cwd: project, capabilities, skills });
   try {
     await bind(old);
     expect(loaded(old.host).skills).toEqual([
@@ -453,9 +454,9 @@ test("workspace skill policy applies to new runtimes and hides disabled winners 
     await turn(old, "/skill:debugging");
     expect(userTexts(old.host).join("\n")).not.toContain('<skill name="debugging"');
 
-    put(settings, '[skills]\nuser_dirs = ["~/explicit-skills"]\n');
     expect(loaded(old.host).skills).not.toContain("debugging");
-    const next = await start("worker", capabilities.enabled, { ...guidance, projectText: false }, { cwd: project, capabilities });
+    const next = await start("worker", capabilities.enabled, { ...guidance, projectText: false }, { cwd: project, capabilities,
+      skills: { user_dirs: configured.user_dirs } });
     const restricted = await start("worker", [], guidance, { cwd: project });
     try {
       await bind(next);
@@ -473,6 +474,5 @@ test("workspace skill policy applies to new runtimes and hides disabled winners 
     }
   } finally {
     old.host.session.dispose();
-    rmSync(settings, { force: true });
   }
 }, 120_000);

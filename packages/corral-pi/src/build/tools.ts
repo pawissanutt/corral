@@ -118,14 +118,14 @@ export function createBuildEvidence(options: { context: BuildContext; git: Run; 
 
   async function verify(candidate: Candidate | undefined, signal: AbortSignal): Promise<BuildGateResult> {
     if (!candidate) return verifyBuild(context, git, journal, signal);
-    const inputFingerprint = gateInputFingerprint(buildProject(session));
+    const inputFingerprint = gateInputFingerprint(buildProject(session, context.corral));
     const latest = journal.latestGate();
     const cached = journal.passedGate(candidate.head, inputFingerprint)
       ?? (latest?.result === "skipped" && latest.head === candidate.head && latest.input_fingerprint === inputFingerprint ? latest : undefined);
     if (cached) {
       await checkIdentity(candidate);
       await checkGateSource(git, session.worktree, candidate.head);
-      if (gateInputFingerprint(buildProject(session)) !== inputFingerprint) throw new Error("The configured gate inputs changed. Run build_verify again.");
+      if (gateInputFingerprint(buildProject(session, context.corral)) !== inputFingerprint) throw new Error("The configured gate inputs changed. Run build_verify again.");
       signal.throwIfAborted();
       return cached;
     }
@@ -225,7 +225,7 @@ export function createBuildEvidence(options: { context: BuildContext; git: Run; 
       let nextAction: string | undefined;
       try {
         await checkIdentity(candidate);
-        const project = bareGit ? {} : buildProject(session);
+        const project = bareGit ? {} : buildProject(session, context.corral);
         const inputFingerprint = gateInputFingerprint(project);
         if (project.gate?.length && !journal.passedGate(candidate.head, inputFingerprint)) {
           const latest = journal.latestGate();

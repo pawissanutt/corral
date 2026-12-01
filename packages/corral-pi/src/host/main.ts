@@ -9,7 +9,7 @@ import { preparePrivateDirectory, startBridge, type BridgeHandlers, type BridgeS
 import { EventLog } from "../bridge/events.ts";
 import { BRIDGE_VERSION } from "../bridge/protocol.ts";
 import { CorralClient } from "../tools/corral.ts";
-import type { HostConfig } from "./config.ts";
+import { mergeProfileFlags, modelSettings, workspaceSettings, type HostConfig } from "./config.ts";
 import type { BuildContext } from "../build/types.ts";
 import { saveSession } from "../build/session-store.ts";
 import { inheritTranscript, openSession, restoreModelChoice, SessionResumeRefused, siblingTranscript } from "./lifecycle.ts";
@@ -35,7 +35,9 @@ import { installRemote } from "./remote/index.ts";
 import { SessionRecord } from "./session-record.ts";
 import { summaryOptions } from "./summary.ts";
 import { childProfileProviders, interactiveModels, providerTransport, sessionRoutes } from "./capabilities.ts";
-import { readBuildProfiles } from "../build/profiles.ts";
+import { buildChildProfiles } from "../build/profiles.ts";
+import { profileSettings } from "./resolved-profile.ts";
+import { pickWorkspaceStartup } from "./startup-preference.ts";
 import { resolveStartupModel } from "./startup-model.ts";
 
 import { writeCodeSeed, type CodeBootstrap, type CodeHandoff, type CodeHandoffRequest, type CodeLaunch } from "./code-handoff.ts";
@@ -58,12 +60,18 @@ export async function runHost(config: HostConfig, overrides: HostOverrides = {})
   const id = config.local?.id ?? config.identity.assistant
     ?? [config.identity.task, config.identity.run].filter(Boolean).join("/");
   const openRecord = (socket?: string) => new SessionRecord(config.local.dir, id, config.identity.role, config.cwd,
-    config.terminalChat && config.freshSession, socket);
+    config.terminalChat && config.freshSession, socket, config.profile);
   const existing = config.terminalChat && openRecord().transcript;
   if (config.terminalChat && !existing) {
-    const choice = await resolveStartupModel({ ...config, role: "assistant",
-      headless: config.local.headless || !process.stdout.isTTY || headlessEnabled(config.capabilities),
-      workspace: { root: config.root, corral: config.corral, model: config.startupModel ?? null },
+    const headless = config.local.headless || !process.stdout.isTTY || headlessEnabled(config.capabilities);
+    if (!headless && !config.profile && !config.model && !config.provider) {
+      const profile = await pickWorkspaceStartup(config.root, config.corral);
+      if (profile === null) return;
+      if (profile) config = { ...config, profile, ...workspaceSettings(config.root, "assistant", undefined, profileSettings(profile), true),
+        ...modelSettings(mergeProfileFlags(profile, config.startupFlags ?? {}), "startup") };
+    }
+    const choice = await resolveStartupModel({ ...config, role: "assistant", headless,
+      workspace: { root: config.root, corral: config.corral },
       local: config.capabilities?.llama_cpp });
     if (!choice) return;
     config = { ...config, ...choice };
@@ -132,9 +140,9 @@ async function runSession(config: HostConfig, overrides: HostOverrides, events: 
   const workerLaunch = config.identity.role === "worker" && launch ? { ...launch, effort: config.effort } : undefined;
   const modules = await loadModules(assets, config.identity.role, provider);
   // A worker's child profiles join the session's routes like fallbacks; its own model stays bound.
-  const childProfiles = config.identity.role === "worker"
+  const childProfiles = (config.identity.role === "worker" || config.identity.role === "assistant")
     && config.capabilities?.enabled.some(capability => capability === "fleet" || capability === "subagents")
-    ? readBuildProfiles(config.root) : undefined;
+    ? buildChildProfiles(config.profile, launch ?? choice) : undefined;
   const childProviders = childProfileProviders(config.identity.role, workerLaunch?.provider ?? provider, childProfiles);
   const profileChoices = (childProfiles ?? []).flatMap(profile => {
     const slash = profile.model.indexOf("/");
@@ -262,6 +270,7 @@ async function runSession(config: HostConfig, overrides: HostOverrides, events: 
     paused: () => record.paused,
     ...(config.capabilities ? { capabilities: config.capabilities } : {}),
     ...(config.guidance ? { guidance: config.guidance } : {}),
+    skills: config.skills,
     root: config.root, exportDir: join(config.sessionDir, "exports"), runtimeDir: config.runtimeDir,
     ...(childProfiles ? { childProfiles } : {}),
     modules, client, events, network,

@@ -233,11 +233,11 @@ test("a build rewinds its own branch, retains its abandoned work and leaves the 
       worktree: cwd, repoRoot, branch, base, here: false };
     const sdk = await import("@earendil-works/pi-coding-agent");
     const transport = fakeCodexTransport();
-    const { capabilities, guidance } = workspaceSettings(repoRoot, "build");
+    const { capabilities, guidance } = workspaceSettings(repoRoot, "build", undefined, {});
     saveSession(work, record);
     host = await HostSession.create({ sdk, identity, cwd, agentDir: join(work, "agent"), model: "gpt-6.1-sol",
       ui: "plain", network: guardedFetch(transport.send), capabilities, guidance, runtimeDir: join(work, "runtime"),
-      build: { dir: sessionDir(work, record.id), corral: "", settings: readBuildSettings(record), session: record },
+      build: { dir: sessionDir(work, record.id), corral: "", settings: readBuildSettings(record, undefined), session: record },
       modules: { auth, role: buildRole(PACKAGE_ROOT), assetRoot: PACKAGE_ROOT },
       client: new CorralClient({ corral: "", root: work, cwd, identity }), events: new EventLog(),
       sessionManager: sdk.SessionManager.create(cwd, join(work, "sessions")) });
@@ -395,11 +395,11 @@ test("a failed snapshot is recorded with its error and never throws into the tur
 test("workspace settings enable checkpoints for workers with a run, chats and builds", () => {
   const work = mkdtempSync(join(tmpdir(), "corral-pi-checkpoint-settings-"));
   try {
-    expect(workspaceSettings(work, "worker", "R1").capabilities.enabled).toContain("checkpoints");
-    expect(workspaceSettings(work, "assistant").capabilities.enabled).toContain("checkpoints");
-    expect(workspaceSettings(work, "build").capabilities.enabled).toContain("checkpoints");
-    expect(workspaceSettings(work, "worker").capabilities.enabled).not.toContain("checkpoints");
-    expect(workspaceSettings(work, "reviewer", "R1").capabilities.enabled).not.toContain("checkpoints");
+    expect(workspaceSettings(work, "worker", "R1", {}).capabilities.enabled).toContain("checkpoints");
+    expect(workspaceSettings(work, "assistant", undefined, {}).capabilities.enabled).toContain("checkpoints");
+    expect(workspaceSettings(work, "build", undefined, {}).capabilities.enabled).toContain("checkpoints");
+    expect(workspaceSettings(work, "worker", undefined, {}).capabilities.enabled).not.toContain("checkpoints");
+    expect(workspaceSettings(work, "reviewer", "R1", {}).capabilities.enabled).not.toContain("checkpoints");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

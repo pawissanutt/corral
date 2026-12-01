@@ -4,7 +4,7 @@ import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { checked, type Run } from "./corral-cli.ts";
 import { checkIndexVisibility } from "./index-visibility.ts";
-import { readWorkspaceToml } from "./profiles.ts";
+import { corralConfigValue } from "../host/resolved-profile.ts";
 import type { BuildJournal } from "./record.ts";
 import type { BuildGateResult } from "./record-types.ts";
 import type { BuildContext, BuildSessionRecord } from "./types.ts";
@@ -15,14 +15,14 @@ interface BuildProject {
   readonly env?: Record<string, string>;
 }
 
-export function buildProject({ workspaceRoot, project }: Pick<BuildSessionRecord, "workspaceRoot" | "project">): BuildProject {
+export function buildProject({ workspaceRoot, project }: Pick<BuildSessionRecord, "workspaceRoot" | "project">,
+  corral = process.env.CORRAL || "corral-next"): BuildProject {
   if (!workspaceRoot || !project) return {};
-  const config = readWorkspaceToml(workspaceRoot, "corral.toml") as {
-    defaults?: { base?: string }; projects?: Record<string, BuildProject>;
-  };
-  const selected = config.projects?.[project];
-  if (!selected) throw new Error(`Project ${project} is missing from .corral-next/corral.toml`);
-  return { ...selected, base: selected.base ?? config.defaults?.base };
+  const selected = corralConfigValue(corral, workspaceRoot, `projects.${JSON.stringify(project)}`) as BuildProject | null;
+  if (!selected) throw new Error(`Project ${project} is missing from the Corral configuration`);
+  const base = selected.base ?? corralConfigValue(corral, workspaceRoot, "defaults.base");
+  if (base != null && typeof base !== "string") throw new Error("The configured base branch must be a branch name.");
+  return { ...selected, base: base ?? undefined };
 }
 
 type GateConfig = Pick<BuildProject, "gate" | "env">;
@@ -116,7 +116,7 @@ export async function verifyBuild(context: BuildContext, git: Run, journal: Buil
   // Code's interactive cwd can be nested; configured commands apply to the entire project.
   const worktree = context.session.trustedCode === true ? context.session.repoRoot : context.session.worktree;
   signal?.throwIfAborted();
-  const project = buildProject(context.session);
+  const project = buildProject(context.session, context.corral);
   const inputFingerprint = gateInputFingerprint(project);
   if (pin && pin.inputFingerprint !== inputFingerprint) throw configChanged();
   const { gate: commands = [], env } = project;
@@ -128,7 +128,7 @@ export async function verifyBuild(context: BuildContext, git: Run, journal: Buil
     stop.throwIfAborted();
     await pin?.check();
     await checkGateSource(git, worktree, head);
-    if (gateInputFingerprint(buildProject(context.session)) !== inputFingerprint) throw configChanged();
+    if (gateInputFingerprint(buildProject(context.session, context.corral)) !== inputFingerprint) throw configChanged();
     stop.throwIfAborted();
   }
   await check();

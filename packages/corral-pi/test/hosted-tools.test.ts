@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import * as sdk from "@earendil-works/pi-coding-agent";
@@ -72,9 +72,9 @@ test("workspace tools run with the selected account, not the worker's Claude cha
   const cwd = mkdtempSync(join(tmpdir(), "pi-hosted-tools-"));
   let host: HostSession | undefined;
   try {
-    mkdirSync(join(cwd, ".corral-next"));
-    writeFileSync(join(cwd, ".corral-next/pi.toml"), '[hosted_tools]\nweb_search = "openai-codex/gpt-6.1-sol"\nimage_gen = "openai/gpt-image-1"\n');
-    const { capabilities } = workspaceSettings(cwd, "worker", "R1", undefined, true);
+    const { capabilities } = workspaceSettings(cwd, "worker", "R1", { hosted_tools: {
+      web_search: "openai-codex/gpt-6.1-sol", image_gen: "openai/gpt-image-1",
+    } }, true);
     let sends = 0, imageSends = 0, status = 200;
     const png = dot;
     const auth: AuthModule = { provider: "openai-codex", providers: ["anthropic", "openai-codex", "openai"],

@@ -186,6 +186,7 @@ export interface HostSessionOptions {
   readonly capabilities?: HostCapabilities;
   /** The snapshot's settings and project-text trust; absent loads no optional guidance. */
   readonly guidance?: CapabilityGuidance;
+  readonly skills?: unknown;
   /** The corral workspace root, the outermost directory whose context files may load. */
   readonly root?: string;
   /** Named child profiles a worker's `task` children may select; Build sessions use their own. */
@@ -1219,9 +1220,7 @@ export class HostSession {
     const factory: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
       const settingsManager = sdk.SettingsManager.inMemory(host.settings);
       const home = options.home ?? homedir();
-      const workspaceRoot = options.build?.session.workspaceRoot ?? options.root
-        ?? (options.client.configured ? options.client.workspaceRoot : undefined);
-      const skillPolicy = host.settings.enableSkillCommands && workspaceRoot ? readSkillPolicy(workspaceRoot, home) : undefined;
+      const skillPolicy = host.settings.enableSkillCommands && options.skills !== undefined ? readSkillPolicy(options.skills, home) : undefined;
       const configuredSkillPaths = skillPolicy ? explicitSkillPaths(skillPolicy.userDirs) : [];
       const guidance = selectGuidance({
         cwd, agentDir, root: options.root ?? cwd, home,

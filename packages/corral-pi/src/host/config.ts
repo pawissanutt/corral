@@ -1,9 +1,8 @@
-// Flag-based launches read ordinary workspace settings.
+// Flag-based launches consume the engine's resolved profile.
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { readPiSettings } from "./pi-settings-file.ts";
 import { z } from "zod";
 
 import type { AwsBinding } from "../auth/aws.ts";
@@ -18,6 +17,8 @@ import { LlamaCppSettingsSchema, type LlamaCppSettings } from "../auth/local.ts"
 import { parseHostedTools, type HostedSettings } from "./hosted-settings.ts";
 import { parseFallbackSettings, type FallbackSettings } from "./fallback-settings.ts";
 import type { SummaryProfile } from "./summary.ts";
+import { launchProfileFile, PROFILE_WORKSPACE_REQUIRED, profileFlags, profileSettings, requirePiProfile, resolveProfile,
+  type ResolvedProfile } from "./resolved-profile.ts";
 
 export type UiMode = "rich" | "plain";
 
@@ -51,8 +52,9 @@ export interface HostConfig {
   readonly guidance?: CapabilityGuidance;
   readonly model?: string;
   readonly provider?: ProviderId;
-  /** Used only when starting a new terminal conversation without an explicit model. */
-  readonly startupModel?: string | null;
+  readonly profile?: ResolvedProfile;
+  readonly startupFlags?: ModelFlags;
+  readonly skills?: unknown;
   readonly fallback?: readonly ModelChoice[];
   readonly noFallback?: boolean;
   readonly fallbackPolicy?: FallbackSettings;
@@ -89,7 +91,7 @@ export function rejectRemovedModelOptions(argv: readonly string[]): void {
   }
 }
 
-type ModelFlags = { model?: string; provider?: string; effort?: string; fallback?: readonly string[];
+export type ModelFlags = { model?: string; provider?: string; effort?: string; fallback?: readonly string[];
   "no-fallback"?: boolean; "aws-profile"?: string; "aws-region"?: string };
 
 export function qualifiedModel(selector: string): ModelChoice | undefined {
@@ -97,9 +99,21 @@ export function qualifiedModel(selector: string): ModelChoice | undefined {
   return match && isProviderId(match[1]) ? { provider: match[1], model: match[2]! } : undefined;
 }
 
-export function startupModelSetting(settings: Json): string | null {
-  const value = (settings.startup as { model?: unknown } | undefined)?.model;
-  return typeof value === "string" ? value : null;
+export function mergeProfileFlags(profile: ResolvedProfile | null | undefined, overrides: ModelFlags, forwardedArgs = false): ModelFlags {
+  const { args, ...defaults } = profileFlags(profile);
+  rejectRemovedModelOptions(args);
+  // Non-model arguments on a managed run/chat have already been forwarded by the engine.
+  const configured = parseArgs({ args, options: modelFlags, strict: !forwardedArgs }).values as ModelFlags;
+  const flags = { ...defaults, ...configured,
+    ...(configured["no-fallback"] && !configured.fallback?.length ? { fallback: undefined } : {}),
+    ...(configured.fallback?.length && !configured["no-fallback"] ? { "no-fallback": undefined } : {}),
+    ...(overrides.model !== undefined ? { provider: undefined } : {}),
+    ...(overrides.provider !== undefined && overrides.model === undefined ? { model: undefined } : {}),
+    ...overrides,
+  };
+  if (overrides["no-fallback"] && !overrides.fallback?.length) flags.fallback = undefined;
+  if (overrides.fallback?.length && !overrides["no-fallback"]) flags["no-fallback"] = undefined;
+  return flags;
 }
 
 export function checkLaunchFallback(selector: string, fallbacks: readonly ModelChoice[] = []): void {
@@ -162,7 +176,7 @@ const ExploreConfigSchema = z.strictObject({
 export const EXPLORE_DEFAULT_MAX_TURNS = 24;
 export const EXPLORE_DEFAULT_TIMEOUT_SECS = 300;
 
-export function workspaceSettings(root: string, role: keyof typeof ABILITIES, run?: string, raw = readPiSettings(root), workspaceBound = false) {
+export function workspaceSettings(_root: string, role: keyof typeof ABILITIES, run: string | undefined, raw: Json, workspaceBound = false) {
   const hosted = workspaceBound ? parseHostedTools(raw.hosted_tools) : undefined;
   const enabled = [...ABILITIES[role]];
   if (role === "assistant" || role === "build" || (role === "worker" && run)) enabled.push("checkpoints");
@@ -172,7 +186,8 @@ export function workspaceSettings(root: string, role: keyof typeof ABILITIES, ru
   if (role === "assistant" && raw.expert !== undefined) enabled.push("expert");
   const web = raw.web === undefined ? undefined : WebSettingsSchema.parse(raw.web);
   if (web) enabled.push("web.enabled");
-  const mcp = raw.mcp === undefined ? undefined : McpSettingsSchema.parse(raw.mcp);
+  const configuredMcp = raw.mcp === undefined ? undefined : McpSettingsSchema.parse(raw.mcp);
+  const mcp = configuredMcp && Object.keys(configuredMcp.servers).length > 0 ? configuredMcp : undefined;
   if (mcp) enabled.push("mcp.enabled");
   const local = raw.llama_cpp === undefined ? undefined : LlamaCppSettingsSchema.parse(raw.llama_cpp);
   if (local) enabled.push("llama_cpp.enabled");
@@ -180,7 +195,7 @@ export function workspaceSettings(root: string, role: keyof typeof ABILITIES, ru
   const standaloneExplore = role === "assistant" || role === "worker";
   const explore = ExploreConfigSchema.safeParse(standaloneExplore ? raw.explore : undefined);
   if (!explore.success) {
-    throw new Error(`.corral-next/pi.toml: [explore]: ${explore.error.issues.map(issue => issue.message).join("; ")}`);
+    throw new Error(`Profile config [explore]: ${explore.error.issues.map(issue => issue.message).join("; ")}`);
   }
   const guidance: CapabilityGuidance = {
     projectText: true,
@@ -200,7 +215,7 @@ export function workspaceSettings(root: string, role: keyof typeof ABILITIES, ru
   const capabilities: HostCapabilities = {
     catalog: 10, enabled, ...(hosted ? { hosted_tools: hosted } : {}), ...(web ? { web } : {}), ...(mcp ? { mcp } : {}), ...(local ? { llama_cpp: local } : {}),
   };
-  return { capabilities, guidance, todo: enabled.includes("todo"), fallbackPolicy };
+  return { capabilities, guidance, todo: enabled.includes("todo"), fallbackPolicy, skills: raw.skills };
 }
 
 export function sessionSocket(dir: string, env: NodeJS.ProcessEnv): string {
@@ -229,15 +244,24 @@ export function parseRunFlags(command: "run" | "chat", argv: readonly string[], 
   rejectRemovedModelOptions(argv);
   const { values } = parseArgs({ args: [...argv], options: {
     ...modelFlags, dir: { type: "string" }, socket: { type: "string" }, "prompt-file": { type: "string" },
-    corral: { type: "string" }, project: { type: "string" }, headless: { type: "boolean" },
-    ...(command === "chat" ? { new: { type: "boolean" }, plan: { type: "boolean" } } as const : {}),
+    corral: { type: "string" }, project: { type: "string" }, headless: { type: "boolean" }, "profile-file": { type: "string" },
+    ...(command === "chat" ? { new: { type: "boolean" }, plan: { type: "boolean" }, profile: { type: "string" } } as const : {}),
   } });
   if (!values.dir && (command === "run" || values.dir !== undefined)) {
     throw new Error(`corral-pi ${command} requires --dir <session-directory>`);
   }
   if (values.dir && values.new) throw new Error("--new is only available for terminal chat without --dir");
-  const root = values.dir ? resolve(cwd, env.CORRAL_NEXT_ROOT ?? ".") : findWorkspaceRoot(env, cwd);
+  const name = typeof values.profile === "string" ? values.profile : undefined;
+  if (name !== undefined && values["profile-file"] !== undefined) throw new Error("Send one of --profile and --profile-file");
+  const workspace = !values.dir || name !== undefined ? findWorkspaceRoot(env, cwd) : env.CORRAL_NEXT_ROOT;
+  if (name !== undefined && !workspace) throw new Error(PROFILE_WORKSPACE_REQUIRED);
+  const root = workspace ? resolve(cwd, workspace) : values.dir ? cwd : undefined;
   if (!root) throw new Error("corral-pi chat is outside a Corral workspace");
+  const corral = values.corral !== undefined ? resolve(cwd, values.corral) : !values.dir || name !== undefined ? "corral-next" : "";
+  const profile = values["profile-file"] !== undefined ? launchProfileFile(resolve(cwd, values["profile-file"]))
+    : name !== undefined ? requirePiProfile(resolveProfile(corral, root, { name }))
+    : !values.dir ? requirePiProfile(resolveProfile(corral, root, { startup: "terminal" })) : null;
+  const model = mergeProfileFlags(profile, values, Boolean(values.dir && values["profile-file"]));
   const dir = values.dir ? resolve(cwd, values.dir) : join(root, ".corral-next", "terminal-chat");
   const actor = env.CORRAL_ACTOR;
   if (command === "run" && actor !== undefined && actor !== "agent" && actor !== "reviewer") {
@@ -247,19 +271,19 @@ export function parseRunFlags(command: "run" | "chat", argv: readonly string[], 
   const task = env.CORRAL_TASK || undefined;
   const run = env.CORRAL_RUN || undefined;
   const id = role === "assistant" ? basename(dir) : task ? `${task}/${role === "reviewer" ? "reviewer" : run ?? basename(dir)}` : basename(dir);
-  const settings = readPiSettings(root);
   return {
     identity: { store: "local", project: values.project ?? "", role, task, run,
       ...(role === "assistant" ? { assistant: id } : {}) },
-    cwd, root, corral: values.corral ? resolve(cwd, values.corral) : values.dir ? "" : "corral-next", assets, pane: null,
+    cwd, root, corral, assets, pane: null,
     local: { dir, id, socket: values.socket ? resolve(cwd, values.socket) : sessionSocket(dir, env),
       headless: values.headless === true || !process.stdin.isTTY },
     sessionDir: join(dir, "sessions"), runtimeDir: join(dir, "runtime"),
-    ...(!values.dir ? { terminalChat: true } as const : {}),
+    ...(!values.dir ? { terminalChat: true, startupFlags: values } as const : {}),
     freshSession: values.new === true || env.CORRAL_FRESH === "1",
     ...(values.plan ? { planMode: true } : {}),
     ...(values["prompt-file"] ? { promptFile: resolve(cwd, values["prompt-file"]) } : {}),
-    ...workspaceSettings(root, role, run, settings, Boolean(env.CORRAL_NEXT_ROOT) || !values.dir),
-    ...(values.dir ? modelSettings(values) : { ...modelSettings(values, "startup"), startupModel: startupModelSetting(settings) }),
+    ...(profile ? { profile } : {}),
+    ...workspaceSettings(root, role, run, profileSettings(profile), workspace !== undefined),
+    ...(values.dir ? modelSettings(model) : modelSettings(model, "startup")),
   };
 }
