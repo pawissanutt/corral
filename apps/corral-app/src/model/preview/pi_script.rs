@@ -131,6 +131,20 @@ pub(super) fn reply(feed: &Feed, id: &str, inputs: &[Input]) -> Vec<Beat> {
             "Preview · sample answer. Noted — the follow-up will say: “{answer}”. Nothing else is waiting on you here."
         ))];
     }
+    if chat && proposes(last) {
+        let (args, lines) = super::proposals::proposed(last);
+        return vec![
+            say(
+                "Preview · sample answer, no model ran. I prepared that as a configuration proposal for your review.",
+            ),
+            Beat::Tool {
+                tool: "bash",
+                args,
+                lines,
+            },
+            say("It is pending, not saved: review it above the composer. I am not waiting on it."),
+        ];
+    }
     if chat {
         return vec![say(&chat_answer(feed, last))];
     }
@@ -174,6 +188,14 @@ pub(super) fn reply(feed: &Feed, id: &str, inputs: &[Input]) -> Vec<Beat> {
         ),
         say("Done; carrying on with the task from there."),
     ]
+}
+
+/// Whether a chat's message asks for a configuration change the sample proposes.
+fn proposes(asked: &str) -> bool {
+    let asked = asked.to_ascii_lowercase();
+    ["scout", "running limit", "config"]
+        .iter()
+        .any(|word| asked.contains(word))
 }
 
 /// A chat's answer about the sample: the task it names, else what the sample holds.

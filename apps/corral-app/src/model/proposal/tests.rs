@@ -1,0 +1,197 @@
+use corral_protocol::config::{
+    AutomationTrigger, ChangeDiff, ChangeEffects, ChangeField, ChangePreview, OwnerDecision,
+    ProposalReview, ProposalState, ProposalStatus,
+};
+use corral_protocol::detail::{SessionItem, SessionMessage, SessionPage, SessionToolState};
+
+use super::*;
+use crate::model::daemon::{Feed, Operation};
+
+const A: &str = "0123456789abcdef0123456789abcdef";
+const B: &str = "fedcba9876543210fedcba9876543210";
+
+fn bash(command: &str, output: &str) -> SessionItem {
+    SessionItem::ToolCall {
+        call_id: "c".into(),
+        name: "bash".into(),
+        arguments: format!("{{\"command\": \"{command}\"}}"),
+        summary: String::new(),
+        state: SessionToolState::Done,
+        paired: true,
+        call: None,
+        output: Some(output.into()),
+        result: None,
+        elapsed_ms: None,
+        diff: None,
+        content: None,
+    }
+}
+
+fn page(items: Vec<SessionItem>) -> SessionPage {
+    SessionPage {
+        id: "A-1".into(),
+        role: "chat".into(),
+        task: None,
+        run: None,
+        machine: None,
+        messages: vec![SessionMessage {
+            id: "m".into(),
+            author: "assistant".into(),
+            at: None,
+            items,
+            model: None,
+            stop_reason: None,
+            usage: None,
+            input: None,
+            attachments: Vec::new(),
+        }],
+        older: None,
+        replyable: true,
+        reply_refusal: None,
+        host: Default::default(),
+    }
+}
+
+#[test]
+fn only_proposal_commands_name_proposals_newest_first_once() {
+    let found = found(&page(vec![
+        bash("git log", &format!("commit {B}")),
+        bash(
+            "corral-next config propose --file p.json",
+            &format!("{A}: pending"),
+        ),
+        bash(
+            "corral-next config status x",
+            &format!("{{\"id\":\"{B}\",\"state\":\"saved\"}}"),
+        ),
+        bash("corral-next config status y", &format!("{A}: saved")),
+    ]));
+    assert_eq!(found, vec![A.to_owned(), B.to_owned()]);
+}
+
+fn review(state: ProposalState, instructions: &str) -> ProposalReview {
+    ProposalReview {
+        status: ProposalStatus {
+            id: A.into(),
+            state,
+            expires_at: "2026-12-01T13:00:00Z".into(),
+            saved_revision: None,
+        },
+        base_revision: "base".into(),
+        candidate_revision: "cand".into(),
+        preview: ChangePreview {
+            file: "corral.toml".into(),
+            diff: vec![
+                ChangeDiff::CreateAgent {
+                    field: ChangeField::AutomationAgents,
+                    id: "scout".into(),
+                    profile: "pi".into(),
+                    instructions: instructions.into(),
+                },
+                ChangeDiff::CreateRule {
+                    field: ChangeField::AutomationRules,
+                    id: "scout-48h".into(),
+                    agent: "scout".into(),
+                    enabled: true,
+                    trigger: AutomationTrigger::UtcInterval {
+                        every_hours: 48,
+                        anchor: "2026-12-01T09:00:00Z".into(),
+                    },
+                    next_run_utc: Some("2026-12-03T09:00:00Z".into()),
+                },
+            ],
+            effects: ChangeEffects {
+                running_limit_before: 4,
+                running_limit_after: 4,
+                automation_may_schedule_after_save: true,
+                automation_historical_catch_up: false,
+                instruction_scope_enforced: false,
+                sync_nudged_after_save: true,
+                existing_facts_providers_may_run_after_save: false,
+            },
+        },
+    }
+}
+
+fn answered(feed: &mut Feed, key: &Id, value: serde_json::Value) {
+    feed.operations.insert(
+        key.clone(),
+        Operation {
+            method: "m".into(),
+            loading: false,
+            value: Some(value),
+            error: None,
+            refusal: None,
+        },
+    );
+}
+
+fn decides(effects: &[Effect]) -> usize {
+    effects
+        .iter()
+        .filter(|effect| {
+            matches!(effect, Effect::Proposal { request: Request::Decide { id, .. }, .. } if id == A)
+        })
+        .count()
+}
+
+/// Apply is sent once, for the open proposal, only after its review shows it pending.
+#[test]
+fn apply_goes_once_and_only_for_a_pending_reviewed_proposal() {
+    let mut feed = Feed::default();
+    let mut state = State::default();
+    state.act(Action::Open(A.into()), &feed);
+    assert_eq!(
+        decides(&state.act(Action::Decide(OwnerDecision::Apply), &feed)),
+        0
+    );
+    let key = state.reviews[A].latest.clone();
+    let stale = review(ProposalState::Stale, "x");
+    answered(&mut feed, &key, serde_json::to_value(&stale).unwrap());
+    assert_eq!(
+        decides(&state.act(Action::Decide(OwnerDecision::Apply), &feed)),
+        0
+    );
+    state.act(Action::Refresh, &feed);
+    let key = state.reviews[A].latest.clone();
+    let pending = review(ProposalState::Pending, "x");
+    answered(&mut feed, &key, serde_json::to_value(&pending).unwrap());
+    assert_eq!(
+        decides(&state.act(Action::Decide(OwnerDecision::Apply), &feed)),
+        1
+    );
+    // A repeated press while the first is on its way sends nothing.
+    assert_eq!(
+        decides(&state.act(Action::Decide(OwnerDecision::Apply), &feed)),
+        0
+    );
+}
+
+/// Long instructions reach the sheet whole, and the scope says what is only instructed.
+#[test]
+fn the_sheet_keeps_full_instructions_and_separates_instructed_from_enforced() {
+    let mut feed = Feed::default();
+    feed.projects.insert(Id::from("corral"), Default::default());
+    let instructions = format!("Check corral upstream. {}END", "detail ".repeat(900));
+    let mut state = State::default();
+    state.act(Action::Open(A.into()), &feed);
+    let key = state.reviews[A].latest.clone();
+    let value = serde_json::to_value(review(ProposalState::Pending, &instructions)).unwrap();
+    answered(&mut feed, &key, value);
+    let sheet = sheet(&state, &feed).unwrap();
+    assert_eq!(sheet.decide, Decide::Offered);
+    let SheetBody::Shown(shown) = sheet.body else {
+        panic!("review not shown");
+    };
+    assert_eq!(
+        shown.changes[0].instructions.as_deref(),
+        Some(instructions.as_str())
+    );
+    assert!(
+        shown
+            .scope
+            .iter()
+            .any(|line| line.starts_with("Instructed") && line.contains("corral"))
+    );
+    assert!(shown.scope.iter().any(|line| line.starts_with("Enforced")));
+}

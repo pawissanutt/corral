@@ -776,7 +776,8 @@ fn request_deadline(method: &str, params: &Value) -> u64 {
         | wire::session_host::SESSION_CHILD
         | wire::session_host::SESSION_JOB
         | wire::session_host::SESSION_ACTION
-        | wire::build::BUILD_REMOVE => APP_COMMAND_DEADLINE_MS,
+        | wire::build::BUILD_REMOVE
+        | wire::config::CONFIG_CHANGE_DECIDE => APP_COMMAND_DEADLINE_MS,
         _ => APP_REQUEST_DEADLINE_MS,
     }
 }

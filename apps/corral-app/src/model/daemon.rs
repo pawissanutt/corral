@@ -243,6 +243,9 @@ pub struct Feed {
     /// replies.
     pub sample_pi_hosted_tools:
         std::collections::BTreeMap<String, corral_protocol::config::PiHostedToolsConfig>,
+    /// The explicit fixture's decided configuration proposals by ID (`preview::proposals`);
+    /// corrald keeps its own, so its feed never holds any.
+    pub sample_proposals: BTreeMap<String, corral_protocol::config::ProposalState>,
 }
 
 impl Feed {

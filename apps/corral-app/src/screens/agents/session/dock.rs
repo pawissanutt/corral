@@ -29,7 +29,7 @@ use crate::ui::tokens::{FONT_TEXT, Token, color};
 use super::super::run;
 use super::body::conversation;
 use super::header::popup;
-use super::{cards, exit, plan_review};
+use super::{cards, exit, plan_review, proposals};
 
 /// The phone's least touch target.
 const TARGET: f32 = 44.0;
@@ -50,8 +50,10 @@ const DOCK_MIN: f32 = 96.0;
 pub(super) fn dock(app: AppState, page: Memo<SessionPage>, measured: bool) -> AnyElement {
     let form = app.form;
     let dock = computed(move || page.with(|p| p.dock.clone()));
+    let proposed = proposals::found(app, page);
     let any = computed(move || {
         page.with(|p| p.exit.is_some())
+            || proposed.with(|found| !found.is_empty())
             || dock.with(|d| {
                 d.queue.is_some()
                     || d.permission_receipt.is_some()
@@ -87,6 +89,7 @@ pub(super) fn dock(app: AppState, page: Memo<SessionPage>, measured: bool) -> An
         }))
         .child(plan_review::choices(app, page))
         .child(attention_tray(app, dock, expanded))
+        .child(proposals::lines(app, proposed))
         .child(exit::progress(app, page))
         .child(queue)
         .child(reading(app, dock))

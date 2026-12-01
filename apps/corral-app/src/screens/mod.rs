@@ -25,6 +25,7 @@ mod markdown_fence;
 mod markdown_links;
 pub(crate) mod mentions;
 pub(crate) mod mermaid;
+pub(crate) mod proposal;
 pub mod sessions;
 pub mod settings;
 pub mod system;

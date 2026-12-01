@@ -69,6 +69,8 @@ pub mod pipeline;
 pub mod preview;
 /// Configured projects, the one project scope and assistant-only workspace views.
 pub mod projects;
+/// An assistant's configuration proposals and the owner's one review of each.
+pub mod proposal;
 /// Human names for recorded actors and devices.
 pub mod provenance;
 /// How written Markdown reads: Quiet or Colorful, review cues, personal phrase marks, code roles.

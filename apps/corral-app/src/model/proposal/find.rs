@@ -1,0 +1,65 @@
+//! Which config proposals a conversation prepared or checked: the IDs `corral config propose`
+//! and `corral config status` printed in a shell call's output. An ID only points at the
+//! daemon's proposal; what the owner reviews is always the daemon's own review of it, never the
+//! words around the ID.
+
+use corral_protocol::detail::{DetailRef, SessionItem, SessionPage};
+
+use crate::model::daemon::Feed;
+
+/// The most proposals one conversation offers in its dock, newest first.
+pub const MAX_SHOWN: usize = 3;
+/// A daemon proposal ID: 32 lowercase hexadecimal digits.
+const ID_LEN: usize = 32;
+
+/// The proposal IDs `page` holds, newest first, each once, at most [`MAX_SHOWN`].
+pub fn found(page: &SessionPage) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for item in page.messages.iter().flat_map(|message| &message.items) {
+        let (command, output) = match item {
+            SessionItem::ToolCall {
+                arguments,
+                output,
+                result,
+                ..
+            } => (arguments.as_str(), output.as_deref().or(result.as_deref())),
+            SessionItem::BashExecution {
+                command, output, ..
+            } => (command.as_str(), Some(output.as_str())),
+            _ => continue,
+        };
+        let Some(output) = output.filter(|_| proposal_command(command)) else {
+            continue;
+        };
+        for id in ids(output) {
+            seen.retain(|known| known != id);
+            seen.push(id.to_owned());
+        }
+    }
+    seen.into_iter().rev().take(MAX_SHOWN).collect()
+}
+
+/// The proposals the loaded transcript of session scope `scope` holds, newest first.
+pub fn in_session(feed: &Feed, scope: &str) -> Vec<String> {
+    crate::model::session::transcript::page(feed.detail(&DetailRef::Session {
+        id: scope.to_owned(),
+    }))
+    .map(found)
+    .unwrap_or_default()
+}
+
+fn proposal_command(command: &str) -> bool {
+    command.contains("config propose") || command.contains("config status")
+}
+
+fn ids(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| {
+            word.len() == ID_LEN && word.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
+/// Whether `id` has the daemon's proposal ID shape.
+pub fn is_id(id: &str) -> bool {
+    ids(id).next() == Some(id)
+}

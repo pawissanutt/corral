@@ -106,6 +106,8 @@ pub struct AppState {
     /// A task page's Changes view (Diff or Impact) and the Impact's pick.
     pub impact: Signal<review::impact::State>,
     pub agents: source::StateSource<agents::State>,
+    /// Configuration proposals' reviews and this device's decisions, and the open review sheet.
+    pub proposals: source::StateSource<crate::model::proposal::State>,
     /// Every session page's UI state (tab, draft, this device's sends), kept for the app's life.
     pub session: source::StateSource<session::State>,
     pub review: source::StateSource<review::State>,
@@ -313,6 +315,17 @@ impl AppState {
                 },
                 agents::State {
                     ids: crate::model::id::IdSupply::new(format!("{namespace}-af")),
+                    ..Default::default()
+                },
+            ),
+            proposals: source::StateSource::new(
+                data,
+                crate::model::proposal::State {
+                    ids: crate::model::id::IdSupply::new(format!("{namespace}-pd")),
+                    ..Default::default()
+                },
+                crate::model::proposal::State {
+                    ids: crate::model::id::IdSupply::new(format!("{namespace}-pf")),
                     ..Default::default()
                 },
             ),

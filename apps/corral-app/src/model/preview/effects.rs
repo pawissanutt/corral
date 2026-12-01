@@ -35,7 +35,8 @@ pub fn effect(feed: &mut Feed, effect: &Effect) -> Result<(), String> {
         | Effect::SessionAcpOption { key, .. }
         | Effect::SessionChild { key, .. }
         | Effect::SessionJob { key, .. }
-        | Effect::BuildRemove { key, .. } => operation(feed, key, effect),
+        | Effect::BuildRemove { key, .. }
+        | Effect::Proposal { key, .. } => operation(feed, key, effect),
         Effect::Warm(_) => execute_operation(feed, effect).map(|_| ()),
         Effect::Device(op) => match op {
             DeviceOp::Revoke { key, .. } => operation(feed, key, effect),
@@ -125,6 +126,7 @@ pub fn operation(feed: &mut Feed, key: &Id, effect: &Effect) -> Result<(), Strin
         Effect::SessionChild { .. } => corral_protocol::session_host::SESSION_CHILD,
         Effect::SessionJob { .. } => corral_protocol::session_host::SESSION_JOB,
         Effect::BuildRemove { .. } => corral_protocol::build::BUILD_REMOVE,
+        Effect::Proposal { request, .. } => request.method(),
         Effect::Warm(_) => ASSISTANT_WARM,
         Effect::Device(DeviceOp::Revoke { .. }) => corral_protocol::device::DEVICE_REVOKE,
         _ => "preview.local",
@@ -214,6 +216,7 @@ fn execute_operation(feed: &mut Feed, effect: &Effect) -> Result<Value, String> 
         Effect::SessionChild { act, .. } => super::parts_ops::child(feed, act),
         Effect::SessionJob { act, .. } => super::parts_ops::job(feed, act),
         Effect::BuildRemove { remove, .. } => super::build_ops::remove(feed, remove),
+        Effect::Proposal { request, .. } => super::proposals::execute(feed, request),
         Effect::Warm(request) => {
             let id = pi::resolve(feed, &request.thread)
                 .ok_or("Preview assistant session does not exist")?;

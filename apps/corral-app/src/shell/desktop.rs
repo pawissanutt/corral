@@ -837,6 +837,7 @@ fn content(app: AppState) -> AnyElement {
         .child(palette(app))
         .child(crate::screens::agents::rewind_sheet(app))
         .child(crate::screens::agents::remove_sheet(app))
+        .child(crate::screens::proposal::sheet(app))
         .child(crate::screens::agents::start_sheet(app))
         .child(crate::shell::gate(app))
         .child(confirmation(app))

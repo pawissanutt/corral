@@ -203,6 +203,11 @@ pub enum Effect {
         put: Option<String>,
         files: Vec<corral_protocol::config::ConfigFileDocument>,
     },
+    /// Read a configuration proposal's owner review, or decide it; the reply is read under `key`.
+    Proposal {
+        key: Id,
+        request: crate::model::proposal::Request,
+    },
 }
 
 /// A change to a session's queue, as its own method.

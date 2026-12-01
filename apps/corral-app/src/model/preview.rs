@@ -53,6 +53,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 mod pi_hosted_tools;
+mod proposals;
 pub use config::{config, config_check, config_route_preview};
 pub use controls::control;
 pub use details::{detail, failure};
@@ -161,6 +162,7 @@ fn base(now: u64, date: String, clock: String, time_zone: Option<jiff::tz::TimeZ
         corral_protocol::host::HOST_V1,
         USAGE_V1,
         corral_protocol::config::PI_HOSTED_TOOLS_V1,
+        corral_protocol::config::CONFIG_CHANGE_SETS_V1,
         corral_protocol::config::PI_SKILLS_V1,
         corral_protocol::config::CONFIG_CONFIGS_V1,
         corral_protocol::config::CONFIG_ROUTE_PREVIEW_V1,

@@ -31,6 +31,7 @@ mod pager;
 mod plan;
 mod plan_review;
 mod proof;
+mod proposals;
 mod questions;
 mod sidebar;
 mod status;
