@@ -209,7 +209,8 @@ an `openai-codex/` model.
 
 A session offers the `task` tool only when its config has a `delegation` table. An empty
 table (`children = []`) names no children, so `task` can start only `default` children
-where the role allows them: explore in every role, and slice or review in Build. Workers
+where the role allows them: explore in Build, Code, worker and Ask sessions, and slice
+or review in Build. Reviewer sessions start no children. Workers
 still need a named child for slice and review. Build's own review step does not depend
 on the table: it uses `review_child`, else `default`. Repository and user skills load
 only when the config has a `skills` table that does not set `enabled = false`.
