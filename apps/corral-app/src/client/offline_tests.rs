@@ -214,12 +214,7 @@ fn partial_or_oversized_updates_never_replace_the_complete_saved_topic() {
     });
 }
 
-#[test]
-fn rejected_tasks_patch_does_not_poison_the_next_offline_snapshot() {
-    let runtime = nsh_core::element::Runtime::default();
-    let _entered = runtime.enter();
-    reset();
-    let feed = live_feed("/workspace/.corral");
+fn negotiated_app(feed: Signal<Feed>) -> super::super::app::AppState {
     feed.update(|feed| {
         feed.capabilities
             .insert(corral_protocol::TASKS_DELTA_V1.into());
@@ -237,6 +232,16 @@ fn rejected_tasks_patch_does_not_poison_the_next_offline_snapshot() {
         },
     )
     .unwrap();
+    app
+}
+
+#[test]
+fn rejected_tasks_patch_does_not_poison_the_next_offline_snapshot() {
+    let runtime = nsh_core::element::Runtime::default();
+    let _entered = runtime.enter();
+    reset();
+    let feed = live_feed("/workspace/.corral");
+    let mut app = negotiated_app(feed);
     // Test the persistence boundary with two rows, without walking wire pages.
     let initial_len = MAX_BYTES / 2 - 1024;
     let mut a = task("T-1", "Task A");
@@ -278,6 +283,61 @@ fn rejected_tasks_patch_does_not_poison_the_next_offline_snapshot() {
         );
         assert_eq!(feed.board.task("T-2").unwrap().task().body, "shortened");
         assert_eq!(feed.synced.as_deref(), Some("10:03"));
+    });
+}
+
+#[test]
+fn late_tasks_patch_cannot_replace_another_instances_newer_saved_board() {
+    let runtime = nsh_core::element::Runtime::default();
+    let _entered = runtime.enter();
+    reset();
+    let a_feed = live_feed("/workspace/.corral");
+    let b_feed = live_feed("/workspace/.corral");
+    let mut a = negotiated_app(a_feed);
+    let mut b = negotiated_app(b_feed);
+    for (app, feed) in [(&mut a, a_feed), (&mut b, b_feed)] {
+        app.event(feed, tasks(7, vec![task("T-1", "old")], vec![], true))
+            .unwrap();
+    }
+    let renamed = task("T-1", "renamed");
+    let created = task("T-3", "created");
+    let late = tasks(7, vec![renamed.clone()], vec![], false);
+    b_feed.update(|feed| feed.clock = "10:03".into());
+    b.event(
+        b_feed,
+        tasks(7, vec![renamed, created.clone()], vec![], false),
+    )
+    .unwrap();
+    let newer = wait(durable::read()).unwrap();
+
+    a_feed.update(|feed| feed.clock = "10:02".into());
+    a.event(a_feed, late).unwrap();
+    let restarted = signal(Feed::default());
+    restore_device(restarted, "device-a").unwrap();
+    restarted.with_untracked(|feed| {
+        assert_eq!(feed.board.task("T-1").unwrap().title(), "renamed");
+        assert_eq!(feed.board.task("T-3").map(Task::title), Some("created"));
+        assert_eq!(feed.synced.as_deref(), Some("10:03"));
+    });
+    assert_eq!(wait(durable::read()).unwrap(), newer);
+
+    // A fresh full observation establishes a new checkpoint for A's later patches.
+    a.event(
+        a_feed,
+        tasks(7, vec![task("T-1", "renamed"), created], vec![], true),
+    )
+    .unwrap();
+    a_feed.update(|feed| feed.clock = "10:04".into());
+    a.event(
+        a_feed,
+        tasks(7, vec![task("T-1", "after reopen")], vec![], false),
+    )
+    .unwrap();
+    restore_device(restarted, "device-a").unwrap();
+    restarted.with_untracked(|feed| {
+        assert_eq!(feed.board.task("T-1").unwrap().title(), "after reopen");
+        assert_eq!(feed.board.task("T-3").unwrap().title(), "created");
+        assert_eq!(feed.synced.as_deref(), Some("10:04"));
     });
 }
 

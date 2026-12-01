@@ -1,9 +1,10 @@
 //! Restart-only hints, never an authenticated transport or a live projection.
 //!
 //! Only complete wire Tasks/Plans/Projects snapshots and Health are retained. Negotiated
-//! Tasks patches use the live subscription baseline; other updates use saved baselines.
-//! Partial pages and deltas without a baseline are not saved. An oversized update fails
-//! without truncating or replacing the last complete snapshot (2 MiB encoded limit).
+//! Tasks patches use the live subscription baseline, but cannot replace an intervening
+//! Tasks save from another instance. Partial pages and deltas without a baseline
+//! are not saved. An oversized update fails without truncating or replacing the
+//! last complete snapshot (2 MiB encoded limit).
 //! A snapshot saved by an older wire version is discarded, not migrated.
 //!
 //! Namespace switches and `deactivate()` discard hints, not pending owner words.
@@ -73,6 +74,9 @@ struct TopicRows<T> {
 struct Snapshot {
     version: u32,
     tasks: Option<TopicRows<TaskRow>>,
+    /// Local identity of the last Tasks save, not a daemon epoch or cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tasks_stamp: Option<String>,
     plans: Option<TopicRows<PlanRow>>,
     projects: Option<TopicRows<ProjectRow>>,
     health: Option<Health>,
@@ -83,6 +87,7 @@ impl Default for Snapshot {
         Self {
             version: SNAPSHOT_VERSION,
             tasks: None,
+            tasks_stamp: None,
             plans: None,
             projects: None,
             health: None,
@@ -103,6 +108,8 @@ fn stored(value: Value) -> Result<Snapshot, String> {
 pub(super) struct Cache {
     marker: Option<Marker>,
     feed: Option<Signal<Feed>>,
+    // Retain the last known save through failures; do not adopt a competing stamp on retry.
+    tasks_stamp: Option<String>,
 }
 
 impl Cache {
@@ -161,6 +168,7 @@ impl Cache {
             }
             None => Snapshot::default(),
         };
+        let tasks_stamp = snapshot.tasks_stamp.clone();
         project(feed, &marker, snapshot);
         let namespace = (marker.store.clone(), marker.device.clone());
         Ok(Some((
@@ -168,6 +176,7 @@ impl Cache {
             Self {
                 marker: Some(marker),
                 feed: Some(feed),
+                tasks_stamp,
             },
         )))
     }
@@ -208,6 +217,11 @@ impl Cache {
             Ok(())
         })
         .await?;
+        if self.marker.as_ref().is_none_or(|previous| {
+            previous.store != marker.store || previous.device != marker.device
+        }) {
+            self.tasks_stamp = None;
+        }
         self.marker = Some(marker);
         self.feed = Some(feed);
         Ok(())
@@ -223,6 +237,9 @@ impl Cache {
         };
         let namespace = context.namespace();
         let key = snapshot_key(&namespace);
+        let next_tasks_stamp =
+            matches!(event, Event::Rows { delta: SubDelta::Tasks { delta }, .. } if !delta.more)
+                .then(super::requests::new_id);
         let last_sync = self.feed.and_then(|feed| {
             feed.with_untracked(|feed| {
                 if feed.clock.is_empty() {
@@ -245,8 +262,11 @@ impl Cache {
                 Some(value) => stored(value.clone())?,
                 None => Snapshot::default(),
             };
-            if !apply_event(&mut snapshot, event, self.feed) {
+            if !apply_event(&mut snapshot, event, self.feed, self.tasks_stamp.as_deref()) {
                 return Ok(None);
+            }
+            if let Some(stamp) = &next_tasks_stamp {
+                snapshot.tasks_stamp = Some(stamp.clone());
             }
             let value = encode(&snapshot)?;
             check_bound(&value)?;
@@ -260,6 +280,9 @@ impl Cache {
         .await?;
         if let Some(marker) = updated {
             self.marker = Some(marker);
+            if next_tasks_stamp.is_some() {
+                self.tasks_stamp = next_tasks_stamp;
+            }
         }
         Ok(())
     }
@@ -337,7 +360,12 @@ fn cacheable(event: &Event) -> bool {
     )
 }
 
-fn apply_event(snapshot: &mut Snapshot, event: &Event, feed: Option<Signal<Feed>>) -> bool {
+fn apply_event(
+    snapshot: &mut Snapshot,
+    event: &Event,
+    feed: Option<Signal<Feed>>,
+    tasks_stamp: Option<&str>,
+) -> bool {
     match event {
         Event::Health(health) => {
             snapshot.health = Some(health.clone());
@@ -349,13 +377,24 @@ fn apply_event(snapshot: &mut Snapshot, event: &Event, feed: Option<Signal<Feed>
             subscription,
         } if !delta.more => {
             if !replacement && let Some(feed) = feed {
-                feed.with_untracked(|feed| {
-                    if feed.capable(corral_protocol::TASKS_DELTA_V1) {
-                        // The durable copy may have missed updates (for example at the size
-                        // limit). The live board has applied them even if saving failed.
-                        snapshot.tasks = live_tasks_base(feed, delta.epoch, *subscription);
+                let can_save = feed.with_untracked(|feed| {
+                    if !feed.capable(corral_protocol::TASKS_DELTA_V1) {
+                        return true;
                     }
+                    // Recheck on every transaction attempt. An intervening Tasks save
+                    // invalidates this writer's checkpoint until a full observation.
+                    if snapshot.tasks_stamp.as_deref() != tasks_stamp
+                        || (tasks_stamp.is_none() && snapshot.tasks.is_some())
+                    {
+                        return false;
+                    }
+                    // The live board applies updates even when they could not be saved.
+                    snapshot.tasks = live_tasks_base(feed, delta.epoch, *subscription);
+                    snapshot.tasks.is_some()
                 });
+                if !can_save {
+                    return false;
+                }
             }
             apply_topic(
                 &mut snapshot.tasks,
