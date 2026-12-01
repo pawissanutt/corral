@@ -641,7 +641,7 @@ impl State {
         }
         self.config.waiting = None;
         let editor = &mut self.config;
-        if let Some(ConfigDocument { toml, revision }) = operation.decode::<ConfigDocument>() {
+        if let Some(ConfigDocument { toml, revision, .. }) = operation.decode::<ConfigDocument>() {
             let fresh = !editor.dirty();
             if waiting.save || fresh {
                 editor.draft.clone_from(&toml);

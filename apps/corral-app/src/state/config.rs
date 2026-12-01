@@ -137,7 +137,11 @@ impl AppState {
             let sent = requests::send(match put {
                 Some(toml) => ClientRequest::ConfigPut {
                     request_id,
-                    request: corral_protocol::config::ConfigDocument { toml, revision },
+                    request: corral_protocol::config::ConfigDocument {
+                        toml,
+                        revision,
+                        files: Vec::new(),
+                    },
                 },
                 None => ClientRequest::ConfigGet { request_id },
             });
