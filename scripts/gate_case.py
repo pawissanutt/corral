@@ -52,13 +52,11 @@ def prepare(path: Path, cargo: Path, binaries: Path) -> None:
 
 
 def junit_path(profile: str) -> Path:
-    """Where nextest writes this profile's report (its name is set in .config/nextest.toml)."""
-    metadata = Path(os.environ.get('CORRAL_GATE_BINARIES_METADATA', '/absent'))
-    try:
-        target = json.loads(metadata.read_text())['rust-build-meta']['target-directory']
-    except (OSError, ValueError, KeyError, TypeError):
-        target = os.environ.get('CARGO_TARGET_DIR') or 'target'
-    return Path(target) / 'nextest' / profile / 'junit.xml'
+    """Resolve the report for a prebuilt gate run from the workspace root."""
+    # Nextest's default store is workspace-relative, not relative to the Cargo target
+    # recorded in prebuilt binaries metadata. The gate runs from the workspace root and
+    # .config/nextest.toml sets the report name for each gate profile.
+    return Path.cwd() / 'target' / 'nextest' / profile / 'junit.xml'
 
 
 def cases(junit: Path) -> list[dict]:

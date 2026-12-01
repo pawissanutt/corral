@@ -62,17 +62,12 @@ on_error() {
   if [[ -f ${CORRAL_TEST_BUDGET_STATE:-/absent} ]]; then
     python3 scripts/gate_timer.py report "$CORRAL_TEST_BUDGET_STATE" || true
   fi
-  # A failed nextest run names narrow rerun commands for the worker; diagnostic only.
-  if [[ -n $repair_profile ]]; then
-    python3 scripts/gate_repair.py report "$repair_profile" || true
-  fi
   printf 'FAILED: %s (exit %s)\n' "$step" "$status" >&2
   exit "$status"
 }
 
 step="repository setup"
 step_active=0
-repair_profile=""
 trap on_error ERR
 if [[ ${CORRAL_BUILD_CACHE:-off} == mbx ]]; then
   printf 'Build cache: mbx 1.29.2 local profile, targets=%s (verified on invocation)\n' "${CORRAL_MBX_TARGETS:-private}"
@@ -221,7 +216,7 @@ if [[ $tier == quick ]]; then
     fi
     begin_step "CORRAL_HERDR_SESSION=corral-test cargo nextest run (prebuilt, tier quick)"
     # A valid selection can consist entirely of quarantined tests.
-    CORRAL_HERDR_SESSION=corral-test CORRAL_GATE_REPAIR_PROFILE=quick CORRAL_ALLOW_EMPTY_ORDINARY=$((selected > 0)) \
+    CORRAL_HERDR_SESSION=corral-test CORRAL_GATE_REPAIR=1 CORRAL_ALLOW_EMPTY_ORDINARY=$((selected > 0)) \
       python3 scripts/gate_timer.py run \
       "$CORRAL_TEST_BUDGET_STATE" nextest -- python3 scripts/gate_quarantine.py "$run_filter" \
       cargo nextest run "${run_args[@]}"
@@ -313,7 +308,7 @@ fi
 begin_step "$nextest_label"
 prepare_test_binaries --workspace || on_error
 reuse=(--cargo-metadata "$CORRAL_GATE_CARGO_METADATA" --binaries-metadata "$CORRAL_GATE_BINARIES_METADATA")
-CORRAL_HERDR_SESSION=corral-test CORRAL_GATE_REPAIR_PROFILE=default python3 scripts/gate_timer.py run \
+CORRAL_HERDR_SESSION=corral-test CORRAL_GATE_REPAIR=1 python3 scripts/gate_timer.py run \
   "$CORRAL_TEST_BUDGET_STATE" nextest -- python3 scripts/gate_quarantine.py "$landing_filter" \
   cargo nextest run --profile default "${reuse[@]}"
 end_step

@@ -213,6 +213,86 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("1 passed", result.stderr)
         self.assertNotIn("Compiling", result.stderr)
 
+    def test_prebuilt_junit_handoff_uses_workspace_store_for_both_targets(self):
+        for target in (None, "custom-target"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory(dir=".") as workspace, \
+                    contextlib.chdir(workspace):
+                self.write("Cargo.toml", '[package]\nname="junit-fixture"\nversion="0.0.0"\nedition="2024"\n')
+                self.write("src/lib.rs", '#[test] fn passing() {}\n'
+                           '#[test] fn broken() { panic!("ordinary failure"); }\n'
+                           '#[test] fn flaky() { panic!("quarantined failure"); }\n')
+                self.write(".config/nextest.toml", '[profile.default.junit]\npath="junit.xml"\n')
+                Path("scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
+                env = {k: v for k, v in os.environ.items()
+                       if k not in {"CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR",
+                                    "NEXTEST_PROFILE", "CORRAL_ALLOW_EMPTY_ORDINARY"}}
+                if target:
+                    env["CARGO_TARGET_DIR"] = str(Path(target).resolve())
+                env.update(CARGO_HOME=str(Path("cargo-home").resolve()), RUSTC_WRAPPER="",
+                           NEXTEST_USER_CONFIG_FILE="none",
+                           CORRAL_TEST_BUDGET_STATE=str(Path("budget.json").resolve()),
+                           CORRAL_GATE_BINARIES_METADATA=str(Path("binaries.json").resolve()),
+                           CORRAL_GATE_REPAIR="1")
+
+                def run(*args):
+                    return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
+                                          text=True, env=env, check=False, timeout=60)
+
+                for file, args in (("cargo.json", ("metadata", "--format-version", "1")),
+                                   ("binaries.json", ("nextest", "list", "--list-type", "binaries-only",
+                                                      "--message-format", "json"))):
+                    result = run("cargo", *args)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.write(file, result.stdout)
+                binary_target = Path(json.loads(Path("binaries.json").read_text())
+                                     ["rust-build-meta"]["target-directory"])
+                self.assertEqual(binary_target, Path(target or "target").resolve())
+                # Seed both locations with newer, misleading reports. Only nextest's store
+                # may be cleared; the report relative to a custom binary target is unrelated.
+                report = Path("target/nextest/default/junit.xml")
+                decoy = binary_target / "nextest/default/junit.xml"
+                stale = ('<testsuites><testsuite name="junit-fixture">'
+                         '<testcase name="missing" time="99"/><testcase name="stale"><failure/></testcase>'
+                         '</testsuite></testsuites>')
+                for path in (report, decoy):
+                    self.write(path, stale)
+                self.write("case.json", json.dumps({
+                    "seconds": 10, "exemptions": [], "metrics": "metrics.jsonl", "samples": "samples.jsonl",
+                    "enforce": [["junit-fixture", name] for name in ("broken", "flaky", "passing")],
+                }))
+
+                prebuilt = ("cargo", "nextest", "run", "--profile", "default",
+                            "--cargo-metadata", "cargo.json", "--binaries-metadata", "binaries.json")
+                result = run(sys.executable, str(ROOT / "scripts/gate_case.py"), "run", "default", "--",
+                             *prebuilt, "--no-tests", "pass", "-E", "none()")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(report.exists() and gate_case.cases(report))
+                self.assertFalse(Path("metrics.jsonl").exists())
+
+                def quarantine(selection, *names):
+                    self.write(".config/gate-quarantine.toml", "tests = [" + ",".join(
+                        f'{{binary="junit-fixture",test="{name}",fix="T-1"}}' for name in names) + "]\n")
+                    return run(sys.executable, str(ROOT / "scripts/gate_quarantine.py"), selection, *prebuilt)
+
+                result = quarantine("test(=broken)", "flaky")
+                self.assertEqual(result.returncode, 100, result.stderr)
+                # The last run overwrites the ordinary report, so repair must have read it first.
+                self.assertEqual([(c["test"][1], c["passed"]) for c in gate_case.cases(report)],
+                                 [("flaky", False)])
+                self.assertIn("QUARANTINED FAIL junit-fixture flaky", result.stdout)
+                self.assertIn("test(=broken)", result.stderr)
+                self.assertNotIn("test(=stale)", result.stderr)
+                self.assertNotIn("test(=flaky)", result.stderr)
+                rows = [json.loads(line) for line in Path("metrics.jsonl").read_text().splitlines()]
+                self.assertEqual([(row["test"][1], row["status"]) for row in rows],
+                                 [("broken", "failed"), ("flaky", "failed")])
+                result = quarantine("test(=passing)", "flaky", "missing")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("QUARANTINED FAIL junit-fixture flaky", result.stdout)
+                self.assertIn("QUARANTINED ERROR junit-fixture missing", result.stdout)
+                if target:
+                    self.assertEqual(decoy.read_text(), stale)
+
     def test_budget_excludes_compilation_and_busy_host_runtime(self):
         state = Path("budget.json")
         quiet = {"quiet": True, "load_per_core": 0.5, "load1": 1.0, "cores": 2}

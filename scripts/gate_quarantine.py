@@ -39,12 +39,13 @@ def main() -> int:
         ordinary += " and not (" + " or ".join(filters) + ")"
     empty_ok = ['--no-tests', 'pass'] if (selection == 'none()' or
                 os.environ.get('CORRAL_ALLOW_EMPTY_ORDINARY') == '1') else []
-    result, _ = gate_case.observed(profile, [*command, *empty_ok, '-E', ordinary])
+    result, ordinary_report = gate_case.observed(profile, [*command, *empty_ok, '-E', ordinary])
     failed = result != 0
     # The quarantine run replaces nextest's JUnit file. Report ordinary failures
     # first so repair hints describe the failure that actually made the gate fail.
-    if failed and (repair := os.environ.get('CORRAL_GATE_REPAIR_PROFILE')):
-        subprocess.run([sys.executable, 'scripts/gate_repair.py', 'report', repair], check=False)
+    if failed and os.environ.get('CORRAL_GATE_REPAIR') == '1':
+        subprocess.run([sys.executable, 'scripts/gate_repair.py', 'report', str(ordinary_report)],
+                       check=False)
     if not filters:
         return result
     # One run at the profile's parallelism: a failure here never stops the other quarantined

@@ -53,7 +53,7 @@ class GateRepairTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k != "CORRAL_GATE_BINARIES_METADATA"}
         if metadata is not None:
             env["CORRAL_GATE_BINARIES_METADATA"] = str(metadata)
-        return subprocess.run([sys.executable, str(SCRIPT), "report", "quick"], env=env,
+        return subprocess.run([sys.executable, str(SCRIPT), "report", str(self.junit)], env=env,
                               capture_output=True, text=True, timeout=30, check=False)
 
     def test_fresh_report_names_one_narrow_command_per_failing_binary(self) -> None:

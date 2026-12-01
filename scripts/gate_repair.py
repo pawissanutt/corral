@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Narrow rerun commands for a failed gate test run.
 
-`report <profile>` reads the nextest JUnit report the failed run just wrote (its path is set in
-.config/nextest.toml) and prints, between fixed markers, one command per failing test binary.
+`report <junit-path>` reads the JUnit report handed off by the failed nextest run
+and prints, between fixed markers, one command per failing test binary.
 Each command builds only that binary's target and runs only its failed tests, under the same
 private test herdr as the gate. The commands are diagnostics for the worker's repair loop, never
 a gate result: a report older than this gate's test binaries, or none at all, prints nothing,
@@ -53,16 +53,14 @@ def command(binary: dict[str, str], tests: list[str]) -> str:
     return f"(source scripts/test-herdr.sh && corral_test_herdr_start && {run})"
 
 
-def report(profile: str) -> None:
+def report(junit: Path) -> None:
     metadata = Path(os.environ.get("CORRAL_GATE_BINARIES_METADATA", "/absent"))
     if not metadata.is_file():
         return
-    meta = json.loads(metadata.read_text())
-    target = Path(meta["rust-build-meta"]["target-directory"])
-    junit = target / "nextest" / profile / "junit.xml"
     # Metadata is written before the run, the report after it: an older report is stale.
     if not junit.is_file() or junit.stat().st_mtime < metadata.stat().st_mtime:
         return
+    meta = json.loads(metadata.read_text())
     failed = failures(junit)
     if not failed:
         return
@@ -85,10 +83,10 @@ def report(profile: str) -> None:
 
 def main() -> int:
     if len(sys.argv) != 3 or sys.argv[1] != "report":
-        print("usage: gate_repair.py report <nextest profile>", file=sys.stderr)
+        print("usage: gate_repair.py report <junit-path>", file=sys.stderr)
         return 2
     try:
-        report(sys.argv[2])
+        report(Path(sys.argv[2]))
     except (OSError, ValueError, KeyError, TypeError, ET.ParseError) as error:
         print(f"Repair commands unavailable: {error}", file=sys.stderr)
     return 0
