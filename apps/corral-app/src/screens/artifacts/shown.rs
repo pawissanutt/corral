@@ -15,6 +15,7 @@ use crate::model::artifacts::diagram::Graph;
 use crate::model::artifacts::{
     Action, BACK, Body, Content, LOADING_CONTENT, Line, OPEN_FULL, PREVIEW_LABEL, Page, Preview,
 };
+use crate::model::documents::ADD_TO_DOCUMENTS;
 use crate::screens::markdown::{artifact_markdown, provide_styles};
 use crate::screens::mentions::with_origin;
 use crate::state::AppState;
@@ -134,6 +135,15 @@ fn actions(
             move || app.artifacts_act(Action::OpenTask(task.clone())),
         )
     });
+    let add_to = preview.add_to.clone().map(|adding| {
+        button(
+            app,
+            ADD_TO_DOCUMENTS,
+            ButtonKind::Ghost,
+            "btn-add-to-documents",
+            move || app.add_to_documents(adding.clone()),
+        )
+    });
     view()
         .flex_row()
         .flex_wrap()
@@ -147,6 +157,7 @@ fn actions(
         .children(browser)
         .child(save::control(app, downloads, &preview.save))
         .children(open_task)
+        .children(add_to)
         .into_element()
 }
 

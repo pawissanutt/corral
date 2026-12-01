@@ -627,6 +627,9 @@ pub struct Preview {
     pub save: Save,
     /// A standalone HTML page, which Open in browser opens and View source reads.
     pub html: bool,
+    /// Add to Documents: the exact reference in the project that owns it; none while the
+    /// project is unknown.
+    pub add_to: Option<crate::model::documents::Adding>,
     /// The whole artifact checked as a workflow recipe, while it may be one.
     pub diagram_read: Option<DetailRef>,
     /// The recipe corrald served `ready`, drawn in the content's place.
@@ -836,6 +839,9 @@ fn preview(feed: &Feed, artifact: &Artifact, form: Form, full: bool, state: &Sta
             })
             .flatten(),
         open_task: (!library).then(|| format!("Open {task}")),
+        add_to: project
+            .as_deref()
+            .map(|project| crate::model::documents::Adding::of(artifact, project)),
         task,
         facts,
         summary,

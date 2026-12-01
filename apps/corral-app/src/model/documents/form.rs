@@ -15,6 +15,11 @@ pub enum FormKind {
         folder: String,
     },
     Publish,
+    /// Publish the artifact the owner chose in Artifacts: its exact reference is bound, never
+    /// typed.
+    AddArtifact {
+        reference: String,
+    },
     /// `base`: the revision the owner saw, so a newer one refuses rather than being overtaken.
     Revise {
         document: String,
@@ -122,6 +127,9 @@ impl Draft {
             lenses: String::new(),
             place,
         };
+        if let FormKind::AddArtifact { reference } = &draft.kind {
+            draft.artifact = reference.clone();
+        }
         if let FormKind::RenameDocument {
             title,
             doc_type,
@@ -149,6 +157,14 @@ impl Draft {
                 Field::Evidence,
                 Field::Lenses,
             ],
+            FormKind::AddArtifact { .. } => &[
+                Field::Title,
+                Field::Type,
+                Field::Description,
+                Field::Tasks,
+                Field::Evidence,
+                Field::Lenses,
+            ],
             FormKind::Revise { .. } => &[
                 Field::Artifact,
                 Field::Note,
@@ -167,6 +183,7 @@ impl Draft {
             FormKind::NewFolder
                 | FormKind::MoveFolder { .. }
                 | FormKind::Publish
+                | FormKind::AddArtifact { .. }
                 | FormKind::MoveDocument { .. }
         )
     }
@@ -204,6 +221,7 @@ impl Draft {
             FormKind::RenameFolder { folder } => format!("Rename folder {folder}"),
             FormKind::MoveFolder { folder } => format!("Move folder {folder}"),
             FormKind::Publish => "Publish a document".into(),
+            FormKind::AddArtifact { reference } => format!("Add {reference} to Documents"),
             FormKind::Revise { document, base } => {
                 format!("Revise {document} (current revision {base})")
             }
@@ -223,6 +241,9 @@ impl Draft {
             FormKind::Publish => {
                 "The document shows the artifact the reference names; it is linked, never copied. Related tasks, evidence and lenses are linked by reference only."
             }
+            FormKind::AddArtifact { .. } => {
+                "The document shows this exact artifact revision; it is linked, never copied, and stays in Artifacts and its task's history."
+            }
             FormKind::Revise { .. } => {
                 "The new revision becomes current; older ones stay listed and readable."
             }
@@ -239,6 +260,7 @@ impl Draft {
             FormKind::RenameFolder { .. } | FormKind::RenameDocument { .. } => "Rename",
             FormKind::MoveFolder { .. } | FormKind::MoveDocument { .. } => "Move here",
             FormKind::Publish => "Publish",
+            FormKind::AddArtifact { .. } => "Add to Documents",
             FormKind::Revise { .. } => "Add revision",
         }
     }
@@ -269,12 +291,15 @@ impl Draft {
                 folder: folder.clone(),
                 parent: self.place.clone(),
             },
-            FormKind::Publish => DocumentOp::Publish {
+            FormKind::Publish | FormKind::AddArtifact { .. } => DocumentOp::Publish {
                 project,
                 folder: self.place.clone(),
                 title: trimmed(&self.name),
                 doc_type: trimmed(&self.doc_type),
-                artifact: trimmed(&self.artifact),
+                artifact: match &self.kind {
+                    FormKind::AddArtifact { reference } => reference.clone(),
+                    _ => trimmed(&self.artifact),
+                },
                 description: optional(&self.description),
                 links: links(),
             },
@@ -307,6 +332,49 @@ impl Draft {
                 }
             }
         })
+    }
+}
+
+/// An artifact the owner is adding to Documents from its preview: the exact reference and the
+/// project that owns it, with what its catalog row says to start the form from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Adding {
+    pub project: String,
+    pub reference: String,
+    pub title: String,
+    pub doc_type: String,
+    pub description: Option<String>,
+}
+
+impl Adding {
+    /// `artifact` in `project`, its type prefilled only where its kind is one of the usual types.
+    pub fn of(artifact: &corral_types::Artifact, project: &str) -> Adding {
+        let kind = artifact.kind.as_str();
+        Adding {
+            project: project.to_owned(),
+            reference: artifact.reference(),
+            title: artifact.title.clone(),
+            doc_type: if super::TYPES.contains(&kind) {
+                kind.to_owned()
+            } else {
+                String::new()
+            },
+            description: artifact.description.clone(),
+        }
+    }
+
+    /// The form that publishes it at the root, prefilled and open to edit.
+    pub fn draft(&self) -> Draft {
+        let mut draft = Draft::new(
+            FormKind::AddArtifact {
+                reference: self.reference.clone(),
+            },
+            None,
+        );
+        draft.name = self.title.clone();
+        draft.doc_type = self.doc_type.clone();
+        draft.description = self.description.clone().unwrap_or_default();
+        draft
     }
 }
 

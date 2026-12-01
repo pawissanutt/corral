@@ -54,7 +54,7 @@ fn send(app: AppState, data: Memo<Page>, opened: u64) {
             },
             folders,
         )),
-        FormKind::Publish => Some((
+        FormKind::Publish | FormKind::AddArtifact { .. } => Some((
             Made::Document {
                 artifact: draft.artifact.clone(),
             },
@@ -217,7 +217,7 @@ pub(super) fn form(app: AppState, data: Memo<Page>, opened: u64) -> AnyElement {
                 CANCEL,
                 ButtonKind::Quiet,
                 "btn-documents-cancel",
-                move || app.documents_act(Action::Form(None)),
+                move || app.close_documents_form(),
             ))
             .child(status)
             .into_element(),

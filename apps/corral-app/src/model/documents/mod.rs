@@ -15,7 +15,7 @@ use corral_protocol::detail::DetailRef;
 use corral_types::DocumentTree;
 
 use crate::model::Id;
-pub use form::{Draft, Field, FormKind, op_label};
+pub use form::{Adding, Draft, Field, FormKind, op_label};
 pub use page::{Crumb, DocView, FolderView, Page, RevisionRow, Row, Status, page, served_tree};
 
 pub const TITLE: &str = "Documents";
@@ -40,6 +40,8 @@ pub const STALE: &str = "Shown as last read; reading the library again failed:";
 pub const REFRESH: &str = "Refresh";
 pub const NEW_FOLDER: &str = "New folder";
 pub const PUBLISH: &str = "Publish";
+/// The artifact preview's action that opens the Add form for it.
+pub const ADD_TO_DOCUMENTS: &str = "Add to Documents…";
 pub const RENAME: &str = "Rename";
 pub const MOVE: &str = "Move";
 pub const REVISE: &str = "Revise";
@@ -110,6 +112,15 @@ pub struct State {
     pub awaiting: Option<(Made, u64)>,
     /// An open waiting for corrald's check of it.
     pub opening: Option<open::Opening>,
+    /// While the open form adds an artifact chosen in Artifacts: where Cancel returns.
+    pub back: Option<Back>,
+}
+
+/// The artifact the owner came from and the scope they had there, which Cancel restores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Back {
+    pub reference: String,
+    pub scope: crate::model::projects::Scope,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +190,21 @@ impl State {
         }
     }
 
+    /// The page at the root of the artifact's project with its Add form open; Cancel returns to
+    /// the artifact under `scope`. `opened` is the page's count of forms opened before.
+    pub fn adding(adding: &Adding, scope: crate::model::projects::Scope, opened: u64) -> State {
+        State {
+            project: Some(adding.project.clone()),
+            draft: Some(adding.draft()),
+            opened: opened.wrapping_add(1),
+            back: Some(Back {
+                reference: adding.reference.clone(),
+                scope,
+            }),
+            ..State::default()
+        }
+    }
+
     pub fn act(&mut self, action: Action) {
         // Another place or project leaves a waiting open behind.
         if matches!(
@@ -223,8 +249,10 @@ impl State {
                 if draft.is_some() {
                     self.opened = self.opened.wrapping_add(1);
                 }
+                // Another form, or none, is no longer the chosen artifact's.
                 self.draft = draft;
                 self.sent = None;
+                self.back = None;
             }
             Action::Edit(field, value) => {
                 if let Some(draft) = &mut self.draft {
@@ -243,6 +271,7 @@ impl State {
             Action::Done => {
                 self.draft = None;
                 self.sent = None;
+                self.back = None;
             }
             Action::Unsent => {
                 self.sent = None;

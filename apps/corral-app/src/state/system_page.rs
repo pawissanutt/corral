@@ -20,6 +20,37 @@ impl AppState {
         self.documents.update(|state| state.act(action));
     }
 
+    /// Insight › Documents scoped to the artifact's project with its Add form open, the exact
+    /// reference bound; Cancel comes back here (`close_documents_form`).
+    pub fn add_to_documents(&self, adding: crate::model::documents::Adding) {
+        nsh_core::prelude::batch(|| {
+            let scope = self.project_scope();
+            let opened = self.documents.with_untracked(|state| state.opened);
+            self.set_scope(Scope::Project(Id::from(adding.project.as_str())));
+            self.documents.set(crate::model::documents::State::adding(
+                &adding, scope, opened,
+            ));
+            self.go(Destination::Documents);
+        });
+    }
+
+    /// Closes the open curation form; one opened from an artifact returns to that artifact in the
+    /// scope the owner had, changing nothing.
+    pub fn close_documents_form(&self) {
+        let back = self.documents.with_untracked(|state| state.back.clone());
+        nsh_core::prelude::batch(|| {
+            self.documents_act(crate::model::documents::Action::Form(None));
+            if let Some(back) = back {
+                self.set_scope(back.scope);
+                self.artifacts.update(|state| {
+                    state.selected = Some(back.reference);
+                    state.full = None;
+                });
+                self.go(Destination::Artifacts);
+            }
+        });
+    }
+
     /// Insight › Documents scoped to `project`, optionally pinned to a recorded revision.
     pub fn open_document(&self, project: Id, id: Id, revision: Option<u32>) {
         use crate::model::documents::{State, document_target};

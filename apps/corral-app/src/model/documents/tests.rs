@@ -408,3 +408,58 @@ fn breadcrumbs_follow_the_parent_chain_down_to_the_document() {
     };
     assert_eq!(to, Some(Item::Folder("F-1".into())));
 }
+
+/// Adding an artifact from its preview publishes exactly that reference in its own project at
+/// the chosen folder, and only that form returns to Artifacts on Cancel.
+#[test]
+fn an_added_artifact_publishes_its_exact_reference_and_only_its_form_returns() {
+    use crate::model::projects::Scope;
+    use corral_types::{DocumentOp, Op};
+
+    let adding = Adding {
+        project: "corral".into(),
+        reference: "corral:2".into(),
+        title: "Submit to land".into(),
+        doc_type: "report".into(),
+        description: None,
+    };
+    let mut state = State::adding(&adding, Scope::All, 4);
+    assert_eq!(state.opened, 5);
+    assert!(
+        !state
+            .draft
+            .as_ref()
+            .unwrap()
+            .fields()
+            .contains(&Field::Artifact)
+    );
+    state.act(Action::Edit(Field::Title, "Landing flow".into()));
+    state.act(Action::Place(Some("F-1".into())));
+    let Op::Document(DocumentOp::Publish {
+        project,
+        folder,
+        title,
+        doc_type,
+        artifact,
+        ..
+    }) = state.draft.as_ref().unwrap().op("corral")
+    else {
+        panic!("an added artifact publishes");
+    };
+    assert_eq!(
+        (
+            project.as_str(),
+            folder.as_deref(),
+            title.as_str(),
+            doc_type.as_str(),
+            artifact.as_str()
+        ),
+        ("corral", Some("F-1"), "Landing flow", "report", "corral:2")
+    );
+    assert_eq!(
+        state.back.as_ref().map(|back| &back.scope),
+        Some(&Scope::All)
+    );
+    state.act(Action::Form(Some(Draft::new(FormKind::NewFolder, None))));
+    assert_eq!(state.back, None);
+}

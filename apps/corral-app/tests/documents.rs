@@ -69,3 +69,68 @@ fn another_action_pressed_over_an_open_form_shows_and_sends_its_own_form() {
     app.wait_for_gone("id:documents-form", Duration::from_secs(5))
         .unwrap();
 }
+
+/// Activity › Artifacts over the sample at `width` points, under All projects, filtered to
+/// `words`, with the found artifact's Add to Documents in view.
+fn artifact(width: f32, words: &str) -> Headless {
+    let mut config = EngineConfig::new(Root::of::<nsh_app_corral::App>());
+    config.viewport = Size::new(Points(width), Points(900.0));
+    config.environment.os = Os::Linux;
+    config.environment.idiom = Idiom::Desktop;
+    config.storage = Some(MemoryStorage::new([(
+        "corral.destination".to_owned(),
+        "artifacts".to_owned(),
+    )]));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:palette-open").unwrap();
+    app.press("id:palette-open").unwrap();
+    app.wait_for("id:palette-input").unwrap();
+    app.type_text("id:palette-input", "Data: fixture").unwrap();
+    app.press("text:Data: fixture").unwrap();
+    app.wait_for_gone("id:palette-input", Duration::from_secs(5))
+        .unwrap();
+    app.wait_for("id:field-artifacts").unwrap();
+    app.type_text("id:field-artifacts", words).unwrap();
+    app.wait_for("id:btn-add-to-documents").unwrap();
+    app
+}
+
+/// A task's report added from its preview, with no reference typed: the form names it, the
+/// chosen folder holds the new document, and its source is that exact artifact.
+#[test]
+fn a_task_artifact_is_added_to_a_chosen_folder_from_its_preview() {
+    let mut app = artifact(1440.0, "usage-coverage-report");
+    app.press("id:btn-add-to-documents").unwrap();
+    app.wait_for("id:documents-form >> text:/^Add T-10:3 to Documents$/i")
+        .unwrap();
+    assert_eq!(
+        app.screen().count("id:field-documents-artifact").unwrap(),
+        0
+    );
+    app.press("id:seg-documents-place-F-1").unwrap();
+    app.press("id:btn-documents-send").unwrap();
+    app.wait_for_gone("id:documents-form", Duration::from_secs(5))
+        .unwrap();
+    app.wait_for("id:documents-source >> text:T-10:3").unwrap();
+    app.wait_for("id:documents-crumb-1 >> text:Task routing")
+        .unwrap();
+}
+
+/// At a narrow width a project's own reference opens the same form; one already published is
+/// refused by corrald with the form kept, and Cancel returns to the artifact unchanged.
+#[test]
+fn a_project_reference_already_published_is_refused_and_cancel_returns() {
+    let mut app = artifact(720.0, "architecture-notes");
+    app.press("id:btn-add-to-documents").unwrap();
+    app.wait_for("id:documents-form >> text:/^Add corral:1 to Documents$/i")
+        .unwrap();
+    app.press("id:btn-documents-send").unwrap();
+    app.wait_for("id:refused >> text:/already published as D-2/")
+        .unwrap();
+    app.press("id:refused-done").unwrap();
+    app.wait_for("id:documents-form").unwrap();
+    app.press("id:btn-documents-cancel").unwrap();
+    app.wait_for("id:field-artifacts").unwrap();
+    app.wait_for("id:artifact-preview >> text:architecture-notes.md")
+        .unwrap();
+}

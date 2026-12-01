@@ -590,7 +590,7 @@ impl AppState {
             return;
         }
         if self.documents.with_untracked(|state| state.draft.is_some()) {
-            self.documents_act(crate::model::documents::Action::Form(None));
+            self.close_documents_form();
             return;
         }
         if self.work.with_untracked(|state| state.menu.is_some()) {
