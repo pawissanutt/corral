@@ -67,10 +67,19 @@ writeFileSync(path, source.replace(marker, `${marker}
           const { appendFileSync, readFileSync } = await import("node:fs");
           const { readFile } = await import("node:fs/promises");
           const steps = JSON.parse(readFileSync(args.trim(), "utf8"));
-          transport().script(steps.map(({ hold, ...step }) => hold ? { ...step, afterFirstChunk: async () => {
-            appendFileSync(hold.mark, hold.label + "\\n");
-            await readFile(hold.gate);
-          } } : step));
+          // \`holds\`: one gate per chunk index; the mark names the chunk (\`label:index\`) once it has been sent.
+          transport().script(steps.map(({ hold, holds, ...step }) => ({ ...step,
+            ...(hold ? { afterFirstChunk: async () => {
+              appendFileSync(hold.mark, hold.label + "\\n");
+              await readFile(hold.gate);
+            } } : {}),
+            ...(holds ? { afterChunk: async (part) => {
+              const gate = holds.gates[part];
+              if (!gate) return;
+              appendFileSync(holds.mark, holds.label + ":" + part + "\\n");
+              await readFile(gate);
+            } } : {}),
+          })));
         },
       });`));
 for (const name of ["run", "sessions", "home", "config", "data", "state", "cache"]) mkdirSync(join(work, name), { recursive: true });

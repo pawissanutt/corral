@@ -1,9 +1,9 @@
-import type { MarkdownTransformer, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
+import type { MarkdownTransformer, Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { DRACULA_BG, DRACULA_FG, type ThemeClass } from "./dracula.ts";
-import { activePalette, type Appearance, type PanelPalette } from "./appearance.ts";
+import { activePalette, ansi, type Appearance, type PanelPalette } from "./appearance.ts";
 import { keyLabel, piKey } from "./keymap.ts";
 import { PANEL_MUTED, PANEL_TEXT } from "./panels-view.ts";
-import { currentReading, highlightingFence, markdownInks } from "./reading-theme.ts";
+import { currentReading, highlightingFence, inlineCodePair, markdownInks } from "./reading-theme.ts";
 
 /** Markdown that opens with block syntax keeps it: the label then stands on its own line. */
 const BLOCK_START = /^\s*(#|>|[-*+]\s|\d+[.)]\s|```|~~~|\|)/;
@@ -77,12 +77,21 @@ export function panelTheme(ThemeCtor: ThemeClass, mode: ReturnType<Theme["getCol
   const bg = Object.fromEntries(Object.keys(DRACULA_BG).map(key => [key, p.background])) as typeof DRACULA_BG;
   // Syntax inks paint Markdown fences only (Colorful): elsewhere, such as a tool row's highlighted file, a syntax token
   // draws no colour of its own and reads as plain text, so tool output stays apart from prose.
+  // Inline code whose ink alone is not readable everywhere reads as the catalog's inline-code pair (ink on its fill).
+  const codeFill = inlineCodePair(p)?.fill;
+  const codeOpen = codeFill ? ansi(codeFill, true) : "";
+  // A fill closed inside the user bubble (inline code) re-opens the bubble's own fill for the rest of the row.
+  const bubbleOpen = ansi(p.bubble, true);
   class PanelTheme extends ThemeCtor {
     override fg(color: ThemeColor, text: string): string {
+      if (color === "mdCode" && codeOpen) return `${codeOpen}${super.fg(color, text)}\x1b[49m`;
       if (SYNTAX.has(color) && !highlightingFence()) return text;
       // Quiet fences stay plain: a `diff` fence's added and removed lines too.
       if (DIFF.has(color) && highlightingFence() && currentReading().markdown === "quiet") return text;
       return super.fg(color, text);
+    }
+    override bg(color: ThemeBg, text: string): string {
+      return super.bg(color, color === "userMessageBg" ? text.replace(/\x1b\[(?:\d+;)*49m/g, match => match + bubbleOpen) : text);
     }
   }
   return new PanelTheme({ ...fg, accent: p.accent, border: p.line, borderAccent: p.accent, borderMuted: p.line,

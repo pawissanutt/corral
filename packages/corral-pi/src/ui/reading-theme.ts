@@ -42,6 +42,18 @@ export function canvasInk(id: PanelPalette["id"], role: ThemeRole): string {
   return [roles.background, roles.surface_user].every(bg => contrastRatio(ink, bg) >= 4.5) ? ink : roles.text;
 }
 
+/**
+ * Colorful inline code where the catalog's inline-code ink alone fails the canvas/bubble check (the palette then reads
+ * it in body ink): the catalog's inline-code pair instead, its ink on its own fill, when that pair is readable.
+ * Undefined where the ink alone is readable, under Quiet and under the terminal's default colours.
+ */
+export function inlineCodePair(p: PanelPalette, style: MarkdownStyle = reading.markdown): { ink: string; fill: string } | undefined {
+  if (p.ink !== "catalog" || style === "quiet" || p.code !== p.text) return undefined;
+  const roles = themeCatalog.presets[p.id].roles;
+  const pair = { ink: roles.markdown_inline_code_text, fill: roles.markdown_inline_code_background };
+  return contrastRatio(pair.ink, pair.fill) >= 4.5 ? pair : undefined;
+}
+
 /** Markdown and syntax token inks for Pi's theme under `style`; empty under the terminal's default colours. */
 export function markdownInks(p: PanelPalette, style: MarkdownStyle = reading.markdown): Record<string, string> {
   if (p.ink !== "catalog") return {};
@@ -50,7 +62,7 @@ export function markdownInks(p: PanelPalette, style: MarkdownStyle = reading.mar
   const syntax = (role: ThemeRole) => quiet ? "" : ink(role);
   return {
     mdHeading: quiet ? p.text : ink("markdown_heading"), mdLink: quiet ? p.text : ink("markdown_link"), mdLinkUrl: p.muted,
-    mdCode: p.code, mdCodeBlock: ink("code_text"), mdCodeBlockBorder: p.muted,
+    mdCode: inlineCodePair(p, style)?.ink ?? p.code, mdCodeBlock: ink("code_text"), mdCodeBlockBorder: p.muted,
     mdQuote: quiet ? p.text : ink("markdown_quote"), mdQuoteBorder: quiet ? p.line : ink("markdown_quote"),
     mdHr: p.line, mdListBullet: quiet ? p.muted : ink("markdown_bullet"),
     syntaxComment: syntax("syntax_comment"), syntaxKeyword: syntax("syntax_keyword"), syntaxFunction: syntax("syntax_function"),

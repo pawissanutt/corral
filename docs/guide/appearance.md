@@ -32,7 +32,7 @@ These are Corral adaptations; see the [shared catalog](../../packages/corral-pi/
 
 ## What gets marked
 
-**Quiet** keeps Markdown subdued; **Colorful** uses more of the palette's accents. Headings, links and code keep their structure. Language-tagged fences can show syntax roles; unsupported languages still read as plain code. Reading marks are separate from Markdown style.
+**Quiet** keeps Markdown subdued; **Colorful** uses more of the palette's accents. Headings, links and code keep their structure. In Pi, where a palette's inline-code colour alone is not readable on both the canvas and your message bubble, Colorful draws inline code in the palette's inline-code colour on its own fill. Language-tagged fences can show syntax roles; unsupported languages still read as plain code. Reading marks are separate from Markdown style.
 
 - **Review cues** mark only `Decision:`, `Warning:`, `Blocker:`, and `Next step:` at the start of a paragraph or list-item paragraph, even when bold. Case doesn't matter; the colon is required. Headings, table cells, and labels in mid-sentence aren't cue starts.
 - **Personal phrases** are case-insensitive whole words or phrases, not regular expressions. For example, `gate` matches `Gate` and `gate-check`, not `delegate` or `gate_log`. Interior spaces and punctuation are literal; `a+b` matches `a+b`, not `aab`. Add up to 32 entries, each up to 64 Unicode scalar values after trimming ordinary spaces at both ends. Empty, duplicate, multiline and control-character entries aren't accepted. A cue wins any overlap; among phrases the earliest start wins, then the longest at that start.

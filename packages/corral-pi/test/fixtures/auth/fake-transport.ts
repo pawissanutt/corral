@@ -17,6 +17,8 @@ export interface FakeStep {
   readonly chunks?: readonly string[];
   /** Awaited after the first chunk is sent, so a partially streamed reply can be observed. */
   readonly afterFirstChunk?: () => Promise<void>;
+  /** Awaited after each chunk (by its index) once `afterFirstChunk` has run, to observe several partial frames. */
+  readonly afterChunk?: (part: number) => Promise<void>;
   readonly toolCalls?: readonly FakeToolCall[];
   /** Copy an engine-generated review binding instead of precomputing a request in the fixture. */
   readonly copyReviewRequest?: "prompt-file" | "user-input";
@@ -105,6 +107,7 @@ async function* messageFrames(step: FakeStep, id: string): AsyncGenerator<Record
     for (const [part, text] of (step.chunks ?? [step.text ?? ""]).entries()) {
       yield { type: "content_block_delta", index, delta: { type: "text_delta", text } };
       if (part === 0) await step.afterFirstChunk?.();
+      await step.afterChunk?.(part);
     }
     yield { type: "content_block_stop", index: index++ };
   }
@@ -182,6 +185,7 @@ export function fakeCodexTransport(): FakeTransport {
           for (const [part, delta] of step.chunks.entries()) {
             yield { type: "response.output_text.delta", output_index: index, delta };
             if (part === 0) await step.afterFirstChunk?.();
+            await step.afterChunk?.(part);
           }
         } else if (item.type === "message") yield { type: "response.output_text.delta", output_index: index, delta: text };
         yield { type: "response.output_item.done", output_index: index, item };

@@ -48,6 +48,24 @@ test("Colorful paints Markdown and fence syntax roles, cue labels and personal p
   expect(rows.get("const name = \"corral\";")).toContain(ansi(canvasInk("corral-dark", "syntax_string")));
 });
 
+test("Colorful inline code whose ink fails the canvas check reads as its catalog pair; Quiet and the bubble keep theirs", () => {
+  const latte = resolvePalette("catppuccin-latte", { colors: "catalog", appearance: "light" });
+  const r = themeCatalog.presets["catppuccin-latte"].roles;
+  const pair = `${ansi(r.markdown_inline_code_background, true)}${ansi(r.markdown_inline_code_text)}code`;
+  paint(latte, "colorful");
+  const row = rowsOf("Body `code` text").get("Body code text")!;
+  expect(row).toContain(pair);
+  expect(cells(row).find(cell => cell.char === "B")?.fill).toBeFalse();
+  // Inside the user bubble the bubble's fill resumes after the code.
+  const user = new sdk.UserMessageComponent("Body `code` text", sdk.getMarkdownTheme(), 1, []).render(60).join("\n");
+  expect(user).toContain(`code\x1b[39m\x1b[49m${ansi(r.surface_user, true)}`);
+  paint(latte, "quiet");
+  expect(rowsOf("Body `code` text").get("Body code text")).not.toContain(ansi(r.markdown_inline_code_background, true));
+  // Where the ink alone is readable, inline code stays ink only.
+  paint(DARK, "colorful");
+  expect(rowsOf("Body `code` text").get("Body code text")).not.toContain(ansi(roles.markdown_inline_code_background, true));
+});
+
 test("a quote's ink resumes after a mark inside it", () => {
   paint(DARK, "colorful");
   const quote = rowsOf("> Blocker: none, review done.").get("│ Blocker: none, review done.")!;

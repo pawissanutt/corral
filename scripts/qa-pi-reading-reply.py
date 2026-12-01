@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """T-2242: one representative ordinary reply in the installed launcher command (src/cli.ts chat) in an owned PTY.
 
-For each Markdown style (Colorful, Quiet) a private fixture install answers one prompt with a reply whose
-first part is prose-only Markdown (heading, paragraph with strong, emphasis, inline code and a link, quote,
-bullets, a numbered step) followed by a `ts`-tagged fence. The reply is held after its first delta, which
-ends inside unfinished inline code, so the partial frame is captured; then it settles. Each captured cell
+For each Markdown style (Colorful, Quiet) on Corral Dark and Catppuccin Latte, a private fixture install answers
+one prompt with a reply whose first part is prose-only Markdown (heading, paragraph with strong, emphasis, inline
+code and a link, quote, bullets, a numbered step) followed by a `ts`-tagged fence. The reply is held twice: after
+its first delta, which ends inside unfinished inline code (the partial frame), and after the completed prose,
+before the fence arrives (the prose frame); then it settles. Each captured cell
 keeps its SGR state, so the report names the ink and attributes of every Markdown element. A drag
 across a body paragraph copies it (the visible words only: no SGR, no added label). Then the same chat
 is opened again and its replayed reply must draw cell for cell like the settled live reply.
@@ -50,7 +51,8 @@ PROSE = ('## Reading check\n\n'
          'Plain closing paragraph.\n\n')
 FENCE = '```ts\nconst answer = "corral";\n```\n\nAFTER_FENCE'
 SPLIT = PROSE.index('code`')  # The first delta ends inside unfinished inline code.
-CHUNKS = [PROSE[:SPLIT], PROSE[SPLIT:] + FENCE]
+# Held after the first delta (unfinished inline code) and after the second (all the prose, no fence yet).
+CHUNKS = [PROSE[:SPLIT], PROSE[SPLIT:], FENCE]
 PLAIN = (0, 0, 0, 0, 0)  # fg, bold, italic, underline, bg
 
 
@@ -157,14 +159,15 @@ ELEMENTS = [('heading', 'Reading check'), ('paragraph', 'Body paragraph with'), 
 
 
 
-def run(style):
+def run(style, appearance='dark'):
     work = Path(tempfile.mkdtemp(prefix='cpr-'))
-    owned, gate = [], None
+    owned, gates = [], []
     proc = None
     selector = selectors.DefaultSelector()
     log = bytearray()
     screen = Screen(120, 50)
-    report = dict(style=style, frames={})
+    report = dict(style=style, appearance=appearance, frames={})
+    name = f'{appearance}-{style}'
     try:
         secret = re.compile(r'API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL', re.I)
         env = {k: v for k, v in os.environ.items() if not k.startswith(('HERDR_', 'CORRAL_', 'PI_', 'AWS_', 'ANTHROPIC', 'OPENAI', 'WSL'))
@@ -179,11 +182,16 @@ def run(style):
         prefs = work / 'data' / 'corral' / 'corral-pi' / 'preferences'
         prefs.mkdir(parents=True, exist_ok=True)
         (prefs / 'markdown.json').write_text(json.dumps(style))
+        (prefs / 'appearance.json').write_text(json.dumps(appearance))
         (prefs / 'reviewCues.json').write_text(json.dumps('off'))
-        gate_path, held, steps_path = work / 'reply-gate', work / 'held.log', work / 'steps.json'
-        os.mkfifo(gate_path)
-        gate = os.open(gate_path, os.O_RDWR)  # Holds a writer open: the reply waits after its first delta until we close it.
-        steps_path.write_text(json.dumps([dict(chunks=CHUNKS, hold=dict(gate=str(gate_path), mark=str(held), label='reply'))]))
+        held, steps_path = work / 'held.log', work / 'steps.json'
+        gate_paths = [work / f'reply-gate-{part}' for part in (0, 1)]
+        for path in gate_paths:
+            os.mkfifo(path)
+            gates.append(os.open(path, os.O_RDWR))  # Holds a writer open: the reply waits after that delta until we close it.
+        steps_path.write_text(json.dumps([dict(chunks=CHUNKS, holds=dict(gates=[str(g) for g in gate_paths], mark=str(held), label='reply'))]))
+        def held_at(part): return held.exists() and f'reply:{part}' in held.read_text().split()
+        def release(part): os.close(gates[part]); gates[part] = None
         (work / '.corral-next').mkdir()
         (work / '.corral-next' / 'corral.toml').write_text('')
         env.update(CORRAL_NEXT_ROOT=str(work), TMPDIR=str(work), GIT_CEILING_DIRECTORIES=str(work))
@@ -239,10 +247,10 @@ def run(style):
             until(frame_done, reason)
             time.sleep(0.5)  # Let any frame still in flight arrive.
             until(frame_done, reason)
-        def capture(name):
-            (args.output / f'{style}-{name}.ansi').write_bytes(bytes(log))
-            (args.output / f'{style}-{name}.txt').write_text('\n'.join(screen.lines()) + '\n')
-            report['frames'][name] = {label: describe(screen.styles(text)) for label, text in ELEMENTS if screen.find(text)}
+        def capture(frame):
+            (args.output / f'{name}-{frame}.ansi').write_bytes(bytes(log))
+            (args.output / f'{name}-{frame}.txt').write_text('\n'.join(screen.lines()) + '\n')
+            report['frames'][frame] = {label: describe(screen.styles(text)) for label, text in ELEMENTS if screen.find(text)}
         def reply_cells():
             """The reply's rows, left of the sidebar rail, as (character, SGR state) cells."""
             top, bottom = screen.find('Reading check')[0], screen.find('AFTER_FENCE')[0]
@@ -262,10 +270,16 @@ def run(style):
         send('/fixture-script ' + str(steps_path) + '\r')
         settle('command ran')
         send('QA_READING reply please\r')
-        until(lambda: held.exists() and screen.find('Body paragraph with') is not None, 'partial reply drawn')
+        until(lambda: held_at(0) and screen.find('Body paragraph with') is not None, 'partial reply drawn')
         settle('partial frame')
         capture('partial')
-        os.close(gate); gate = None
+        release(0)
+        # The whole prose-only portion, completed, before the fence arrives.
+        until(lambda: held_at(1) and screen.find('Plain closing paragraph.') is not None, 'complete prose drawn')
+        settle('prose frame')
+        assert screen.find('const answer') is None and screen.find('AFTER_FENCE') is None, 'the fence must not be drawn yet'
+        capture('prose')
+        release(1)
         until(lambda: screen.find('AFTER_FENCE') is not None and screen.find('✓ done') is not None, 'reply settled')
         settle('final frame')
         capture('settled')
@@ -300,18 +314,18 @@ def run(style):
             os.killpg(proc.pid, signal.SIGTERM)
             try: proc.wait(timeout=3)
             except subprocess.TimeoutExpired: os.killpg(proc.pid, signal.SIGKILL); proc.wait()
-        (args.output / f'{style}-pty.ansi').write_bytes(bytes(log))
+        (args.output / f'{name}-pty.ansi').write_bytes(bytes(log))
         selector.close()
-        for fd in owned + ([gate] if gate is not None else []):
+        for fd in owned + [g for g in gates if g is not None]:
             try: os.close(fd)
             except OSError: pass
         shutil.rmtree(work, ignore_errors=True)
 
 
-reports = [run('colorful'), run('quiet')]
+reports = [run('colorful'), run('quiet'), run('colorful', 'catppuccin-latte'), run('quiet', 'catppuccin-latte')]
 candidate = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, stdin=subprocess.DEVNULL, text=True).strip()
 dirty = subprocess.check_output(['git', 'status', '--porcelain', '--', 'packages/corral-pi/src'], cwd=repo, stdin=subprocess.DEVNULL, text=True).strip()
 result = dict(candidate=candidate, uncommitted_pi_changes=bool(dirty), entrypoint='src/cli.ts chat (the installed launcher command)',
-              terminal='xterm-256color, COLORTERM=truecolor, 120x50 PTY, Corral Dark', reply=''.join(CHUNKS), reports=reports)
+              terminal='xterm-256color, COLORTERM=truecolor, 120x50 PTY; Corral Dark and Catppuccin Latte', reply=''.join(CHUNKS), reports=reports)
 (args.output / 'result.json').write_text(json.dumps(result, indent=2, ensure_ascii=False))
 print(json.dumps(result, indent=2, ensure_ascii=False))
