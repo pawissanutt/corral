@@ -48,12 +48,15 @@ follow its existing authorization and runbook instead of proposing it here.
    spelling, tool or lower-level call. Owner review is separate from shell authorization: do not
    apply, decide, use `--yes`, or grant approval on the owner's behalf. Keep the scratch file and
    submission token unchanged to recover an uncertain submission; retry the same file on the same
-   board rather than making a new proposal. If the original inputs are lost, report uncertainty.
+   board rather than making a new proposal. The daemon retains tokens for seven days after the
+   original expiry; retrying after retention can create a new proposal. If the original inputs
+   are lost or retention may have elapsed, report uncertainty instead of resubmitting.
 4. Report the proposal ID and outcome; the owner reviews the exact effect in the owner interface.
    A `pending` response means awaiting owner review, not saved or enabled. End the turn; do not
    wait or poll. When the owner asks later, use `"$CORRAL" config status <id>` once. Only a
    matching ID with `saved` and its saved revision is a saved receipt; never say a change is
-   enabled before that receipt. `stale` means the base changed, `rejected` means the owner declined,
+   enabled before that receipt. It proves what was saved at that revision, not what is enabled
+   now or whether a rule has run. `stale` means the base changed, `rejected` means the owner declined,
    and `expired` means review time ran out; none is saved. For an intentional new proposal after
    stale or expiry, rediscover and confirm the current request, then use a fresh token. `invalid`
    means the input or change was refused as invalid; correct it only within the owner's request.

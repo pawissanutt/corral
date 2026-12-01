@@ -154,6 +154,10 @@ fn proposal_cli_uses_the_daemon_catalog_and_recovers_the_same_submission() {
     assert!(!invalid.to_string().contains("not for output"));
     assert_eq!(cli(dir.path(), &args, 0), pending);
     assert_eq!(cli(dir.path(), &args, 0), pending);
+    assert_eq!(
+        cli(dir.path(), &["status", &"f".repeat(64 * 1024)], 2)["state"],
+        "invalid"
+    );
     assert_eq!(cli(dir.path(), &["status", ID], 0), saved);
     server.join().unwrap();
 }

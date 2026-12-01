@@ -624,6 +624,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "shlex",
+ "socket2",
  "tempfile",
  "toml_edit",
  "unicode-width",

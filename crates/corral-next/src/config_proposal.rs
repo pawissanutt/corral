@@ -137,6 +137,11 @@ pub(crate) fn run(cwd: &Path, command: Command, out: &mut crate::output::Output<
         Command::Status { id } => present(
             out,
             root.and_then(|root| {
+                if id.len() != 32 || !id.bytes().all(|byte| b"0123456789abcdef".contains(&byte)) {
+                    return Err(Failure::invalid(
+                        "Expected a 32-character lowercase hexadecimal proposal ID.",
+                    ));
+                }
                 let target = ProposalTarget { id };
                 let status = check_receipt(call(&root, CONFIG_CHANGE_STATUS, &target)?)?;
                 if status.id != target.id {

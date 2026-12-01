@@ -1,5 +1,6 @@
 use std::{
-    os::unix::net::UnixStream,
+    io,
+    os::{fd::OwnedFd, unix::net::UnixStream},
     path::Path,
     time::{Duration, Instant},
 };
@@ -12,6 +13,7 @@ use corral_protocol::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
+use socket2::{Domain, SockAddr, Socket, Type};
 
 use super::{Failure, ProposalResult};
 
@@ -20,13 +22,13 @@ pub(super) fn call<T: DeserializeOwned>(
     method: &str,
     params: impl Serialize,
 ) -> ProposalResult<T> {
-    let mut stream = UnixStream::connect(root.join(".corral-next/daemon.sock")).map_err(|_| {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut stream = connect(root, deadline).map_err(|_| {
         Failure::new(
             "unavailable",
             "Could not connect to the local workspace daemon.",
         )
     })?;
-    let deadline = Instant::now() + Duration::from_secs(30);
     let welcome: wire::Welcome = exchange(
         &mut stream,
         deadline,
@@ -50,6 +52,13 @@ pub(super) fn call<T: DeserializeOwned>(
         return Err(Failure::unsupported());
     }
     exchange(&mut stream, deadline, 2, method, params)
+}
+
+fn connect(root: &Path, deadline: Instant) -> io::Result<UnixStream> {
+    let address = SockAddr::unix(root.join(".corral-next/daemon.sock"))?;
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+    socket.connect_timeout(&address, deadline.saturating_duration_since(Instant::now()))?;
+    Ok(OwnedFd::from(socket).into())
 }
 
 fn exchange<T: DeserializeOwned>(
