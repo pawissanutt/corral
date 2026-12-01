@@ -1,5 +1,5 @@
 //! Settings › Configuration › Routing in the owner's words: which worker profile a dispatch
-//! runs, in the engine's order (`corral-engine` `Config::resolve_profile`): a profile chosen at
+//! runs, in the engine's order (`corral-engine` `Config::resolve_worker_profile`): a profile chosen at
 //! dispatch, the task's own, the first `[[routing]]` rule that matches, the task's project's,
 //! then the workspace default. A rule's keys are ANDed; `kind`, `size` and `difficulty` match
 //! any listed word, and an unset or empty key restricts nothing, so a rule without keys is a

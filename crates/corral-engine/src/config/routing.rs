@@ -183,7 +183,7 @@ impl Config {
     }
 
     /// Profile-only compatibility API for callers that don't display the reason.
-    pub fn resolve_profile(&self, task: &Task, flag: Option<&str>) -> Result<String> {
+    pub fn resolve_worker_profile(&self, task: &Task, flag: Option<&str>) -> Result<String> {
         self.resolve_worker_route(task, flag)
             .map(|route| route.profile)
     }

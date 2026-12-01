@@ -150,7 +150,7 @@ fn auto_dispatch_bypasses_unclassified_ready_work_without_attempting_admission()
         admitted.profile,
         cx.engine
             .config
-            .resolve_profile(&cx.task(&valid), None)
+            .resolve_worker_profile(&cx.task(&valid), None)
             .unwrap()
     );
     assert_eq!(cx.runner.starts().len(), 1);

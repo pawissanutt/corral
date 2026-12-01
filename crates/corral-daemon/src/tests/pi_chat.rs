@@ -372,7 +372,7 @@ reviewer = 'pi-sol'
         let engine = fixture.shared().engine().unwrap();
         let task = engine.store.require_task(&task).unwrap();
         (
-            engine.config.resolve_profile(&task, None).unwrap(),
+            engine.config.resolve_worker_profile(&task, None).unwrap(),
             engine.config.effective_project("demo").unwrap().reviewer,
         )
     };

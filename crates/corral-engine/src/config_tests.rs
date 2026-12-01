@@ -192,7 +192,7 @@ profile = "sol"
     assert_eq!(config.harnesses.len(), 6);
     assert!(config.harnesses["omp"].command.starts_with("custom "));
     assert!(config.profiles.contains_key("generic"));
-    assert_eq!(config.resolve_profile(&task(), None).unwrap(), "sol");
+    assert_eq!(config.resolve_worker_profile(&task(), None).unwrap(), "sol");
     let project = config.effective_project("app").unwrap();
     assert_eq!(project.path, Path::new("app"));
     assert_eq!(project.base.as_deref(), Some("develop"));
@@ -270,13 +270,22 @@ profile = "omp"
     let mut task = task();
     task.profile = Some("generic".into());
     assert_eq!(
-        config.resolve_profile(&task, Some("claude")).unwrap(),
+        config
+            .resolve_worker_profile(&task, Some("claude"))
+            .unwrap(),
         "claude"
     );
-    assert_eq!(config.resolve_profile(&task, None).unwrap(), "generic");
-    assert!(config.resolve_profile(&task, Some("missing")).is_err());
+    assert_eq!(
+        config.resolve_worker_profile(&task, None).unwrap(),
+        "generic"
+    );
+    assert!(
+        config
+            .resolve_worker_profile(&task, Some("missing"))
+            .is_err()
+    );
     task.profile = None;
-    assert_eq!(config.resolve_profile(&task, None).unwrap(), "omo");
+    assert_eq!(config.resolve_worker_profile(&task, None).unwrap(), "omo");
     for field in ["kind", "size", "title", "project"] {
         let mut different = task.clone();
         match field {
@@ -287,20 +296,26 @@ profile = "omp"
             _ => unreachable!(),
         }
         assert_eq!(
-            config.resolve_profile(&different, None).unwrap(),
+            config.resolve_worker_profile(&different, None).unwrap(),
             "omp",
             "{field}"
         );
     }
     config.routing.clear();
-    assert_eq!(config.resolve_profile(&task, None).unwrap(), "claude");
+    assert_eq!(
+        config.resolve_worker_profile(&task, None).unwrap(),
+        "claude"
+    );
     config.projects.get_mut("app").unwrap().profile = None;
-    assert_eq!(config.resolve_profile(&task, None).unwrap(), "generic");
+    assert_eq!(
+        config.resolve_worker_profile(&task, None).unwrap(),
+        "generic"
+    );
     config.defaults.profile = None;
-    let error = config.resolve_profile(&task, None).unwrap_err();
+    let error = config.resolve_worker_profile(&task, None).unwrap_err();
     assert!(error.to_string().contains("no worker profile"));
     task.profile = Some("missing".into());
-    assert!(config.resolve_profile(&task, None).is_err());
+    assert!(config.resolve_worker_profile(&task, None).is_err());
 }
 
 #[test]
@@ -335,7 +350,10 @@ profile = "claude"
             difficulty,
             ..Task::default()
         };
-        assert_eq!(config.resolve_profile(&task, None).unwrap(), expected);
+        assert_eq!(
+            config.resolve_worker_profile(&task, None).unwrap(),
+            expected
+        );
     }
 }
 
@@ -407,7 +425,7 @@ title_regex = "["
     matching_task.project = Some("missing-project".into());
     assert!(
         config
-            .resolve_profile(&matching_task, None)
+            .resolve_worker_profile(&matching_task, None)
             .unwrap_err()
             .to_string()
             .contains("routing[0]")
