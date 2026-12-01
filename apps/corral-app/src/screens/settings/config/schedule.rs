@@ -13,6 +13,7 @@ use crate::model::settings::schedule::{
 use crate::model::{Form, Id, Live as Record};
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, button, seg_named};
+use crate::ui::kit::rows::list_row_wrap;
 use crate::ui::kit::text::h3;
 use crate::ui::term;
 use crate::ui::tokens::Token;
@@ -91,6 +92,7 @@ pub fn timetable(app: AppState, state: Signal<State>, inputs: Inputs) -> AnyElem
         Ok::<_, &'static str>(schedule::week(&rules, &state, &local, now))
     });
     let layout = computed(move || state.with(|state| state.layout(narrow.get())));
+    let details = details(app, state, inputs);
     let body = dynamic(move || {
         let week = week.get();
         let layout = layout.get();
@@ -99,8 +101,19 @@ pub fn timetable(app: AppState, state: Signal<State>, inputs: Inputs) -> AnyElem
             Err(why) => cell(app, why, Token::Ink3, false),
             Ok(week) => match layout {
                 Layout::Week => columns(app, state, &week, narrow),
-                Layout::Agenda => agenda(app, state, &week),
+                Layout::Agenda => agenda(app, state, details, &week),
             },
+        })
+    });
+    // The week's columns are too narrow to hold the details: they open under the week.
+    let under = dynamic(move || {
+        let week = layout.get() == Layout::Week;
+        untracked(move || {
+            if week {
+                shown_at(app, state, details, None)
+            } else {
+                view().into_element()
+            }
         })
     });
     let quiet = dynamic(move || {
@@ -144,7 +157,7 @@ pub fn timetable(app: AppState, state: Signal<State>, inputs: Inputs) -> AnyElem
         .child(cell(app, PREDICTION, Token::Ink3, false))
         .child(controls(app, state, week, layout))
         .child(body)
-        .child(detail(app, state, inputs))
+        .child(under)
         .child(quiet)
         .into_element()
 }
@@ -224,18 +237,26 @@ fn controls(
         .into_element()
 }
 
+/// A slot as a selectable row: its time over its rule, both wrapping, so a dense entry stays
+/// inside its day column and its whole row is the target.
 fn slot(app: AppState, state: Signal<State>, entry: &Entry) -> AnyElement {
-    let first = entry.first();
-    let pick = Pick {
-        rule: first.rule.clone(),
-        minute: first.minute,
-    };
-    button(
+    let pick = entry.pick();
+    let mine = pick.clone();
+    let (when, what) = entry.lines();
+    list_row_wrap(
         app,
         entry.label(),
-        ButtonKind::Ghost,
         entry.id(),
+        move || state.with(|state| state.picked.as_ref() == Some(&mine)),
         move || state.update(|state| state.act(Action::Pick(pick.clone()))),
+        vec![
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(cell(app, when, Token::Ink, true))
+                .child(cell(app, what, Token::Ink2, false))
+                .into_element(),
+        ],
     )
 }
 
@@ -286,8 +307,14 @@ fn columns(app: AppState, state: Signal<State>, week: &Week, narrow: bool) -> An
         .into_element()
 }
 
-/// The same days as a chronological list, only the days with slots.
-fn agenda(app: AppState, state: Signal<State>, week: &Week) -> AnyElement {
+/// The same days as a chronological list, only the days with slots. A selected slot's details
+/// open right under it.
+fn agenda(
+    app: AppState,
+    state: Signal<State>,
+    details: Memo<Option<Detail>>,
+    week: &Week,
+) -> AnyElement {
     let mut parts = Vec::new();
     if week.is_empty() {
         parts.push(cell(app, NOTHING, Token::Ink3, false));
@@ -303,7 +330,12 @@ fn agenda(app: AppState, state: Signal<State>, week: &Week) -> AnyElement {
                 .test_id(&format!("schedule-agenda-{}", day.date))
                 .gap(px(4.0))
                 .child(cell(app, title, Token::Ink, true))
-                .children(day.entries.iter().map(|entry| slot(app, state, entry)))
+                .children(day.entries.iter().flat_map(|entry| {
+                    [
+                        slot(app, state, entry),
+                        shown_at(app, state, details, Some(entry.pick())),
+                    ]
+                }))
                 .into_element(),
         );
     }
@@ -315,7 +347,8 @@ fn agenda(app: AppState, state: Signal<State>, week: &Week) -> AnyElement {
         .into_element()
 }
 
-fn detail(app: AppState, state: Signal<State>, inputs: Inputs) -> AnyElement {
+/// The selected slot's details, if the saved rule still has that slot.
+fn details(app: AppState, state: Signal<State>, inputs: Inputs) -> Memo<Option<Detail>> {
     let picked = computed(move || state.with(|state| state.picked.clone()));
     let health = computed(move || {
         let rule = picked.get()?.rule;
@@ -328,7 +361,7 @@ fn detail(app: AppState, state: Signal<State>, inputs: Inputs) -> AnyElement {
                 .cloned()
         })
     });
-    let shown = computed(move || {
+    computed(move || {
         let pick = picked.get()?;
         let zone = state.with(|state| state.zone(&inputs.local.get()));
         let doc = saved(inputs).ok()?;
@@ -342,15 +375,44 @@ fn detail(app: AppState, state: Signal<State>, inputs: Inputs) -> AnyElement {
             inputs.now.get(),
             health.as_ref(),
         )
+    })
+}
+
+/// The details where `at` is the selected slot (`None`: wherever one is selected), scrolled
+/// into view when they open, so the press that selected the slot visibly opens them.
+fn shown_at(
+    app: AppState,
+    state: Signal<State>,
+    details: Memo<Option<Detail>>,
+    at: Option<Pick>,
+) -> AnyElement {
+    let here = computed(move || {
+        let picked = state.with(|state| state.picked.clone());
+        at.is_none() || (picked.is_some() && picked == at)
     });
     dynamic(move || {
-        let shown = shown.get();
+        let shown = here.get().then(|| details.get()).flatten();
         untracked(move || match shown {
-            Some(detail) => panel(app, state, detail),
+            Some(detail) => revealed(panel(app, state, detail)),
             None => view().into_element(),
         })
     })
     .into_element()
+}
+
+/// `element` brought into the nearest scrolling view's viewport once it is laid out.
+fn revealed(element: AnyElement) -> AnyElement {
+    let handle = element_ref();
+    effect(move || {
+        after_answer(move || {
+            handle.reveal(RevealOptions::default().vertical(ScrollAlignment::Nearest));
+        });
+    });
+    view()
+        .element_ref(&handle)
+        .min_w(px(0.0))
+        .child(element)
+        .into_element()
 }
 
 fn panel(app: AppState, state: Signal<State>, detail: Detail) -> AnyElement {

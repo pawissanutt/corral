@@ -236,23 +236,38 @@ impl Entry {
     /// The entry's words: `09:00 triage`, `00:15–23:45 sweep · 96 slots`, or for a rule denser
     /// than `DAY_LIMIT`, `From 00:00 tick · at least 288 slots`.
     pub fn label(&self) -> String {
+        let (when, what) = self.lines();
+        format!("{when} {what}")
+    }
+
+    /// The label as its time and its rule, for a column that stacks them.
+    pub fn lines(&self) -> (String, String) {
         match self {
-            Entry::One(slot) => format!("{} {}", slot.time, slot.rule),
+            Entry::One(slot) => (slot.time.clone(), slot.rule.clone()),
             Entry::Dense {
                 first,
                 more: true,
                 count,
                 ..
-            } => format!(
-                "From {} {} · at least {count} slots",
-                first.time, first.rule
+            } => (
+                format!("From {}", first.time),
+                format!("{} · at least {count} slots", first.rule),
             ),
             Entry::Dense {
                 first, last, count, ..
-            } => format!(
-                "{}–{} {} · {count} slots",
-                first.time, last.time, first.rule
+            } => (
+                format!("{}–{}", first.time, last.time),
+                format!("{} · {count} slots", first.rule),
             ),
+        }
+    }
+
+    /// The selection this entry makes.
+    pub fn pick(&self) -> Pick {
+        let first = self.first();
+        Pick {
+            rule: first.rule.clone(),
+            minute: first.minute,
         }
     }
 

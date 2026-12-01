@@ -34,6 +34,80 @@ fn joined(screen: &Screen, id: &str) -> String {
     texts_of(screen, id).join("\n")
 }
 
+/// A box as left, top, right and bottom, in the root's points.
+type Edges = (f32, f32, f32, f32);
+
+fn edges(node: &nsh_testing::LayoutNode) -> Edges {
+    let b = node.bounds;
+    let (x, y) = (b.origin.x.0, b.origin.y.0);
+    (x, y, x + b.size.width.0, y + b.size.height.0)
+}
+
+fn edges_of(screen: &Screen, id: &str) -> Option<Edges> {
+    screen
+        .layout_nodes()
+        .iter()
+        .find(|node| node.test_id.as_deref() == Some(id))
+        .map(edges)
+}
+
+/// Every Week entry lies inside one day column, so no label or target runs into the next day.
+fn assert_inside_columns(screen: &Screen) {
+    let nodes = screen.layout_nodes();
+    let with = |prefix: &str| -> Vec<(String, Edges)> {
+        nodes
+            .iter()
+            .filter_map(|node| Some((node.test_id.as_deref()?, node)))
+            .filter(|(id, _)| id.starts_with(prefix))
+            .map(|(id, node)| (id.to_owned(), edges(node)))
+            .collect()
+    };
+    let columns = with("schedule-day-");
+    assert_eq!(columns.len(), 7, "{columns:?}");
+    let slots = with("slot-");
+    assert!(
+        slots
+            .iter()
+            .any(|(id, _)| id.starts_with("slot-board-sweep-"))
+    );
+    for (id, (left, top, right, bottom)) in &slots {
+        let inside = columns.iter().filter(|(_, (l, t, r, b))| {
+            *left >= l - 0.5 && *right <= r + 0.5 && *top >= t - 0.5 && *bottom <= b + 0.5
+        });
+        assert_eq!(inside.count(), 1, "{id} {:?} in {columns:?}", (left, right));
+    }
+}
+
+/// The viewport of the nearest vertical scroll view around the node `id`.
+fn viewport(screen: &Screen, id: &str) -> Edges {
+    let nodes = screen.layout_nodes();
+    let mut at = nodes
+        .iter()
+        .find(|node| node.test_id.as_deref() == Some(id))
+        .unwrap()
+        .parent;
+    loop {
+        let node = nodes.iter().find(|node| node.id == at).unwrap();
+        if node
+            .scroll
+            .as_ref()
+            .is_some_and(|scroll| !scroll.horizontal)
+        {
+            return edges(node);
+        }
+        at = node.parent;
+    }
+}
+
+/// The opened details are in view: wholly inside their scroll view's viewport.
+fn in_view(screen: &Screen) -> bool {
+    let Some((_, top, _, bottom)) = edges_of(screen, "schedule-detail") else {
+        return false;
+    };
+    let (_, view_top, _, view_bottom) = viewport(screen, "schedule-detail");
+    top >= view_top - 0.5 && bottom <= view_bottom + 0.5
+}
+
 /// Waits until the words under `id` satisfy `done`, then returns them.
 fn settled(app: &mut Headless, id: &str, done: impl Fn(&str) -> bool) -> String {
     app.wait_until(id, Duration::from_secs(5), |screen| {
@@ -73,11 +147,25 @@ fn journey(config: EngineConfig, view: &str) {
     // Event-driven rules have no slot but stay listed.
     assert!(!saved.iter().any(|id| id.starts_with("slot-on-block-")));
     app.wait_for("id:schedule-quiet-on-block").unwrap();
+    if view == "schedule-week" {
+        assert_inside_columns(app.screen());
+    }
 
     app.press(&format!("id:{monday}")).unwrap();
     let detail = settled(&mut app, "schedule-detail-line", |words| {
         words.contains("Agent:")
     });
+    // The details open where the owner looks: in view, and in the agenda right under the slot.
+    app.wait_until("details in view", Duration::from_secs(5), in_view)
+        .unwrap();
+    if view == "schedule-agenda" {
+        let (_, _, _, slot_bottom) = edges_of(app.screen(), &monday).unwrap();
+        let (_, top, _, _) = edges_of(app.screen(), "schedule-detail").unwrap();
+        assert!(
+            (slot_bottom - 0.5..slot_bottom + 24.0).contains(&top),
+            "details at {top}, slot ends at {slot_bottom}"
+        );
+    }
     for words in [
         "Agent: triage",
         "Instructions: Read each blocked task",
