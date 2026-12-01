@@ -43,6 +43,30 @@ build_model = "openai-codex/build"
 }
 
 #[test]
+fn default_launch_keeps_legacy_settings_without_a_startup_model() {
+    let files = [ConfigFile {
+        name: MAIN.into(),
+        text: String::new(),
+    }];
+    let mut docs = Documents::read(&files).unwrap();
+    let before = set::parse(&files).unwrap();
+    let legacy = "[bash_rules]\ndeny = [\"rm -rf\"]\n"
+        .parse::<DocumentMut>()
+        .unwrap();
+    migrate_pi(&mut docs, &legacy, &before, None, &mut Plan::default()).unwrap();
+    let after = set::parse(&docs.snapshot(&files).unwrap()).unwrap();
+    let name = after
+        .startup
+        .profile
+        .clone()
+        .expect("a default launch profile");
+    let resolved = after.resolve_profile(&name).unwrap();
+    let config = resolved.config.expect("the default profile names a config");
+    assert!(config.settings.contains_key("bash_rules"), "{config:?}");
+    assert!(config.delegation.is_some(), "{config:?}");
+}
+
+#[test]
 fn migration_rejects_zero_build_parallelism_without_writing_files() {
     let root = tempfile::tempdir().unwrap();
     let state = root.path().join(".corral-next");

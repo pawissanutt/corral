@@ -624,6 +624,19 @@ fn add_research(
 }
 
 fn migrate_startup(docs: &mut Documents, raw: &dyn TableLike, before: &Config) -> Result<()> {
+    // Before migration every default launch read pi.toml. Without a saved startup model,
+    // keep that by defaulting to the built-in `pi` profile, which now carries `main`.
+    let legacy_model = optional_table(raw, "startup")?
+        .map(|startup| string(startup, "model"))
+        .transpose()?
+        .flatten();
+    if legacy_model.is_none() && before.startup.profile.is_none() {
+        docs.put(
+            &["startup", "profile"],
+            Item::Value(Value::from("pi")),
+            false,
+        )?;
+    }
     let Some(startup) = optional_table(raw, "startup")? else {
         return Ok(());
     };
