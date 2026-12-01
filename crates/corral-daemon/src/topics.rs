@@ -34,6 +34,8 @@ pub(crate) struct Subscriptions<'a> {
     pub(crate) operations: PendingOperations,
     waker: Option<Arc<Waker>>,
     row_watch: Option<Arc<RowWatch>>,
+    tasks_delta: bool,
+    tasks_revision: u64,
     acp_settings: bool,
     acp_worker: bool,
     session_acp: bool,
@@ -60,6 +62,8 @@ impl<'a> Subscriptions<'a> {
             operations: Default::default(),
             waker: None,
             row_watch: None,
+            tasks_delta: false,
+            tasks_revision: 0,
             acp_settings: false,
             acp_worker: false,
             session_acp: false,
@@ -77,6 +81,15 @@ impl<'a> Subscriptions<'a> {
     }
 
     pub(crate) fn set_capabilities(&mut self, caps: &[String]) {
+        let tasks_delta = caps.iter().any(|cap| cap == wire::TASKS_V1)
+            && caps.iter().any(|cap| cap == wire::TASKS_DELTA_V1);
+        if self.tasks_delta != tasks_delta {
+            // Finish the in-flight ACK before resetting a subscriber with the old mode.
+            for sub in self.rows.iter_mut().filter(|sub| sub.topic == Topic::Tasks) {
+                sub.reset_on_next_page();
+            }
+            self.tasks_delta = tasks_delta;
+        }
         self.acp_settings = caps.iter().any(|cap| cap == wire::app::ACP_SETTINGS_V1);
         self.session_fleet = caps.iter().any(|cap| cap == wire::app::SESSION_FLEET_V1);
         self.session_transcript = caps
@@ -197,8 +210,11 @@ impl<'a> Subscriptions<'a> {
             self.row_watch = Some(self.shared.row_wakes.watch(waker));
         }
         self.rows.retain(|sub| sub.topic != open.topic);
+        // A late ACK from a retired Tasks walk must not establish a new patch baseline.
+        let patch_after =
+            (self.tasks_delta && open.topic == Topic::Tasks).then_some(self.tasks_revision);
         self.rows
-            .push(app::Subscriber::new(self.shared.epoch(), open));
+            .push(app::Subscriber::new(self.shared.epoch(), open, patch_after));
         Ok(())
     }
 
@@ -263,6 +279,9 @@ impl<'a> Subscriptions<'a> {
             let close = match result {
                 Ok(Some((frame, close))) => {
                     conn.send_frame(&frame).context("pushing topic frame")?;
+                    if sub.topic == Topic::Tasks {
+                        self.tasks_revision = self.tasks_revision.max(sub.revision());
+                    }
                     close
                 }
                 Ok(None) => false,

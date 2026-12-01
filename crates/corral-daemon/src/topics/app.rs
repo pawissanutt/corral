@@ -1,14 +1,22 @@
-//! Pin each replacement walk until its last page; observations may coalesce between walks.
-use std::{collections::BTreeSet, sync::Arc};
+//! Pin each observation through its final ACK; observations may coalesce between walks.
+use std::{
+    collections::{BTreeSet, HashMap},
+    ops::Range,
+    sync::Arc,
+};
 
 use anyhow::{Context, Result, ensure};
 use corral_protocol::{
     app::APP_CONTROL_MAX,
     frame::Frame,
+    rows::TaskRow,
     subscription::{BoardCursor, SubOpen, Topic},
 };
 
-use crate::{state::Shared, views::Rows};
+use crate::{
+    state::Shared,
+    views::{PageRows, Rows},
+};
 
 mod terminal;
 pub(crate) use terminal::TerminalCache;
@@ -24,6 +32,7 @@ pub(super) struct Subscriber {
     pub topic: Topic,
     epoch: u64,
     reset: bool,
+    tasks_delta: bool,
     rev: u64,
     pending: Option<BoardCursor>,
     delivered: Option<Arc<Rows>>,
@@ -32,25 +41,91 @@ pub(super) struct Subscriber {
 
 struct Walk {
     next: Arc<Rows>,
+    upserts: Option<Vec<usize>>,
     row: usize,
     left: Vec<String>,
     removal: usize,
 }
 
+impl Walk {
+    fn new(next: Arc<Rows>, old: Option<&Rows>, tasks_delta: bool) -> Self {
+        let (upserts, left) = match (old, next.as_ref()) {
+            (Some(Rows::Tasks(old)), Rows::Tasks(new)) if tasks_delta => {
+                let (upserts, left) = task_changes(old, new);
+                (Some(upserts), left)
+            }
+            (Some(old), _) => {
+                let ids: BTreeSet<_> = (0..next.len()).map(|i| next.id(i)).collect();
+                let left = (0..old.len())
+                    .map(|i| old.id(i))
+                    .filter(|id| !ids.contains(id))
+                    .map(|id| id.into_owned())
+                    .collect();
+                (None, left)
+            }
+            (None, _) => (None, Vec::new()),
+        };
+        Self {
+            next,
+            upserts,
+            row: 0,
+            left,
+            removal: 0,
+        }
+    }
+
+    fn row_count(&self) -> usize {
+        self.upserts
+            .as_ref()
+            .map_or_else(|| self.next.len(), Vec::len)
+    }
+
+    fn selection(&self, range: Range<usize>) -> PageRows<'_> {
+        match &self.upserts {
+            Some(upserts) => PageRows::Tasks(&upserts[range]),
+            None => PageRows::Range(range),
+        }
+    }
+}
+
+// Compare the served rows, including all derived fields. Keep upserts in the new
+// projection's order and removals in the old one's, regardless of lookup order.
+fn task_changes(old: &[TaskRow], new: &[TaskRow]) -> (Vec<usize>, Vec<String>) {
+    let mut remaining: HashMap<_, _> = old.iter().map(|row| (row.task.id.as_str(), row)).collect();
+    let upserts = new
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| {
+            (remaining.remove(row.task.id.as_str()) != Some(row)).then_some(index)
+        })
+        .collect();
+    let left = old
+        .iter()
+        .filter(|row| remaining.contains_key(row.task.id.as_str()))
+        .map(|row| row.task.id.clone())
+        .collect();
+    (upserts, left)
+}
+
 impl Subscriber {
-    pub(super) fn new(epoch: u64, open: SubOpen) -> Self {
+    pub(super) fn new(epoch: u64, open: SubOpen, patch_after: Option<u64>) -> Self {
         Self {
             topic: open.topic,
             epoch,
+            tasks_delta: patch_after.is_some(),
             // The daemon does not keep replay history for disconnected callers.
             reset: open.since.is_some_and(|since| {
                 since.epoch != epoch || since.cursor != BoardCursor::default()
             }),
-            rev: 0,
+            rev: patch_after.unwrap_or_default(),
             pending: None,
             delivered: None,
             walk: None,
         }
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.rev
     }
 
     pub(super) fn ack(&mut self, cursor: BoardCursor) -> Result<()> {
@@ -59,6 +134,9 @@ impl Subscriber {
             "ack does not match the in-flight cursor"
         );
         self.pending = None;
+        if cursor.after.is_none() {
+            self.delivered = self.walk.take().map(|walk| walk.next);
+        }
         Ok(())
     }
 
@@ -95,33 +173,18 @@ impl Subscriber {
             {
                 return Ok(None);
             }
-            let left = if let Some(old) = &self.delivered {
-                let ids: BTreeSet<_> = (0..next.len()).map(|i| next.id(i)).collect();
-                (0..old.len())
-                    .map(|i| old.id(i))
-                    .filter(|id| !ids.contains(id))
-                    .map(|id| id.into_owned())
-                    .collect()
-            } else {
-                Vec::new()
-            };
             self.rev = self
                 .rev
                 .checked_add(1)
                 .context("topic revision exhausted")?;
-            self.walk = Some(Walk {
-                next,
-                row: 0,
-                left,
-                removal: 0,
-            });
+            self.walk = Some(Walk::new(next, self.delivered.as_deref(), self.tasks_delta));
         }
         self.page().map(|frame| Some((frame, false)))
     }
 
     fn page(&mut self) -> Result<Frame> {
         let walk = self.walk.as_mut().context("topic walk is unavailable")?;
-        let rows_remaining = walk.next.len() - walk.row;
+        let rows_remaining = walk.row_count() - walk.row;
         let left_remaining = walk.left.len() - walk.removal;
         let sending_rows = rows_remaining > 0;
         let mut count = if sending_rows {
@@ -143,7 +206,7 @@ impl Subscriber {
                 self.topic,
                 self.epoch,
                 cursor.clone(),
-                walk.row..row,
+                walk.selection(walk.row..row),
                 &walk.left[walk.removal..removal],
                 more,
             )?;
@@ -151,9 +214,6 @@ impl Subscriber {
                 walk.row = row;
                 walk.removal = removal;
                 self.pending = Some(cursor);
-                if !more {
-                    self.delivered = self.walk.take().map(|walk| walk.next);
-                }
                 return Ok(frame);
             }
             ensure!(count > 1, "single topic row exceeds CONTROL budget");

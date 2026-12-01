@@ -26,9 +26,9 @@ pub mod session_state;
 pub mod subscription;
 
 pub use app::{
-    ACP_SETTINGS_V1, ACP_WORKBENCH_V1, ACP_WORKER_V1, AGENTS_V1, ASSISTANT_V1, AUTOMATION_V1, BUILD_V1, CHANGES_V1,
-    CLOSED_V1, PLANS_V1, PROJECTS_V1, REVIEW_V1, SESSION_ACP_V1, SESSION_FLEET_V1,
-    SESSION_STATE_V1, SESSION_TRANSCRIPT_V1, SETTINGS_V1, TIMELINE_V1, USAGE_V1,
+    ACP_SETTINGS_V1, ACP_WORKBENCH_V1, ACP_WORKER_V1, AGENTS_V1, ASSISTANT_V1, AUTOMATION_V1,
+    BUILD_V1, CHANGES_V1, CLOSED_V1, PLANS_V1, PROJECTS_V1, REVIEW_V1, SESSION_ACP_V1,
+    SESSION_FLEET_V1, SESSION_STATE_V1, SESSION_TRANSCRIPT_V1, SETTINGS_V1, TIMELINE_V1, USAGE_V1,
 };
 pub use corral_types::{
     Applied, Artifact, Blocked, Check, Event, Next, Op, Refusal, Run, SessionStatus, Status, Task,
@@ -52,6 +52,13 @@ pub const SUB_RESET: &str = "sub.reset";
 pub const SUB_ACK: &str = "sub.ack";
 pub const SUB_CLOSE: &str = "sub.close";
 pub const TASKS_V1: &str = "tasks.v1";
+
+/// Opt in alongside `tasks.v1`. The first complete Tasks observation after an open or
+/// reopen (including after reset) is full. Subsequent complete observations are ID-keyed
+/// patches: upsert `rows` in authoritative observation order and remove IDs in `left`;
+/// omitted IDs are unchanged. Without this capability, each observation has full rows
+/// and any necessary `left` IDs. Paging, ACKs, epochs, and the JSON shape are unchanged.
+pub const TASKS_DELTA_V1: &str = "tasks.delta.v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Proto {

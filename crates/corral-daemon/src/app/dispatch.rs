@@ -41,6 +41,7 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
             wire::ASSISTANT_V1 | attachment::ASSISTANT_ATTACH_V1
         )
     }) && assistant::configured(shared).unwrap_or(false);
+    let tasks = hello.caps.iter().any(|cap| cap == wire::TASKS_V1);
     let system = hello.caps.iter().any(|cap| cap == app::SYSTEM_V1);
     let acp_session = hello.caps.iter().any(|cap| cap == wire::SESSION_ACP_V1)
         && builds::acp_host_available(shared);
@@ -91,7 +92,8 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                         | app::ARTIFACT_DIAGRAM_COMPARE_V1
                         | device::DEVICE_V1
                         | device::PUSH_V1
-                ) || system
+                ) || tasks && cap == wire::TASKS_DELTA_V1
+                    || system
                     && matches!(
                         cap.as_str(),
                         app::SYSTEM_RUNTIME_V1

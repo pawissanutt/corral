@@ -56,6 +56,11 @@ macro_rules! each {
     };
 }
 
+pub(crate) enum PageRows<'a> {
+    Range(Range<usize>),
+    Tasks(&'a [usize]),
+}
+
 impl Rows {
     pub fn len(&self) -> usize {
         each!(self, rows, rows.len())
@@ -84,35 +89,55 @@ impl Rows {
         topic: Topic,
         epoch: u64,
         cursor: BoardCursor,
-        range: Range<usize>,
+        selection: PageRows<'_>,
         left: &[String],
         more: bool,
     ) -> Result<corral_protocol::frame::Frame> {
-        #[derive(Serialize)]
-        struct Page<'a, T> {
-            topic: Topic,
-            epoch: u64,
-            rows: &'a [T],
-            left: &'a [String],
-            cursor: BoardCursor,
-            more: bool,
+        match selection {
+            PageRows::Range(range) => each!(
+                self,
+                rows,
+                row_frame(topic, epoch, cursor, &rows[range], left, more)
+            ),
+            PageRows::Tasks(indices) => {
+                let Self::Tasks(rows) = self else {
+                    bail!("task row selection requires a Tasks observation");
+                };
+                let selected: Vec<_> = indices.iter().map(|&i| &rows[i]).collect();
+                row_frame(topic, epoch, cursor, &selected, left, more)
+            }
         }
-        each!(
-            self,
-            rows,
-            crate::topics::notification(
-                corral_protocol::SUB_DELTA,
-                Page {
-                    topic,
-                    epoch,
-                    rows: &rows[range],
-                    left,
-                    cursor,
-                    more,
-                }
-            )
-        )
     }
+}
+
+fn row_frame<T: Serialize>(
+    topic: Topic,
+    epoch: u64,
+    cursor: BoardCursor,
+    rows: &[T],
+    left: &[String],
+    more: bool,
+) -> Result<corral_protocol::frame::Frame> {
+    #[derive(Serialize)]
+    struct Page<'a, T> {
+        topic: Topic,
+        epoch: u64,
+        rows: &'a [T],
+        left: &'a [String],
+        cursor: BoardCursor,
+        more: bool,
+    }
+    crate::topics::notification(
+        corral_protocol::SUB_DELTA,
+        Page {
+            topic,
+            epoch,
+            rows,
+            left,
+            cursor,
+            more,
+        },
+    )
 }
 
 const EXTERNAL_POLL: Duration = Duration::from_secs(2);
@@ -405,8 +430,8 @@ fn live_attempt(attempt: &GateAttempt) -> bool {
 fn board_gate_attempt(engine: &Engine, task: &str) -> Result<Option<GateAttempt>> {
     let mut attempt = engine.latest_gate_attempt(task)?;
     if let Some(live) = attempt.as_mut().filter(|attempt| live_attempt(attempt)) {
-        // Tasks are sent as complete replacement walks. Only step or lifecycle changes
-        // belong on that topic; the selected Gate detail carries heartbeat and output times.
+        // A heartbeat or new output must not churn Tasks observations. The selected
+        // Gate detail carries those timestamps; the board needs step and lifecycle changes.
         live.heartbeat = None;
         live.last_output = None;
     }

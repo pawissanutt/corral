@@ -46,6 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) type Outgoing = (&'static str, Value, Option<String>);
 pub(super) const CAPS: &[&str] = &[
     wire::TASKS_V1,
+    wire::TASKS_DELTA_V1,
     corral_protocol::device::DEVICE_V1,
     CHANGES_V1,
     PLANS_V1,
@@ -242,7 +243,7 @@ impl AppState {
     }
     pub fn ready(&mut self, feed: Signal<Feed>) -> Vec<Outgoing> {
         self.ready = false;
-        if feed.with_untracked(|feed| CAPS.iter().skip(2).any(|cap| feed.capable(cap))) {
+        if feed.with_untracked(|feed| CAPS.iter().skip(3).any(|cap| feed.capable(cap))) {
             vec![out(APP_SESSION, json!({}), None), open(Topic::Health, None)]
         } else {
             vec![open(Topic::Tasks, None), open(Topic::Health, None)]

@@ -3,7 +3,7 @@ use std::fs;
 use corral_engine::{NewTask, Op, SessionStatus, Status, Usage};
 use corral_protocol::{
     rpc,
-    subscription::{SubAck, SubDelta},
+    subscription::{RowsDelta, SubAck, SubDelta, SubReset, SubSince},
 };
 
 use super::*;
@@ -180,6 +180,156 @@ fn tasks_delta_carries_engine_blocked_and_requires_exact_ack() {
     };
     assert!(delta.rows.is_empty());
     assert_eq!(delta.left, [id]);
+}
+
+#[test]
+fn tasks_patch_sends_only_changed_rows_against_the_final_acked_observation() {
+    let fixture = Fixture::new();
+    let target = fixture.named_task("Dependency", None);
+    let dependent = fixture.task(NewTask {
+        title: "Dependent".into(),
+        depends_on: vec![target.clone()],
+        ..Default::default()
+    });
+    let urgent = fixture.task(NewTask {
+        title: "Urgent dependent".into(),
+        priority: corral_types::Priority::P1,
+        depends_on: vec![target.clone()],
+        ..Default::default()
+    });
+    let other = fixture.named_task("Other", None);
+    let open = SubOpen {
+        topic: Topic::Tasks,
+        scope: None,
+        since: None,
+    };
+    let mut sub = Subscriptions::new(&fixture.shared);
+    sub.set_capabilities(&[
+        corral_protocol::TASKS_V1.into(),
+        corral_protocol::TASKS_DELTA_V1.into(),
+    ]);
+    sub.open(open.clone()).unwrap();
+    let mut legacy = Subscriptions::new(&fixture.shared);
+    legacy.open(open.clone()).unwrap();
+    let page = |sub: &mut Subscriptions<'_>| -> RowsDelta<TaskRow> {
+        let Some(SubDelta::Tasks { delta }) = receive(sub) else {
+            panic!("expected Tasks page");
+        };
+        delta
+    };
+    let ids = |delta: &RowsDelta<TaskRow>| -> Vec<String> {
+        delta.rows.iter().map(|row| row.task.id.clone()).collect()
+    };
+    let first = page(&mut sub);
+    let legacy_first = page(&mut legacy);
+    assert_eq!(first, legacy_first);
+    assert_eq!(
+        ids(&first),
+        [
+            urgent.as_str(),
+            target.as_str(),
+            dependent.as_str(),
+            other.as_str()
+        ]
+    );
+    assert!(!first.more);
+    ack(&mut sub, Topic::Tasks, first.cursor);
+    ack(&mut legacy, Topic::Tasks, legacy_first.cursor);
+    assert!(receive(&mut sub).is_none());
+
+    let edit = |id: &str, title: &str| {
+        fixture.apply(Op::Edit {
+            id: id.into(),
+            edit: corral_types::TaskEdit {
+                title: Some(title.into()),
+                ..Default::default()
+            },
+        });
+    };
+    edit(&target, "Retitled");
+    let title = page(&mut sub);
+    assert_eq!(ids(&title), [target.as_str()]);
+    assert_eq!(title.rows[0].task.title, "Retitled");
+    assert!(title.left.is_empty());
+    assert!(!title.more);
+    assert_eq!(
+        ids(&page(&mut legacy)),
+        [
+            urgent.as_str(),
+            target.as_str(),
+            dependent.as_str(),
+            other.as_str()
+        ]
+    );
+
+    fixture.apply(Op::Drop { id: target.clone() });
+    assert!(receive(&mut sub).is_none(), "one ACK remains in flight");
+    ack(&mut sub, Topic::Tasks, title.cursor.clone());
+    let derived = page(&mut sub);
+    assert_eq!(ids(&derived), [urgent.as_str(), dependent.as_str()]);
+    assert!(
+        derived
+            .rows
+            .iter()
+            .all(|row| { row.dependencies.as_ref().unwrap()[0].status == Some(Status::Dropped) })
+    );
+    assert!(derived.more && derived.left.is_empty());
+    edit(&other, "Edited during the removal walk");
+    assert!(
+        sub.ack(SubAck {
+            topic: Topic::Tasks,
+            cursor: title.cursor,
+            scope: None
+        })
+        .is_err()
+    );
+    assert!(receive(&mut sub).is_none());
+    let rev = derived.cursor.rev;
+    ack(&mut sub, Topic::Tasks, derived.cursor);
+    let removed = page(&mut sub);
+    assert!(removed.rows.is_empty() && !removed.more);
+    assert_eq!(removed.left, [target]);
+    assert_eq!(removed.cursor.rev, rev);
+    ack(&mut sub, Topic::Tasks, removed.cursor);
+    let next = page(&mut sub);
+    assert_eq!(ids(&next), [other.as_str()]);
+    assert_eq!(next.rows[0].task.title, "Edited during the removal walk");
+    assert!(!next.more && next.left.is_empty());
+    let retired = next.cursor.clone();
+    // Reopen while the last page is still in flight.
+    sub.open(SubOpen {
+        since: Some(SubSince {
+            epoch: next.epoch,
+            cursor: next.cursor,
+        }),
+        ..open.clone()
+    })
+    .unwrap();
+    let mut receiver = Receiver::default();
+    sub.flush(&mut receiver).unwrap();
+    assert_eq!(receiver.0.len(), 1);
+    let reset: rpc::Notification<SubReset> =
+        serde_json::from_slice(&receiver.0[0].payload).unwrap();
+    assert_eq!(reset.method, corral_protocol::SUB_RESET);
+    assert_eq!(reset.params.topic, Topic::Tasks);
+    sub.open(open).unwrap();
+    let reopened = page(&mut sub);
+    assert_eq!(
+        ids(&reopened),
+        [urgent.as_str(), dependent.as_str(), other.as_str()]
+    );
+    assert!(!reopened.more && reopened.left.is_empty());
+    assert!(reopened.cursor.rev > retired.rev);
+    assert!(
+        sub.ack(SubAck {
+            topic: Topic::Tasks,
+            cursor: retired,
+            scope: None
+        })
+        .is_err()
+    );
+    assert!(receive(&mut sub).is_none());
+    ack(&mut sub, Topic::Tasks, reopened.cursor);
 }
 
 #[test]

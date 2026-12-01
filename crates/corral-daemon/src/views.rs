@@ -39,7 +39,7 @@ use corral_protocol::{
 use serde::Serialize;
 
 use crate::state::Shared;
-pub(crate) use rows::{RowCache, Rows};
+pub(crate) use rows::{PageRows, RowCache, Rows};
 pub(crate) use session_files::StaleWorktreeFile;
 pub(crate) use system::SystemFeatures;
 pub(crate) use transcript::StaleTranscriptCursor;
