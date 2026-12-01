@@ -562,7 +562,8 @@ impl AppState {
     }
 
     /// Tracked: the confirm sheet, the refusal sheet, the Agents switcher, the rewind sheet, the
-    /// New build sheet, the Remove sheet or the action composer is up.
+    /// New build sheet, the Remove sheet, a configuration proposal's review or the action composer
+    /// is up.
     pub(super) fn sheet_open(&self) -> bool {
         self.confirm.with(Option::is_some)
             || self.gate_open.with(Option::is_some)
@@ -573,5 +574,6 @@ impl AppState {
             })
             || self.work.with(|state| state.composer.is_some())
             || self.documents.with(|state| state.draft.is_some())
+            || self.proposals.with(|state| state.open.is_some())
     }
 }

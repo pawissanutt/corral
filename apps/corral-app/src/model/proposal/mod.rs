@@ -66,6 +66,8 @@ pub struct Reads {
 pub struct Decision {
     pub decision: OwnerDecision,
     pub key: Id,
+    /// The review read the decision was made on: another decision needs a newer one.
+    pub review: Id,
     pub reread: bool,
 }
 
@@ -87,8 +89,8 @@ pub enum Action {
     /// Read the open proposal's review again.
     Refresh,
     Close,
-    /// Apply or reject the open proposal, once its review shows it pending.
-    Decide(OwnerDecision),
+    /// Apply or reject proposal `.0`, if it is the open one and its review shows it pending.
+    Decide(String, OwnerDecision),
     /// A decision answered: read the review again for its receipt.
     Settled(String),
 }
@@ -97,10 +99,17 @@ impl State {
     pub fn act(&mut self, action: Action, feed: &Feed) -> Vec<Effect> {
         match action {
             Action::Seen(ids) => {
-                let unread: Vec<String> = ids
-                    .into_iter()
-                    .filter(|id| is_id(id) && !self.reviews.contains_key(id))
-                    .collect();
+                let unread: Vec<String> =
+                    ids.into_iter()
+                        // A read whose reply the feed no longer holds (a reset sample, an evicted
+                        // key) is read again.
+                        .filter(|id| {
+                            is_id(id)
+                                && self.reviews.get(id).is_none_or(|reads| {
+                                    !feed.operations.contains_key(&reads.latest)
+                                })
+                        })
+                        .collect();
                 unread.into_iter().map(|id| self.read(id)).collect()
             }
             Action::Open(id) if is_id(&id) => {
@@ -118,19 +127,23 @@ impl State {
                 self.open = None;
                 Vec::new()
             }
-            Action::Decide(decision) => {
-                let Some(id) = self.open.clone() else {
+            Action::Decide(id, decision) => {
+                if self.open.as_deref() != Some(id.as_str()) {
                     return Vec::new();
-                };
+                }
                 if !matches!(sheet(self, feed).map(|s| s.decide), Some(Decide::Offered)) {
                     return Vec::new();
                 }
+                let Some(review) = self.reviews.get(&id).map(|reads| reads.latest.clone()) else {
+                    return Vec::new();
+                };
                 let key = self.ids.next_id();
                 self.decisions.insert(
                     id.clone(),
                     Decision {
                         decision,
                         key: key.clone(),
+                        review,
                         reread: false,
                     },
                 );
@@ -218,6 +231,27 @@ pub(crate) fn review(
     })
 }
 
+/// Whether the owner may decide proposal `id` now: its latest review (not an earlier one shown
+/// while a read is on its way) says pending, and any earlier decision on this device failed and
+/// was followed by a fresh review.
+pub(crate) fn decidable(state: &State, feed: &Feed, id: &str) -> bool {
+    let Some(reads) = state.reviews.get(id) else {
+        return false;
+    };
+    let pending = matches!(
+        outcome::<ProposalReview>(feed, &reads.latest),
+        Some(Ok(review)) if review.status.state == ProposalState::Pending
+    );
+    let free = match state.decisions.get(id) {
+        None => true,
+        Some(decision) => {
+            decision.review != reads.latest
+                && matches!(decided(state, feed, id), Some((_, Some(Err(_)))))
+        }
+    };
+    pending && free
+}
+
 /// The status a decision answered with, when it did.
 pub(crate) fn decided(
     state: &State,
@@ -225,7 +259,18 @@ pub(crate) fn decided(
     id: &str,
 ) -> Option<(OwnerDecision, Option<Result<ProposalStatus, String>>)> {
     let decision = state.decisions.get(id)?;
-    Some((decision.decision, outcome(feed, &decision.key)))
+    let fresh = state
+        .reviews
+        .get(id)
+        .is_some_and(|reads| reads.latest == decision.review);
+    // A reply the client no longer keeps is not still on its way once a newer review was read.
+    let result = match feed.operations.get(&decision.key) {
+        None if !fresh => Some(Err(
+            "this device no longer has the reply; the state above is current".to_owned(),
+        )),
+        _ => outcome(feed, &decision.key),
+    };
+    Some((decision.decision, result))
 }
 
 /// Words for a proposal state.

@@ -11,7 +11,7 @@ use corral_protocol::config::{
 use crate::model::daemon::Feed;
 use crate::model::hue::Hue;
 
-use super::{State, decided, review, state_word};
+use super::{State, decidable, decided, review, state_word};
 
 /// Summary lines past this many fold into `+n more` (the changes below list every one).
 const SUMMARY_MAX: usize = 4;
@@ -83,11 +83,9 @@ pub fn sheet(state: &State, feed: &Feed) -> Option<Sheet> {
         Some(Err(why)) => SheetBody::Failed(why.clone()),
         Some(Ok(review)) => SheetBody::Shown(Box::new(shown(review, feed))),
     };
-    let pending =
-        matches!(&read, Some(Ok(review)) if review.status.state == ProposalState::Pending);
     let decide = if sending {
         Decide::Sending
-    } else if pending {
+    } else if decidable(state, feed, &id) {
         Decide::Offered
     } else {
         Decide::Closed
@@ -166,14 +164,20 @@ fn shown(review: &ProposalReview, feed: &Feed) -> Shown {
         ProposalState::Stale => "Stale · the configuration changed after this was proposed, so it cannot apply. Ask the assistant for a fresh proposal.".to_owned(),
     };
     let diff = &review.preview.diff;
-    let projects = named_projects(diff, feed);
+    let projects = mentioned(
+        diff.iter().filter_map(|change| match change {
+            ChangeDiff::CreateAgent { instructions, .. } => Some(instructions.as_str()),
+            _ => None,
+        }),
+        feed,
+    );
     Shown {
         state: (state, state_hue(status.state)),
         summary: summary(diff),
         file: review.preview.file.clone(),
         changes: diff
             .iter()
-            .map(|change| describe(change, status.state, &projects))
+            .map(|change| describe(change, status.state, feed))
             .collect(),
         effects: effects(&review.preview.effects),
         scope: scope(diff, &review.preview.effects, &projects),
@@ -224,7 +228,7 @@ fn one_line(change: &ChangeDiff) -> String {
     }
 }
 
-fn describe(change: &ChangeDiff, state: ProposalState, projects: &[String]) -> Change {
+fn describe(change: &ChangeDiff, state: ProposalState, feed: &Feed) -> Change {
     let fact = |label: &str, value: String| (label.to_owned(), value);
     match change {
         ChangeDiff::LimitsRunning { before, after, .. } => Change {
@@ -245,14 +249,14 @@ fn describe(change: &ChangeDiff, state: ProposalState, projects: &[String]) -> C
             title: format!("New automation agent {id}"),
             facts: vec![
                 fact("Profile", profile.clone()),
-                fact(
-                    "Instructions name",
-                    if projects.is_empty() {
-                        "no project of this workspace".into()
+                fact("Instructions mention", {
+                    let named = mentioned(std::iter::once(instructions.as_str()), feed);
+                    if named.is_empty() {
+                        "no known project ID (detected by name only)".into()
                     } else {
-                        projects.join(", ")
-                    },
-                ),
+                        format!("{} (detected by name only)", named.join(", "))
+                    }
+                }),
             ],
             instructions: Some(instructions.clone()),
         },
@@ -338,7 +342,7 @@ fn scope(diff: &[ChangeDiff], effects: &ChangeEffects, projects: &[String]) -> V
     let mut lines = Vec::new();
     if !effects.instruction_scope_enforced {
         lines.push(format!(
-            "Instructed: what the instructions ask, including the projects they name ({}). The agent is told this; nothing enforces it.",
+            "Instructed: what the instructions ask, including any projects they mention ({}). The agent is told this; nothing enforces it.",
             if projects.is_empty() {
                 "none".to_owned()
             } else {
@@ -382,13 +386,10 @@ fn receipt(review: &ProposalReview) -> Vec<String> {
     lines
 }
 
-/// Workspace projects the proposed instructions name, as words.
-fn named_projects(diff: &[ChangeDiff], feed: &Feed) -> Vec<String> {
-    let mut named = Vec::new();
-    for change in diff {
-        let ChangeDiff::CreateAgent { instructions, .. } = change else {
-            continue;
-        };
+/// Workspace project IDs `texts` mention as words: a detected mention, not a scope.
+fn mentioned<'a>(texts: impl Iterator<Item = &'a str>, feed: &Feed) -> Vec<String> {
+    let mut named: Vec<String> = Vec::new();
+    for instructions in texts {
         for word in instructions
             .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'))
             .filter(|word| !word.is_empty())

@@ -244,13 +244,19 @@ fn foot(app: AppState, sheet: Sheet) -> AnyElement {
     );
     let deciding = (sheet.decide != Decide::Closed).then(|| {
         let busy = sheet.decide == Decide::Sending;
+        let (rejecting, applying) = (sheet.id.clone(), sheet.id.clone());
         let reject = button_with(
             app,
             "Reject",
             ButtonKind::Ghost,
             options(busy, true),
             "btn-proposal-reject",
-            move || run(app, Action::Decide(OwnerDecision::Reject)),
+            move || {
+                run(
+                    app,
+                    Action::Decide(rejecting.clone(), OwnerDecision::Reject),
+                )
+            },
         );
         let apply = button_with(
             app,
@@ -258,7 +264,7 @@ fn foot(app: AppState, sheet: Sheet) -> AnyElement {
             ButtonKind::Primary,
             options(busy, false),
             "btn-proposal-apply",
-            move || run(app, Action::Decide(OwnerDecision::Apply)),
+            move || run(app, Action::Decide(applying.clone(), OwnerDecision::Apply)),
         );
         [reject, apply]
     });

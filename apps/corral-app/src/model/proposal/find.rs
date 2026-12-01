@@ -5,6 +5,8 @@
 
 use corral_protocol::detail::{DetailRef, SessionItem, SessionPage};
 
+use serde_json::Value;
+
 use crate::model::daemon::Feed;
 
 /// The most proposals one conversation offers in its dock, newest first.
@@ -32,8 +34,8 @@ pub fn found(page: &SessionPage) -> Vec<String> {
             continue;
         };
         for id in ids(output) {
-            seen.retain(|known| known != id);
-            seen.push(id.to_owned());
+            seen.retain(|known| *known != id);
+            seen.push(id);
         }
     }
     seen.into_iter().rev().take(MAX_SHOWN).collect()
@@ -41,6 +43,10 @@ pub fn found(page: &SessionPage) -> Vec<String> {
 
 /// The proposals the loaded transcript of session scope `scope` holds, newest first.
 pub fn in_session(feed: &Feed, scope: &str) -> Vec<String> {
+    // A daemon without owner review would refuse every read.
+    if !feed.capable(corral_protocol::config::CONFIG_CHANGE_SETS_V1) {
+        return Vec::new();
+    }
     crate::model::session::transcript::page(feed.detail(&DetailRef::Session {
         id: scope.to_owned(),
     }))
@@ -52,14 +58,30 @@ fn proposal_command(command: &str) -> bool {
     command.contains("config propose") || command.contains("config status")
 }
 
-fn ids(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|ch: char| !ch.is_ascii_alphanumeric())
-        .filter(|word| {
-            word.len() == ID_LEN && word.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+/// The proposal states `corral config propose` and `config status` report.
+const STATES: [&str; 5] = ["pending", "saved", "rejected", "stale", "expired"];
+
+/// The IDs a proposal command reported, in its JSON (`{"id": …, "state": …}`) or human
+/// (`<id>: <state>`) form; any other words with an ID-shaped token name nothing.
+fn ids(output: &str) -> Vec<String> {
+    if let Ok(Value::Object(status)) = serde_json::from_str::<Value>(output.trim()) {
+        let id = status.get("id").and_then(Value::as_str);
+        let state = status.get("state").and_then(Value::as_str);
+        return match (id, state) {
+            (Some(id), Some(state)) if is_id(id) && STATES.contains(&state) => vec![id.to_owned()],
+            _ => Vec::new(),
+        };
+    }
+    output
+        .lines()
+        .filter_map(|line| {
+            let (id, rest) = line.trim().split_once(": ")?;
+            (is_id(id) && STATES.iter().any(|state| rest.starts_with(state))).then(|| id.to_owned())
         })
+        .collect()
 }
 
 /// Whether `id` has the daemon's proposal ID shape.
 pub fn is_id(id: &str) -> bool {
-    ids(id).next() == Some(id)
+    id.len() == ID_LEN && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }

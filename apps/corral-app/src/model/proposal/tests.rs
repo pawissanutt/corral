@@ -142,14 +142,14 @@ fn apply_goes_once_and_only_for_a_pending_reviewed_proposal() {
     let mut state = State::default();
     state.act(Action::Open(A.into()), &feed);
     assert_eq!(
-        decides(&state.act(Action::Decide(OwnerDecision::Apply), &feed)),
+        decides(&state.act(Action::Decide(A.into(), OwnerDecision::Apply), &feed)),
         0
     );
     let key = state.reviews[A].latest.clone();
     let stale = review(ProposalState::Stale, "x");
     answered(&mut feed, &key, serde_json::to_value(&stale).unwrap());
     assert_eq!(
-        decides(&state.act(Action::Decide(OwnerDecision::Apply), &feed)),
+        decides(&state.act(Action::Decide(A.into(), OwnerDecision::Apply), &feed)),
         0
     );
     state.act(Action::Refresh, &feed);
@@ -157,12 +157,22 @@ fn apply_goes_once_and_only_for_a_pending_reviewed_proposal() {
     let pending = review(ProposalState::Pending, "x");
     answered(&mut feed, &key, serde_json::to_value(&pending).unwrap());
     assert_eq!(
-        decides(&state.act(Action::Decide(OwnerDecision::Apply), &feed)),
+        decides(&state.act(Action::Decide(A.into(), OwnerDecision::Apply), &feed)),
         1
     );
     // A repeated press while the first is on its way sends nothing.
     assert_eq!(
-        decides(&state.act(Action::Decide(OwnerDecision::Apply), &feed)),
+        decides(&state.act(Action::Decide(A.into(), OwnerDecision::Apply), &feed)),
+        0
+    );
+    // Nor a Reject once Apply answered, while the receipt's read still shows the pending one.
+    let key = state.decisions[A].key.clone();
+    let saved =
+        serde_json::json!({"id": A, "state": "saved", "expires_at": "x", "saved_revision": "r"});
+    answered(&mut feed, &key, saved);
+    state.act(Action::Settled(A.into()), &feed);
+    assert_eq!(
+        decides(&state.act(Action::Decide(A.into(), OwnerDecision::Reject), &feed)),
         0
     );
 }

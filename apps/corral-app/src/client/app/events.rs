@@ -204,7 +204,12 @@ impl AppState {
                             operation.refusal = refusal.clone();
                         }
                     }
-                    if refusal.is_none() {
+                    // A proposal's review sheet says why its own read or decision failed.
+                    let shown_in_place = matches!(
+                        method,
+                        wire::config::CONFIG_CHANGE_REVIEW | wire::config::CONFIG_CHANGE_DECIDE
+                    );
+                    if refusal.is_none() && !shown_in_place {
                         feed.problem = Some(error.message.clone());
                     }
                     if matches!(

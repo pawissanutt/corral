@@ -259,7 +259,9 @@ fn open_surface(app: AppState) -> Option<Surface> {
         Some(Surface::Palette)
     } else if app.confirm.with(Option::is_some) {
         Some(Surface::Confirm)
-    } else if app.refusal.with(Option::is_some) || app.agents.with(|state| state.removing.is_some())
+    } else if app.refusal.with(Option::is_some)
+        || app.agents.with(|state| state.removing.is_some())
+        || app.proposals.with(|state| state.open.is_some())
     {
         Some(Surface::Sheet)
     } else if app.agents.with(|state| state.rewind.is_some()) || app.switcher.get() {
