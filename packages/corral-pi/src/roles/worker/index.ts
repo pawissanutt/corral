@@ -4,6 +4,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { CorralToolSpec, RoleContext, RoleModule, UpstreamTool } from "../types.ts";
 import { assetPath, assetRoot, PLAN_SKILL_ASSET, WORKER_SKILL_ASSET, readAsset, renderContract } from "../common/assets.ts";
 import { askUserContract } from "../common/ask-user.ts";
+import { childProfilesContract, delegationFacts } from "../common/delegation.ts";
 import { sendOnce } from "../common/kickoff.ts";
 import { artifactTool } from "../common/tools.ts";
 import { todoTool } from "../common/todo.ts";
@@ -24,19 +25,6 @@ export function kickoff(context: RoleContext): string | undefined {
     + `${identity.task ?? ""}, run ${identity.run ?? ""}. Use corral_done to report completion and `
     + "corral_artifact to attach files, not their shell equivalents. Run any requested engine gate with "
     + `\`"$CORRAL" gate ${identity.task ?? "<task>"}\` in bash. Use ask_user for owner questions.`;
-}
-
-/** The named models a worker's `task` children may use. */
-export function childProfilesContract(context: RoleContext): string {
-  const profiles = (context.childProfiles ?? []).filter(profile => profile.name.trim() && profile.name !== "default");
-  if (!profiles.length) return "\n\n## Child profiles\n\nNo child profiles are configured. Continue inline rather than delegating with `task`.";
-  return ["", "", "## Child profiles", "",
-    "Every `task` child requires a configured named `profile`; do not omit it or use `default`. "
-      + "If no configured profile can be used, continue inline. API-backed providers are billed per request; "
-      + "choose them only when the work needs that model.",
-    "", ...profiles.map(profile =>
-      `- ${profile.name}: ${profile.model}${profile.effort ? ` (effort ${profile.effort})` : ""}`
-        + `${profile.description ? `; ${profile.description}` : ""}`)].join("\n");
 }
 
 export function workerRole(root: string, lsp: Omit<LspToolkitOptions, "root"> = {}): RoleModule {
@@ -61,8 +49,11 @@ export function workerRole(root: string, lsp: Omit<LspToolkitOptions, "root"> = 
       return toolkit(context).tools;
     },
     contract(context: RoleContext) {
-      return `${renderContract(readAsset(root, CONTRACT_ASSET), context.identity)}\n\n${askUserContract(context)}`
-        + childProfilesContract(context);
+      const contract = `${renderContract(readAsset(root, CONTRACT_ASSET), context.identity)}\n\n${askUserContract(context)}`;
+      const children = context.childDelegation;
+      if (!children?.allowedKinds.length) return contract;
+      return [contract, "", ...childProfilesContract(children, children.allowedKinds, true),
+        "", ...delegationFacts(children, children.allowedKinds)].join("\n");
     },
     extend(pi: ExtensionAPI, context: RoleContext) {
       const skill = assetPath(root, SKILL_ASSET);

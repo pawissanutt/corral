@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type * as Sdk from "@earendil-works/pi-coding-agent";
+import * as Sdk from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Check } from "typebox/value";
 import { AGENT_JOURNAL_MAX, AGENT_MESSAGE_MAX, AGENT_SEND_BUDGET, MAX_CHILDREN_PER_CALL, MAX_PARALLEL_LIMIT, type BuildContext, type BuildProfile, type ChildSnapshot, type ChildSpec } from "../../build/types.ts";
@@ -12,6 +12,17 @@ import type { ChildHandle, ChildHooks, ChildRunner } from "./child.ts";
 import type { ResolvedModel } from "./profiles.ts";
 import { fleetTools, formatChildReport } from "./tools.ts";
 import { RetainedChildren } from "../../host/retained-children.ts";
+import { EventLog } from "../../bridge/events.ts";
+import { parseRunFlags } from "../../host/config.ts";
+import assistantRole from "../../roles/assistant/index.ts";
+import { guardedFetch } from "../../host/restrict.ts";
+import { HostSession } from "../../host/session.ts";
+import { CorralClient } from "../../tools/corral.ts";
+import fixtureAuth from "../../../test/fixtures/auth/index.ts";
+import { fakeCodexTransport } from "../../../test/fixtures/auth/fake-transport.ts";
+import { resolvedProfile } from "../../../test/support/fake-engine.ts";
+import { PACKAGE_ROOT } from "../../../test/support/fixture-install.ts";
+
 interface ChildToolDetails { readonly children: readonly ChildSnapshot[] }
 
 test("build text deltas do not recompute session usage, while turns and tool events do", async () => {
@@ -175,6 +186,67 @@ test("Worker task rejects non-explicit profiles and does not admit a valid sibli
     expect(records).toHaveLength(0);
     expect(runner.children.size).toBe(0);
   } finally { await runtime.close(); }
+});
+
+test("Worker task accepts default for explore while keeping it unavailable for slice", async () => {
+  const { runtime, runner, task } = workerFixture();
+  const call = (kind: "explore" | "slice") => task.execute("run", {
+    agents: [spec(kind, { kind, profile: "default", owns: [] })],
+  }, undefined, undefined, {} as never);
+  try {
+    await expect(call("slice")).rejects.toThrow('The "default" profile is not allowed');
+    await call("explore");
+    await flush();
+    expect(runner.children.get("explore")?.model).toEqual({ profile: "default", ...parentModel });
+    expect(runner.children.has("slice")).toBeFalse();
+  } finally { await runtime.close(); }
+});
+
+test("Chat starts a named child from its profile and refuses a raw provider/model", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fleet-chat-profile-"));
+  let host: HostSession | undefined;
+  try {
+    const profile = resolvedProfile({ model: "openai-codex/gpt-6.1-sol", config: {
+      name: "chat-children", mcp: { servers: {} }, delegation: {
+        children: [{ name: "trace", model: null, effort: null, service_tier: null, description: "Trace a named path" }],
+        default_child: null, review_child: null, mode: "proactive",
+        routes: [{ match: "Bounded question", kind: "explore", profile: "trace", strategy: "prefer_child" },
+          { match: "Write the implementation", kind: "slice", profile: "trace", strategy: "prefer_child" }],
+      },
+    } });
+    const path = join(dir, "profile.json");
+    writeFileSync(path, JSON.stringify(profile), { mode: 0o600 });
+    const config = parseRunFlags("chat", ["--dir", dir, "--profile-file", path, "--model", "openai-codex/gpt-6.2-sol"], PACKAGE_ROOT, {}, dir);
+    const transport = fakeCodexTransport();
+    host = await HostSession.create({
+      sdk: Sdk, identity: config.identity, cwd: dir, agentDir: join(dir, "agent"), provider: config.provider, model: config.model,
+      profile: config.profile, capabilities: config.capabilities, guidance: config.guidance, runtimeDir: config.runtimeDir,
+      client: new CorralClient(config), events: new EventLog(), ui: "plain", network: guardedFetch(transport.send, undefined, "openai-codex"),
+      modules: { role: assistantRole, assetRoot: PACKAGE_ROOT, auth: { ...fixtureAuth, transport: () => transport.send } },
+      sessionManager: Sdk.SessionManager.create(dir, config.sessionDir),
+    });
+    await host.startLocal();
+    expect(host.session.systemPrompt).toContain("Trace a named path");
+    expect(host.session.systemPrompt).toContain("Bounded question");
+    expect(host.session.systemPrompt).not.toContain("Write the implementation");
+    const launch = (id: string, profile: string) => ({ toolCalls: [{ callId: id, name: "task", arguments: {
+      agents: [spec(id, { kind: "explore", owns: [], profile, effort: "quick", brief: "Trace a named path" })],
+    } }] });
+    transport.script([
+      launch("raw", "openai-codex/gpt-6.1-sol"), launch("named", "trace"),
+      { match: "Trace a named path", text: "Child findings" },
+      { toolCalls: [{ callId: "wait", name: "agent_wait", arguments: { ids: ["named"] } }] },
+      { text: "Finished" },
+    ]);
+    await host.session.prompt("Delegate exploration");
+    const results = host.session.messages.filter(message => message.role === "toolResult");
+    expect(JSON.stringify(results[0])).toContain("Use a child profile from this session's list, not a provider/model");
+    expect(results[1]?.details).toMatchObject({ children: [{ id: "named", profile: "trace", model: "openai-codex/gpt-6.2-sol" }] });
+    expect(JSON.stringify(results[2])).toContain("Child findings");
+  } finally {
+    await host?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("Worker task names unusable profiles and offers another configured choice or inline work", async () => {

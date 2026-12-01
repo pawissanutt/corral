@@ -157,7 +157,7 @@ async function runSession(config: HostConfig, overrides: HostOverrides, events: 
   const extraFallbackProviders = fallbackProvidersFor(providerFallbackSeeds, activeFallbackPolicy);
   const requested = [
     { provider, model },
-    ...(workerLaunch ? [workerLaunch] : []),
+    ...(launch && (workerLaunch || childProfiles || overrides.build) ? [launch] : []),
     ...(!config.noFallback ? config.fallback ?? [] : []),
     ...profileChoices,
     ...extraFallbackProviders.map(id => ({ provider: id, model })),
@@ -252,6 +252,8 @@ async function runSession(config: HostConfig, overrides: HostOverrides, events: 
     ...(overrides.automation ? { automation: overrides.automation, automationRoot: config.root } : {}),
     sdk, identity: config.identity, cwd: config.cwd, agentDir, model, provider, ...(aws ? { aws } : {}),
     ...(workerLaunch ? { workerLaunch } : {}),
+    ...(launch ? { parentLaunch: { ...launch, effort: config.effort } } : {}),
+    ...(config.profile ? { profile: config.profile } : {}),
     routes, fallback: config.fallback,
     ...(config.noFallback ? { noFallback: true } : {}),
     ...(config.fallbackPolicy ? { fallbackPolicy: config.fallbackPolicy } : {}),

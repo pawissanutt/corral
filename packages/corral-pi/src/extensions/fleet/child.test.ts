@@ -227,7 +227,7 @@ test("a research preset is a thinking floor and never lowers a stronger profile 
   for (const [effort, research, spec, expected] of [
     ["high", {}, undefined, "high"], // worker task explore: standard used to force low
     ["low", undefined, "deep", "high"], // Build explore asking for deep depth
-    [undefined, { effort: "quick" }, undefined, "off"],
+    [undefined, { effort: "quick" }, undefined, "medium"],
   ] as const) {
     const f = fixture();
     try {
@@ -431,7 +431,7 @@ test("quick research reserves its fourth turn, uses canonical transcript identit
     expect(f.steers).toHaveLength(1);
     expect(f.tools).toEqual(["web_search", "image_gen", "agent_message", "agent_roster"]);
     expect([...f.registered.keys()]).toEqual(["web_search", "image_gen", "agent_message", "agent_roster"]);
-    expect(f.level).toBe("off");
+    expect(f.level).toBe("medium");
     f.session.agent.streamFunction({ provider: "openai-codex" }, { messages: [] }, {});
     expect(f.streamTier).toBe("priority");
     expect(f.prompt).toContain("at most 4 model turns");

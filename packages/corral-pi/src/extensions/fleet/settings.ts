@@ -9,14 +9,18 @@ const FleetSettingsSchema = z.object({
   timeout_secs: z.number().int().min(60).max(7200).default(1800),
 }).strict();
 
+export const BUILD_CHILD_KINDS: readonly ChildKind[] = ["slice", "explore", "review"];
+
 export function boundFleetSettings(role: Role, enabled: readonly string[], settings?: Readonly<Record<string, unknown>>): {
   allowedKinds: readonly ChildKind[]; maxParallel: number; maxTurns: number; timeoutSecs: number;
 } {
-  const allowedKinds: ChildKind[] = [];
-  if (enabled.includes("subagents")) allowedKinds.push("explore");
-  if (enabled.includes("fleet")) {
-    if (role === "worker") allowedKinds.push("slice", "review");
-    else if (role === "assistant") allowedKinds.push("review");
+  const allowedKinds: ChildKind[] = role === "build" ? [...BUILD_CHILD_KINDS] : [];
+  if (role === "worker" || role === "assistant") {
+    if (enabled.includes("subagents")) allowedKinds.push("explore");
+    if (enabled.includes("fleet")) {
+      if (role === "worker") allowedKinds.push("slice");
+      allowedKinds.push("review");
+    }
   }
   const limits = enabled.includes("fleet")
     ? FleetSettingsSchema.parse(settings?.fleet ?? {})

@@ -66,6 +66,8 @@ import { listRewinds, parseRewindCommand, recordRewind, restoreRewind, rewindPoi
 import type { HostIdentity, RoleContext } from "../roles/types.ts";
 import { LIVE_CHILD_STATES, type BuildContext, type BuildProfile, type ChildSnapshot, type FleetSnapshot } from "../build/types.ts";
 import { createBuildControls, type BuildControls } from "../build/host-controls.ts";
+import { readBuildSettings } from "../build/settings.ts";
+import type { ResolvedProfile } from "./resolved-profile.ts";
 import { type CorralClient, type ModelUsage } from "../tools/corral.ts";
 import { observeUsage } from "./model-usage.ts";
 import { corralToolNames, defineCorralTool } from "../tools/define.ts";
@@ -93,7 +95,7 @@ import { type GuardedFetch, guardedFetch, resourceLoaderOptions, restrictedSetti
 import { applySkillPolicy, explicitSkillPaths, readSkillPolicy } from "./skill-policy.ts";
 import { createModelCatalog } from "./catalog.ts";
 import { installModelSelection } from "./model-selection.ts";
-import { childModels, childProfileProviders, interactiveModels, providerCapabilities, sessionRoutes, type SessionRoutes } from "./capabilities.ts";
+import { childModels, childProfileProviders, interactiveModels, launchThinkingDefault, providerCapabilities, sessionRoutes, type SessionRoutes } from "./capabilities.ts";
 import { observeTerminalInput, type InputObservation } from "./input-observation.ts";
 import { ACTIVITY_INPUT_ID, ActivityInputs, isBoardInputId } from "./activity-inputs.ts";
 import { browserSettings, browserTools } from "../extensions/browser/index.ts";
@@ -165,6 +167,9 @@ export interface HostSessionOptions {
   readonly provider?: ProviderId;
   /** Worker helpers keep the configured launch model when the parent's saved fallback is restored. */
   readonly workerLaunch?: ModelChoice & { readonly effort?: string };
+  /** Frozen launch model and effort, even when a saved transcript starts on a different model. */
+  readonly parentLaunch?: ModelChoice & { readonly effort?: string };
+  readonly profile?: ResolvedProfile;
   readonly fallback?: readonly ModelChoice[];
   readonly noFallback?: boolean;
   readonly fallbackPolicy?: FallbackSettings;
@@ -189,7 +194,7 @@ export interface HostSessionOptions {
   readonly skills?: unknown;
   /** The corral workspace root, the outermost directory whose context files may load. */
   readonly root?: string;
-  /** Named child profiles a worker's `task` children may select; Build sessions use their own. */
+  /** Named child profiles for worker and assistant sessions; Build sessions use their own. */
   readonly childProfiles?: readonly BuildProfile[];
   /** Where `~/` in a `user_dirs` entry points; absent means the user's home directory. */
   readonly home?: string;
@@ -613,6 +618,15 @@ export class HostSession {
     const childPolicy = childFallbackPolicy(options.fallbackPolicy, options.noFallback);
     const childHosted = (child: { kind: "slice" | "review" | "explore"; owns: readonly string[] }) => this.hostedTools(child);
     const helperModel = options.workerLaunch ?? { provider: this.provider, model: options.model, effort: options.effort };
+    const launchModel = options.build?.session.route ?? options.parentLaunch ?? helperModel;
+    const parent = { ...launchModel, model: launchModel.model.startsWith(`${launchModel.provider}/`)
+      ? launchModel.model.slice(launchModel.provider.length + 1) : launchModel.model };
+    const fleetSettings = boundFleetSettings(options.identity.role, options.capabilities?.enabled ?? [], options.guidance?.settings);
+    const profileDelegation = !options.build && options.profile && fleetSettings.allowedKinds.length
+      ? readBuildSettings({ workspaceRoot: options.client.workspaceRoot }, options.profile, parent) : undefined;
+    const childProfiles = profileDelegation?.profiles ?? options.childProfiles ?? [];
+    const childDelegation = { allowedKinds: fleetSettings.allowedKinds, profiles: childProfiles,
+      delegation: profileDelegation?.delegation, defaultChild: profileDelegation?.defaultChild };
     this.buildControls = options.build ? createBuildControls({
       sdk: options.sdk, context: options.build,
       models: () => {
@@ -620,8 +634,7 @@ export class HostSession {
         return this.auxiliaryModels;
       },
       approved: () => this.buildProviders,
-      parent: { provider: this.provider, model: options.model.startsWith(`${this.provider}/`) ? options.model.slice(this.provider.length + 1) : options.model,
-        effort: options.effort },
+      parent,
       assetRoot: options.modules.assetRoot, agentDir: options.agentDir, wake: this.inputWake,
       parentLoadout: [...(options.capabilities?.enabled.includes("codemode") ? [CODEMODE_TOOL] : []),
         ...Object.entries(options.capabilities?.hosted_tools ?? {}).filter(([, route]) => route && route !== "off").map(([name]) => name)],
@@ -717,7 +730,8 @@ export class HostSession {
       identity: options.identity, cwd: options.cwd, workspaceRoot: options.client.workspaceRoot,
       model: options.model, registerCapability,
       todo: options.capabilities ? options.capabilities.enabled.includes("todo") : options.todo === true,
-      ...(options.childProfiles?.length ? { childProfiles: options.childProfiles } : {}),
+      ...(childProfiles.length ? { childProfiles } : {}),
+      ...(!options.build && fleetSettings.allowedKinds.length ? { childDelegation } : {}),
       ...(options.capabilities ? { capabilities: options.capabilities } : {}),
       ...(options.build ? { build: options.build } : {}),
       ...(options.guidance?.settings.lsp ? { lspSettings: options.guidance.settings.lsp } : {}),
@@ -785,7 +799,6 @@ export class HostSession {
     };
     if (!options.build) {
       const host = this;
-      const settings = boundFleetSettings(options.identity.role, options.capabilities?.enabled ?? [], options.guidance?.settings);
       this.fleet = new FleetRuntime({
         sdk: options.sdk,
         get models() {
@@ -793,16 +806,16 @@ export class HostSession {
           return host.auxiliaryModels;
         },
         get approved() { return host.buildProviders; },
-        parent: { ...helperModel, model: helperModel.model.startsWith(`${helperModel.provider}/`)
-          ? helperModel.model.slice(helperModel.provider.length + 1) : helperModel.model },
+        parent,
         context: { session: { worktree: options.cwd, name: `${options.identity.role} session` },
           dir: options.runtimeDir ?? join(options.agentDir, "runtime"),
-          settings: { maxParallel: settings.maxParallel, profiles: options.childProfiles ?? [] } },
+          settings: { maxParallel: profileDelegation?.maxParallel ?? fleetSettings.maxParallel, profiles: childProfiles,
+            defaultChild: childDelegation.defaultChild } },
         // A bound worker's launch cwd is authoritative, including reruns and adopted checkouts.
         buildWorktree: options.identity.role === "worker" && !!options.identity.task,
-        assetRoot: options.modules.assetRoot, agentDir: options.agentDir, bound: true, allowedKinds: settings.allowedKinds,
+        assetRoot: options.modules.assetRoot, agentDir: options.agentDir, bound: true, allowedKinds: fleetSettings.allowedKinds,
         requireTaskProfile: options.identity.role === "worker",
-        maxTurns: settings.maxTurns, timeoutSecs: settings.timeoutSecs,
+        maxTurns: fleetSettings.maxTurns, timeoutSecs: fleetSettings.timeoutSecs,
         ...(auxiliary.explore ? { research: { settings: auxiliary.explore } } : {}),
         hostedTools: childHosted,
         get parentLoadout() { return host.loadout; },
@@ -915,8 +928,7 @@ export class HostSession {
       ...(this.auxiliary && auxiliary.expert ? [expertTool(this.auxiliary)] : []),
       ...(browser ? browserTools(browser, { cwd: options.cwd, registerCapability }) : [])];
     if (this.buildControls) this.localTools = [...this.localTools, ...this.buildControls.tools];
-    if (this.fleet) this.localTools = [...this.localTools, ...fleetTools(this.fleet,
-      boundFleetSettings(options.identity.role, options.capabilities?.enabled ?? [], options.guidance?.settings).allowedKinds, this.inputWake)];
+    if (this.fleet) this.localTools = [...this.localTools, ...fleetTools(this.fleet, fleetSettings.allowedKinds, this.inputWake)];
     const local = this.localTools.map((tool) => tool.name);
     const mcp = options.capabilities?.enabled.includes("mcp.enabled") === true;
     if (mcp !== (options.capabilities?.mcp !== undefined)) {
@@ -1137,8 +1149,8 @@ export class HostSession {
       throw new Error("module_invalid: llama.cpp requires its explicit configured capability");
     }
     const activePolicy = options.noFallback ? undefined : options.fallbackPolicy;
-    const childLaunchProvider = options.workerLaunch?.provider ?? route.id;
-    const childProviders = childProfileProviders(options.identity.role, childLaunchProvider, options.childProfiles);
+    const childLaunchProvider = options.parentLaunch?.provider ?? options.workerLaunch?.provider ?? route.id;
+    const childProviders = childProfileProviders(options.identity.role, childLaunchProvider, host.roleContext.childProfiles);
     const fallbackSeedProviders: ProviderId[] = [
       ...(!options.fallback?.length ? [route.id] : []),
       ...(activePolicy?.children ? [childLaunchProvider, ...childProviders] : []),
@@ -1166,6 +1178,7 @@ export class HostSession {
         const settings = options.capabilities?.llama_cpp;
         if (!settings) throw new Error("module_invalid: llama.cpp requires its explicit configured capability");
         const selected = [...(route.id === id ? [modelId] : []),
+          ...(options.parentLaunch?.provider === id ? [options.parentLaunch.model] : []),
           ...(options.fallback ?? []).filter(choice => choice.provider === id).map(choice => choice.model)];
         try { await installLocalProvider(models, settings, selected, options.network.fetch); }
         catch (error) { if (route.id === id) throw error; continue; }
@@ -1214,8 +1227,10 @@ export class HostSession {
       }
       host.searchModels = search;
     }
+    // Let the SDK restore saved thinking for routes that use its default.
+    const defaultThinking = launchThinkingDefault(route.id);
     const thinkingLevel = options.effort && Object.hasOwn(THINKING, options.effort)
-      ? options.effort as ThinkingLevel : isApiProvider(route.id) ? "off" : undefined;
+      ? options.effort as ThinkingLevel : defaultThinking === "off" ? defaultThinking : undefined;
     const contract = options.modules.role.contract(host.roleContext);
     const factory: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
       const settingsManager = sdk.SettingsManager.inMemory(host.settings);

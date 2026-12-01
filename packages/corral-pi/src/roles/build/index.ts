@@ -1,4 +1,5 @@
-import type { BuildSettings } from "../../build/types.ts";
+import { BUILD_CHILD_KINDS } from "../../extensions/fleet/settings.ts";
+import { childProfilesContract, delegationFacts } from "../common/delegation.ts";
 import { assetRoot, readAsset, renderContract } from "../common/assets.ts";
 import { askUserContract } from "../common/ask-user.ts";
 import { calibrationReader } from "../common/family.ts";
@@ -11,32 +12,10 @@ import { buildShellRefusal, installBuildGuard } from "./guard.ts";
 export const CONTRACT_ASSET = "assets/build-contract.md";
 export const UPSTREAM: readonly UpstreamTool[] = ["read", "edit", "write", "grep", "find", "ls", "bash"];
 
-function delegationFacts(settings: BuildSettings): string[] {
-  const mode = settings.delegation?.mode ?? "standard";
-  const routes = settings.delegation?.routes ?? [];
-  return [
-    "## Effective Build delegation policy",
-    "",
-    `Mode: ${mode}`,
-    mode === "proactive"
-      ? "Scope only enough to settle shared decisions. Dispatch ready independent outputs early in one task call before investigating each yourself. Use bounded read-only exploration for specific factual unknowns while doing known work. Give every child an acceptance check and every writer exclusive paths. Keep integration with the parent; use findings as they arrive and wait only when blocked. Keep coupled edits and known-file lookups inline. This applies even without routes or named profiles."
-      : "Split work into parallel children when there are substantial independent slices with separable files and a clear interface. Use scouts for bounded factual questions; route analytical deliverables by difficulty and required tools.",
-    "",
-    "Ordered routes (first clearly applicable match per assignment):",
-    ...(routes.length ? routes.map(({ match, kind, profile, strategy }, index) =>
-      `${index + 1}. ${JSON.stringify(match)} → task kind=${kind}, profile=${JSON.stringify(profile)}, strategy=${strategy}`) : ["- None"]),
-  ];
-}
-
 function sessionFacts(context: RoleContext): string {
   if (!context.build) return "## This build session\n\nNo build session is bound. Writes are refused until the host binds a build worktree.";
   const { session, settings } = context.build;
   const trustedCode = session.trustedCode === true;
-  const profiles = settings.profiles.map((profile) =>
-    `- ${profile.name}: ${profile.model}${profile.effort ? `; effort=${profile.effort}` : ""}${profile.description ? `; ${profile.description}` : ""}`);
-  if (!settings.profiles.some(profile => profile.name === "default")) {
-    profiles.unshift("- default: inherits the parent's launch model and effort");
-  }
   return [
     trustedCode ? "## This coding session" : session.bare ? "## This bare session" : "## This build session",
     "",
@@ -60,10 +39,9 @@ function sessionFacts(context: RoleContext): string {
         : "Exits never create board work. board_plan is only for confirmed follow-on work.",
     ]),
     "",
-    "Child profiles (configured or inherited; runtime checks still apply):",
-    ...profiles,
+    ...childProfilesContract(settings, BUILD_CHILD_KINDS),
     "",
-    ...delegationFacts(settings),
+    ...delegationFacts(settings, BUILD_CHILD_KINDS, "Build"),
   ].join("\n");
 }
 

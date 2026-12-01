@@ -1,10 +1,16 @@
 // Provider availability is session policy intersected with corral-owned credentials.
 // The initial model is not a capability boundary.
 import type { CredentialStore } from "@earendil-works/pi-ai";
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { CredentialsUnavailable } from "../auth/paths.ts";
-import { HOST_PROVIDER_IDS, PROVIDERS, type ProviderId, isProviderId, validApiKey } from "../auth/providers.ts";
+import { HOST_PROVIDER_IDS, PROVIDERS, type ProviderId, isApiProvider, isProviderId, validApiKey } from "../auth/providers.ts";
 import type { AuthModule, Fetch } from "../auth/types.ts";
 import { NO_CATALOG_CREDENTIALS } from "./catalog.ts";
+
+/** Paid API routes opt into reasoning explicitly; other routes use Pi's default. The SDK clamps it per model. */
+export function launchThinkingDefault(provider?: string): ThinkingLevel {
+  return isProviderId(provider) && isApiProvider(provider) ? "off" : "medium";
+}
 
 export function interactiveModels(role: string): boolean {
   return role === "assistant" || role === "build";

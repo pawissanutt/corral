@@ -196,13 +196,15 @@ describe("FleetRuntime", () => {
   });
 });
 
-test("profile resolution adds the parent default but preserves an explicit default", () => {
-  const settings = { exitPolicy: "none" as const, maxParallel: 2, profiles: [{ name: "fast", model: "approved/fast" }] };
-  const profiles = resolveProfiles(settings, { provider: "approved", model: "parent", effort: "high" });
+test("default uses the parent launch or the configured child; raw models are refused", () => {
+  const settings = { profiles: [{ name: "fast", model: "approved/family/model", effort: "low" }] };
+  const parent = { provider: "approved", model: "parent", effort: "high" };
+  const profiles = resolveProfiles(settings, parent);
   expect(profiles.map(profile => profile.name)).toEqual(["default", "fast"]);
-  expect(resolveModel(undefined, profiles, ["approved"])).toEqual({ profile: "default", provider: "approved", model: "parent", effort: "high" });
-  expect(resolveModel("approved/family/model", profiles, ["approved"]).model).toBe("family/model");
-  expect(resolveProfiles({ ...settings, profiles: [{ name: "default", model: "approved/chosen" }] }, { provider: "approved", model: "parent" })).toEqual([{ name: "default", model: "approved/chosen" }]);
+  expect(resolveModel(undefined, profiles, ["approved"])).toEqual({ profile: "default", ...parent });
+  expect(() => resolveModel("approved/family/model", profiles, ["approved"])).toThrow("Use a child profile from this session's list, not a provider/model");
+  const configured = resolveProfiles({ ...settings, defaultChild: "fast" }, parent);
+  expect(resolveModel("default", configured, ["approved"])).toMatchObject({ provider: "approved", model: "family/model", effort: "low" });
 });
 
 type GuardEvent = { toolName: string; input: Record<string, unknown>; parentToolCallId?: string };

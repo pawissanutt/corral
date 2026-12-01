@@ -259,7 +259,7 @@ test("worker keeps fallback-only providers out of fleet child launch allowlist a
     ]);
     await host.session.prompt("Try launching openai child");
     const badResult = host.session.messages.find(message => message.role === "toolResult");
-    expect(JSON.stringify(badResult)).toContain("Use a named child profile");
+    expect(JSON.stringify(badResult)).toContain("Use a child profile from this session's list, not a provider/model");
     expect(f.api.requests).toBe(0);
 
     const childHeld = Promise.withResolvers<void>();
@@ -355,7 +355,7 @@ test("worker restarts preserve the parent's fallback and model changes without m
     expect(resumed.session.getLastAssistantText()).toBe("Parent finished");
     expect(f.subscription.prompts.at(-1)).toContain("Use the named subscription profile");
     const toolResults = resumed.session.messages.filter(message => message.role === "toolResult");
-    expect(JSON.stringify(toolResults)).toContain("Use a named child profile");
+    expect(JSON.stringify(toolResults)).toContain("Use a child profile from this session's list, not a provider/model");
     expect(f.api.requests).toBe(5); // The initial fallback and four parent requests; no paid child request.
 
     await resumed.selectRemoteModel("openai/gpt-5.4");

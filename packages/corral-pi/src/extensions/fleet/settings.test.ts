@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import type { Role } from "../../roles/types.ts";
 import { boundFleetSettings } from "./settings.ts";
 
 const explore = { model: null, max_parallel: 2, max_turns: 20, timeout_secs: 300 };
@@ -7,9 +6,8 @@ const explore = { model: null, max_parallel: 2, max_turns: 20, timeout_secs: 300
 test("fleet permissions never grant implementation or review to other roles", () => {
   expect(boundFleetSettings("worker", ["fleet", "subagents"], { subagents: explore }).allowedKinds).toEqual(["explore", "slice", "review"]);
   expect(boundFleetSettings("assistant", ["fleet"]).allowedKinds).toEqual(["review"]);
-  for (const role of ["reviewer", "build"] satisfies Role[]) {
-    expect(boundFleetSettings(role, ["fleet", "subagents"]).allowedKinds).toEqual(["explore"]);
-  }
+  expect(boundFleetSettings("reviewer", ["fleet", "subagents"]).allowedKinds).toEqual([]);
+  expect(boundFleetSettings("build", []).allowedKinds).toEqual(["slice", "explore", "review"]);
   expect(boundFleetSettings("worker", []).allowedKinds).toEqual([]);
 });
 

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join, relative, resolve, sep } from "node:path";
 import type * as Sdk from "@earendil-works/pi-coding-agent";
 import type { ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { isProviderId } from "../../auth/providers.ts";
+import { isApiProvider, isProviderId } from "../../auth/providers.ts";
 import { assertApiEffort } from "../../host/api-providers.ts";
 import { codexFailureCopyFromText } from "../../host/codex-failure-copy.ts";
 import { AGENT_JOURNAL_MAX, AGENT_MESSAGE_MAX, AGENT_SEND_BUDGET, MAX_CHILDREN_PER_CALL, MAX_PARALLEL_LIMIT,
@@ -18,14 +18,14 @@ import type { HelperInspection } from "../subagent/inspection.ts";
 
 import { createSdkRunner, type ChildHandle, type ChildRunner } from "./child.ts";
 import type { FallbackSettings } from "../../host/fallback-settings.ts";
-import { childThinking, resolveModel, resolveProfiles, resolveTaskProfile, type ResolvedModel } from "./profiles.ts";
+import { childThinking, resolveModel, resolveModelSelector, resolveProfiles, resolveTaskProfile, type ResolvedModel } from "./profiles.ts";
 import { validateWriterWave } from "./writer-wave.ts";
 import { formatChildReport } from "./tools.ts";
 /** The runtime needs no build exit, board, launcher or Git metadata. */
 export interface FleetContext {
   readonly session: { readonly worktree: string; readonly name: string; readonly trustedCode?: true };
   readonly dir: string;
-  readonly settings: { readonly maxParallel: number; readonly profiles: readonly BuildProfile[] };
+  readonly settings: { readonly maxParallel: number; readonly profiles: readonly BuildProfile[]; readonly defaultChild?: string };
 }
 
 export interface FleetOptions {
@@ -44,7 +44,7 @@ export interface FleetOptions {
   readonly now?: () => number;
   readonly runner?: ChildRunner;
   readonly allowedKinds?: readonly ChildKind[];
-  /** Worker `task` requires an explicit configured profile; standalone Explore does not. */
+  /** Worker `task` requires an explicit profile, with `default` allowed only for explore. */
   readonly requireTaskProfile?: boolean;
   readonly bound?: boolean;
   readonly parentLoadout?: readonly string[];
@@ -94,6 +94,15 @@ interface Entry {
   researchReport?: ResearchReport;
   truncated?: boolean;
 }
+interface LegacyExploreExecution {
+  readonly request: string;
+  readonly research: ResearchOptions;
+  readonly model: ResolvedModel;
+}
+interface BuildHandoff {
+  readonly context?: string;
+  readonly proactive: boolean;
+}
 interface ReplyWait {
   readonly from: string;
   readonly recipients: ReadonlySet<string>;
@@ -138,7 +147,7 @@ export class FleetRuntime implements FleetControl {
 
   constructor(private readonly options: FleetOptions) {
     if (!Number.isInteger(options.context.settings.maxParallel) || options.context.settings.maxParallel < 1 || options.context.settings.maxParallel > MAX_PARALLEL_LIMIT) throw new Error(`Child parallel cap must be between 1 and ${MAX_PARALLEL_LIMIT}`);
-    this.choices = resolveProfiles({ ...options.context.settings, exitPolicy: "none" }, options.parent);
+    this.choices = resolveProfiles(options.context.settings, options.parent);
     this.now = options.now ?? Date.now;
     this.runner = options.runner ?? createSdkRunner(options);
   }
@@ -148,10 +157,10 @@ export class FleetRuntime implements FleetControl {
   private workerTaskModel(spec: ChildSpec, kind: ChildKind): ResolvedModel {
     const profiles = this.options.context.settings.profiles;
     try {
-      const choice = resolveTaskProfile(spec.profile, profiles, this.options.approved);
+      const choice = resolveTaskProfile(spec.profile, this.choices, this.options.approved, kind);
       const model = this.options.models.getModel(choice.provider, choice.model);
       if (!model) throw new Error(`Model ${choice.provider}/${choice.model} is unavailable in this session`);
-      childThinking(choice.effort);
+      childThinking(choice.effort, choice.provider);
       assertApiEffort(model, choice.effort);
       if (kind === "explore" && this.options.research?.settings.service_tier === "priority" && choice.provider !== "openai-codex") {
         throw new Error("Explore priority service tier requires the openai-codex provider");
@@ -247,9 +256,12 @@ export class FleetRuntime implements FleetControl {
     const configuredProvider = slash > 0 ? configured?.slice(0, slash) : undefined;
     // An override never changes the parent's authentication or billing route.
     const model = isProviderId(configuredProvider) && configuredProvider !== provider ? parentModel : configured ?? parentModel;
-    const profile = model.startsWith(`${provider}/`) ? model : `${provider}/${model}`;
-    await this.start(id, [{ id: child, kind: "explore", title: prompt.slice(0, 120), brief: prompt, owns: [], profile }], undefined,
-      { request, research, blocking: true });
+    const selector = model.startsWith(`${provider}/`) ? model : `${provider}/${model}`;
+    const choice = resolveModelSelector(selector, this.options.approved);
+    // Standalone Explore keeps its legacy depth-only effort; API routes already default to off.
+    const effort = isProviderId(provider) && isApiProvider(provider) ? undefined : "off";
+    await this.admit(id, [{ id: child, kind: "explore", title: prompt.slice(0, 120), brief: prompt, owns: [] }],
+      undefined, { request, research, model: { ...choice, effort } });
     const entry = this.entries.get(child)!;
     // Reserve collection before any asynchronous settlement can notify the parent.
     entry.collected = true;
@@ -383,9 +395,12 @@ export class FleetRuntime implements FleetControl {
     return Object.freeze({ message: Object.freeze({ ...message }), ...(report === undefined ? {} : { report }), ...answer });
   }
 
-  async start(call: string, specs: readonly ChildSpec[], _signal?: AbortSignal,
-    execution?: { readonly request: string; readonly research: ResearchOptions; readonly blocking: boolean },
-    build?: { readonly context?: string; readonly proactive: boolean }): Promise<readonly ChildSnapshot[]> {
+  async start(call: string, specs: readonly ChildSpec[], _signal?: AbortSignal, _legacy?: undefined, build?: BuildHandoff): Promise<readonly ChildSnapshot[]> {
+    return this.admit(call, specs, build);
+  }
+
+  private async admit(call: string, specs: readonly ChildSpec[], build?: BuildHandoff,
+    execution?: LegacyExploreExecution): Promise<readonly ChildSnapshot[]> {
     if (this.closed) throw new Error("Fleet is closed");
     if (specs.length > MAX_CHILDREN_PER_CALL) throw new Error(`A task call supports at most ${MAX_CHILDREN_PER_CALL} children`);
     const batch = new Map<string, ChildSpec>();
@@ -405,7 +420,7 @@ export class FleetRuntime implements FleetControl {
       }
       if (["parent", "all", "owner"].includes(spec.id)) throw new Error(`Reserved child id: ${spec.id}`);
       batch.set(spec.id, spec);
-      models.set(spec.id, workerTask ? this.workerTaskModel(spec, kind) : resolveModel(spec.profile, this.choices, this.options.approved));
+      models.set(spec.id, execution?.model ?? (workerTask ? this.workerTaskModel(spec, kind) : resolveModel(spec.profile, this.choices, this.options.approved)));
     }
     for (const spec of specs) for (const id of spec.after ?? []) {
       if (!batch.has(id) && !this.entries.has(id)) throw new Error(`Child ${spec.id} has unknown dependency: ${id}`);
@@ -447,7 +462,7 @@ export class FleetRuntime implements FleetControl {
         research,
         maxTurns, deadlineAt: timeoutSecs === undefined ? undefined : this.now() + timeoutSecs * 1000,
         serviceTier: researchSettings?.service_tier === "priority" ? "priority" : undefined, noFallback: workerTask, prepared: false, started: false,
-        complete: false, collected: execution?.blocking ?? false, collectors: 0, delivered: false, sent: 0, inbox: [],
+        complete: false, collected: execution !== undefined, collectors: 0, delivered: false, sent: 0, inbox: [],
         value: { id: spec.id, kind: spec.kind, call, title: spec.title, brief: spec.brief, owns: spec.owns, after: spec.after, profile: model.profile,
           model: `${model.provider}/${model.model}`, effort: model.effort, state: "queued", createdAt: at, edits: [], steers: [], steeredAt: [], usage: { input: 0, output: 0, turns: 0 }, pulse: [], history: " ".repeat(Math.min(239, bucket)) + "q", messages: [] } };
       this.entries.set(spec.id, entry); added.push(entry);
@@ -733,7 +748,8 @@ export class FleetRuntime implements FleetControl {
   setModel(id: string, model: string): void {
     const entry = this.entries.get(id);
     if (!entry || !live(entry)) return;
-    const choice = resolveModel(model, this.choices, this.options.approved);
+    const choice = this.choices.some(profile => profile.name === model) || !model.includes("/")
+      ? resolveModel(model, this.choices, this.options.approved) : resolveModelSelector(model, this.options.approved);
     if (!entry.handle && entry.value.state === "queued") { this.adopt(entry, choice); this.touch(entry); return; }
     if (!entry.handle) return;
     const version = ++entry.modelVersion;

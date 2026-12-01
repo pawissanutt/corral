@@ -187,7 +187,7 @@ export function createBuildEvidence(options: { context: BuildContext; git: Run; 
     });
     signal.throwIfAborted();
     await fleet.start(call, [{ id, kind: "review", title: `Review build round ${journal.record().reviews.length + 1}`, brief, owns: [],
-      profile: fleet.profiles().some(profile => profile.name === "review") ? "review" : "default" }], signal);
+      profile: context.settings.reviewChild ?? "default" }], signal);
     const cancel = () => fleet.cancel(id);
     signal.addEventListener("abort", cancel, { once: true });
     try {

@@ -3,6 +3,7 @@ import { Type } from "typebox";
 import { AGENT_MESSAGE_MAX, LIVE_CHILD_STATES, MAX_CHILDREN_PER_CALL, type ChildKind, type ChildSnapshot, type ChildSpec, type FleetControl, type MessageOutcome } from "../../build/types.ts";
 import { INPUT_QUEUED_NOTICE, type InputWake, wakeableWait } from "../input-wake.ts";
 import type { FleetRuntime } from "./runtime.ts";
+import { BUILD_CHILD_KINDS } from "./settings.ts";
 
 /** Shared report format for automatic delivery and explicit collection. */
 export function formatChildReport(child: ChildSnapshot): string {
@@ -49,17 +50,19 @@ export function agentCommunicationTools(control: AgentCommunication): ToolDefini
   }];
 }
 /** Model-callable controls only; exit and board decisions remain owner-only. */
-export function fleetTools(runtime: FleetRuntime, allowedKinds: readonly ChildKind[] = ["slice", "explore", "review"], wake?: InputWake,
+export function fleetTools(runtime: FleetRuntime, allowedKinds: readonly ChildKind[] = BUILD_CHILD_KINDS, wake?: InputWake,
   guidance: "generic" | "build" = "generic", proactive = false): ToolDefinition[] {
   const communication = agentCommunicationTools({ message: (to, text, options) => runtime.message("parent", to, text, options), roster: () => runtime.rosterText() });
   if (!allowedKinds.length) return communication;
   const workerTask = runtime.requireTaskProfile;
-  const workerProfile = "Choose an exact configured profile name for each child; do not use default or an unconfigured provider/model. Continue inline if none can be used.";
+  const profileGuidance = workerTask
+    ? `Choose an exact configured profile name${allowedKinds.includes("explore") ? ", or use default for explore only" : ""}. Continue inline if none can be used.`
+    : "Choose an exact configured profile name, or use default.";
   return [
     {
       name: "task", label: "Delegate work",
-      description: "Delegate independent slices, read-only exploration or independent review in this shared worktree. Give each child a complete brief and owned paths; no conversation is inherited. "
-        + (workerTask ? `${workerProfile} ` : "")
+      description: "Delegate work in this shared worktree. Give each child a complete brief and owned paths; no conversation is inherited. "
+        + `${profileGuidance} Do not pass a raw provider/model. `
         + `At most ${MAX_CHILDREN_PER_CALL} children per call; concurrency follows the configured cap and ready children run FIFO. Use after for successful dependencies. `
         + "Returns ids and states immediately. Reports arrive as messages; agent_wait can collect them explicitly. Children cannot delegate or write Git state.",
       promptSnippet: "Start independent implementation, exploration or review children without blocking",
@@ -70,9 +73,8 @@ export function fleetTools(runtime: FleetRuntime, allowedKinds: readonly ChildKi
           "Give slice children disjoint owned outputs and an acceptance check. Use kind explore and owns: [] for bounded scouting its tools can complete, not as the default for analytical work. Children inherit none of your conversation.",
           "Keep useful separate work for yourself. Use after only for real dependencies, and unique lowercase ids for the entire session.",
         ] : [
-          "Use task for substantial independent implementation, not trivial edits. Give children non-overlapping owned files, the full requirements and expected checks; they inherit none of your conversation.",
-          "Keep useful separate work for yourself. Use after only for real dependencies, and unique lowercase ids for the entire session. "
-            + (workerTask ? workerProfile : "Choose a configured profile or an approved provider/model."),
+          "Follow the effective delegation policy and use the matching route's kind and profile when allowed. Give children full requirements, expected checks and non-overlapping ownership for edits; they inherit none of your conversation.",
+          "Keep useful separate work for yourself. Use after only for real dependencies, and unique lowercase ids for the entire session. " + profileGuidance,
         ]),
         ...(allowedKinds.includes("explore") ? [guidance === "build"
           ? "Explore effort (quick, standard or deep) does not add tool access. Judge the report by the requested evidence, not tool count or done status. If evidence is missing, rescope or take over rather than automatically retrying deeper."
@@ -84,7 +86,7 @@ export function fleetTools(runtime: FleetRuntime, allowedKinds: readonly ChildKi
         kind: Type.Optional(Type.Union(allowedKinds.map(kind => Type.Literal(kind)))),
         brief: Type.String({ minLength: 1, maxLength: 32768 }), owns: Type.Array(Type.String()),
         ...(guidance === "build" ? { accept: Type.Optional(Type.String({ maxLength: 2000 })) } : {}),
-        profile: workerTask ? Type.String({ description: workerProfile }) : Type.Optional(Type.String()),
+        profile: workerTask ? Type.String({ description: profileGuidance }) : Type.Optional(Type.String({ description: profileGuidance })),
         after: Type.Optional(Type.Array(Type.String())),
         ...(allowedKinds.includes("explore") ? { effort: Type.Optional(Type.Union([Type.Literal("quick"), Type.Literal("standard"), Type.Literal("deep")],
           { description: workerTask ? "Explore only: research depth; thinking effort comes from the selected profile" : "Explore only: research depth; a thinking floor that never lowers the profile's effort" })) } : {}),

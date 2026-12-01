@@ -31,9 +31,9 @@ test("proactive Build guidance renders even with no configured profiles or route
 });
 
 test("Build renders routes in policy order with task kinds and profiles, including a configured default", () => {
-  const prompt = contract({ ...defaults, profiles: [
+  const prompt = contract({ ...defaults, defaultChild: "fast", profiles: [
     { name: "trail-scout", model: "openai-codex/synthetic-scout" },
-    { name: "default", model: "openai-codex/synthetic-default", effort: "medium" },
+    { name: "fast", model: "openai-codex/synthetic-default", effort: "medium" },
   ], delegation: { mode: "standard", routes: [
     { match: "Trace what happens at the storage boundary", kind: "explore", profile: "trail-scout", strategy: "prefer_child" },
     { match: "Implement one storage adapter", kind: "slice", profile: "default", strategy: "when_delegating" },
@@ -42,7 +42,7 @@ test("Build renders routes in policy order with task kinds and profiles, includi
     '1. "Trace what happens at the storage boundary" → task kind=explore, profile="trail-scout", strategy=prefer_child',
     '2. "Implement one storage adapter" → task kind=slice, profile="default", strategy=when_delegating',
   ]);
-  expect(prompt).toMatch(/^- default: openai-codex\/synthetic-default; effort=medium$/m);
+  expect(prompt).toMatch(/^- default: uses "fast"$/m);
   expect(prompt).not.toMatch(/^- default: inherits /m);
 });
 

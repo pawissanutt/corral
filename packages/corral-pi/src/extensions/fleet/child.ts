@@ -283,7 +283,7 @@ export function createSdkRunner(options: SdkRunnerOptions): ChildRunner {
     const effort = kind === "explore" ? execution?.research?.effort ?? spec.effort ?? "standard" : undefined;
     const thinkingFloor = execution?.noFallback ? undefined
       : budget?.thinkingLevel ?? (effort ? researchBudget({ effort }, 1).thinkingLevel : undefined);
-    const level = (configured?: string) => strongerThinking(thinkingFloor, childThinking(configured)) as ThinkingLevel;
+    const level = (provider: string, configured?: string) => strongerThinking(thinkingFloor, childThinking(configured, provider)) as ThinkingLevel;
     const communication = agentCommunicationTools(hooks);
     const parent = options.parentLoadout ?? [];
     // Build slices and reviewers can inherit managed Bash. Track their launches, not every job in the parent runtime.
@@ -340,7 +340,7 @@ export function createSdkRunner(options: SdkRunnerOptions): ChildRunner {
       if (isProviderId(choice.provider) && isApiProvider(choice.provider)) assertApiEffort(model, choice.effort);
       await session!.setModel(model);
       profileTier = choice.serviceTier;
-      session!.setThinkingLevel(level(choice.effort));
+      session!.setThinkingLevel(level(choice.provider, choice.effort));
     };
     const { promise: ready, resolve: readyResolve, reject: readyReject } = Promise.withResolvers<void>();
     // Setup errors also belong to done; avoid an unobserved rejection when nobody steers.
@@ -382,7 +382,7 @@ export function createSdkRunner(options: SdkRunnerOptions): ChildRunner {
         if (execution?.serviceTier && (!research || initialModel.provider !== "openai-codex")) {
           throw new Error("Priority service tier is restricted to openai-codex Explore sessions");
         }
-        const thinkingLevel = level(initialModel.effort);
+        const thinkingLevel = level(initialModel.provider, initialModel.effort);
         const orientation = kind === "explore" && execution?.research?.profile !== "docs" ? projectOrientation(cwd) : undefined;
         const extension = (pi: ExtensionAPI) => {
           residentLifecycle(pi);
@@ -497,7 +497,7 @@ export function createSdkRunner(options: SdkRunnerOptions): ChildRunner {
           const initialStream: typeof baseStream | undefined = kind === "explore"
             ? (current, context, streamOptions) => {
                 const tier = current.provider === "openai-codex"
-                  ? execution?.serviceTier ?? (options.bound ? undefined : profileTier) : undefined;
+                  ? execution?.serviceTier ?? profileTier : undefined;
                 return baseStream(current, context, tier ? { ...streamOptions, serviceTier: tier } : streamOptions);
               }
             : undefined;
@@ -603,7 +603,7 @@ export function createSdkRunner(options: SdkRunnerOptions): ChildRunner {
       async steer(text) { await ready; if (complete) throw new Error("Child is no longer running"); await session!.steer(text); },
       async setModel(provider, model, effort, serviceTier) {
         if (!options.models.getModel(provider, model)) throw new Error(`model_unavailable: ${provider}/${model}`);
-        childThinking(effort);
+        childThinking(effort, provider);
         await ready;
         if (complete) throw new Error("Child is no longer running");
         const choice = { profile: `${provider}/${model}`, provider, model, effort, serviceTier };
