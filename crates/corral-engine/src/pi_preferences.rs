@@ -22,7 +22,7 @@ fn open_state(root: &Path) -> Result<File> {
         .context("open workspace .corral-next directory")
 }
 
-fn read_file(state: &File) -> Result<(String, Option<Metadata>)> {
+pub(crate) fn read_file(state: &File) -> Result<(String, Option<Metadata>)> {
     let file = match openat(
         state,
         FILE,

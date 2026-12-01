@@ -1,5 +1,5 @@
 # Optional tables for corral.toml. No default routing is changed.
-# With no acp_mode, Corral leaves the agent's own policy unchanged.
+# With no mode, Corral leaves the agent's own policy unchanged.
 [harnesses.agy]
 acp_argv = ["agy", "acp", "--sandbox"]
 
@@ -9,7 +9,7 @@ harness = "agy"
 # Auto may perform actions without contacting Corral for permission.
 [profiles.agy-auto]
 harness = "agy"
-acp_mode = "auto"
+mode = "auto"
 
 [harnesses.opencode]
 acp_argv = ["opencode", "acp"]

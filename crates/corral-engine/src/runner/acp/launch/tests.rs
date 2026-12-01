@@ -28,7 +28,7 @@ impl Fixture {
             acp_argv = ["not-started", "$untouched;*", ""]
             [profiles.fake-profile]
             harness = "fake"
-            acp_mode = "saved-mode"
+            mode = "saved-mode"
             model = "native-model"
         "#,
         )

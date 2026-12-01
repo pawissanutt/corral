@@ -449,3 +449,158 @@ fn headless_agent_lands_and_a_refusal_command_is_runnable() {
         dependent_id
     );
 }
+
+fn legacy_profiles_fixture() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join(".corral-next");
+    fs::create_dir(&state).unwrap();
+    fs::write(
+        state.join("corral.toml"),
+        r#"
+[profiles.worker]
+harness = "pi"
+model = "openai-codex/worker" # keep model note
+effort = "medium"
+service_tier = "default"
+
+[harnesses.external]
+acp_argv = ["fixture-acp"]
+
+[profiles.external]
+harness = "external"
+# keep mode note
+acp_mode = "review" # keep mode suffix
+"#,
+    )
+    .unwrap();
+    fs::write(
+        state.join("pi.toml"),
+        r#"
+[startup]
+model = "openai-codex/Startup.Model"
+build_model = ""
+ask_profile = "worker"
+
+[build.profiles.default]
+model = "openai-codex/child"
+service_tier = "priority"
+role = "Legacy role wording"
+
+[build.delegation]
+mode = "proactive"
+
+[[build.delegation.routes]]
+match = "Investigate a repository question"
+kind = "explore"
+profile = "default"
+strategy = "prefer_child"
+
+[mcp.servers.docs]
+command = "fixture-docs" # keep server note
+"#,
+    )
+    .unwrap();
+    root
+}
+
+fn migration_cli(root: &Path, args: &[&str]) -> Output {
+    Command::new(BIN)
+        .arg("--root")
+        .arg(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn migrate_profiles_preserves_model_settings_and_attaches_mcp() {
+    let fixture = legacy_profiles_fixture();
+    let root = fixture.path();
+    let state = root.join(".corral-next");
+    let legacy = fs::read(state.join("pi.toml")).unwrap();
+    let authored = fs::read(state.join("corral.toml")).unwrap();
+    let plan = success(migration_cli(root, &["config", "migrate-profiles"]));
+    assert!(plan.contains("Legacy role wording"));
+    assert_eq!(fs::read(state.join("corral.toml")).unwrap(), authored);
+    assert_eq!(fs::read(state.join("pi.toml")).unwrap(), legacy);
+    assert!(!state.join("config").exists());
+    success(migration_cli(
+        root,
+        &["config", "migrate-profiles", "--write"],
+    ));
+    success(migration_cli(root, &["config", "check"]));
+    assert!(!state.join("pi.toml").exists());
+    assert_eq!(fs::read(state.join("pi.toml.migrated")).unwrap(), legacy);
+    let edited = fs::read_to_string(state.join("corral.toml")).unwrap();
+    assert!(edited.contains("# keep mode note\nmode = \"review\" # keep mode suffix"));
+    assert!(edited.contains("# keep model note"));
+    assert!(
+        fs::read_to_string(state.join("config/mcp.toml"))
+            .unwrap()
+            .contains("# keep server note")
+    );
+    for (name, model, effort, tier) in [
+        ("build-default", "openai-codex/child", "off", "priority"),
+        ("worker", "openai-codex/worker", "medium", "default"),
+    ] {
+        let resolved: serde_json::Value = serde_json::from_str(&success(migration_cli(
+            root,
+            &["profiles", "resolve", name, "--json"],
+        )))
+        .unwrap();
+        assert_eq!(resolved["model"], model);
+        assert_eq!(resolved["effort"], effort);
+        assert_eq!(resolved["service_tier"], tier);
+        assert_eq!(
+            resolved["config"]["mcp"]["servers"]["docs"]["command"],
+            "fixture-docs"
+        );
+        assert_eq!(
+            resolved["config"]["delegation"]["default_child"],
+            "build-default"
+        );
+        assert_eq!(
+            resolved["config"]["delegation"]["routes"][0]["profile"],
+            "build-default"
+        );
+    }
+    let startup: serde_json::Value = serde_json::from_str(&success(migration_cli(
+        root,
+        &["config", "get", "startup", "--json"],
+    )))
+    .unwrap();
+    assert_eq!(
+        startup,
+        serde_json::json!({
+            "profile": "startup-openai-codex-startup-model",
+            "build_profile": "",
+            "ask_profile": "worker",
+        })
+    );
+    success(migration_cli(
+        root,
+        &["config", "migrate-profiles", "--write"],
+    ));
+    assert_eq!(
+        fs::read_to_string(state.join("corral.toml")).unwrap(),
+        edited
+    );
+}
+
+#[test]
+fn config_check_names_migration_for_unmigrated_profiles() {
+    let fixture = legacy_profiles_fixture();
+    let root = fixture.path();
+    let output = migration_cli(root, &["config", "check"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("profiles.external.acp_mode was removed"),
+        "{error}"
+    );
+    assert!(error.contains("pi.toml was removed"), "{error}");
+    assert!(
+        error.contains("corral-next config migrate-profiles"),
+        "{error}"
+    );
+}

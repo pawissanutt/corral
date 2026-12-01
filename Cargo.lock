@@ -625,6 +625,7 @@ dependencies = [
  "serde_yaml_ng",
  "shlex",
  "tempfile",
+ "toml_edit",
  "unicode-width",
 ]
 

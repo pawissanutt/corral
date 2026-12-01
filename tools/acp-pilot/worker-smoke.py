@@ -66,7 +66,7 @@ def configure(root, args, marker):
         '[defaults]\nbase = "trunk"\nprofile = "smoke-inert"\nauto_dispatch = false\nauto_land = false\n'
         f'[projects.fixture]\npath = "repo"\ngate = {json.dumps(gates, ensure_ascii=False)}\n'
         f'[harnesses.worker-peer]\nacp_argv = {argv}\n'
-        f'[profiles.{PROFILE}]\nharness = "worker-peer"\nacp_mode = "ask"\n'
+        f'[profiles.{PROFILE}]\nharness = "worker-peer"\nmode = "ask"\n'
         '[harnesses.worker-inert]\ncommand = "/usr/bin/false"\n'
         '[profiles.smoke-inert]\nharness = "worker-inert"\n', encoding="utf-8")
     return board, repo, env, endpoint, base, gates

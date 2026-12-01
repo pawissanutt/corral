@@ -479,7 +479,7 @@ mod tests {
     use serde_json::json;
     use std::os::unix::fs::MetadataExt;
 
-    const CONFIG: &str = "[harnesses.external]\nacp_argv = ['fake $host', 'arg; with spaces']\n[profiles.fixture]\nharness = 'external'\nacp_mode = 'review me'\n";
+    const CONFIG: &str = "[harnesses.external]\nacp_argv = ['fake $host', 'arg; with spaces']\n[profiles.fixture]\nharness = 'external'\nmode = 'review me'\n";
 
     fn fake(path: &Path, body: &str) {
         fs::write(path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();

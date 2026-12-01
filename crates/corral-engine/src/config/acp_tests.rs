@@ -9,7 +9,7 @@ acp_argv = ["/tmp/example host", "--stdio", "", "{prompt_file}; $HOME"]
 harness = "external"
 model = "adapter model / preview"
 effort = "custom effort"
-acp_mode = "custom mode"
+mode = "custom mode"
 "#;
 
 #[test]
@@ -82,7 +82,7 @@ fallback = []
 
 [profiles.stray]
 harness = "generic"
-acp_mode = "editing"
+mode = "editing"
 
 [automation.agents.triage]
 profile = "pi"
@@ -97,7 +97,7 @@ instructions = "Report the current state"
         "harnesses.pi.effort_flag",
         "profiles.pi.args",
         "profiles.pi.fallback",
-        "profiles.stray.acp_mode",
+        "profiles.stray.mode",
         "automation.agents.triage.profile",
     ] {
         assert!(

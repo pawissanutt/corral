@@ -59,7 +59,7 @@ fn acp_explicit_build_and_code_start_send_read_and_stop_with_checkout_ownership(
 acp_argv = [{:?}, "--secret-fixture-only"]
 [profiles.external]
 harness = "fake"
-acp_mode = "profile mode"
+mode = "profile mode"
 model = "Opaque model ID"
 effort = "effort:profile"
 [harnesses.missing]

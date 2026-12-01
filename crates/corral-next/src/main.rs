@@ -12,6 +12,8 @@ mod hook;
 mod import;
 mod inbox;
 mod lens;
+#[cfg(unix)]
+mod migrate_profiles;
 mod output;
 #[cfg(unix)]
 mod pi_startup_cmd;
@@ -125,7 +127,14 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
         return routing::run(&root, args, out);
     }
     if let Command::Config(command) = command {
-        return config_cmd::run(&root, command, out);
+        return match command {
+            args::ConfigAction::Inspect(command) => config_cmd::run(&root, command, out),
+            #[cfg(unix)]
+            args::ConfigAction::MigrateProfiles {
+                write,
+                expert_provider,
+            } => migrate_profiles::run(&root, write, expert_provider.as_deref(), out),
+        };
     }
     if let Command::Ext(ExtCommand::Check { name, project }) = command {
         return ext::check(&root, &checked_config(&root)?, &name, project, out);

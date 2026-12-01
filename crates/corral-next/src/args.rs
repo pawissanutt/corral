@@ -237,9 +237,9 @@ pub(crate) enum Command {
     /// Register a project through the running workspace daemon.
     #[command(subcommand)]
     Project(ProjectCommand),
-    /// Check the workspace configuration.
+    /// Check or migrate the workspace configuration.
     #[command(subcommand)]
-    Config(ConfigCommand),
+    Config(ConfigAction),
     /// Inspect effective workspace profiles.
     #[command(subcommand)]
     Profiles(crate::profiles_cmd::Command),
@@ -443,6 +443,22 @@ pub(crate) enum ProjectCommand {
         /// Configured worker profile preference.
         #[arg(long)]
         profile: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ConfigAction {
+    #[command(flatten)]
+    Inspect(ConfigCommand),
+    #[cfg(unix)]
+    /// Plan the conversion of legacy Pi settings and profiles.
+    MigrateProfiles {
+        /// Apply the plan. Without this flag no files are changed.
+        #[arg(long)]
+        write: bool,
+        /// Provider ID for a legacy expert model that omitted its provider.
+        #[arg(long, value_name = "ID")]
+        expert_provider: Option<String>,
     },
 }
 

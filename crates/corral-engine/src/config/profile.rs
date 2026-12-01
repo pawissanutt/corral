@@ -16,7 +16,7 @@ pub struct Profile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback: Option<Vec<ModelSelector>>,
     /// Optional adapter-owned ACP session mode ID.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "mode", skip_serializing_if = "Option::is_none")]
     pub acp_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extends: Option<String>,
@@ -258,7 +258,7 @@ impl Profile {
             }
             if self.acp_mode.is_some() {
                 problems.push(problem(
-                    format!("profiles.{name}.acp_mode"),
+                    format!("profiles.{name}.mode"),
                     "requires an ACP harness",
                 ));
             }
@@ -278,7 +278,7 @@ impl Profile {
                 self.effort.as_ref().is_some_and(|arg| arg.contains('\0')),
             ),
             (
-                "acp_mode",
+                "mode",
                 acp && self
                     .acp_mode
                     .as_ref()

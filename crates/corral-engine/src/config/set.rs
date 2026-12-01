@@ -13,7 +13,7 @@ use corral_types::Refusal;
 use sha2::{Digest, Sha256};
 use toml::{Table, Value};
 
-use super::{Config, parse_problem, problem};
+use super::{Config, parse_problem, problem, removed};
 
 const MAIN: &str = "corral.toml";
 const MAX_FILES: usize = 64;
@@ -72,7 +72,30 @@ pub fn revision(files: &[ConfigFile]) -> String {
 }
 
 pub fn write(state_dir: &Path, expected_revision: &str, changes: &[FileChange]) -> Result<String> {
-    disk::write(state_dir, expected_revision, changes)
+    disk::write(state_dir, expected_revision, changes, None)
+}
+
+/// Read the private legacy Pi document without following symlinks.
+#[cfg(unix)]
+pub fn read_legacy_pi(state_dir: &Path) -> Result<Option<String>> {
+    disk::read_legacy_pi(state_dir)
+}
+
+/// Check a configuration candidate for a migration that will archive pi.toml.
+#[cfg(unix)]
+pub fn check_migration(root: &Path, files: &[ConfigFile]) -> Result<Config, Vec<ConfigProblem>> {
+    Config::check_candidate(root, &root.join(".corral-next"), files, true)
+}
+
+/// Save through the regular config writer, then archive the exact legacy document read.
+#[cfg(unix)]
+pub fn write_migration(
+    state_dir: &Path,
+    expected_revision: &str,
+    changes: &[FileChange],
+    legacy_text: &str,
+) -> Result<String> {
+    disk::write(state_dir, expected_revision, changes, Some(legacy_text))
 }
 
 #[derive(Debug)]
@@ -134,13 +157,17 @@ impl Config {
             .first()
             .filter(|file| file.name == MAIN)
             .with_context(|| format!("missing configuration {}", path.display()))?;
+        let merged = Merged::parse(&files).map_err(|problems| load_error(path, &problems))?;
+        let removed = merged.removed_problems(state_dir, false);
+        if !removed.is_empty() {
+            return Err(load_error(path, &removed));
+        }
         if files.len() == 1 {
             let config = Self::parse(&first.text)
                 .with_context(|| format!("parsing configuration {}", path.display()))?;
             let problems = config.validate_on_load();
             return finish_load(path, config, problems);
         }
-        let merged = Merged::parse(&files).map_err(|problems| load_error(path, &problems))?;
         let config = merged.config()?;
         let mut problems = config.validate_on_load();
         merged.annotate(&mut problems);
@@ -148,8 +175,21 @@ impl Config {
     }
 
     pub fn check_files(root: &Path, files: &[ConfigFile]) -> Result<Self, Vec<ConfigProblem>> {
+        Self::check_candidate(root, &root.join(".corral-next"), files, false)
+    }
+
+    fn check_candidate(
+        root: &Path,
+        state_dir: &Path,
+        files: &[ConfigFile],
+        archive_pi: bool,
+    ) -> Result<Self, Vec<ConfigProblem>> {
+        let merged = Merged::parse(files)?;
+        let removed = merged.removed_problems(state_dir, archive_pi);
+        if !removed.is_empty() {
+            return Err(removed);
+        }
         if let [file] = files {
-            validate_files(files).map_err(|problem| vec![problem])?;
             return Self::check(root, &file.text).map_err(|mut problems| {
                 for problem in &mut problems {
                     problem.file = Some(file.name.clone());
@@ -157,7 +197,6 @@ impl Config {
                 problems
             });
         }
-        let merged = Merged::parse(files)?;
         let config = merged.config().map_err(|problem| vec![problem])?;
         let mut problems = config.validate(root);
         if problems.is_empty() {
@@ -260,6 +299,22 @@ impl<'a> Merged<'a> {
             sources,
             first: files.first().map(|file| file.name.as_str()),
         })
+    }
+
+    fn removed_problems(&self, state_dir: &Path, archive_pi: bool) -> Vec<ConfigProblem> {
+        let mut problems = self
+            .value
+            .as_table()
+            .map_or_else(Vec::new, |table| removed::problems(table, state_dir));
+        problems.retain_mut(|problem| {
+            if problem.key.as_deref() == Some(removed::PI_FILE) {
+                !archive_pi
+            } else {
+                self.annotate(std::slice::from_mut(problem));
+                true
+            }
+        });
+        problems
     }
 
     fn config(&self) -> Result<Config, ConfigProblem> {
@@ -601,10 +656,16 @@ mod disk {
         Ok(Some((read_text(file, name)?, metadata)))
     }
 
+    pub(super) fn read_legacy_pi(state_dir: &Path) -> Result<Option<String>> {
+        let (text, metadata) = crate::pi_preferences::read_file(&open_state(state_dir)?)?;
+        Ok(metadata.map(|_| text))
+    }
+
     pub(super) fn write(
         state_dir: &Path,
         expected_revision: &str,
         changes: &[FileChange],
+        legacy_text: Option<&str>,
     ) -> Result<String> {
         let state = open_state(state_dir)?;
         match state.try_lock() {
@@ -624,8 +685,12 @@ mod disk {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        Config::check_files(root, &files).map_err(config_refusal)?;
-        if current.files == files {
+        Config::check_candidate(root, state_dir, &files, legacy_text.is_some())
+            .map_err(config_refusal)?;
+        let archive = legacy_text
+            .map(|expected| removed::Archive::prepare(&state, expected))
+            .transpose()?;
+        if current.files == files && archive.is_none() {
             return Ok(revision(&files));
         }
         if current.fragments.is_none() && files.iter().any(|file| file.name != MAIN) {
@@ -678,6 +743,9 @@ mod disk {
         if !current.still_current(&Snapshot::read(&state, Path::new(MAIN))?)? {
             return Err(StaleRevision.into());
         }
+        if let Some(archive) = &archive {
+            archive.recheck(&state)?;
+        }
         for (dir, dest, temp) in writes {
             match temp {
                 Some(temp) => renameat(dir, temp.name.as_str(), dir, dest)
@@ -688,6 +756,9 @@ mod disk {
         }
         if let Some(dir) = &current.fragments {
             dir.sync_all().context("sync config/ directory")?;
+        }
+        if let Some(archive) = archive {
+            archive.finish(&state)?;
         }
         state.sync_all().context("sync configuration directory")?;
         Ok(revision(&files))
@@ -797,6 +868,7 @@ mod disk {
         _state_dir: &Path,
         _expected_revision: &str,
         _changes: &[FileChange],
+        _legacy_text: Option<&str>,
     ) -> Result<String> {
         bail!("saving a configuration set requires a supported Unix host")
     }

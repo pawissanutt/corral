@@ -39,7 +39,7 @@ impl Fixture {
             harness = "example-acp"
             model = "native-model"
             effort = "native-effort"
-            acp_mode = "saved-mode"
+            mode = "saved-mode"
         "#,
         )
         .unwrap();

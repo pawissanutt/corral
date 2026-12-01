@@ -23,6 +23,7 @@ mod kind;
 mod profile;
 mod project;
 pub mod registration;
+mod removed;
 mod resolve;
 mod routing;
 pub mod set;
