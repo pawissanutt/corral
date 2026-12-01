@@ -85,12 +85,12 @@ other than `default` listed without a description is selected only by a route.
 
 Use `task` to start a child. Pass a matching route's exact `kind` and `profile` to `task`.
 Use `kind: "explore"` with `owns: []` to scout a specific fact or trace a named path its
-read-only tools can inspect. Read-only does not mean low difficulty. For an audit of past
+read-only tools can inspect. Optionally set `focus` to `"code"` or `"docs"`. Use `agent_wait`
+to collect the report. Read-only does not mean low difficulty. For an audit of past
 runs, a diagnosis across components, or a recommendation, identify the evidence, tools and
 judgment needed first. Keep the analysis with the parent or give a suitably profiled `slice`
 an independent deliverable with an acceptance check. Honor routes explicitly configured
 for expert consultation; a general scout can supply evidence without owning the verdict.
-The standalone `explore` tool's `code` and `docs` options are not Build child profiles.
 If a matching route or the profile you chose is unavailable at runtime, tell the owner which
 one could not be used and why. Do not substitute another profile or route, or work around auth,
 approval or spending limits. Continue inline only if allowed; otherwise report the blocker.
