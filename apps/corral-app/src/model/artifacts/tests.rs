@@ -776,3 +776,61 @@ fn an_artifacts_mentions_resolve_at_the_commit_its_submission_recorded() {
     summary.revision_project = None;
     assert_eq!(shown(&summary).mentions, Some(Origin::new("site", None)));
 }
+
+/// A document's source in a project named like a filter field (`kind`) opens by exact
+/// reference: its library is read by owner with no words, `kind:1` is told from the newer
+/// `kind:10`, and a later page is asked for until the reference is among the rows.
+#[test]
+fn a_library_source_opens_by_exact_reference_past_the_filter_and_first_page() {
+    let mut feed = Feed::default();
+    let row = |id: u32, minute: i64| Artifact {
+        project: Some("kind".into()),
+        ..artifact(
+            "kind",
+            id,
+            ArtifactKind::Report,
+            &format!("notes-{id}.md"),
+            minute,
+        )
+    };
+    let mut state = State {
+        query: "submit".into(),
+        ..State::default()
+    };
+    state.act(
+        Action::Cite {
+            reference: "kind:1".into(),
+            section: None,
+        },
+        &feed,
+    );
+    let (list, next) = library_lookup(&state, &feed).unwrap();
+    assert_eq!(
+        list,
+        DetailRef::Artifacts {
+            filter: None,
+            narrowing: Some(ArtifactNarrowing {
+                all: true,
+                task: Some("kind".into()),
+                ..ArtifactNarrowing::default()
+            }),
+        }
+    );
+    assert_eq!(next, None);
+    served(&mut feed, &list, vec![vec![row(10, 9)]], true);
+    assert_eq!(page(&state, &feed, Form::Desktop).full, None);
+    let next = library_lookup(&state, &feed).unwrap().1.unwrap();
+    assert_eq!(
+        (next.target, next.page.as_deref()),
+        (list.clone(), Some("e:1"))
+    );
+    served(
+        &mut feed,
+        &list,
+        vec![vec![row(10, 9)], vec![row(1, 1)]],
+        false,
+    );
+    assert_eq!(library_lookup(&state, &feed).unwrap().1, None);
+    let full = page(&state, &feed, Form::Desktop).full.unwrap();
+    assert_eq!(full.reference, "kind:1");
+}

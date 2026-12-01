@@ -385,6 +385,27 @@ fn next_page(state: &State, feed: &Feed) -> Option<DetailGet> {
     })
 }
 
+/// While a library artifact shows full size outside the filter's rows: its library's list to
+/// keep read, and that list's next page while the exact reference is not among its rows yet.
+pub fn library_lookup(state: &State, feed: &Feed) -> Option<(DetailRef, Option<DetailGet>)> {
+    let full = state.full.as_deref()?;
+    let owner = library::library_owner(full)?;
+    let (rows, _) = visible(state, feed);
+    if rows.iter().any(|row| row.reference() == full) {
+        return None;
+    }
+    let target = library::library_list(owner);
+    let (listed, next) = served(feed, &target);
+    let next = next
+        .filter(|_| !listed.iter().any(|row| row.reference() == full))
+        .map(|token| DetailGet {
+            target: target.clone(),
+            etag: None,
+            page: Some(token.to_owned()),
+        });
+    Some((target, next))
+}
+
 /// The next page to ask for as the list is walked: once the selection stands on the last
 /// result shown, or nothing shown matches while corrald has more.
 pub fn more(state: &State, feed: &Feed) -> Option<DetailGet> {
@@ -497,12 +518,6 @@ impl State {
             Action::Cite { reference, section } => {
                 if let Some(task) = Reference::parse(&reference).map(Reference::task) {
                     self.query = format!("task:{task} ");
-                } else if let Some((project, _)) = reference.split_once(':') {
-                    // A project's library item has no task detail to fall back on: the finder
-                    // asks for that library narrowed to the reference, every kind included, so
-                    // the item is served whatever was typed before.
-                    self.all = true;
-                    self.query = format!("task:{project} {reference} ");
                 }
                 self.selected = Some(reference.clone());
                 self.full = Some(reference);
@@ -891,7 +906,12 @@ pub fn page(state: &State, feed: &Feed, form: Form) -> Page {
     let full = state.full.as_deref().and_then(|full| {
         let artifact = match rows.iter().find(|row| row.reference() == full) {
             Some(artifact) => (*artifact).clone(),
-            None => crate::model::cite::held(feed, full, Reference::parse(full)?.task())?,
+            None => {
+                let owner = Reference::parse(full)
+                    .map(Reference::task)
+                    .or_else(|| library::library_owner(full))?;
+                crate::model::cite::held(feed, full, owner)?
+            }
         };
         let mut shown = preview(feed, &artifact, form, true, state);
         // corrald cuts a cited section by the engine's rules; the app shows what it serves.

@@ -4,7 +4,8 @@
 //! supporting evidence, folded under the preview; All artifacts keeps every log, record and
 //! replaced version.
 
-use corral_types::{Artifact, ArtifactGroup};
+use corral_protocol::detail::{ArtifactNarrowing, DetailRef};
+use corral_types::{Artifact, ArtifactGroup, Reference};
 
 use crate::model::Id;
 use crate::model::daemon::Feed;
@@ -25,6 +26,31 @@ pub const SUPPORTING_LOADING: &str = "Loading the task's evidence…";
 pub const SUPPORTING_NONE: &str = "No other evidence attached to this task.";
 /// The way from a task's supporting evidence to all of its artifacts.
 pub const TASK_ALL: &str = "All of this task's artifacts";
+
+/// The project owning a library reference (`corral:2`, `kind:1`); none for a task's (`T-12:3`).
+/// A library item has no task detail to fall back on when the filter does not list it.
+pub fn library_owner(reference: &str) -> Option<&str> {
+    if Reference::parse(reference).is_some() {
+        return None;
+    }
+    let (owner, ordinal) = reference.rsplit_once(':')?;
+    let numbered = !ordinal.is_empty() && ordinal.bytes().all(|b| b.is_ascii_digit());
+    (!owner.is_empty() && numbered).then_some(owner)
+}
+
+/// Every artifact of `project`'s library, newest first: corrald matches the owner exactly and
+/// no words are sent, so a reference is found by equality among the rows, never through the
+/// finder's filter grammar or as a substring of another reference.
+pub fn library_list(project: &str) -> DetailRef {
+    DetailRef::Artifacts {
+        filter: None,
+        narrowing: Some(ArtifactNarrowing {
+            all: true,
+            task: Some(project.to_owned()),
+            ..ArtifactNarrowing::default()
+        }),
+    }
+}
 
 /// Said where Deliverables shows nothing: honest about what it holds, pointing to All. `owner`
 /// is the project or task the filter narrows to, named when nothing else narrows it.
