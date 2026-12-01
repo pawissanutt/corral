@@ -10,7 +10,7 @@ import { createSdkRunner, type ChildHooks } from "../extensions/fleet/child.ts";
 import { CorralClient } from "../tools/corral.ts";
 import fixtureAuth from "../../test/fixtures/auth/index.ts";
 import { fakeCodexTransport, requestBody } from "../../test/fixtures/auth/fake-transport.ts";
-import { resolvedProfile, writeFakeEngine } from "../../test/support/fake-engine.ts";
+import { delegatingProfile, resolvedProfile, writeFakeEngine } from "../../test/support/fake-engine.ts";
 import { buildFixtureInstall } from "../../test/support/fixture-install.ts";
 import { baseCalibration } from "../roles/common/family.ts";
 import { parseRunFlags } from "./config.ts";
@@ -85,7 +85,7 @@ function fixture(fallback?: FallbackSettings, options?: { readonly anthropic?: b
       ...(config.identity.role === "worker" ? { workerLaunch: launch } : {}),
       fallback: config.fallback, noFallback: config.noFallback, fallbackPolicy: config.fallbackPolicy,
       ...(extra?.capabilities ? { capabilities: config.capabilities, guidance: config.guidance, runtimeDir: config.runtimeDir } : {}),
-      ...(extra?.childProfiles ? { childProfiles: extra.childProfiles } : {}),
+      profile: extra?.childProfiles ? delegatingProfile(extra.childProfiles) : config.profile,
       agentDir: join(dir, "agent"), ui: "plain", events, network,
       modules: { ...await loadModules(assets.dir, config.identity.role), auth }, client: new CorralClient(config),
       sessionManager });

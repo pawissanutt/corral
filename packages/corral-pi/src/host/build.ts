@@ -271,8 +271,7 @@ export async function buildCommand(argv: readonly string[], assets: string, comm
       });
       if (!choice) return;
       launch = { ...launch, ...choice, settings: readBuildSettings(launch, launch.profile, choice) };
-      const draft = { ...createSession({ ...launch, ...choice }, { worktree: launch.repoRoot, branch: null, base: null }, local.id),
-        ...(launch.profile ? { profile_snapshot: launch.profile, profile: launch.profile.name, profile_digest: launch.profile.digest } : {}) };
+      const draft = createSession({ ...launch, ...choice }, { worktree: launch.repoRoot, branch: null, base: null }, local.id);
       assertNewId(draft.id);
       writerLock = await taskWriterLock(launch.repoRoot, launch.corral, launch.workspaceRoot);
       try {

@@ -7,13 +7,18 @@ import socket
 import stat
 import sys
 
-assert sys.argv[1:3] == ['acp-host', '--spec'] and len(sys.argv) == 4
+assert sys.argv[1:3] == ['acp-host', '--spec'] and len(sys.argv) == 6 and sys.argv[4] == '--profile-file'
 spec_path = Path(sys.argv[3])
 assert spec_path.is_absolute() and stat.S_IMODE(spec_path.stat().st_mode) == 0o600
 assert stat.S_IMODE(spec_path.parent.stat().st_mode) == 0o700
 spec = json.loads(spec_path.read_text())
 sid, checkout = spec['sessionId'], spec['checkout']
-assert spec['version'] == 1 and spec['interaction'] == 'attended'
+assert spec['version'] == 1 and spec['interaction'] == 'attended' and spec['role'] in ('build', 'code')
+profile_path = Path(sys.argv[5])
+assert profile_path == spec_path.parent / 'profile.json' and stat.S_IMODE(profile_path.stat().st_mode) == 0o600
+profile = json.loads(profile_path.read_text())
+assert profile['kind'] == 'acp' and profile['name'] == spec['profile']
+assert profile['mode'] == (None if sid == 'B-default' else 'saved-mode')
 assert spec['profile'] == 'fake-profile' and spec['harness'] == 'fake'
 assert spec['argv'] == ['not-started', '$untouched;*', '']
 assert spec['options'] == ({'model': 'native-model'} if sid == 'B-default' else {

@@ -1,12 +1,13 @@
 import { codeWorkerFlag, receiveCodeBootstrap, superviseCode, type CodeBootstrap } from "./host/code-handoff.ts";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import pkg from "../package.json" with { type: "json" };
 import { takeAutomationPolicy } from "./host/automation-policy.ts";
 import { checkRuntime } from "./host/runtime.ts";
 import { restrictEnvironment } from "./host/restrict.ts";
 
 const usage = `Usage:
-  corral-pi acp-host --spec <absolute-private-file>
+  corral-pi acp-host --spec <absolute-private-file> [--profile-file <absolute-private-file>]
   corral-pi run --dir <run-dir> [--profile-file <path>] [--socket <path>] [--prompt-file <path>] [--corral <path>] [model flags]
   corral-pi chat [--new | --dir <chat-dir>] [--profile <name> | --profile-file <path>] [--plan] [--socket <path>] [--corral <path>] [model flags]
   corral-pi build [--data-dir <path>] [--id <id>] [--name <name>] [--profile <name> | --profile-file <path>] [--here] [--plan] [--socket <path>] [--corral <path>] [--headless] [model flags]
@@ -56,8 +57,12 @@ export async function main(argv = process.argv.slice(2), compiled = fileURLToPat
     return;
   }
   if (command === "acp-host") {
-    if (args.length !== 2 || args[0] !== "--spec" || !args[1]) throw new Error("acp-host requires --spec <absolute-private-file>");
-    await (await import("./acp/host.ts")).runAcpHost(args[1]);
+    const { values } = parseArgs({ args, options: { spec: { type: "string", multiple: true }, "profile-file": { type: "string", multiple: true } } });
+    if (values.spec?.length !== 1 || !values.spec[0] || (values["profile-file"] !== undefined &&
+        (values["profile-file"].length !== 1 || !values["profile-file"][0]))) {
+      throw new Error("acp-host requires --spec <absolute-private-file> and accepts one optional --profile-file");
+    }
+    await (await import("./acp/host.ts")).runAcpHost(values.spec[0], values["profile-file"]?.[0]);
     return;
   }
   restrictEnvironment(process.env);

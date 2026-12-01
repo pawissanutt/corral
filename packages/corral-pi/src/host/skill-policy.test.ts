@@ -6,7 +6,7 @@ import { explicitSkillPaths, readSkillPolicy } from "./skill-policy.ts";
 
 test("skill policy rejects malformed values and broad home roots without quoting the settings", () => {
   const home = join(tmpdir(), "corral-pi-home");
-  expect(readSkillPolicy(undefined, home)).toEqual({ disabled: new Set(), userDirs: [] });
+  expect(readSkillPolicy(undefined, home)).toEqual({ disabled: new Set(), userDirs: [], projectSkills: false });
   for (const [raw, error] of [
     ["secret", "skills must be a table"],
     [{ disabled: [false] }, "skills.disabled must be an array"],

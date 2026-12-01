@@ -7,7 +7,7 @@ import role from "../src/roles/build/index.ts";
 import type { RoleContext } from "../src/roles/types.ts";
 import { CorralClient } from "../src/tools/corral.ts";
 import { defineCorralTool } from "../src/tools/define.ts";
-import { writeFakeEngine } from "./support/fake-engine.ts";
+import { delegatingProfile, writeFakeEngine } from "./support/fake-engine.ts";
 
 function context(trustedCode: unknown, workspace: boolean, project = workspace ? "sample" : "", cwd = "/repo"): RoleContext {
   return {
@@ -38,7 +38,8 @@ async function attachArtifact(project: string) {
 
 test("Code retains Build tools and delegation without requiring the Build workflow", () => {
   const ctx = context(true, false);
-  const prompt = role.contract(ctx);
+  const build = ctx.build!;
+  const prompt = role.contract({ ...ctx, build: { ...build, session: { ...build.session, profile_snapshot: delegatingProfile() } } });
   expect(role.upstreamTools).toEqual(["read", "edit", "write", "grep", "find", "ls", "bash"]);
   expect(role.tools(ctx).map(tool => tool.name)).toContain("corral_todo");
   expect(prompt).toContain("Code contract");

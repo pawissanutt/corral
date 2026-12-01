@@ -3,6 +3,7 @@ import { DEFAULT_MAX_PARALLEL, type BuildSettings } from "../src/build/types.ts"
 import type { FleetRuntime } from "../src/extensions/fleet/runtime.ts";
 import { fleetTools } from "../src/extensions/fleet/tools.ts";
 import role from "../src/roles/build/index.ts";
+import { delegatingProfile } from "./support/fake-engine.ts";
 
 const defaults: BuildSettings = { exitPolicy: "review", maxParallel: DEFAULT_MAX_PARALLEL, profiles: [] };
 function contract(settings: BuildSettings, bare = false): string {
@@ -10,17 +11,18 @@ function contract(settings: BuildSettings, bare = false): string {
   return role.contract({
     identity: { store: "build", project: "sample", role: "build" }, cwd: dir, model: "parent-model",
     build: { dir, corral: "", settings, session: { version: 1, id: "B-test", name: "test", created: "", updated: "",
-      repoRoot: dir, worktree: dir, branch: "main", base: "abc", here: true, bare } },
+      repoRoot: dir, worktree: dir, branch: "main", base: "abc", here: true, bare,
+      ...(settings.delegation ? { profile_snapshot: delegatingProfile(settings.profiles) } : {}) } },
   });
 }
 
-test("a Build without delegation settings renders standard mode and the inherited default", () => {
-  const prompt = contract(defaults);
+test("Build with an empty delegation table renders standard mode and the inherited default", () => {
+  const prompt = contract({ ...defaults, delegation: { mode: "standard", routes: [] } });
   expect(prompt).toMatch(/^Mode: standard$/m);
   expect(prompt).toMatch(/^Ordered routes[^\n]*:\n- None$/m);
   expect(prompt).toMatch(/^- default: inherits /m);
   expect(prompt).toContain(`Maximum parallel children: ${DEFAULT_MAX_PARALLEL}`);
-  expect(contract({ ...defaults, delegation: { mode: "standard", routes: [] } })).toBe(prompt);
+  expect(contract(defaults)).not.toContain("Parallel children");
 });
 
 test("proactive Build guidance renders even with no configured profiles or routes", () => {

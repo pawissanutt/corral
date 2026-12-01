@@ -2,6 +2,7 @@
 // interpolate argv or echo malformed spec values (they may be credentials).
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, normalize } from "node:path";
+import { ResolvedProfileSchema, type ResolvedProfile } from "../host/resolved-profile.ts";
 
 export type AcpRole = "build" | "code" | "worker" | "reviewer" | "automation";
 export interface AcpCheckoutSpec {
@@ -29,6 +30,7 @@ export interface AcpHostSpec {
   readonly dir: string;
   readonly socket: string;
   readonly profile: string;
+  readonly profileSnapshot?: ResolvedProfile;
   readonly harness?: string;
   readonly argv: readonly string[];
   readonly options: Readonly<{ mode?: string; model?: string; effort?: string }>;
@@ -107,7 +109,7 @@ export function readProbeSpec(path: string): AcpProbeSpec {
 
 class UnavailableRole extends Error {}
 
-export function readHostSpec(path: string): AcpHostSpec {
+export function readHostSpec(path: string, profilePath?: string): AcpHostSpec {
   try {
     const v = object(readPrivateSpec(path),
       ['version','sessionId','role','cwd','dir','socket','profile','harness','argv','options','interaction','binding','checkout','instanceId','activationToken']);
@@ -148,7 +150,16 @@ export function readHostSpec(path: string): AcpHostSpec {
         ...(value.name !== undefined ? { name: text(value.name, false) } : {}),
         ...(value.corral !== undefined ? { corral: absolute(value.corral) } : {}) });
     } else if (role !== 'worker' && v.instanceId !== undefined) return bad();
-    return Object.freeze({ version: 1, sessionId, role, cwd, dir, socket, ...launcherSettings(v), interaction,
+    const settings = launcherSettings(v);
+    let profileSnapshot: ResolvedProfile | undefined;
+    if (profilePath !== undefined) {
+      if (!checkout || dirname(profilePath) !== dir || profilePath === path || profilePath === socket) return bad();
+      profileSnapshot = ResolvedProfileSchema.parse(readPrivateSpec(profilePath));
+      if (profileSnapshot.kind !== 'acp' || profileSnapshot.name !== settings.profile ||
+          (settings.harness !== undefined && profileSnapshot.harness !== settings.harness)) return bad();
+    }
+    return Object.freeze({ version: 1, sessionId, role, cwd, dir, socket, ...settings, interaction,
+      ...(profileSnapshot ? { profileSnapshot } : {}),
       ...(binding ? {binding, activationToken, instanceId} : {}), ...(checkout ? {checkout, instanceId} : {}) });
   } catch (error) {
     if (error instanceof UnavailableRole) throw error;

@@ -14,6 +14,7 @@ import { selectGuidance } from "../src/capabilities/guidance.ts";
 import { INSTALL_FILES } from "../src/host/compiled.ts";
 import { workspaceSettings } from "../src/host/config.ts";
 import { type LoadedModules, loadModules } from "../src/host/modules.ts";
+import type { ResolvedProfile } from "../src/host/resolved-profile.ts";
 import { guardedFetch, restrictEnvironment } from "../src/host/restrict.ts";
 import { HostSession } from "../src/host/session.ts";
 import { CODING_SKILL_NAMES } from "../src/roles/common/assets.ts";
@@ -21,7 +22,7 @@ import type { CapabilitySet, HostIdentity, Role } from "../src/roles/types.ts";
 import { CorralClient, sha256Hex } from "../src/tools/corral.ts";
 import { fakeCodexTransport, type FakeTransport } from "./fixtures/auth/fake-transport.ts";
 import { type FixtureInstall, buildFixtureInstall, PACKAGE_ROOT } from "./support/fixture-install.ts";
-import { type FakeEngine, writeFakeEngine } from "./support/fake-engine.ts";
+import { type FakeEngine, resolvedProfile, writeFakeEngine } from "./support/fake-engine.ts";
 import { nextEvent } from "./support/wait.ts";
 
 const STANDARD = ["context_files", "skills", "prompt_templates", "compaction", "session_export"];
@@ -101,6 +102,7 @@ interface Layout {
   readonly cwd?: string;
   readonly home?: string;
   readonly skills?: unknown;
+  readonly profile?: ResolvedProfile | null;
 }
 
 async function start(role: Role, enabled: readonly string[], guidance?: CapabilityGuidance, layout: Layout = {}): Promise<Started> {
@@ -115,10 +117,15 @@ async function start(role: Role, enabled: readonly string[], guidance?: Capabili
   const cwdForSession = layout.cwd ?? cwd;
   const roleIdentity = identity(role);
   const client = new CorralClient({ corral: corral.path, root, cwd: cwdForSession, identity: roleIdentity });
+  const { skills: legacySkills, ...settings } = guidance?.settings ?? {};
+  const skills = layout.skills ?? legacySkills;
+  const profile = layout.profile === undefined && skills !== undefined
+    ? resolvedProfile({ config: { name: "fixture", mcp: { servers: {} }, delegation: null, skills } }) : layout.profile;
   const host = await HostSession.create({
     sdk, identity: roleIdentity, cwd: cwdForSession, agentDir: join(dir, "agent"), model: "gpt-6.1-sol",
-    capabilities: layout.capabilities ?? { ...snapshot(enabled), catalog: layout.catalog ?? 1 }, ...(guidance ? { guidance } : {}), root, home: layout.home ?? home,
-    exportDir: join(dir, "sessions", "exports"), runtimeDir: dir, skills: layout.skills,
+    capabilities: layout.capabilities ?? { ...snapshot(enabled), catalog: layout.catalog ?? 1 },
+    ...(guidance ? { guidance: { ...guidance, settings } } : {}), ...(profile ? { profile } : {}), root, home: layout.home ?? home,
+    exportDir: join(dir, "sessions", "exports"), runtimeDir: dir,
     modules, client, events, network, sessionManager: sdk.SessionManager.create(cwdForSession, join(dir, "sessions")),
   });
   return { host, corral, events, transport };
@@ -155,6 +162,42 @@ function userTexts(host: HostSession): string[] {
     return message.content.flatMap((part) => (part.type === "text" ? [part.text] : []));
   });
 }
+
+test("a configless worker does not discover repository skills or delegate, but still loads project text and built-in skills", async () => {
+  for (const profile of [null, resolvedProfile(),
+    resolvedProfile({ config: { name: "empty", mcp: { servers: {} }, delegation: null } }),
+    resolvedProfile({ config: { name: "off", mcp: { servers: {} }, delegation: null, skills: { enabled: false } } }),
+  ]) {
+    const settings = workspaceSettings(root, "worker", undefined, {});
+    const started = await start("worker", settings.capabilities.enabled, settings.guidance, { profile });
+    try {
+      await started.host.session.bindExtensions({});
+      const found = loaded(started.host);
+      expect(found.skills).toEqual(["corral-plan", "corral-worker", "corral-diagrams", ...CODING_SKILL_NAMES].sort());
+      expect(found.context).toContain(join(cwd, "AGENTS.md"));
+      const tools = started.host.session.getActiveToolNames();
+      for (const name of ["task", "agent_wait", "agent_cancel"]) expect(tools).not.toContain(name);
+    } finally { await started.host.close(); }
+  }
+});
+
+test("a worker with an empty delegation table can run task with the default explore child", async () => {
+  const profile = resolvedProfile({ config: { name: "delegate", mcp: { servers: {} }, delegation: {
+    children: [], default_child: null, review_child: null, mode: "standard", routes: [],
+  } } });
+  const settings = workspaceSettings(root, "worker", undefined, {});
+  const started = await start("worker", settings.capabilities.enabled, settings.guidance, { profile });
+  try {
+    await bind(started);
+    const tools = started.host.session.getActiveToolNames();
+    for (const name of ["task", "agent_wait", "agent_cancel"]) expect(tools).toContain(name);
+    const task = started.host.session.getToolDefinition("task");
+    const result = await task?.execute("explore-default", {
+      agents: [{ id: "scan", title: "Scan", kind: "explore", profile: "default", brief: "scan fixture", owns: [] }],
+    }, undefined, undefined, {} as never);
+    expect(result?.details).toMatchObject({ children: [{ id: "scan", kind: "explore", profile: "default" }] });
+  } finally { await started.host.close(); }
+});
 
 test("every role loads home skills, trusted project text and templates, never ambient .pi resources", async () => {
   // Given standard guidance with project-text trust for the worker and reviewer in the project
@@ -239,7 +282,7 @@ test("Build invokes bundled skills ahead of a trusted project impostor", async (
   skill(join(repo, ".agents/skills"), "build-project-skill");
   const { capabilities, guidance } = workspaceSettings(root, "build", undefined, {});
   // This fixture has no persisted Build session to checkpoint.
-  const started = await start("build", capabilities.enabled.filter(name => name !== "checkpoints"), guidance, { cwd: repo });
+  const started = await start("build", capabilities.enabled.filter(name => name !== "checkpoints"), guidance, { cwd: repo, skills: {} });
   try {
     await bind(started);
     expect(loaded(started.host).skills).toEqual(["build-project-skill", "corral-diagrams", ...CODING_SKILL_NAMES].sort());
@@ -298,7 +341,7 @@ test("home and repository skills never replace the role's packaged skill, before
 test("the PM's selected project text follows its trust decision and directory settings", () => {
   // Given the PM at the workspace root with its project checkout, trusted or not:
   const select = (settings: CapabilityGuidance["settings"], projectText: boolean) =>
-    selectGuidance({ cwd: root, root, home, agentDir: join(work, "agent"), capabilities: snapshot(STANDARD),
+    selectGuidance({ cwd: root, root, home, agentDir: join(work, "agent"), capabilities: snapshot(STANDARD), projectSkills: true,
       guidance: { settings, projectText, projectDir: cwd } });
   const trusted = select(HOME_DIRS, true);
   const untrusted = select(HOME_DIRS, false);
@@ -317,7 +360,8 @@ test("a role's directory settings add or disable home directories and the skills
   // Given one role that replaces the home skills directory, one with no home directories and
   // one whose skills are off:
   const select = (enabled: readonly string[], settings: CapabilityGuidance["settings"]) =>
-    selectGuidance({ cwd, root, home, agentDir: join(work, "agent"), capabilities: snapshot(enabled), guidance: { settings, projectText: true } });
+    selectGuidance({ cwd, root, home, agentDir: join(work, "agent"), capabilities: snapshot(enabled), projectSkills: true,
+      guidance: { settings, projectText: true } });
   const added = select(STANDARD, { ...HOME_DIRS, skills: { user_dirs: [team, "~/missing-dir"] } });
   const none = select(STANDARD, { skills: { user_dirs: [] }, prompt_templates: { user_dirs: [] } });
   const off = select(STANDARD.filter((key) => key !== "skills"), HOME_DIRS);
@@ -437,8 +481,8 @@ test("profile skill policy applies to new runtimes and hides disabled winners an
   skill(join(project, ".agents/skills"), "project-policy-skill");
   const configured = { user_dirs: ["~/explicit-skills"],
     disabled: ["debugging", "corral-diagrams", "project-policy-skill", "corral-worker", "0b101", "merge-name"] };
-  const { capabilities, guidance, skills } = workspaceSettings(root, "worker", undefined, { skills: configured });
-  const old = await start("worker", capabilities.enabled, guidance, { cwd: project, capabilities, skills });
+  const { capabilities, guidance } = workspaceSettings(root, "worker", undefined, {});
+  const old = await start("worker", capabilities.enabled, guidance, { cwd: project, capabilities, skills: configured });
   try {
     await bind(old);
     expect(loaded(old.host).skills).toEqual([

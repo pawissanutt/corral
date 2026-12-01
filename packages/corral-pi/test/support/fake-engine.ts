@@ -1,10 +1,19 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ResolvedProfile } from "../../src/host/resolved-profile.ts";
+import type { BuildProfile } from "../../src/build/types.ts";
 
 export function resolvedProfile(overrides: Partial<ResolvedProfile> = {}): ResolvedProfile {
   return { v: 1, name: "demo", extends: null, harness: "pi", kind: "pi", model: null, effort: null, mode: null,
     args: [], fallback: null, service_tier: null, description: null, config: null, digest: "1".repeat(64), ...overrides };
+}
+
+export function delegatingProfile(profiles: readonly BuildProfile[] = []): ResolvedProfile {
+  return resolvedProfile({ config: { name: "fixture", mcp: { servers: {} }, delegation: {
+    children: profiles.map(({ name, model, effort, serviceTier, description }) => ({ name, model,
+      effort: effort ?? null, service_tier: serviceTier ?? null, description: description ?? null })),
+    default_child: null, review_child: null, mode: "standard", routes: [],
+  } } });
 }
 
 /** Offline config-only CLI fixture; project policy stays live across gate and landing checks. */

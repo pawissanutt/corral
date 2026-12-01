@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join, relative, resolve, sep } from "node:path";
 import type * as Sdk from "@earendil-works/pi-coding-agent";
 import type { ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { BashRuleSettings } from "../../capabilities/bash-rules.ts";
 import { assertApiEffort } from "../../host/api-providers.ts";
 import { codexFailureCopyFromText } from "../../host/codex-failure-copy.ts";
 import { AGENT_JOURNAL_MAX, AGENT_MESSAGE_MAX, AGENT_SEND_BUDGET, MAX_CHILDREN_PER_CALL, MAX_PARALLEL_LIMIT,
@@ -36,6 +37,7 @@ export interface FleetOptions {
   readonly localTools: readonly ToolDefinition[];
   readonly hostedTools?: ChildHostedTools;
   readonly shellRefusal?: (command: string) => string | undefined;
+  readonly bashRules?: BashRuleSettings;
   readonly changed: () => void;
   readonly deliverToParent: (text: string) => void | Promise<void>;
   readonly now?: () => number;

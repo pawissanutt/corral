@@ -14,7 +14,7 @@ import { CorralClient } from "../src/tools/corral.ts";
 import { fixtureTransport } from "./fixtures/auth/index.ts";
 import { requestBody } from "./fixtures/auth/fake-transport.ts";
 import { buildFixtureInstall } from "./support/fixture-install.ts";
-import { writeFakeEngine } from "./support/fake-engine.ts";
+import { delegatingProfile, writeFakeEngine } from "./support/fake-engine.ts";
 import { nextEvent } from "./support/wait.ts";
 import { RecordingTerminal } from "./support/panel-terminal.ts";
 import { workerRole } from "../src/roles/worker/index.ts";
@@ -46,7 +46,7 @@ test("an old full snapshot cannot run oracle; bound task explore works across re
     const client = new CorralClient({ corral: corral.path, root: cwd, cwd, identity });
     host = await HostSession.create({ sdk, identity, cwd, agentDir: join(cwd, "agent"), model: "gpt-6.1-sol", modules: { ...modules, role: workerRole(PACKAGE_ROOT) },
       client, events, network, capabilities: { catalog: 7, digest: "a".repeat(64), preset: "full", enabled: ["subagents", "oracle"] },
-      childProfiles: [{ name: "scout", model: "openai-codex/gpt-6-luna", serviceTier: "priority" }],
+      profile: delegatingProfile([{ name: "scout", model: "openai-codex/gpt-6-luna", serviceTier: "priority" }]),
       guidance: { projectText: false, settings: { subagents: { max_parallel: 3, max_turns: 12, timeout_secs: 30 },
         oracle: { model: "gpt-6.1-sol", timeout_secs: 30 } } },
       sessionDir: join(cwd, "agent"), sessionManager: sdk.SessionManager.create(cwd, join(cwd, "sessions")),
@@ -170,7 +170,7 @@ test("bound worker task slices finish their local lifecycle before collection", 
     const events = new EventLog();
     const client = new CorralClient({ corral: writeFakeEngine(repo).path, root: repo, cwd, identity });
     host = await HostSession.create({ sdk, identity, cwd, agentDir: join(cwd, "agent"), model: "gpt-6.1-sol",
-      childProfiles: [{ name: "fixture", model: "openai-codex/gpt-6.1-sol" }],
+      profile: delegatingProfile([{ name: "fixture", model: "openai-codex/gpt-6.1-sol" }]),
       modules: { ...modules, role: workerRole(PACKAGE_ROOT) }, ui: "plain", client, events, network,
       capabilities: { catalog: 7, digest: "a".repeat(64), preset: "full", enabled: ["fleet"] },
       guidance: { projectText: false, settings: {} },

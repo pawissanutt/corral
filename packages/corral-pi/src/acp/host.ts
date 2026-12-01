@@ -21,8 +21,8 @@ function unavailable(reason: string): never {
 }
 
 /** Run one owned ACP child behind a private v2 bridge until it is stopped or lost. */
-export async function runAcpHost(specPath: string): Promise<void> {
-  const spec = readHostSpec(specPath);
+export async function runAcpHost(specPath: string, profilePath?: string): Promise<void> {
+  const spec = readHostSpec(specPath, profilePath);
   // A bound worker is a trusted local harness, not a sandbox. The spec reader
   // rejects other task roles and binding on attended Build/Code.
   const binding = spec.binding;

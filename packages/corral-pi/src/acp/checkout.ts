@@ -46,7 +46,7 @@ export async function prepareAcpCheckout(spec: AcpHostSpec) {
     const source = checkSource();
     const launch = { repoRoot: cwd, workspaceRoot: checkout.workspace, project: checkout.project,
       name: checkout.name, here: checkout.here, ...(role === "code" ? { trustedCode: true as const } : {}) };
-    const draft = createSessionRecord(launch, source, sessionId);
+    const draft = createSessionRecord(launch, source, sessionId, spec.profileSnapshot);
     const save = (prepared: Pick<BuildSessionRecord, "worktree" | "branch" | "base">) => {
       saveFreshSession(spec.dir, { ...draft, ...prepared, repository: true, harness: "acp",
         harnessProfile: spec.profile, role, pid: process.pid, socket: spec.socket, instanceId, cwd: prepared.worktree });

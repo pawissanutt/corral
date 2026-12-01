@@ -3,6 +3,7 @@ import { chmodSync, closeSync, constants, fsyncSync, linkSync, mkdirSync, openSy
 import { isAbsolute, join } from "node:path";
 import type { BuildLaunch, BuildSessionRecord } from "./types.ts";
 import { isProviderId } from "../auth/providers.ts";
+import type { ResolvedProfile } from "../host/resolved-profile.ts";
 
 export function validateBuildId(id: string): void {
   if (!/^B-[a-z0-9]{1,32}$/.test(id)) throw new Error("Invalid build session id");
@@ -14,7 +15,7 @@ export function sessionDir(dataRoot: string, id: string): string {
 }
 
 export function createSessionRecord(launch: Pick<BuildLaunch, "repoRoot" | "name" | "here" | "bare" | "trustedCode" | "project" | "workspaceRoot">,
-  worktree: Pick<BuildSessionRecord, "worktree" | "branch" | "base">, id?: string): BuildSessionRecord {
+  worktree: Pick<BuildSessionRecord, "worktree" | "branch" | "base">, id?: string, profile?: ResolvedProfile): BuildSessionRecord {
   const now = new Date();
   id ??= `B-${now.getTime().toString(36)}${randomInt(36 * 36).toString(36).padStart(2, "0")}`;
   validateBuildId(id);
@@ -23,12 +24,13 @@ export function createSessionRecord(launch: Pick<BuildLaunch, "repoRoot" | "name
   return { version: 1, id, name, ...(title ? { title } : {}), created: now.toISOString(), updated: now.toISOString(),
     repoRoot: launch.repoRoot, ...worktree, here: launch.here, ...(launch.bare ? { bare: true } : {}),
     ...(launch.trustedCode ? { trustedCode: true } : {}),
-    ...(launch.project ? { project: launch.project } : {}), ...(launch.workspaceRoot ? { workspaceRoot: launch.workspaceRoot } : {}) };
+    ...(launch.project ? { project: launch.project } : {}), ...(launch.workspaceRoot ? { workspaceRoot: launch.workspaceRoot } : {}),
+    ...(profile ? { profile_snapshot: profile, profile: profile.name, profile_digest: profile.digest } : {}) };
 }
 
 export function createSession(launch: BuildLaunch, worktree: Pick<BuildSessionRecord, "worktree" | "branch" | "base">,
   id?: string): BuildSessionRecord {
-  return { ...createSessionRecord(launch, worktree, id), route: {
+  return { ...createSessionRecord(launch, worktree, id, launch.profile), route: {
     provider: launch.provider, model: launch.model, effort: launch.effort, aws: launch.aws, fallback: launch.fallback,
     ...(launch.noFallback ? { noFallback: true } : {}),
   } };

@@ -17,6 +17,7 @@ import { loadModules } from "../src/host/modules.ts";
 import { guardedFetch } from "../src/host/restrict.ts";
 import { CorralClient } from "../src/tools/corral.ts";
 import { buildFixtureInstall } from "./support/fixture-install.ts";
+import { delegatingProfile } from "./support/fake-engine.ts";
 import { fixtureTransport } from "./fixtures/auth/index.ts";
 import { OAUTH, anthropic, fakeSdk, resetSdkFixture, textReply, user } from "./support/claude-sdk-fixture.ts";
 import type { BuildContext } from "../src/build/types.ts";
@@ -425,6 +426,7 @@ async function residentHost() {
     host = await HostSession.create({ sdk, identity, cwd: work, agentDir: join(work, "agent"), model: "gpt-6.1-sol", modules,
       client, events: new EventLog(), network: guardedFetch(transport, undefined, "openai-codex"), ui: "plain",
       capabilities: { catalog: 7, digest: "a".repeat(64), preset: "full", enabled: ["subagents"] },
+      profile: delegatingProfile(),
       guidance: { projectText: false, settings: { subagents: { max_parallel: 1, max_turns: 1, timeout_secs: 30 } } },
       sessionManager: sdk.SessionManager.create(work, join(work, "sessions")) });
     await host.session.bindExtensions({});

@@ -54,7 +54,6 @@ export interface HostConfig {
   readonly provider?: ProviderId;
   readonly profile?: ResolvedProfile;
   readonly startupFlags?: ModelFlags;
-  readonly skills?: unknown;
   readonly fallback?: readonly ModelChoice[];
   readonly noFallback?: boolean;
   readonly fallbackPolicy?: FallbackSettings;
@@ -202,7 +201,7 @@ export function workspaceSettings(_root: string, role: keyof typeof ABILITIES, r
   const capabilities: HostCapabilities = {
     catalog: 10, enabled, ...(hosted ? { hosted_tools: hosted } : {}), ...(web ? { web } : {}), ...(mcp ? { mcp } : {}), ...(local ? { llama_cpp: local } : {}),
   };
-  return { capabilities, guidance, todo: enabled.includes("todo"), fallbackPolicy, skills: raw.skills };
+  return { capabilities, guidance, todo: enabled.includes("todo"), fallbackPolicy };
 }
 
 export function sessionSocket(dir: string, env: NodeJS.ProcessEnv): string {

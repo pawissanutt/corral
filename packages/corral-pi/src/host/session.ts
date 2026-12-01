@@ -64,7 +64,7 @@ import { BridgeRefusal, type AnswerInput, type RewindInput, type SessionInput, t
   type WorkerReminder } from "../bridge/protocol.ts";
 import { listRewinds, parseRewindCommand, recordRewind, restoreRewind, rewindPoint } from "./rewind.ts";
 import type { HostIdentity, RoleContext } from "../roles/types.ts";
-import { LIVE_CHILD_STATES, type BuildContext, type BuildProfile, type ChildSnapshot, type FleetSnapshot } from "../build/types.ts";
+import { LIVE_CHILD_STATES, type BuildContext, type ChildSnapshot, type FleetSnapshot } from "../build/types.ts";
 import { createBuildControls, type BuildControls } from "../build/host-controls.ts";
 import { readBuildSettings } from "../build/settings.ts";
 import type { ResolvedProfile } from "./resolved-profile.ts";
@@ -189,11 +189,9 @@ export interface HostSessionOptions {
   readonly capabilities?: HostCapabilities;
   /** The snapshot's settings and project-text trust; absent loads no optional guidance. */
   readonly guidance?: CapabilityGuidance;
-  readonly skills?: unknown;
   /** The corral workspace root, the outermost directory whose context files may load. */
   readonly root?: string;
   /** Named child profiles for worker and assistant sessions; Build sessions use their own. */
-  readonly childProfiles?: readonly BuildProfile[];
   /** Where `~/` in a `user_dirs` entry points; absent means the user's home directory. */
   readonly home?: string;
   /** The private directory `/corral-export` writes into; absent disables the command. */
@@ -613,6 +611,11 @@ export class HostSession {
       queuedInputChange: (id, change) => change === "drain"
         ? this.activityInputs.claim(id) : this.activityInputs.finish(id, "failed"),
     });
+    try {
+      this.controls = parseControls(options.identity.role, options.capabilities?.enabled ?? [], options.guidance?.settings);
+    } catch (error) {
+      throw new Error(`module_invalid: ${error instanceof Error ? error.message : error}`);
+    }
     const childPolicy = childFallbackPolicy(options.fallbackPolicy, options.noFallback);
     const childHosted = (child: { kind: "slice" | "review" | "explore"; owns: readonly string[] }) => this.hostedTools(child);
     const launchModel = options.build?.session.route ?? options.parentLaunch ?? options.workerLaunch
@@ -620,10 +623,11 @@ export class HostSession {
     const parent = { ...launchModel, model: launchModel.model.startsWith(`${launchModel.provider}/`)
       ? launchModel.model.slice(launchModel.provider.length + 1) : launchModel.model };
     const fleetSettings = boundFleetSettings(options.identity.role, options.capabilities?.enabled ?? [], options.guidance?.settings);
-    const profileDelegation = !options.build && options.profile && fleetSettings.allowedKinds.length
+    const allowedKinds = options.profile?.config?.delegation != null ? fleetSettings.allowedKinds : [];
+    const profileDelegation = !options.build && allowedKinds.length
       ? readBuildSettings({ workspaceRoot: options.client.workspaceRoot }, options.profile, parent) : undefined;
-    const childProfiles = profileDelegation?.profiles ?? options.childProfiles ?? [];
-    const childDelegation = { allowedKinds: fleetSettings.allowedKinds, profiles: childProfiles,
+    const childProfiles = profileDelegation?.profiles ?? [];
+    const childDelegation = { allowedKinds, profiles: childProfiles,
       delegation: profileDelegation?.delegation, defaultChild: profileDelegation?.defaultChild };
     const research = options.capabilities?.enabled.includes("subagents")
       ? { settings: ExploreSettingsSchema.parse(options.guidance?.settings.subagents) } : undefined;
@@ -646,7 +650,7 @@ export class HostSession {
         const result = await this.submitAutomated(text);
         if (result.disposition === "rejected") throw new Error(`Fleet parent delivery rejected: ${result.reason}`);
       },
-      shellRefusal: options.modules.role.shellRefusal, changed: () => this.fleetChanged(), retained,
+      shellRefusal: options.modules.role.shellRefusal, bashRules: this.controls.bashRules, changed: () => this.fleetChanged(), retained,
       finishReady: source => this.remoteActionsReady && !this.open && this.session.isIdle && !this.admissions.size
         && !this.session.agent.getQueuedMessages().length && (source === "owner" || !this.currentWaits().some(wait => wait.kind !== "owner")),
       ...(childPolicy ? { fallbackPolicy: childPolicy } : {}),
@@ -732,7 +736,7 @@ export class HostSession {
       model: options.model, registerCapability,
       todo: options.capabilities ? options.capabilities.enabled.includes("todo") : options.todo === true,
       ...(childProfiles.length ? { childProfiles } : {}),
-      ...(!options.build && fleetSettings.allowedKinds.length ? { childDelegation } : {}),
+      ...(!options.build && allowedKinds.length ? { childDelegation } : {}),
       ...(options.capabilities ? { capabilities: options.capabilities } : {}),
       ...(options.build ? { build: options.build } : {}),
       ...(options.guidance?.settings.lsp ? { lspSettings: options.guidance.settings.lsp } : {}),
@@ -810,14 +814,14 @@ export class HostSession {
             defaultChild: childDelegation.defaultChild } },
         // A bound worker's launch cwd is authoritative, including reruns and adopted checkouts.
         buildWorktree: options.identity.role === "worker" && !!options.identity.task,
-        assetRoot: options.modules.assetRoot, agentDir: options.agentDir, bound: true, allowedKinds: fleetSettings.allowedKinds,
+        assetRoot: options.modules.assetRoot, agentDir: options.agentDir, bound: true, allowedKinds,
         requireTaskProfile: options.identity.role === "worker",
         maxTurns: fleetSettings.maxTurns, timeoutSecs: fleetSettings.timeoutSecs,
         research,
         hostedTools: childHosted,
         get parentLoadout() { return host.loadout; },
         get localTools() { return host.childLocalTools(); },
-        shellRefusal: options.modules.role.shellRefusal,
+        shellRefusal: options.modules.role.shellRefusal, bashRules: this.controls.bashRules,
         changed: () => this.fleetChanged(), record, retained,
         ...(childPolicy ? { fallbackPolicy: childPolicy } : {}),
         onChildFallback: ({ child, from, model }) => {
@@ -909,7 +913,7 @@ export class HostSession {
       ...(this.jobs ? jobTools(this.jobs, true, this.commands, this.inputWake).filter(tool => tool.name !== "bash" || role.upstreamTools.includes("bash")) : []),
       ...(browser ? browserTools(browser, { cwd: options.cwd, registerCapability }) : [])];
     if (this.buildControls) this.localTools = [...this.localTools, ...this.buildControls.tools];
-    if (this.fleet) this.localTools = [...this.localTools, ...fleetTools(this.fleet, fleetSettings.allowedKinds, this.inputWake)];
+    if (this.fleet) this.localTools = [...this.localTools, ...fleetTools(this.fleet, allowedKinds, this.inputWake)];
     const local = this.localTools.map((tool) => tool.name);
     const mcp = options.capabilities?.enabled.includes("mcp.enabled") === true;
     if (mcp !== (options.capabilities?.mcp !== undefined)) {
@@ -931,11 +935,6 @@ export class HostSession {
       steeringMode: "all",
       followUpMode: "all",
     };
-    try {
-      this.controls = parseControls(options.identity.role, options.capabilities?.enabled ?? [], options.guidance?.settings);
-    } catch (error) {
-      throw new Error(`module_invalid: ${error instanceof Error ? error.message : error}`);
-    }
     // Recovery attributes a lost hook only through this record, so it precedes every launch.
     this.hooks = this.controls.hooks && new Hooks(this.controls.hooks, {
       cwd: options.cwd,
@@ -1216,10 +1215,11 @@ export class HostSession {
     const factory: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
       const settingsManager = sdk.SettingsManager.inMemory(host.settings);
       const home = options.home ?? homedir();
-      const skillPolicy = host.settings.enableSkillCommands && options.skills !== undefined ? readSkillPolicy(options.skills, home) : undefined;
+      const skillConfig = options.profile?.config?.skills;
+      const skillPolicy = host.settings.enableSkillCommands && skillConfig !== undefined ? readSkillPolicy(skillConfig, home) : undefined;
       const configuredSkillPaths = skillPolicy ? explicitSkillPaths(skillPolicy.userDirs) : [];
       const guidance = selectGuidance({
-        cwd, agentDir, root: options.root ?? cwd, home,
+        cwd, agentDir, root: options.root ?? cwd, home, projectSkills: skillPolicy?.projectSkills,
         ...(options.capabilities ? { capabilities: options.capabilities } : {}),
         ...(options.guidance ? { guidance: options.guidance } : {}),
       });

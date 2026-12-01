@@ -14,7 +14,7 @@ import { verifyBuild } from "../src/build/gate.ts";
 import { saveSession, sessionDir } from "../src/build/session-store.ts";
 import { prepareWorktree } from "../src/build/worktree.ts";
 import { buildWriterLease } from "../src/host/build-writer.ts";
-import { writeConfigEngine } from "./support/fake-engine.ts";
+import { delegatingProfile, writeConfigEngine } from "./support/fake-engine.ts";
 import { within } from "./support/wait.ts";
 import type { BuildContext, ChildSnapshot, ExitPolicy, ExitRecord, FleetSnapshot } from "../src/build/types.ts";
 
@@ -375,7 +375,8 @@ exec ${JSON.stringify(f.configEngine)} "$@"
 
 test("the repair limit survives resume and all reviewer launch calls until the owner chooses Iterate", async () => {
   const f = fixture({ policy: "review" });
-  const context = { ...f.ctx, dir: sessionDir(f.ctx.dir, f.ctx.session.id) };
+  const context = { ...f.ctx, dir: sessionDir(f.ctx.dir, f.ctx.session.id),
+    session: { ...f.ctx.session, profile_snapshot: delegatingProfile() } };
   saveSession(f.ctx.dir, context.session);
   writeFileSync(join(f.ctx.dir, ".corral-next", "corral.toml"), '[projects.app]\nbase = "main"\n');
   const options = { context, git: f.run, fleet: () => fleet };

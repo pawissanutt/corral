@@ -168,6 +168,8 @@ struct Checkout<'a> {
     name: Option<&'a str>,
     here: bool,
     corral: &'a Path,
+    #[serde(skip)]
+    profile_file: &'a Path,
 }
 
 fn spec_text(value: &str) -> bool {
@@ -326,6 +328,24 @@ fn start_interactive(
         );
     }
     let instance_id = random_hex::<16>()?;
+    let profile = config.resolve_profile(launch.harness_profile)?;
+    // Nonsecret durable intent + exclusive reservation consumption. Do not
+    // erase it on error: a child may have prepared a checkout before failing.
+    let intent = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(dir.join("acp-launch.json"))
+        .context("consume private ACP build reservation")?;
+    serde_json::to_writer(
+        &intent,
+        &json!({"version": 1, "session_id": launch.id, "role": role,
+        "instance_id": instance_id, "profile": launch.harness_profile, "cwd": cwd, "here": launch.here}),
+    )?;
+    intent.sync_all()?;
+    let profile_file = crate::write_profile_file(&dir, &profile)?;
+    File::open(&dir)?.sync_all()?;
+
     let spec = HostSpec {
         version: 1,
         session_id: launch.id,
@@ -345,26 +365,11 @@ fn start_interactive(
             name: launch.name.filter(|name| !name.trim().is_empty()),
             here: launch.here,
             corral: &corral,
+            profile_file: &profile_file,
         }),
         binding: None,
         activation_token: None,
     };
-    // Nonsecret durable intent + exclusive reservation consumption. Do not
-    // erase it on error: a child may have prepared a checkout before failing.
-    let intent = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(dir.join("acp-launch.json"))
-        .context("consume private ACP build reservation")?;
-    serde_json::to_writer(
-        &intent,
-        &json!({"version": 1, "session_id": launch.id, "role": role,
-        "instance_id": instance_id, "profile": launch.harness_profile, "cwd": cwd, "here": launch.here}),
-    )?;
-    intent.sync_all()?;
-    File::open(&dir)?.sync_all()?;
-
     let mut command = Command::new(host);
     command
         .current_dir(&cwd)
@@ -434,9 +439,11 @@ fn launch_host(
         .set_permissions(fs::Permissions::from_mode(0o600))?;
     serde_json::to_writer(temp.as_file(), spec)
         .map_err(|_| anyhow!("could not encode ACP host specification"))?;
+    command.args(["acp-host", "--spec"]).arg(temp.path());
+    if let Some(checkout) = &spec.checkout {
+        command.arg("--profile-file").arg(checkout.profile_file);
+    }
     command
-        .args(["acp-host", "--spec"])
-        .arg(temp.path())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());

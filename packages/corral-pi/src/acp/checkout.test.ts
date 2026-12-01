@@ -5,9 +5,39 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BridgeRefusal } from "../bridge/protocol.ts";
+import { loadSession } from "../build/session-store.ts";
 import { RemoteRegistry } from "../host/remote/registry.ts";
+import { resolvedProfile } from "../../test/support/fake-engine.ts";
 import { pinAcpChanges } from "./changes.ts";
 import { acpCheckoutChanges, prepareAcpCheckout } from "./checkout.ts";
+import { readHostSpec } from "./spec.ts";
+
+test("an ACP Build record retains the resolved profile and digest it started with", async () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "acp-profile-record-"));
+  const id = "B-profile", cwd = join(root, "checkout"), dir = join(root, "build", id);
+  let checkout: Awaited<ReturnType<typeof prepareAcpCheckout>> | undefined;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    mkdirSync(cwd);
+    execFileSync("git", ["init", "-q"], { cwd });
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"], { cwd });
+    const profile = resolvedProfile({ name: "fixture", kind: "acp", harness: "peer", model: "defined", effort: "high" });
+    const profilePath = join(dir, "profile.json"), specPath = join(dir, "spec.json");
+    writeFileSync(profilePath, JSON.stringify(profile), { mode: 0o600 });
+    writeFileSync(specPath, JSON.stringify({ version: 1, sessionId: id, instanceId: "test-profile", role: "build", cwd, dir,
+      socket: join(dir, "socket"), profile: profile.name, harness: profile.harness, argv: ["unused"],
+      options: { model: "override" }, interaction: "attended", checkout: { workspace: root, here: true },
+    }), { mode: 0o600 });
+    checkout = await prepareAcpCheckout(readHostSpec(specPath, profilePath));
+    const record = loadSession(root, id);
+    assert.equal(record.profile, profile.name);
+    assert.equal(record.profile_digest, profile.digest);
+    assert.deepEqual(record.profile_snapshot, profile);
+  } finally {
+    checkout?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("ACP refuses a patch when the checkout is replaced during the read", { skip: process.platform !== "linux" }, async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "acp-checkout-read-"));

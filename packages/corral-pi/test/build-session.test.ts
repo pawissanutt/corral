@@ -26,7 +26,7 @@ import { buildRole } from "../src/roles/build/index.ts";
 import { CorralClient } from "../src/tools/corral.ts";
 import type { BuildEntry } from "../src/ui/build/build-entries.ts";
 import { fixtureTransport } from "./fixtures/auth/index.ts";
-import { writeConfigEngine } from "./support/fake-engine.ts";
+import { delegatingProfile, writeConfigEngine } from "./support/fake-engine.ts";
 import { buildFixtureInstall, PACKAGE_ROOT } from "./support/fixture-install.ts";
 import { connect, type TestClient } from "./support/bridge-client.ts";
 import { launch } from "./support/pi-process.ts";
@@ -53,7 +53,8 @@ function fixture(root: string, exit?: ExitRecord, workspace = false, bare = fals
   const context: BuildContext = { dir: sessionDir(root, "B-test"), corral,
     settings: { maxParallel: 2, exitPolicy: binding ? "review" : "none", profiles: [] },
     session: { version: 1, id: "B-test", name: "test", created: now, updated: now, repoRoot: root, worktree: root,
-      here: true, branch: "build/test", base: workspace ? "base" : null, ...(workspace ? { workspaceRoot: root, project: "app" } : {}),
+      profile_snapshot: delegatingProfile(), here: true, branch: "build/test", base: workspace ? "base" : null,
+      ...(workspace ? { workspaceRoot: root, project: "app" } : {}),
       ...(bare ? { bare: true, repository: false } : {}), ...(exit ? { exit } : {}), ...(binding ? { repoRoot: binding.repo, here: false, ...binding.checkout } : {}) } };
   saveSession(root, context.session);
   if (workspace) {
@@ -471,8 +472,11 @@ test("the real build entry binds and advertises all build tools without creating
   git("-c", "user.name=Build Test", "-c", "user.email=build@example.test", "commit", "--allow-empty", "-m", "base");
   const data = join(work, "data");
   const socket = join(work, "build.sock");
-  const child = launch(assets.dir, ["build", "--here", "--model", "openai-codex/gpt-6.1-sol", "--data-dir", data, "--socket", socket,
-    "--corral", "/unused/corral"], repo,
+  const profile = { ...delegatingProfile(), model: "openai-codex/gpt-6-luna", effort: "low" };
+  const profileFile = join(work, "profile.json");
+  writeFileSync(profileFile, JSON.stringify(profile), { mode: 0o600 });
+  const child = launch(assets.dir, ["build", "--here", "--profile-file", profileFile, "--model", "openai-codex/gpt-6.1-sol", "--effort", "high",
+    "--data-dir", data, "--socket", socket, "--corral", "/unused/corral"], repo,
     { PATH: process.env.PATH, HOME: work, TMPDIR: work, XDG_DATA_HOME: data });
   let client: TestClient | undefined;
   try {
@@ -497,7 +501,10 @@ test("the real build entry binds and advertises all build tools without creating
     expect(await call("resume")).toEqual({ paused: false });
     await child.output(/turn 1 ended/);
     const record = JSON.parse(readFileSync(join(sessionDir(data, id), "session.json"), "utf8"));
-    expect(record).toMatchObject({ id, role: "build", sessionFile: hello.session_file, paused: false, held_input: [] });
+    expect(record).toMatchObject({ id, role: "build", sessionFile: hello.session_file, paused: false, held_input: [],
+      profile: profile.name, profile_digest: profile.digest, profile_snapshot: profile,
+      route: { provider: "openai-codex", model: "openai-codex/gpt-6.1-sol", effort: "high" },
+    });
     expect(readFileSync(record.sessionFile, "utf8")).toContain("Reply only BUILD_BOUND.");
     expect(await call("shutdown")).toEqual({ shutting_down: true });
     expect(await within(child.exit, 10_000, "build shutdown")).toBe(0);

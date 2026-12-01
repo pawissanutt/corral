@@ -6,6 +6,7 @@ import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core"
 import type { ExtensionAPI, ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { ChildQuestion, ChildSpec, ChildUsage, ReviewVerdict } from "../../build/types.ts";
 import { isApiProvider, isProviderId } from "../../auth/providers.ts";
+import { decideBash, type BashRuleSettings } from "../../capabilities/bash-rules.ts";
 import { assertApiEffort } from "../../host/api-providers.ts";
 import { childFallbackPolicy, type FallbackSettings } from "../../host/fallback-settings.ts";
 import { installChildFallback } from "../../host/model-selection.ts";
@@ -79,6 +80,7 @@ export interface SdkRunnerOptions {
   readonly hostedTools?: ChildHostedTools;
   readonly managedCommands?: () => { jobs: JobRuntime; commands: Commands } | undefined;
   readonly shellRefusal?: (command: string) => string | undefined;
+  readonly bashRules?: BashRuleSettings;
   /** Bound children intersect their fixed ceiling with the parent's enabled capabilities. */
   readonly parentLoadout?: readonly string[];
   readonly writeRefusal?: (path: string) => string | undefined;
@@ -430,6 +432,14 @@ export function createSdkRunner(options: SdkRunnerOptions): ChildRunner {
               reason = typeof command !== "string" ? "Shell tools require a command"
                 : kind === "review" && !reviewCommand(command) ? "Review children can run only read-only Git commands"
                 : options.shellRefusal?.(command) ?? (gitWrite(command) ? "Build children cannot run Git write commands" : undefined);
+              if (reason === undefined && typeof command === "string" && options.bashRules) {
+                const decision = decideBash(command, options.bashRules);
+                if (decision.action === "deny") {
+                  reason = `Parent bash rule ${JSON.stringify(decision.rule ?? "default deny")} denies ${JSON.stringify(decision.segment ?? command)}; nothing ran`;
+                } else if (decision.action === "ask") {
+                  reason = "The parent's bash rules require owner approval; nothing ran. Ask the parent to handle this command.";
+                }
+              }
             }
             if (reason) return { block: true, reason };
             if (event.toolName !== "eval_js") toolCalls++;

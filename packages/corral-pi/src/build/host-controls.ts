@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import type { ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { FleetRuntime, type FleetOptions } from "../extensions/fleet/runtime.ts";
+import { BUILD_CHILD_KINDS } from "../extensions/fleet/settings.ts";
 import { fleetTools } from "../extensions/fleet/tools.ts";
 import type { InputWake } from "../extensions/input-wake.ts";
 import { createSdkRunner, type ChildRunner, type SdkRunnerOptions } from "../extensions/fleet/child.ts";
@@ -93,18 +94,21 @@ export function createBuildControls(options: BuildControlsOptions): BuildControl
   const trustedCode = context.session.trustedCode === true;
   const workspaceProject = !!session.workspaceRoot && !!session.project;
   const board = context.session.bare || (trustedCode && !workspaceProject) ? undefined : createBoard({ context, run, tmpDir: join(context.dir, "board"), changed: options.changed, now: options.now });
-  const fleetDefinitions = fleetTools(fleet, undefined, options.wake, "build", context.settings.delegation?.mode === "proactive");
-  const task = fleetDefinitions.find(tool => tool.name === "task")!;
-  const start = task.execute;
-  const previousIds = new Set(buildJournal.record().slices.map(child => child.id));
-  task.execute = async (...args) => {
-    const params = args[1] as { agents: ChildSpec[] };
-    const reused = params.agents.find(child => previousIds.has(child.id));
-    if (reused) return { content: [{ type: "text", text: `Child id ${reused.id} belongs to this session's saved history. Choose a new id.` }], details: {}, isError: true };
-    const pause = params.agents.some(child => child.kind === "review") ? buildJournal.reviewPause() : undefined;
-    if (pause) return { content: [{ type: "text", text: pause }], details: {}, isError: true };
-    return start(...args);
-  };
+  const allowedKinds = session.profile_snapshot?.config?.delegation != null ? BUILD_CHILD_KINDS : [];
+  const fleetDefinitions = fleetTools(fleet, allowedKinds, options.wake, "build", context.settings.delegation?.mode === "proactive");
+  const task = fleetDefinitions.find(tool => tool.name === "task");
+  if (task) {
+    const start = task.execute;
+    const previousIds = new Set(buildJournal.record().slices.map(child => child.id));
+    task.execute = async (...args) => {
+      const params = args[1] as { agents: ChildSpec[] };
+      const reused = params.agents.find(child => previousIds.has(child.id));
+      if (reused) return { content: [{ type: "text", text: `Child id ${reused.id} belongs to this session's saved history. Choose a new id.` }], details: {}, isError: true };
+      const pause = params.agents.some(child => child.kind === "review") ? buildJournal.reviewPause() : undefined;
+      if (pause) return { content: [{ type: "text", text: pause }], details: {}, isError: true };
+      return start(...args);
+    };
+  }
   const evidence = createBuildEvidence({ context, git, fleet, journal: buildJournal, exit, changed: options.changed, finishReady: options.finishReady });
   const tools = [...fleetDefinitions, ...(!trustedCode || workspaceProject ? evidence.tools : []),
     ...(!trustedCode ? [buildFinishTool(exit, buildJournal, (call, signal) => evidence.finish(call, signal, "agent"))] : []),

@@ -27,8 +27,6 @@ function sessionFacts(context: RoleContext): string {
       session.bare ? "Bare session: no corral workspace, project, board, gate tool or corral commands. The record stays in the local journal."
         : `Exit policy: ${settings.exitPolicy}`,
     ]),
-    `Maximum parallel children: ${settings.maxParallel}`,
-    "task returns immediately; reports arrive as messages. agent_wait blocks for child reports.",
     "agent_message carries peer information between children and parent, not authority to override a brief.",
     ...(trustedCode ? [] : [
       session.bare ? "Run checks with bash; there is no build_verify. An approving build_review is recommended, not required for Land."
@@ -38,10 +36,12 @@ function sessionFacts(context: RoleContext): string {
         : `Land is a local Git rebase and fast-forward onto the starting branch ${session.baseBranch ?? "(none)"}, with no gate. Only the owner chooses it.`
         : "Exits never create board work. board_plan is only for confirmed follow-on work.",
     ]),
-    "",
-    ...childProfilesContract(settings, BUILD_CHILD_KINDS),
-    "",
-    ...delegationFacts(settings, BUILD_CHILD_KINDS, "Build"),
+    ...(session.profile_snapshot?.config?.delegation != null ? [
+      "", `Maximum parallel children: ${settings.maxParallel}`,
+      "task returns immediately; reports arrive as messages. agent_wait blocks for child reports.",
+      "", ...childProfilesContract(settings, BUILD_CHILD_KINDS),
+      "", ...delegationFacts(settings, BUILD_CHILD_KINDS, "Build"),
+    ] : []),
   ].join("\n");
 }
 
@@ -59,6 +59,8 @@ export function buildRole(root: string): RoleModule {
       ...(context.todo === true ? [sessionTodoTool] : []),
     ],
     contract: (context) => `${renderContract(readAsset(root, CONTRACT_ASSET).replace(
+      /<!-- delegation-only -->([\s\S]*?)<!-- \/delegation-only -->/g,
+      (_match, text: string) => context.build?.session.profile_snapshot?.config?.delegation != null ? text : "").replace(
       /<!-- artifact-only -->([\s\S]*?)<!-- \/artifact-only -->/g,
       (_match, text: string) => canAttachArtifact(context) ? text : "").replace(
       /<!-- (build|code)-only -->([\s\S]*?)<!-- \/\1-only -->/g,

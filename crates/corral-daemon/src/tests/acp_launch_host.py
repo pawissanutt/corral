@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-assert len(sys.argv) == 4 and sys.argv[1:3] == ["acp-host", "--spec"]
+assert len(sys.argv) == 6 and sys.argv[1:3] == ["acp-host", "--spec"] and sys.argv[4] == "--profile-file"
 os.umask(0o077)
 spec = json.loads(Path(sys.argv[3]).read_text())
 checkout = spec["checkout"]
@@ -17,7 +17,11 @@ repo = Path(spec["cwd"])
 dir = Path(spec["dir"])
 sock = Path(spec["socket"])
 role = spec["role"]
-assert spec["interaction"] == "attended" and "binding" not in spec
+assert role in ("build", "code") and spec["interaction"] == "attended" and "binding" not in spec
+profile_path = Path(sys.argv[5])
+assert profile_path == dir / "profile.json" and profile_path.stat().st_mode & 0o777 == 0o600
+profile = json.loads(profile_path.read_text())
+assert profile["kind"] == "acp" and profile["name"] == spec["profile"]
 assert not {"CORRAL_TASK", "CORRAL_RUN", "CORRAL_ACTOR"} & os.environ.keys()
 assert spec["argv"][1:] == ["--secret-fixture-only"]
 if spec["options"].get("mode") == "unsupported-mode-fixture":
@@ -58,7 +62,8 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
             instanceId=spec["instanceId"], cwd=str(worktree), worktree=str(worktree),
             repoRoot=str(repo), repository=True, workspaceRoot=checkout["workspace"],
             project=checkout.get("project"), here=checkout["here"],
-            trustedCode=role == "code", base=base, branch=branch, created=now, updated=now))
+            trustedCode=role == "code", base=base, branch=branch, created=now, updated=now,
+            profile=profile["name"], profile_digest=profile["digest"], profile_snapshot=profile))
     persist("observed-options.json", spec["options"])
     persist("acp-host.json", dict(identity, version=1, status="ready"))
     transcript = dir / "acp-transcript.jsonl"

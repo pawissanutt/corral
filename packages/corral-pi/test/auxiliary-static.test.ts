@@ -41,7 +41,7 @@ test("auxiliary static deltas record actual host prompts and tool schemas for al
         const build = role === "build" ? {
           dir: sessionDir(cwd, "B-test"), corral: "/unused", settings: readBuildSettings({}, snapshot),
           session: { version: 1 as const, id: "B-test", name: "fixture", created: "2026-01-01", updated: "2026-01-01",
-            repoRoot: cwd, worktree: cwd, here: true, branch: null, base: null, bare: true as const, repository: false },
+            repoRoot: cwd, worktree: cwd, here: true, branch: null, base: null, bare: true as const, repository: false, profile_snapshot: snapshot },
         } : undefined;
         if (build) saveSession(cwd, build.session);
         const host = await HostSession.create({ sdk, identity, cwd, agentDir: join(cwd, "agent"), model, modules, profile: snapshot, build,
@@ -58,7 +58,7 @@ test("auxiliary static deltas record actual host prompts and tool schemas for al
         } finally { await host.close(); }
       }
       const base = await profile([]);
-      expect(base.tools.some(tool => tool.name === "task")).toBe(role === "build");
+      expect(base.tools.some(tool => tool.name === "task")).toBeFalse();
       expect(base.tools.filter(tool => ["agent_message", "agent_roster"].includes(tool.name))).toHaveLength(2);
       const fleet = await profile(role === "reviewer" ? ["fleet"] : ["fleet", "subagents"]);
       const task = fleet.tools.find(tool => tool.name === "task");
@@ -88,10 +88,7 @@ test("auxiliary static deltas record actual host prompts and tool schemas for al
           tool_tokens_delta_estimate: Math.ceil(candidate.toolBytes / 4) - Math.ceil(base.toolBytes / 4),
           baseline: base, candidate })}`);
         if (!enabled.length) { expect(promptDelta).toBe(0); expect(toolDelta).toBe(0); }
-        else if (role === "build") {
-          // Build's built-in task schema is unchanged by adding a named child to the prompt.
-          expect(promptDelta).toBeGreaterThan(0); expect(candidate.tools).toEqual(base.tools);
-        } else { expect(promptDelta).toBeGreaterThanOrEqual(0); expect(toolDelta).toBeGreaterThan(0); }
+        else { expect(promptDelta).toBeGreaterThanOrEqual(0); expect(toolDelta).toBeGreaterThan(0); }
       }
     }
   } finally { globalThis.fetch = originalFetch; assets.cleanup(); rmSync(cwd, { recursive: true, force: true }); }

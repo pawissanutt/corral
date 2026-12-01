@@ -136,7 +136,7 @@ async function runSession(config: HostConfig, overrides: HostOverrides, events: 
   if (!choice) throw new Error("missing launch model");
   const { provider, model } = choice;
   if (provider === "llama.cpp" && overrides.build) throw new Error("Local inference (llama.cpp) is unavailable in a build session");
-  const effort = resumed ? branch?.findLast(entry => entry.type === "thinking_level_change")?.thinkingLevel : config.effort;
+  const effort = (resumed ? branch?.findLast(entry => entry.type === "thinking_level_change")?.thinkingLevel : undefined) ?? config.effort;
   const workerLaunch = config.identity.role === "worker" && launch ? { ...launch, effort: config.effort } : undefined;
   const modules = await loadModules(assets, config.identity.role, provider);
   // A worker's child profiles join the session's routes like fallbacks; its own model stays bound.
@@ -272,9 +272,7 @@ async function runSession(config: HostConfig, overrides: HostOverrides, events: 
     paused: () => record.paused,
     ...(config.capabilities ? { capabilities: config.capabilities } : {}),
     ...(config.guidance ? { guidance: config.guidance } : {}),
-    skills: config.skills,
     root: config.root, exportDir: join(config.sessionDir, "exports"), runtimeDir: config.runtimeDir,
-    ...(childProfiles ? { childProfiles } : {}),
     modules, client, events, network,
     ...(overrides.build ? { build: overrides.build } : {}),
     ...(pane ? herdrLifecycle(process.env, pane, config.identity, events, config.local?.headless || headlessEnabled(config.capabilities),
@@ -311,7 +309,14 @@ async function runSession(config: HostConfig, overrides: HostOverrides, events: 
     sessionManager.appendCustomEntry("corral-code-start", undefined, { immediate: true });
   }
   if (overrides.build) {
-    saveSession(dirname(dirname(overrides.build.dir)), { ...overrides.build.session, sessionFile, updated: new Date().toISOString() });
+    const saved = overrides.build.session;
+    const active = session.session.model;
+    // Freeze Pi's actual launch choice (including its selected/clamped effort) next to the
+    // definition snapshot. Later model switches live in the transcript, not the launch record.
+    const route = !record.transcript && saved.route && active && isProviderId(active.provider) ? {
+      ...saved.route, provider: active.provider, model: `${active.provider}/${active.id}`, effort: session.session.thinkingLevel,
+    } : saved.route;
+    saveSession(dirname(dirname(overrides.build.dir)), { ...saved, route, sessionFile, updated: new Date().toISOString() });
   }
   let handlers: BridgeHandlers | undefined;
   {

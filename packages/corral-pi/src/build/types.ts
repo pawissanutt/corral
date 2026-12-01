@@ -124,11 +124,11 @@ export interface BuildSessionRecord {
   readonly cwd?: string;
   readonly role?: "build" | "code";
   readonly instanceId?: string;
-  /** Frozen Pi config and choice; older sessions did not record a profile. */
+  /** Frozen profile definition, without per-launch overrides; absent on older sessions. */
   readonly profile_snapshot?: ResolvedProfile;
   readonly profile?: string;
   readonly profile_digest?: string;
-  /** Frozen Pi route identity; resume does not consult mutable profile defaults. */
+  /** Effective Pi launch, including overrides; resume does not consult mutable profile defaults. */
   readonly route?: BuildRoute;
   /** Actual bridge address, including any explicit --socket. */
   readonly socket?: string;

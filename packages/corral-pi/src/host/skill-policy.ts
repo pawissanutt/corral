@@ -8,14 +8,16 @@ import { PLAN_SKILL_ASSET, WORKER_SKILL_ASSET } from "../roles/common/assets.ts"
 export interface SkillPolicy {
   readonly disabled: ReadonlySet<string>;
   readonly userDirs: readonly string[];
+  readonly projectSkills: boolean;
 }
 
 export function readSkillPolicy(skills: unknown, home: string): SkillPolicy {
-  if (skills === undefined) return { disabled: new Set(), userDirs: [] };
+  if (skills === undefined) return { disabled: new Set(), userDirs: [], projectSkills: false };
   if (skills === null || typeof skills !== "object" || Array.isArray(skills)) {
     throw new Error("Profile config: skills must be a table");
   }
-  const { disabled, user_dirs } = skills as Record<string, unknown>;
+  const { disabled, user_dirs, enabled } = skills as Record<string, unknown>;
+  if (enabled !== undefined && typeof enabled !== "boolean") throw new Error("Profile config: skills.enabled must be a boolean");
   function strings(key: string, value: unknown): string[] {
     if (value === undefined) return [];
     if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !item || item.trim() !== item || item.includes("\0"))) {
@@ -45,7 +47,8 @@ export function readSkillPolicy(skills: unknown, home: string): SkillPolicy {
       }
     } catch { return []; }
   });
-  return { disabled: new Set(strings("disabled", disabled)), userDirs: [...new Set(userDirs)] };
+  return { disabled: new Set(strings("disabled", disabled)), userDirs: enabled === false ? [] : [...new Set(userDirs)],
+    projectSkills: enabled !== false };
 }
 
 /** Explicit roots only: inspect ordinary files and directories, never follow nested links. */

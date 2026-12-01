@@ -28,6 +28,8 @@ export interface GuidanceOptions {
   /** Upstream's agent directory, whose own context file is never project text. */
   readonly agentDir: string;
   readonly capabilities?: CapabilitySet;
+  /** The selected profile explicitly enables optional skills. */
+  readonly projectSkills?: boolean;
   /** Absent when an older corral launched this host: no optional guidance loads. */
   readonly guidance?: CapabilityGuidance;
 }
@@ -98,7 +100,7 @@ export function selectGuidance(options: GuidanceOptions): Guidance {
   const trusted = guidance.projectText;
   const project = guidance.projectDir ?? options.cwd;
   const dedupe = (paths: string[]) => [...new Set(paths)];
-  const skillPaths = on("skills")
+  const skillPaths = options.projectSkills && on("skills")
     ? dedupe([...userDirs(guidance.settings.skills, options.home), ...(trusted ? repoDirs(project, ".agents/skills") : [])])
     : [];
   const promptPaths = on("prompt_templates")

@@ -203,6 +203,30 @@ for (const [kind, boundary] of cancellationCases) test(`owner Cancel at ${kind} 
   } finally { drained.resolve(); await fleet.close(); await jobs.shutdown(); f.cleanup(); }
 });
 
+test("a slice child refuses shell and background commands denied or requiring approval by its parent's rules", async () => {
+  const f = fixture();
+  try {
+    f.body(async () => {
+      for (const toolName of ["bash", "job_start"]) {
+        expect(f.tools).toContain(toolName);
+        const check = async (command: string, reason: string) => {
+          const result = await f.emit("tool_call", { toolName, input: { command } }) as { block: boolean; reason: string } | undefined;
+          expect(result?.block).toBeTrue();
+          expect(result?.reason).toContain(reason);
+        };
+        await check("printf denied", "denies");
+        await check("printf ask", "parent's bash rules require owner approval");
+      }
+      expect(f.starts).toEqual([]);
+    });
+    const run = createSdkRunner({ ...f.options, localTools: [tool("job_start")],
+      bashRules: { allow: [], deny: ["printf denied"], ask: ["printf ask"], default: "allow" },
+    }).run({ id: "slice", title: "Slice", brief: "Test the shell boundary", owns: [], kind: "slice" },
+      { profile: "fixture", provider: "openai-codex", model: "fixture" }, f.hooks, new AbortController().signal);
+    expect((await run.done).failed).toBeUndefined();
+  } finally { f.cleanup(); }
+});
+
 test("a Build Explore profile sends Codex priority and keeps its configured effort", async () => {
   const f = fixture();
   const codex = { provider: "openai-codex" };

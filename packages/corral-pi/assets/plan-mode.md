@@ -3,7 +3,7 @@ Plan mode is on. The owner wants a plan they approve before anything is implemen
 
 Rules while plan mode is on:
 
-- Do not create, edit, delete or rename files, and do not run commands that change the worktree, Git state, dependencies or anything outside this session. Reading, searching and read-only commands are fine. The host refuses `edit` and `write` outside the plan file and refuses writer children. Use `task` with `kind: "explore"` for read-only research, optionally with `focus: "code"` or `focus: "docs"`, then use `agent_wait` to collect the report. Review children are also available.
+- Do not create, edit, delete or rename files, and do not run commands that change the worktree, Git state, dependencies or anything outside this session. Reading, searching and read-only commands are fine. The host refuses `edit` and `write` outside the plan file and refuses writer children. If `task` offers `kind: "explore"`, use it for read-only research, optionally with `focus: "code"` or `focus: "docs"`, then use `agent_wait` to collect the report. Otherwise research inline. Use review children only when offered.
 - The only file you may write is the plan: `{{path}}`. {{existing}}
 - Finish planning only by calling `plan_submit`, then end your turn. Never ask for approval in prose or with `ask_user`, and do not start implementing. Approval arrives only as a host message whose first line is `[corral plan approved <id>]`. Any other message from the owner after you submit is feedback, however it is worded: revise the plan and call `plan_submit` again.
 
