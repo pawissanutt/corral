@@ -1,0 +1,1440 @@
+<!doctype html>
+<html lang="en" class="t-dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Corral app · Settings redesign · interactive mockup</title>
+<link rel="stylesheet" href="css/fonts.css">
+<style>
+/* Settings redesign mockup. Tokens copied from css/app.css; hues carry state only. */
+:root { --font: "Atkinson Hyperlegible Next", "Segoe UI", system-ui, sans-serif; --mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace; --ease: cubic-bezier(.16, 1, .3, 1); --t-fast: 120ms; }
+.t-dark {
+  --studio: oklch(0.13 0.008 240); --studio-ink: oklch(0.80 0.01 240);
+  --bg: oklch(0.195 0.012 240); --bg-sunk: oklch(0.17 0.012 240); --surface: oklch(0.225 0.013 240); --surface-2: oklch(0.255 0.014 240);
+  --shell: oklch(0.155 0.022 238); --shell-ink: oklch(0.86 0.012 238); --shell-ink-2: oklch(0.70 0.016 238); --shell-sel: oklch(0.255 0.035 238);
+  --rule: oklch(0.29 0.012 240); --rule-2: oklch(0.36 0.014 240);
+  --ink: oklch(0.94 0.006 240); --ink-2: oklch(0.80 0.010 240); --ink-3: oklch(0.72 0.012 240); --ink-4: oklch(0.66 0.012 240);
+  --sel: oklch(0.275 0.03 240); --hover: oklch(0.24 0.016 240); --focus: oklch(0.86 0.09 215);
+  --btn: oklch(0.93 0.006 240); --btn-ink: oklch(0.18 0.012 240);
+  --you: oklch(0.76 0.15 58); --you-bg: oklch(0.29 0.06 58);
+  --corral: oklch(0.74 0.12 278); --corral-bg: oklch(0.27 0.05 278);
+  --worker: oklch(0.78 0.10 200); --worker-bg: oklch(0.27 0.04 200);
+  --held: oklch(0.84 0.13 92); --held-bg: oklch(0.29 0.05 92);
+  --fail: oklch(0.70 0.18 25); --fail-bg: oklch(0.28 0.07 25);
+  --ok: oklch(0.78 0.13 152); --ok-bg: oklch(0.27 0.05 152);
+  --add-bg: oklch(0.27 0.045 152); --del-bg: oklch(0.27 0.05 25);
+  --term-bg: oklch(0.14 0.01 240); --term-ink: oklch(0.88 0.01 240);
+  --shadow: 0 30px 80px -20px oklch(0 0 0 / .7), 0 0 0 1px oklch(0.30 0.01 240);
+  --pop-shadow: 0 18px 50px -12px oklch(0 0 0 / .65), 0 0 0 1px var(--rule-2);
+  color-scheme: dark;
+}
+.t-light {
+  --studio: oklch(0.90 0.006 240); --studio-ink: oklch(0.30 0.02 240);
+  --bg: oklch(0.977 0.003 230); --bg-sunk: oklch(0.955 0.005 230); --surface: oklch(0.995 0.002 230); --surface-2: oklch(0.965 0.005 230);
+  --shell: oklch(0.27 0.035 240); --shell-ink: oklch(0.95 0.008 238); --shell-ink-2: oklch(0.80 0.02 238); --shell-sel: oklch(0.36 0.045 238);
+  --rule: oklch(0.89 0.007 235); --rule-2: oklch(0.80 0.01 235);
+  --ink: oklch(0.21 0.02 245); --ink-2: oklch(0.36 0.02 245); --ink-3: oklch(0.44 0.018 245); --ink-4: oklch(0.51 0.014 245);
+  --sel: oklch(0.925 0.02 238); --hover: oklch(0.955 0.008 238); --focus: oklch(0.50 0.14 245);
+  --btn: oklch(0.24 0.025 245); --btn-ink: oklch(0.98 0.004 240);
+  --you: oklch(0.52 0.16 50); --you-bg: oklch(0.95 0.04 60);
+  --corral: oklch(0.50 0.16 278); --corral-bg: oklch(0.95 0.03 278);
+  --worker: oklch(0.50 0.10 215); --worker-bg: oklch(0.95 0.025 205);
+  --held: oklch(0.51 0.12 80); --held-bg: oklch(0.95 0.05 92);
+  --fail: oklch(0.53 0.19 27); --fail-bg: oklch(0.95 0.035 25);
+  --ok: oklch(0.50 0.13 152); --ok-bg: oklch(0.95 0.035 152);
+  --add-bg: oklch(0.95 0.035 152); --del-bg: oklch(0.955 0.03 25);
+  --term-bg: oklch(0.17 0.012 240); --term-ink: oklch(0.90 0.01 240);
+  --shadow: 0 30px 70px -24px oklch(0.2 0.03 240 / .45), 0 0 0 1px oklch(0.78 0.01 240);
+  --pop-shadow: 0 18px 50px -12px oklch(0.2 0.03 240 / .35), 0 0 0 1px var(--rule-2);
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--studio); color: var(--studio-ink); font: 13px/1.45 var(--font); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+svg.ic { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* studio bar */
+.studio-bar { position: fixed; inset: 0 0 auto 0; height: 44px; display: flex; align-items: center; gap: 18px; padding: 0 18px; z-index: 50; background: color-mix(in oklch, var(--studio) 92%, black); border-bottom: 1px solid color-mix(in oklch, var(--studio-ink) 14%, transparent); font-size: 12px; }
+.studio-bar b { font-weight: 700; }
+.sb-group { display: flex; align-items: center; gap: 6px; }
+.sb-label { color: color-mix(in oklch, var(--studio-ink) 70%, transparent); }
+.sb-seg { display: inline-flex; border-radius: 6px; padding: 2px; background: color-mix(in oklch, var(--studio-ink) 9%, transparent); }
+.sb-seg button { padding: 3px 9px; border-radius: 4px; color: color-mix(in oklch, var(--studio-ink) 80%, transparent); }
+.sb-seg button[aria-pressed="true"] { background: var(--studio-ink); color: var(--studio); font-weight: 600; }
+.sb-seg button:hover:not([aria-pressed="true"]) { background: color-mix(in oklch, var(--studio-ink) 14%, transparent); }
+.sb-note { margin-left: auto; color: color-mix(in oklch, var(--studio-ink) 62%, transparent); }
+.stage { position: absolute; inset: 44px 0 0 0; display: grid; place-items: center; overflow: auto; padding: 22px; }
+
+/* primitives */
+.mono { font-family: var(--mono); font-size: .93em; letter-spacing: -.01em; }
+.dim { color: var(--ink-3); } .faint { color: var(--ink-4); }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; height: 18px; border-radius: 4px; font-size: 11px; background: var(--surface-2); color: var(--ink-2); white-space: nowrap; }
+.chip.ok { background: var(--ok-bg); color: var(--ok); } .chip.fail { background: var(--fail-bg); color: var(--fail); } .chip.held { background: var(--held-bg); color: var(--held); }
+.chip.worker { background: var(--worker-bg); color: var(--worker); } .chip.corral { background: var(--corral-bg); color: var(--corral); }
+.chip.line { background: transparent; box-shadow: inset 0 0 0 1px var(--rule-2); color: var(--ink-3); }
+button.chip:hover { color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink-3); }
+.dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; background: currentColor; }
+.kbd { font-family: var(--mono); font-size: 10.5px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--rule-2); color: var(--ink-3); line-height: 15px; display: inline-block; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 6px; font-weight: 600; font-size: 12.5px; white-space: nowrap; background: var(--btn); color: var(--btn-ink); transition: filter var(--t-fast) var(--ease); }
+.btn:hover { filter: brightness(1.08); }
+.btn.ghost { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--rule-2); }
+.btn.ghost:hover, .btn.quiet:hover { background: var(--hover); filter: none; }
+.btn.quiet { background: transparent; color: var(--ink-2); padding: 0 8px; }
+.btn.danger { background: transparent; color: var(--fail); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--fail) 50%, transparent); }
+.btn.sm { height: 24px; padding: 0 9px; font-size: 12px; }
+.btn[disabled] { opacity: .45; cursor: not-allowed; filter: none; }
+.lnk { color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule-2); text-underline-offset: 2px; }
+.lnk:hover { text-decoration-color: var(--ink); }
+.seg { display: inline-flex; padding: 2px; border-radius: 7px; background: var(--bg-sunk); box-shadow: inset 0 0 0 1px var(--rule); }
+.seg button { height: 26px; padding: 0 12px; border-radius: 5px; color: var(--ink-3); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.seg button[aria-selected="true"], .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px oklch(0 0 0 / .25), 0 0 0 1px var(--rule-2); }
+.seg button:hover { color: var(--ink); }
+
+/* desktop window */
+.win { width: 1440px; height: 900px; border-radius: 10px; overflow: hidden; background: var(--bg); color: var(--ink); box-shadow: var(--shadow); display: grid; grid-template-rows: 38px 1fr; position: relative; flex: none; }
+.titlebar { background: var(--shell); color: var(--shell-ink); display: flex; align-items: center; gap: 14px; padding: 0 10px 0 14px; font-size: 12px; }
+.titlebar .app { font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.titlebar .ws { color: var(--shell-ink-2); font-family: var(--mono); font-size: 11.5px; }
+.health { display: flex; align-items: center; font-size: 11.5px; }
+.health span { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; }
+.health span + span { border-left: 1px solid color-mix(in oklch, var(--shell-ink) 16%, transparent); }
+.health i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.health .k { color: var(--shell-ink-2); }
+.tb-right { margin-left: auto; display: flex; gap: 12px; align-items: center; color: var(--shell-ink-2); }
+.tb-right .clock { font-family: var(--mono); }
+.wbody { display: grid; grid-template-columns: 208px 1fr; min-height: 0; }
+.side { background: var(--shell); color: var(--shell-ink); display: flex; flex-direction: column; padding: 10px 8px; gap: 2px; border-top: 1px solid color-mix(in oklch, var(--shell-ink) 10%, transparent); }
+.side .proj { padding: 6px 8px 12px; } .side .proj b { font-size: 13px; } .side .proj span { display: block; color: var(--shell-ink-2); font-size: 11px; }
+.nav { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 6px; color: var(--shell-ink-2); width: 100%; }
+.nav:hover { background: color-mix(in oklch, var(--shell-sel) 60%, transparent); color: var(--shell-ink); }
+.nav[aria-current="page"] { background: var(--shell-sel); color: var(--shell-ink); font-weight: 600; }
+.nav .n { margin-left: auto; font-size: 11px; font-family: var(--mono); }
+.nav .n.you { color: oklch(0.80 0.14 60); font-weight: 700; }
+.nav .key { margin-left: auto; font-family: var(--mono); font-size: 10px; opacity: .6; }
+.nav .n + .key { margin-left: 8px; }
+.side .grow { flex: 1; }
+.side .foot { border-top: 1px solid color-mix(in oklch, var(--shell-ink) 12%, transparent); padding-top: 8px; }
+.main { min-width: 0; min-height: 0; display: flex; }
+
+/* settings layout */
+.set { display: grid; grid-template-columns: 232px minmax(0, 1fr); flex: 1; min-height: 0; }
+.snav { border-right: 1px solid var(--rule); background: var(--bg-sunk); display: flex; flex-direction: column; min-height: 0; }
+.snav .sh { padding: 14px 14px 8px; font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.srch { position: relative; margin: 0 10px 8px; }
+.srch input { width: 100%; height: 30px; border-radius: 6px; border: 0; background: var(--surface); box-shadow: inset 0 0 0 1px var(--rule-2); padding: 0 28px 0 30px; color: var(--ink); }
+.srch input::placeholder { color: var(--ink-4); }
+.srch > .ic { position: absolute; left: 9px; top: 7px; color: var(--ink-4); }
+.srch > .kbd { position: absolute; right: 8px; top: 7px; }
+.sres { position: absolute; left: 0; top: 34px; width: 420px; z-index: 30; background: var(--surface); border-radius: 8px; box-shadow: var(--pop-shadow); padding: 4px; max-height: 420px; overflow: auto; }
+.sres .hit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 6px 10px; border-radius: 5px; width: 100%; }
+.sres .hit[aria-selected="true"], .sres .hit:hover { background: var(--sel); }
+.sres .hit .p { font-size: 12.5px; } .sres .hit .p .cr { color: var(--ink-3); }
+.sres .hit .k { font-family: var(--mono); font-size: 11px; color: var(--ink-3); }
+.sres .hit .v { color: var(--ink-4); }
+.sres .none { padding: 10px; color: var(--ink-3); }
+.sgroups { overflow: auto; padding: 0 8px 14px; flex: 1; }
+.sgh { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-4); font-weight: 700; padding: 14px 8px 4px; display: flex; gap: 6px; align-items: baseline; }
+.sgh .sc-note { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 10.5px; margin-left: auto; }
+.si { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: 6px; width: 100%; color: var(--ink-2); }
+.si:hover { background: var(--hover); color: var(--ink); }
+.si[aria-current="page"] { background: var(--sel); color: var(--ink); font-weight: 600; }
+.si .ic { color: var(--ink-3); }
+.si .badge { margin-left: auto; font-family: var(--mono); font-size: 11px; min-width: 18px; height: 17px; border-radius: 9px; padding: 0 5px; display: grid; place-items: center; background: var(--fail-bg); color: var(--fail); font-weight: 700; }
+.si .ddot { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-2); }
+.si .badge + .ddot { margin-left: 6px; }
+.sc { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+.phead { padding: 14px 28px 0; flex: none; }
+.crumb { font-size: 11.5px; color: var(--ink-3); display: flex; gap: 6px; align-items: center; }
+.ph1 { display: flex; align-items: center; gap: 12px; margin-top: 3px; }
+.ph1 h1 { font-size: 19px; margin: 0; font-weight: 700; letter-spacing: -.01em; }
+.ph1 .addr { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; font-family: var(--mono); font-size: 11px; color: var(--ink-3); padding: 2px 8px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--rule); }
+.ph1 .addr:hover { color: var(--ink); }
+.lede { color: var(--ink-3); margin: 3px 0 0; max-width: 760px; }
+.stabs { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+.stabs .seg button { height: 28px; padding: 0 14px; }
+.sbody { flex: 1; min-height: 0; overflow: auto; padding: 16px 28px 90px; scroll-padding: 60px; }
+.blk { margin: 4px 0 26px; max-width: 980px; }
+.blk > h2 { font-size: 13.5px; margin: 0 0 2px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.blk > h2 .n { font-family: var(--mono); font-weight: 500; color: var(--ink-3); font-size: 12px; }
+.blk > h2 .r { margin-left: auto; font-weight: 500; }
+.blk > .bn { color: var(--ink-3); margin: 0 0 8px; font-size: 12.5px; }
+.card { background: var(--surface); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--rule); }
+
+/* field idiom */
+.f { display: grid; grid-template-columns: 250px minmax(0, 1fr) 56px; column-gap: 18px; padding: 9px 0 9px 12px; border-bottom: 1px solid var(--rule); position: relative; align-items: start; scroll-margin: 80px; }
+.f:last-child { border-bottom: 0; }
+.f.dirty::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--ink-2); }
+.f.bad::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--fail); }
+.fl { display: grid; gap: 1px; padding-top: 4px; min-width: 0; }
+.fl label, .fl .lb { color: var(--ink); font-weight: 500; }
+.fk { font-family: var(--mono); font-size: 11px; color: var(--ink-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fc { min-width: 0; display: grid; gap: 4px; justify-items: start; }
+.fn { color: var(--ink-3); font-size: 12px; max-width: 620px; }
+.fe { color: var(--fail); font-size: 12px; display: flex; gap: 6px; align-items: center; font-weight: 600; }
+.fm { padding-top: 6px; text-align: right; }
+.edited { font-size: 10.5px; color: var(--ink-3); font-style: italic; }
+.in { height: 30px; min-width: 240px; max-width: 520px; width: 100%; border: 0; border-radius: 6px; background: var(--bg-sunk); box-shadow: inset 0 0 0 1px var(--rule-2); padding: 0 9px; color: var(--ink); }
+select.in { padding-right: 4px; }
+.in.mono { font-family: var(--mono); font-size: 12px; }
+.in.sm { min-width: 80px; width: 120px; }
+.in::placeholder { color: var(--ink-4); font-style: italic; }
+.in:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--focus); }
+.f.bad .in { box-shadow: inset 0 0 0 1.5px var(--fail); }
+.ro { font-family: var(--mono); font-size: 12px; padding-top: 5px; color: var(--ink-2); }
+.tog { display: inline-flex; align-items: center; gap: 8px; height: 30px; color: var(--ink-2); }
+.tog .tr { width: 30px; height: 18px; border-radius: 9px; background: var(--rule-2); position: relative; transition: background var(--t-fast); }
+.tog .tr::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); transition: transform var(--t-fast) var(--ease); box-shadow: 0 1px 2px oklch(0 0 0 / .3); }
+.tog[aria-pressed="true"] .tr { background: var(--ink); }
+.tog[aria-pressed="true"] .tr::after { transform: translateX(12px); background: var(--bg); }
+.pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--rule-2); color: var(--ink-3); font-size: 12px; }
+.pill[aria-pressed="true"] { background: var(--sel); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink-3); font-weight: 600; }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.flash { animation: flash 1.6s var(--ease); }
+@keyframes flash { 0%, 40% { background: color-mix(in oklch, var(--focus) 22%, transparent); } 100% { background: transparent; } }
+
+/* overview */
+.att { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 7px 12px; min-height: 38px; border-bottom: 1px solid var(--rule); }
+.att:last-child { border-bottom: 0; }
+.att .sv { width: 9px; height: 9px; border-radius: 50%; justify-self: center; }
+.att .sv.fail { background: var(--fail); } .att .sv.held { background: var(--held); border-radius: 2px; transform: rotate(45deg) scale(.9); } .att .sv.info { box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+.att .tx b { font-weight: 600; }
+.att .tx .src { color: var(--ink-4); font-size: 11.5px; margin-left: 6px; }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
+.facts > div { padding: 10px 14px; border-right: 1px solid var(--rule); }
+.facts > div:last-child { border-right: 0; }
+.facts .fv { font-size: 15px; font-weight: 700; margin-top: 2px; }
+.facts .fx { color: var(--ink-3); font-size: 12px; }
+.facts .fh { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-4); font-weight: 700; }
+
+/* who runs what */
+.wt { width: 100%; border-collapse: collapse; }
+.wt th { font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-4); font-weight: 700; text-align: left; padding: 6px 12px; border-bottom: 1px solid var(--rule); }
+.wt td { padding: 6px 12px; border-bottom: 1px solid var(--rule); vertical-align: middle; height: 46px; }
+.wt tr:last-child td { border-bottom: 0; }
+.wt tr.dirty td:first-child { box-shadow: inset 2px 0 0 var(--ink-2); }
+.wt tr.bad td:first-child { box-shadow: inset 2px 0 0 var(--fail); }
+.wt .job { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.wt .jk { font-family: var(--mono); font-size: 11px; color: var(--ink-4); }
+.wt .hm { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); }
+.wt select.in { min-width: 150px; width: 170px; }
+.wt.rdo td { height: 36px; }
+.exp { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 4px; color: var(--ink-3); }
+.exp:hover { background: var(--hover); color: var(--ink); }
+.exp[aria-expanded="true"] svg { transform: rotate(90deg); }
+.order { list-style: none; margin: 0; padding: 4px 0 6px 28px; display: grid; gap: 2px; counter-reset: o; }
+.order li { display: grid; grid-template-columns: 22px 210px minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: 12.5px; counter-increment: o; }
+.order li::before { content: counter(o); font-family: var(--mono); color: var(--ink-4); font-size: 11px; }
+.order li .d { color: var(--ink-3); }
+
+/* split list (profiles, capability sets) */
+.split { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 22px; align-items: start; }
+.plist { position: sticky; top: 0; }
+.plist .lh { display: flex; align-items: center; padding: 0 4px 6px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-4); font-weight: 700; }
+.plist .lh .n { margin-left: 6px; font-family: var(--mono); }
+.pi { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; padding: 6px 10px; border-radius: 6px; width: 100%; position: relative; }
+.pi:hover { background: var(--hover); }
+.pi[aria-current="true"] { background: var(--sel); }
+.pi[aria-current="true"]::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 2px; background: var(--ink); }
+.pi .nm { font-weight: 600; font-family: var(--mono); font-size: 12.5px; }
+.pi .sub { grid-column: 1 / -1; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pi .mk { display: flex; gap: 5px; align-items: center; }
+.pi .mk .w { color: var(--held); } .pi .mk .x { color: var(--fail); }
+.pi .mk .dd { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-2); }
+.newbtn { margin-top: 8px; width: 100%; justify-content: flex-start; }
+.menu { position: absolute; z-index: 40; background: var(--surface); border-radius: 8px; box-shadow: var(--pop-shadow); padding: 4px; min-width: 280px; }
+.menu button { display: grid; width: 100%; padding: 7px 10px; border-radius: 5px; gap: 1px; }
+.menu button:hover, .menu button:focus-visible { background: var(--sel); }
+.menu button .d { font-size: 11.5px; color: var(--ink-3); }
+.dhead { display: flex; align-items: flex-start; gap: 12px; padding-bottom: 10px; }
+.dhead h2 { margin: 0; font-size: 18px; font-family: var(--mono); letter-spacing: -.02em; }
+.dhead .tk { font-family: var(--mono); font-size: 11.5px; color: var(--ink-4); }
+.dhead .ds { color: var(--ink-3); margin-top: 2px; }
+.dhead .acts { margin-left: auto; display: flex; gap: 6px; align-items: center; position: relative; }
+.usedby { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 8px 0 10px; border-top: 1px solid var(--rule); }
+.usedby .lb { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-4); font-weight: 700; margin-right: 4px; }
+.usedby .chip { height: 22px; padding: 0 8px; font-size: 12px; }
+.caps { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 8px 12px; border-radius: 6px; background: var(--bg-sunk); margin-bottom: 12px; font-size: 12.5px; }
+.caps .lb { font-weight: 700; }
+.warnbox { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 6px; background: var(--held-bg); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--held) 45%, transparent); margin-bottom: 12px; }
+.warnbox > .ic { color: var(--held); }
+.warnbox.fail { background: var(--fail-bg); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--fail) 45%, transparent); } .warnbox.fail > .ic { color: var(--fail); }
+.warnbox.info { background: var(--surface); box-shadow: inset 0 0 0 1px var(--rule-2); } .warnbox.info > .ic { color: var(--ink-3); }
+.warnbox .acts { display: flex; gap: 6px; }
+.fold { display: flex; align-items: center; gap: 6px; padding: 10px 0 6px; font-weight: 600; color: var(--ink-2); }
+.fold:hover { color: var(--ink); }
+.fold[aria-expanded="true"] svg { transform: rotate(90deg); }
+.fold .n { font-weight: 500; color: var(--ink-3); }
+.pop { padding: 12px; border-radius: 8px; background: var(--surface); box-shadow: var(--pop-shadow); margin: 0 0 12px; display: grid; gap: 8px; }
+.pop .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.rtab { width: 100%; border-collapse: collapse; }
+.rtab td, .rtab th { padding: 6px 10px; border-bottom: 1px solid var(--rule); text-align: left; font-size: 12.5px; }
+.rtab th { font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-4); }
+.rtab .v { font-family: var(--mono); font-size: 12px; }
+.rtab .bi { color: var(--ink-4); }
+.rtab td.fk { font-size: 11px; }
+.sub3 { font-size: 12px; font-weight: 700; color: var(--ink-2); margin: 16px 0 4px; display: flex; gap: 8px; align-items: baseline; }
+.sub3 .k { font-family: var(--mono); font-weight: 500; color: var(--ink-4); font-size: 11px; }
+.srv { display: grid; grid-template-columns: auto 120px minmax(0, 1fr); gap: 12px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--rule); }
+.srv:last-child { border-bottom: 0; }
+.hint { display: grid; grid-template-columns: 22px minmax(0, 1fr) 100px 120px 150px 28px; gap: 8px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--rule); }
+.hint .in { min-width: 0; }
+.hint .no { font-family: var(--mono); color: var(--ink-4); font-size: 11px; }
+
+/* runtimes */
+.rts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 980px; }
+.rt { padding: 12px 14px; display: grid; gap: 6px; align-content: start; }
+.rt .t { display: flex; align-items: center; gap: 8px; }
+.rt .t b { font-size: 14px; }
+.rt .t .r { margin-left: auto; display: flex; gap: 6px; }
+.rt .fx { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); }
+.rt .fx.bad { color: var(--fail); }
+.rt .ub { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--ink-3); }
+
+/* routing */
+.tester { display: grid; grid-template-columns: 330px minmax(0, 1fr); max-width: 980px; }
+.tester .ti { padding: 12px 14px; border-right: 1px solid var(--rule); display: grid; gap: 8px; align-content: start; }
+.tester .ti label { display: grid; gap: 3px; font-size: 12px; color: var(--ink-3); }
+.tester .ti .in { min-width: 0; height: 28px; }
+.tester .ti .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tester .to { padding: 12px 14px; }
+.steps { list-style: none; margin: 0; padding: 0; }
+.steps li { display: grid; grid-template-columns: 18px 190px minmax(0, 1fr); gap: 8px; padding: 3px 0; align-items: baseline; font-size: 12.5px; }
+.steps li .m { font-family: var(--mono); font-weight: 700; text-align: center; }
+.steps li.y .m { color: var(--ok); } .steps li.n .m { color: var(--fail); } .steps li.s .m, .steps li.s { color: var(--ink-4); }
+.steps li .w { color: var(--ink-3); }
+.steps li.y { font-weight: 600; }
+.steps li.rl { padding-left: 14px; grid-template-columns: 18px 176px minmax(0, 1fr); }
+.result { margin-top: 10px; padding: 10px 12px; border-radius: 6px; background: var(--sel); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.result b { font-family: var(--mono); font-size: 14px; }
+.rules { max-width: 980px; }
+.rule { display: grid; grid-template-columns: 30px minmax(0, 1fr) 20px 170px auto; gap: 10px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--rule); min-height: 42px; position: relative; scroll-margin: 80px; }
+.rule:last-child { border-bottom: 0; }
+.rule.dirty::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; background: var(--ink-2); }
+.rule .no { font-family: var(--mono); color: var(--ink-3); }
+.rule .mt { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.rule.never .mt .chip { text-decoration: line-through; opacity: .7; }
+.rule .why { grid-column: 2 / -1; color: var(--held); font-size: 12px; margin-top: -4px; }
+.rule .acts { display: flex; gap: 2px; }
+.rule .in { min-width: 0; }
+.ibtn { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 5px; color: var(--ink-3); }
+.ibtn:hover { background: var(--hover); color: var(--ink); }
+.ibtn[disabled] { opacity: .3; cursor: not-allowed; }
+.redit { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; padding: 4px 0 6px; }
+.redit label { display: grid; gap: 2px; font-size: 11px; color: var(--ink-3); }
+
+/* file view */
+.fileview { font-family: var(--mono); font-size: 12px; line-height: 1.6; margin: 0; padding: 10px 0; overflow: auto; max-height: 560px; }
+.fileview .ln { display: grid; grid-template-columns: 44px minmax(0, 1fr); padding-right: 14px; }
+.fileview .ln span:first-child { color: var(--ink-4); text-align: right; padding-right: 14px; user-select: none; }
+.fileview .ln.ch { background: var(--add-bg); }
+.fileview .cm { color: var(--ink-4); } .fileview .hd { color: var(--ink); font-weight: 700; }
+.ftabs { display: flex; gap: 2px; border-bottom: 1px solid var(--rule); padding: 0 8px; }
+.ftabs button { padding: 7px 10px 8px; color: var(--ink-3); font-family: var(--mono); font-size: 12px; position: relative; display: flex; gap: 6px; align-items: center; }
+.ftabs button[aria-selected="true"] { color: var(--ink); font-weight: 700; }
+.ftabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; background: var(--ink); }
+.ftabs .pl { color: var(--ok); } .ftabs .mi { color: var(--fail); }
+
+/* save bar */
+.savebar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 10px 28px; background: color-mix(in oklch, var(--surface) 96%, transparent); border-top: 1px solid var(--rule-2); box-shadow: 0 -10px 30px -18px oklch(0 0 0 / .5); z-index: 20; }
+.savebar .cnt { font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.savebar .cnt .dot { color: var(--ink-2); }
+.savebar .prob { color: var(--fail); display: inline-flex; gap: 6px; align-items: center; font-weight: 600; }
+.savebar .ok { color: var(--ink-3); font-size: 12px; }
+.savebar .r { margin-left: auto; display: flex; gap: 8px; }
+
+/* modal + diff */
+.scrim { position: absolute; inset: 0; background: oklch(0.1 0.01 240 / .55); display: grid; place-items: center; z-index: 60; }
+.sheet { width: 900px; max-height: 760px; display: flex; flex-direction: column; background: var(--bg); border-radius: 12px; box-shadow: var(--pop-shadow); overflow: hidden; }
+.sheet .shh { display: flex; align-items: center; gap: 10px; padding: 14px 18px 10px; }
+.sheet .shh h2 { margin: 0; font-size: 16px; }
+.sheet .shb { overflow: auto; flex: 1; padding: 12px 18px; }
+.sheet .shf { display: flex; gap: 8px; align-items: center; padding: 12px 18px; border-top: 1px solid var(--rule); }
+.hunk { margin-bottom: 14px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--rule); overflow: hidden; }
+.hh { display: flex; gap: 10px; align-items: center; padding: 5px 10px; background: var(--surface-2); font-size: 12px; }
+.hh .at { font-family: var(--mono); color: var(--ink-3); font-size: 11px; }
+.hh .btn { margin-left: auto; }
+.diff { font-family: var(--mono); font-size: 12px; line-height: 1.6; }
+.diff .dl { display: grid; grid-template-columns: 36px 36px 14px minmax(0, 1fr); white-space: pre-wrap; word-break: break-all; }
+.diff .dl span:nth-child(-n+2) { color: var(--ink-4); text-align: right; padding-right: 8px; font-size: 11px; }
+.diff .dl.a { background: var(--add-bg); } .diff .dl.d { background: var(--del-bg); }
+.diff .dl.a span:nth-child(3) { color: var(--ok); } .diff .dl.d span:nth-child(3) { color: var(--fail); }
+.toast { position: absolute; left: 50%; bottom: 70px; transform: translateX(-50%); background: var(--btn); color: var(--btn-ink); padding: 8px 14px; border-radius: 8px; font-weight: 600; z-index: 80; display: flex; gap: 8px; align-items: center; box-shadow: var(--pop-shadow); animation: tin .25s var(--ease); }
+@keyframes tin { from { opacity: 0; transform: translate(-50%, 6px); } }
+.devtable { width: 100%; border-collapse: collapse; }
+.devtable td, .devtable th { padding: 8px 12px; border-bottom: 1px solid var(--rule); text-align: left; }
+.devtable th { font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-4); }
+.devtable tr:last-child td { border-bottom: 0; }
+
+/* phone */
+.phone { width: 390px; height: 844px; border-radius: 54px; background: var(--bg); color: var(--ink); box-shadow: var(--shadow), 0 0 0 10px oklch(0.10 0.005 240), 0 0 0 11px oklch(0.32 0.01 240); position: relative; overflow: hidden; display: flex; flex-direction: column; font-size: 16px; line-height: 1.4; flex: none; }
+.island { position: absolute; top: 11px; left: 50%; transform: translateX(-50%); width: 122px; height: 35px; border-radius: 20px; background: black; z-index: 20; }
+.pstatus { height: 54px; flex: none; display: flex; align-items: flex-end; justify-content: space-between; padding: 0 30px 8px 40px; font-size: 15px; font-weight: 600; background: var(--shell); color: var(--shell-ink); }
+.pnav { flex: none; padding: 4px 12px; display: flex; align-items: center; gap: 4px; min-height: 48px; border-bottom: 1px solid var(--rule); }
+.pnav .back { display: flex; align-items: center; gap: 2px; color: var(--ink-2); min-width: 44px; min-height: 44px; font-size: 15px; max-width: 110px; overflow: hidden; white-space: nowrap; }
+.pnav .ttl { font-weight: 700; flex: 1; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pnav .sp { min-width: 44px; max-width: 110px; flex: none; }
+.plarge { padding: 8px 18px 6px; } .plarge h1 { font-size: 30px; margin: 0; letter-spacing: -.02em; }
+.pbody { flex: 1; overflow: auto; min-height: 0; padding-bottom: 30px; }
+.pbody::-webkit-scrollbar { width: 0; }
+.psrch { margin: 4px 16px 6px; position: relative; }
+.psrch input { width: 100%; height: 40px; border: 0; border-radius: 10px; background: var(--surface-2); padding: 0 12px 0 36px; font-size: 16px; color: var(--ink); }
+.psrch .ic { position: absolute; left: 11px; top: 12px; color: var(--ink-4); }
+.pgh { padding: 18px 20px 6px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); font-weight: 700; }
+.pgroup { margin: 0 16px; background: var(--surface); border-radius: 12px; box-shadow: inset 0 0 0 1px var(--rule); overflow: hidden; }
+.prow { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto 14px; gap: 2px 12px; align-items: center; min-height: 58px; padding: 8px 14px; width: 100%; border-bottom: 1px solid var(--rule); }
+.prow:last-child { border-bottom: 0; }
+.prow:active { background: var(--hover); }
+.prow .ic { width: 20px; height: 20px; color: var(--ink-3); }
+.prow .t { font-size: 16px; font-weight: 600; }
+.prow .s { font-size: 13px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow .tt { display: grid; min-width: 0; }
+.prow .badge { font-family: var(--mono); font-size: 12px; min-width: 22px; height: 22px; border-radius: 11px; background: var(--fail-bg); color: var(--fail); font-weight: 700; display: grid; place-items: center; padding: 0 6px; }
+.prow .chev { color: var(--ink-4); width: 14px; height: 14px; }
+.ptab { flex: none; height: 84px; border-top: 1px solid var(--rule); display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 4px 0; }
+.ptab button { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10.5px; color: var(--ink-3); height: 50px; }
+.ptab button[aria-current="page"] { color: var(--ink); font-weight: 700; }
+.ptab .ic { width: 24px; height: 24px; }
+.psave { flex: none; height: 84px; border-top: 1px solid var(--rule-2); padding: 10px 16px 0; display: flex; gap: 8px; align-items: flex-start; background: var(--surface); }
+.psave .c { flex: 1; font-size: 13px; line-height: 1.3; } .psave .c b { display: block; font-size: 15px; }
+.psave .c .bad { color: var(--fail); font-weight: 700; }
+.pbtn { min-height: 44px; border-radius: 10px; padding: 0 14px; font-weight: 700; font-size: 15px; background: var(--btn); color: var(--btn-ink); display: inline-flex; align-items: center; justify-content: center; }
+.pbtn.ghost { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--rule-2); }
+.pbtn[disabled] { opacity: .45; }
+.homeind { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: 134px; height: 5px; border-radius: 3px; background: var(--ink); opacity: .85; z-index: 25; }
+.phone .ph-in { padding: 10px 16px 0; }
+.phone .ph-in > .lede { font-size: 14px; margin: 0 0 10px; }
+.phone .blk { margin-bottom: 20px; }
+.phone .blk > h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-3); }
+.phone .f { grid-template-columns: minmax(0, 1fr); padding: 12px 12px 12px 12px; row-gap: 6px; min-height: 56px; }
+.phone .fl label, .phone .fl .lb { font-size: 16px; }
+.phone .fk { font-size: 12px; }
+.phone .fm { display: none; }
+.phone .fn { font-size: 13.5px; }
+.phone .in { min-width: 0; max-width: none; height: 44px; font-size: 16px; border-radius: 10px; }
+.phone .tog { height: 44px; } .phone .tog .tr { width: 44px; height: 26px; border-radius: 13px; } .phone .tog .tr::after { width: 22px; height: 22px; } .phone .tog[aria-pressed="true"] .tr::after { transform: translateX(18px); }
+.phone .btn { height: 44px; font-size: 15px; border-radius: 10px; }
+.phone .btn.sm { height: 36px; }
+.phone .chip { height: 22px; font-size: 12.5px; }
+.phone .pill { height: 36px; font-size: 14px; border-radius: 18px; padding: 0 14px; }
+.phone .att { grid-template-columns: 16px minmax(0, 1fr); padding: 12px; font-size: 14.5px; }
+.phone .att .btn { grid-column: 2; justify-self: start; height: 36px; }
+.phone .facts { grid-template-columns: 1fr 1fr; } .phone .facts > div { border-bottom: 1px solid var(--rule); }
+.phone .warnbox { grid-template-columns: 18px minmax(0, 1fr); font-size: 14px; } .phone .warnbox .acts { grid-column: 2; flex-wrap: wrap; }
+.phone .caps { font-size: 14px; }
+.phone .dhead { flex-wrap: wrap; } .phone .dhead .acts { margin-left: 0; width: 100%; }
+.phone .tester { grid-template-columns: 1fr; } .phone .tester .ti { border-right: 0; border-bottom: 1px solid var(--rule); }
+.phone .tester .ti .in { height: 44px; }
+.phone .steps li, .phone .steps li.rl { grid-template-columns: 18px minmax(0, 1fr); font-size: 14px; } .phone .steps li .w { grid-column: 2; }
+.phone .rule { grid-template-columns: 26px minmax(0, 1fr); padding: 10px 12px; } .phone .rule > :nth-child(3) { display: none; } .phone .rule .in, .phone .rule .acts { grid-column: 2; }
+.phone .redit { grid-template-columns: 1fr 1fr; }
+.phone .rts { grid-template-columns: 1fr; }
+.phone .srv { grid-template-columns: auto minmax(0, 1fr); } .phone .srv > :last-child { grid-column: 2; }
+.phone .hint { grid-template-columns: 22px minmax(0, 1fr); } .phone .hint > :nth-child(n+3) { grid-column: 2; }
+.phone .rtab td, .phone .rtab th { font-size: 13.5px; }
+.phone .fileview { font-size: 11px; }
+.phone .usedby .chip { height: 30px; font-size: 13.5px; }
+.wcard { padding: 12px 14px; border-bottom: 1px solid var(--rule); display: grid; gap: 6px; }
+.wcard:last-child { border-bottom: 0; }
+.wcard .h { display: flex; gap: 8px; align-items: baseline; } .wcard .h b { font-size: 16px; } .wcard .h .chip { margin-left: auto; }
+.wcard .hm { font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); }
+.preview { position: absolute; inset: 54px 0 0 0; background: var(--bg); z-index: 40; display: flex; flex-direction: column; }
+.phone .diff { font-size: 11px; } .phone .diff .dl { grid-template-columns: 28px 12px minmax(0, 1fr); } .phone .diff .dl span:first-child { display: none; }
+.phone .toast { bottom: 100px; font-size: 14px; }
+.phone .hh { flex-wrap: wrap; }
+
+/* terminal */
+.twin { background: #0d1117; border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; flex: none; }
+.twin .tt { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: oklch(0.22 0.012 240); color: oklch(0.75 0.01 240); font-size: 12px; }
+.twin .tt i { width: 11px; height: 11px; border-radius: 50%; background: oklch(0.38 0.01 240); }
+.twin .tt span { margin: 0 auto; font-family: var(--mono); }
+.tscr { margin: 0; padding: 10px 12px 12px; font: 14px/20px var(--mono); color: oklch(0.88 0.01 240); background: oklch(0.15 0.01 240); white-space: pre; letter-spacing: 0; }
+.tscr .ln { height: 20px; }
+.tscr i.w1 { font-style: normal; display: inline-block; width: 1ch; text-align: center; overflow: hidden; vertical-align: top; }
+.tscr button { font: inherit; line-height: inherit; color: inherit; letter-spacing: 0; }
+.tscr button:hover { text-decoration: underline; }
+.tscr .inv { background: oklch(0.88 0.01 240); color: oklch(0.15 0.01 240); }
+.tscr .hdr { background: oklch(0.30 0.04 238); color: oklch(0.95 0.01 240); }
+.tscr .d { color: oklch(0.62 0.012 240); } .tscr .b { font-weight: 700; color: oklch(0.97 0.005 240); }
+.tscr .g { color: oklch(0.80 0.13 152); } .tscr .r { color: oklch(0.72 0.17 25); } .tscr .y { color: oklch(0.85 0.13 92); } .tscr .c { color: oklch(0.80 0.10 200); }
+.tscr .s { text-decoration: line-through; color: oklch(0.62 0.012 240); }
+.tscr .ga { color: oklch(0.80 0.13 152); background: oklch(0.24 0.04 152); } .tscr .rd { color: oklch(0.75 0.15 25); background: oklch(0.24 0.05 25); }
+.tnote { margin-top: 10px; color: var(--studio-ink); font-size: 12px; text-align: center; opacity: .8; }
+
+.crumb .ic, .chip .ic { width: 11px; height: 11px; }
+.ph1 .addr .ic, .btn .ic, .savebar .ic, .fe .ic, .shf .ic { width: 14px; height: 14px; }
+.pi .mk .ic { width: 13px; height: 13px; }
+.exp svg, .fold svg { transition: transform var(--t-fast) var(--ease); }
+.fold .ic { width: 14px; height: 14px; }
+.rt.dirty, .hint.dirty { box-shadow: inset 2px 0 0 var(--ink-2), inset 0 0 0 1px var(--rule); }
+.phone .order li { grid-template-columns: 22px minmax(0, 1fr); } .phone .order li .d { grid-column: 2; }
+.phone .order { padding-left: 0; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0ms !important; animation: none !important; } .flash { outline: 2px solid var(--focus); outline-offset: 2px; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-brand" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" stroke-dasharray="3.2 2.3" stroke-width="2"/><circle cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 20 20"><path d="M3 11l2-7h10l2 7v5H3z"/><path d="M3 11h4l1 2h4l1-2h4"/></symbol>
+  <symbol id="i-now" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/></symbol>
+  <symbol id="i-changes" viewBox="0 0 20 20"><path d="M4 5h12M4 10h8M4 15h10"/></symbol>
+  <symbol id="i-plans" viewBox="0 0 20 20"><circle cx="5" cy="5" r="2"/><circle cx="15" cy="10" r="2"/><circle cx="5" cy="15" r="2"/><path d="M7 5h3l3 4M7 15h3l3-4"/></symbol>
+  <symbol id="i-builds" viewBox="0 0 20 20"><path d="M4 16l5-12 2 5 5 2-12 5z"/></symbol>
+  <symbol id="i-agents" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M6 8.5l2.2 2-2.2 2M10.5 12.5H14"/></symbol>
+  <symbol id="i-review" viewBox="0 0 20 20"><path d="M4 4h12v9H9l-4 3v-3H4z"/></symbol>
+  <symbol id="i-timeline" viewBox="0 0 20 20"><path d="M3 6h9M6 10h11M3 14h7"/></symbol>
+  <symbol id="i-usage" viewBox="0 0 20 20"><path d="M4 16V9M8 16V5M12 16v-5M16 16V7"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 20 20"><path d="M3 6h2.5M9.5 6H17M3 14h7.5M14.5 14H17"/><circle cx="7.5" cy="6" r="2"/><circle cx="12.5" cy="14" r="2"/></symbol>
+  <symbol id="i-home" viewBox="0 0 20 20"><path d="M3 9l7-5 7 5v7H3z"/><path d="M8 16v-4h4v4"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 20 20"><path d="M3 5h5l2 2h7v9H3z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 6v4h3"/></symbol>
+  <symbol id="i-puzzle" viewBox="0 0 20 20"><path d="M4 7h3a2 2 0 1 1 4 0h3v3a2 2 0 1 1 0 4v3H4z"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 20 20"><path d="M5 3v14M10 3v14M15 3v14"/><circle cx="5" cy="13" r="1.6" fill="currentColor"/><circle cx="10" cy="7" r="1.6" fill="currentColor"/><circle cx="15" cy="11" r="1.6" fill="currentColor"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 20 20"><path d="M10 3a7 7 0 1 0 0 14c1.2 0 1.6-1 1-2s0-2 1.2-2H15a2 2 0 0 0 2-2c0-4-3-8-7-8z"/><circle cx="6.5" cy="9" r=".9" fill="currentColor"/><circle cx="9.5" cy="6.5" r=".9" fill="currentColor"/><circle cx="13" cy="7.5" r=".9" fill="currentColor"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 20 20"><path d="M5 14V9a5 5 0 0 1 10 0v5l1.5 1.5h-13z"/><path d="M8.5 17.5h3"/></symbol>
+  <symbol id="i-link" viewBox="0 0 20 20"><path d="M8.5 11.5l3-3M7 9l-2 2a2.8 2.8 0 0 0 4 4l2-2M13 11l2-2a2.8 2.8 0 0 0-4-4L9 7"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 20 20"><rect x="6" y="2.5" width="8" height="15" rx="2"/><path d="M9 15h2"/></symbol>
+  <symbol id="i-server" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="5" rx="1.2"/><rect x="3" y="11" width="14" height="5" rx="1.2"/><path d="M6 6.5h.1M6 13.5h.1"/></symbol>
+  <symbol id="i-search" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 20 20"><path d="M8 5l5 5-5 5"/></symbol>
+  <symbol id="i-back" viewBox="0 0 20 20"><path d="M12.5 4l-6 6 6 6"/></symbol>
+  <symbol id="i-up" viewBox="0 0 20 20"><path d="M5 12l5-5 5 5"/></symbol>
+  <symbol id="i-down" viewBox="0 0 20 20"><path d="M5 8l5 5 5-5"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 20 20"><path d="M10 3l8 14H2z"/><path d="M10 8v4M10 14.5v.1"/></symbol>
+  <symbol id="i-info" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 9v5M10 6.2v.1"/></symbol>
+  <symbol id="i-x" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></symbol>
+  <symbol id="i-check" viewBox="0 0 20 20"><path d="M4 10.5l4 4 8-9"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></symbol>
+  <symbol id="i-more" viewBox="0 0 20 20"><circle cx="5" cy="10" r="1" fill="currentColor"/><circle cx="10" cy="10" r="1" fill="currentColor"/><circle cx="15" cy="10" r="1" fill="currentColor"/></symbol>
+</svg>
+<header class="studio-bar" aria-label="Mockup controls" id="studio"></header>
+<main class="stage" id="stage"></main>
+<script>
+"use strict";
+/* ===== helpers ===== */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const clone = o => JSON.parse(JSON.stringify(o));
+const isObj = v => v && typeof v === "object" && !Array.isArray(v);
+const has = v => v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && !v.length);
+const ic = (n, cls = "") => `<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const short = m => String(m || "").split("/").pop();
+const plural = (n, w, p = w + "s") => `${n} ${n === 1 ? w : p}`;
+function parts(p) { const o = []; String(p).replace(/([^.[\]]+)|\[(\d+)\]/g, (m, k, i) => { o.push(i !== undefined ? +i : k); }); return o; }
+function getP(o, p) { for (const k of parts(p)) { if (o == null) return undefined; o = o[k]; } return o; }
+function setP(o, p, v) {
+  const ks = parts(p);
+  for (let i = 0; i < ks.length - 1; i++) { const k = ks[i]; if (o[k] == null) { if (v === undefined) return; o[k] = typeof ks[i + 1] === "number" ? [] : {}; } o = o[k]; }
+  const l = ks[ks.length - 1];
+  if (v === undefined) { if (Array.isArray(o)) o.splice(l, 1); else delete o[l]; } else o[l] = v;
+}
+const idOf = k => "f-" + String(k).replace(/[^A-Za-z0-9_-]/g, "_");
+
+/* ===== sample workspace (illustrative) ===== */
+const BASE = {
+  limits: { running: 4 },
+  defaults: { profile: "worker", max_rounds: 2, auto_dispatch: true, auto_land: false, branch_prefix: "corral/" },
+  startup: { profile: "worker", ask_profile: "deep" },
+  runner: { mode: "herdr" },
+  artifacts: { globs: ["docs/**/records/*", "**/*report*.html"], max_bytes: 20000000 },
+  harnesses: { claude: { kind: "acp", acp_argv: ["claude-code-acp"] } },
+  profiles: {
+    worker: { harness: "pi", model: "openai-codex/gpt-6.2-sol", effort: "medium", description: "Default implementer for task workers and Build", config: "coding" },
+    deep: { extends: "worker", effort: "high", description: "More deliberate implementation" },
+    trace: { harness: "pi", model: "openai-codex/gpt-6-luna", effort: "medium", service_tier: "priority", description: "Bounded read-only tracing" },
+    reviewer: { harness: "pi", model: "anthropic/claude-opus-5-5", effort: "high", config: "readonly", description: "Reviews a finished diff before landing" },
+    "claude-acp": { harness: "claude", model: "sonnet", mode: "default", description: "Claude Code over ACP for UI work" },
+    "omo-fast": { harness: "omo", model: "gpt-6-luna", effort: "low", description: "Quick dependency chores" },
+  },
+  projects: {
+    corral: { path: "corral", gate: ["just check"], reviewer: "reviewer", running: 2 },
+    site: { path: "site", gate: ["npm test"], profile: "claude-acp" },
+  },
+  routing: [
+    { kind: ["ui"], project: "site", profile: "claude-acp" },
+    { difficulty: ["hard"], profile: "deep" },
+    { kind: ["research", "spike"], profile: "trace" },
+    { kind: ["bug"], difficulty: ["hard"], project: "corral", profile: "reviewer" },
+  ],
+  automations: {
+    "nightly-deps": { schedule: "0 3 * * *", profile: "omo-fast", project: "corral", enabled: true },
+    "weekly-digest": { schedule: "0 9 * * MON", profile: "trace", project: "corral", enabled: true },
+  },
+  extensions: { "github-sync": { enabled: true, repo: "corral-dev/corral" }, "chat-notify": { enabled: true, channel: "#corral" } },
+  mcp: { servers: { docs: { command: "docs-mcp", tools: { search: "read" } }, github: { command: "github-mcp", tools: { issues: "read", pulls: "write" } } } },
+  configs: {
+    coding: {
+      mcp: ["docs", "github"], skills: { user_dirs: ["~/.agents/skills"] }, hosted_tools: { web_search: "openai-codex/gpt-6-luna", image_gen: "off" }, build: { max_parallel: 3 },
+      delegation: { children: ["trace", "reviewer"], default_child: "trace", review_child: "reviewer", mode: "proactive",
+        routes: [{ match: "Trace a request through validation", kind: "explore", profile: "trace", strategy: "prefer_child" },
+                 { match: "Implement a contained slice in parallel", kind: "slice", profile: "default", strategy: "when_delegating" }] },
+    },
+    readonly: { mcp: ["docs"], skills: { enabled: false }, explore: { max_turns: 30 }, delegation: { children: [] } },
+  },
+};
+const FACTS = {
+  daemon: { host: "studio.lan", version: "corrald 0.42.0", rev: 41 },
+  runtimes: [
+    { id: "pi", name: "Pi", kind: "pi", state: "ok", st: "found", facts: ["corral-pi 0.31.2 · /opt/corral/bin/corral-pi", "Chat, Ask, Build, Code, workers, reviewers, children"] },
+    { id: "claude", name: "Claude", kind: "acp", state: "ok", st: "ACP · opted in", facts: ["claude-code-acp 0.9.1 on the daemon's PATH", "ACP host ready · session.acp.v1", "Probed claude-acp 22:04 · modes default, plan, acceptEdits"] },
+    { id: "codex", name: "Codex ACP", kind: "acp", state: "avail", st: "preset · not added", facts: ["codex-acp 0.4.0 found on the daemon's PATH", "Add the preset to use it for Build, Code and workers"] },
+    { id: "omo", name: "OMO", kind: "command", state: "missing", st: "not found", facts: ["omo not found on the daemon's PATH", "searched /usr/local/bin:/usr/bin:~/.local/bin"] },
+    { id: "generic", name: "Generic command", kind: "command", state: "ok", st: "built in", facts: ["Any command template · workers and reviewers only"] },
+  ],
+  automations: { "nightly-deps": { last: "today 03:00 · failed", error: "profile omo-fast: harness omo not found" }, "weekly-digest": { last: "Mon 09:00 · ok" } },
+  extensions: { "github-sync": { version: "1.4.0", last_error: "401 Unauthorized · token expired 2026-11-28", skipped: 3 }, "chat-notify": { version: "0.8.2" } },
+  devices: [["studio", "Linux · this daemon", "now", "loopback"], ["Laptop", "macOS · Corral app", "now", "lan"], ["iPhone", "iOS · Corral app", "4 min ago", "relay · e2e"]],
+  caps: [["config.configs.v1", true], ["session.acp.v1", true], ["builds.v1", true], ["config.check", true], ["config.route_preview", true], ["extensions.events.v2", false]],
+};
+
+/* ===== state ===== */
+let SAVED = clone(BASE), D = clone(BASE), REV = FACTS.daemon.rev;
+const S = {
+  frame: "desktop", theme: "dark", sec: "overview", sub: "who", prof: "worker", cfg: "coding", adv: "limits", fileTab: "corral",
+  resolved: false, advOpen: false, expTasks: true, q: "", qi: 0, review: false, revFile: null, menu: null, toast: null,
+  rename: false, renameTo: "", remove: false, removeTo: "", ruleEdit: null, pv: "root", hl: null, tscroll: 0, thunk: 0,
+  tester: { title: "Fix crash when a gate times out", kind: "bug", size: "s", difficulty: "hard", project: "corral", tags: "testing", dispatch: "", saved: "" },
+  dev: { login: true, landing: "last", confirm: true, theme: "dark", density: "comfortable", text: "100", motion: "system",
+    n_needs: true, n_landed: true, n_gate: true, n_quiet: "22:00–07:00", relay: true },
+};
+const SECTIONS = [
+  ["Workspace", [["overview", "Overview", "home"], ["agents", "Agents", "agents"], ["projects", "Projects", "folder"], ["automations", "Automations", "clock"], ["extensions", "Extensions", "puzzle"], ["advanced", "Advanced", "sliders"]]],
+  ["This device", [["general", "General", "gear"], ["appearance", "Appearance", "palette"], ["notifications", "Notifications", "bell"], ["connection", "Connection", "link"]]],
+  ["Access", [["devices", "Devices", "phone"], ["daemon", "This daemon", "server"]]],
+];
+const SEC = {}; SECTIONS.forEach(([g, l]) => l.forEach(([id, name, icon]) => SEC[id] = { id, name, icon, group: g }));
+const SECIDS = Object.keys(SEC);
+const SUBS = [["who", "Who runs what"], ["profiles", "Profiles"], ["caps", "Capability sets"], ["runtimes", "Runtimes"], ["routing", "Task routing"]];
+const SUBNAME = Object.fromEntries(SUBS);
+const ADVS = [["limits", "Limits and board defaults"], ["artifacts", "Artifacts"], ["file", "File"]];
+const isWs = s => SEC[s].group === "Workspace";
+
+/* ===== model: files, serializer, diff ===== */
+const FILES = { corral: "corral.toml", agents: "config/agents.toml" };
+function fileOf(p) { const k = parts(p); if (k[0] === "mcp" || k[0] === "configs") return "agents"; if (k[0] === "profiles" && (k[1] === "reviewer" || k[2] === "config")) return "agents"; return "corral"; }
+const INLINE = new Set(["tools", "skills", "build", "explore", "hosted_tools", "env", "web"]);
+const bk = k => /^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k);
+function tv(v) { if (Array.isArray(v)) return "[" + v.map(tv).join(", ") + "]"; if (isObj(v)) return "{ " + Object.entries(v).map(([k, x]) => bk(k) + " = " + tv(x)).join(", ") + " }"; return typeof v === "string" ? JSON.stringify(v) : String(v); }
+function emit(file, obj, path, hdr, out, aot) {
+  const inl = [], subs = [];
+  for (const [k, v] of Object.entries(obj)) {
+    const p = path ? path + "." + k : k;
+    if (isObj(v) && !INLINE.has(k)) subs.push([k, v, p]);
+    else if (Array.isArray(v) && v.length && isObj(v[0])) subs.push([k, v, p, 1]);
+    else if (fileOf(p) === file && v !== undefined) inl.push(bk(k) + " = " + tv(v));
+  }
+  if (path && (aot ? fileOf(path) === file : inl.length)) { if (out.length) out.push(""); out.push(aot ? `[[${hdr}]]` : `[${hdr}]`); }
+  out.push(...inl);
+  for (const [k, v, p, arr] of subs) { const h = hdr ? hdr + "." + bk(k) : bk(k); if (arr) v.forEach((it, i) => emit(file, it, p + "[" + i + "]", h, out, true)); else emit(file, v, p, h, out); }
+}
+const HEAD = { corral: ["# .corral-next/corral.toml · workspace engine", "# Capability sets and MCP servers live in config/agents.toml."], agents: ["# .corral-next/config/agents.toml · merged key by key with corral.toml"] };
+function toml(file, o) { const out = []; emit(file, o, "", "", out); return [...HEAD[file], "", ...out]; }
+function ldiff(a, b) {
+  const n = a.length, m = b.length, T = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) T[i][j] = a[i] === b[j] ? T[i + 1][j + 1] + 1 : Math.max(T[i + 1][j], T[i][j + 1]);
+  const ops = []; let i = 0, j = 0;
+  while (i < n && j < m) { if (a[i] === b[j]) { ops.push([" ", a[i], i++, j++]); } else if (T[i + 1][j] >= T[i][j + 1]) ops.push(["-", a[i], i++, null]); else ops.push(["+", b[j], null, j++]); }
+  while (i < n) ops.push(["-", a[i], i++, null]); while (j < m) ops.push(["+", b[j], null, j++]);
+  return ops;
+}
+function keyAt(L, idx) {
+  let h = ""; const cnt = {};
+  for (let i = 0; i <= idx; i++) { const t = L[i]; let m; if ((m = t.match(/^\[\[(.+)\]\]$/))) { cnt[m[1]] = (cnt[m[1]] ?? -1) + 1; h = m[1] + "[" + cnt[m[1]] + "]"; } else if ((m = t.match(/^\[(.+)\]$/))) h = m[1]; }
+  const m = L[idx].match(/^([A-Za-z0-9_-]+) = /);
+  return m ? (h ? h + "." + m[1] : m[1]) : h;
+}
+function hunks(file) {
+  const a = toml(file, SAVED), b = toml(file, D), ops = ldiff(a, b), H = []; let cur = null;
+  ops.forEach((o, i) => { if (o[0] === " ") return; if (cur && i - cur.e <= 5) cur.e = i; else H.push(cur = { s: i, e: i }); });
+  return H.map(h => {
+    const lines = ops.slice(Math.max(0, h.s - 2), Math.min(ops.length, h.e + 3)), f = ops.slice(h.s, h.e + 1).find(o => o[0] === "+") || ops[h.s];
+    const oldStart = (lines.find(l => l[2] != null)?.[2] ?? 0) + 1, newStart = (lines.find(l => l[3] != null)?.[3] ?? 0) + 1;
+    return { lines, oldStart, newStart, key: f[0] === "+" ? keyAt(b, f[3]) : keyAt(a, f[2]), add: lines.filter(l => l[0] === "+").length, del: lines.filter(l => l[0] === "-").length };
+  });
+}
+function changes(a, b, p = "", out = []) {
+  if (isObj(a) && isObj(b)) { for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) { const q = p ? p + "." + k : k; if (!(k in a) || !(k in b)) out.push(q); else changes(a[k], b[k], q, out); } }
+  else if (Array.isArray(a) && Array.isArray(b) && (isObj(a[0]) || isObj(b[0]))) { for (let i = 0; i < Math.max(a.length, b.length); i++) if (JSON.stringify(a[i]) !== JSON.stringify(b[i])) out.push(p + "[" + i + "]"); }
+  else if (JSON.stringify(a) !== JSON.stringify(b)) out.push(p);
+  return out;
+}
+let CH = [], FCH = [], PROBS = [];
+function recompute() { CH = changes(SAVED, D); FCH = Object.keys(FILES).filter(f => toml(f, SAVED).join("\n") !== toml(f, D).join("\n")); PROBS = problems(); }
+const under = (c, k) => c === k || c.startsWith(k + ".") || c.startsWith(k + "[");
+const isDirty = k => k && CH.some(c => under(c, k) || under(k, c));
+const probsAt = k => PROBS.filter(p => p.key === k);
+
+/* ===== model: runtimes, profiles, references ===== */
+function hkind(h) { const t = D.harnesses?.[h]; if (t?.kind) return t.kind; if (t?.acp_argv) return "acp"; return h === "pi" ? "pi" : "command"; }
+const RTNAME = id => FACTS.runtimes.find(r => r.id === id)?.name || id;
+const rtMissing = h => FACTS.runtimes.find(r => r.id === h)?.state === "missing";
+const PF = [["harness", "Runtime"], ["model", "Model"], ["effort", "Effort"], ["config", "Capability set"], ["description", "Description"], ["extends", "Extends"], ["mode", "ACP mode"], ["fallback", "Fallback models"], ["service_tier", "Service tier"], ["args", "Extra arguments"]];
+const PFL = Object.fromEntries(PF);
+const BASIC = ["harness", "model", "effort", "config", "description"], ADV = ["extends", "mode", "fallback", "service_tier", "args"];
+const INHERIT = new Set(["harness", "args", "model", "effort", "mode", "fallback", "service_tier", "config"]);
+const BUILTIN = { harness: "pi", model: "host default", effort: "host default (medium)", config: "none", mode: "agent default", fallback: "none", service_tier: "standard", args: "none", extends: "none", description: "none" };
+function resolve(name) {
+  const p = D.profiles[name] || {}, par = p.extends && D.profiles[p.extends], r = {};
+  for (const [f] of PF) {
+    if (has(p[f])) r[f] = { v: p[f], src: fileOf(`profiles.${name}.${f}`) === "agents" ? "config/agents.toml" : "own" };
+    else if (par && INHERIT.has(f) && has(par[f])) r[f] = { v: par[f], src: "extends " + p.extends };
+    else r[f] = { v: BUILTIN[f], src: "built-in", bi: true };
+  }
+  return r;
+}
+const fmt = v => Array.isArray(v) ? v.join(", ") : String(v ?? "");
+const hme = n => { if (!n || !D.profiles[n]) return ""; const r = resolve(n); return `${r.harness.v} · ${short(r.model.v)}${r.effort.bi ? "" : " · " + r.effort.v}`; };
+const isPi = n => D.profiles[n] && hkind(resolve(n).harness.v) === "pi";
+function refs(name) {
+  const R = [], st = D.startup || {}, add = (label, key) => R.push({ label, key });
+  if (st.profile === name) add("Terminal chat, Build, Code", "startup.profile");
+  if (st.build_profile === name) add("Build (app)", "startup.build_profile");
+  if (st.ask_profile === name) add("Ask & Chat", "startup.ask_profile");
+  if (D.defaults?.profile === name) add("Workspace default", "defaults.profile");
+  for (const [k, p] of Object.entries(D.projects || {})) { if (p.profile === name) add(`Project ${k} · worker`, `projects.${k}.profile`); if (p.reviewer === name) add(`Project ${k} · reviewer`, `projects.${k}.reviewer`); }
+  (D.routing || []).forEach((r, i) => { if (r.profile === name) add(`Routing rule ${i + 1}`, `routing[${i}].profile`); });
+  for (const [c, cf] of Object.entries(D.configs || {})) {
+    const dg = cf.delegation; if (!dg) continue;
+    if ((dg.children || []).includes(name)) add(`${c} · child`, `configs.${c}.delegation.children`);
+    if (dg.default_child === name) add(`${c} · default child`, `configs.${c}.delegation.default_child`);
+    if (dg.review_child === name) add(`${c} · reviewer`, `configs.${c}.delegation.review_child`);
+  }
+  for (const [p, pr] of Object.entries(D.profiles)) if (pr.extends === name) add(`Extended by ${p}`, `profiles.${p}.extends`);
+  for (const [a, au] of Object.entries(D.automations || {})) if (au.profile === name) add(`Automation ${a}`, `automations.${a}.profile`);
+  return R;
+}
+const inheritedBuild = n => (D.startup || {}).build_profile === undefined && D.startup?.profile === n;
+function renameProfile(from, to) {
+  const keys = refs(from).map(r => r.key);
+  D.profiles = Object.fromEntries(Object.entries(D.profiles).map(([k, v]) => [k === from ? to : k, v]));
+  for (const k of keys) { const v = getP(D, k); setP(D, k, Array.isArray(v) ? v.map(x => x === from ? to : x) : to); }
+  S.prof = to;
+}
+function removeProfile(name, repl) {
+  for (const r of refs(name)) { const v = getP(D, r.key); if (Array.isArray(v)) setP(D, r.key, v.filter(x => x !== name).concat(repl && !v.includes(repl) ? [repl] : [])); else setP(D, r.key, repl || undefined); }
+  delete D.profiles[name]; S.prof = Object.keys(D.profiles)[0];
+}
+const PRESETS = [
+  ["fast-explorer", "Fast explorer", "Quick read-only exploration child", { harness: "pi", model: "openai-codex/gpt-6-luna", effort: "low", config: "readonly", description: "Fast read-only explorer for delegation" }],
+  ["implementer", "Implementer", "Balanced task worker with the coding set", { harness: "pi", model: "openai-codex/gpt-6.2-sol", effort: "medium", config: "coding", description: "Implements bounded tasks" }],
+  ["deep-reviewer", "Deep reviewer", "High-effort review before landing", { harness: "pi", model: "anthropic/claude-opus-5-5", effort: "high", config: "readonly", description: "Thorough reviewer for risky diffs" }],
+  ["readonly-tracer", "Read-only tracer", "Traces requests without writing", { harness: "pi", model: "openai-codex/gpt-6-luna", effort: "medium", config: "readonly", description: "Bounded read-only tracing" }],
+];
+
+/* ===== model: routing ===== */
+const RKEYS = ["kind", "size", "difficulty"];
+function covers(a, b) {
+  for (const f of RKEYS) if (has(a[f]) && !(has(b[f]) && b[f].every(x => a[f].includes(x)))) return false;
+  if (a.project && a.project !== b.project) return false;
+  if (a.title_regex && a.title_regex !== b.title_regex) return false;
+  return (a.label || null) === (b.label || null);
+}
+function shadowedBy(j) { const R = D.routing || []; for (let i = 0; i < j; i++) if (covers(R[i], R[j])) return i; return -1; }
+const isCatchAll = r => !RKEYS.some(f => has(r[f])) && !r.project && !r.title_regex && !r.label;
+function ruleWhy(r, t) {
+  const why = [];
+  for (const f of RKEYS) if (has(r[f])) { if (!t[f]) why.push(`${f} unset`); else if (!r[f].includes(t[f])) why.push(`${f} is ${t[f]}, not ${r[f].join(" or ")}`); }
+  if (r.project && r.project !== t.project) why.push(t.project ? `project is ${t.project}, not ${r.project}` : "project unset");
+  if (r.title_regex) { try { const ci = r.title_regex.startsWith("(?i)"); if (!new RegExp(r.title_regex.replace(/^\(\?i\)/, ""), ci ? "i" : "").test(t.title)) why.push("title doesn't match"); } catch { why.push("title_regex is invalid"); } }
+  return why;
+}
+const ruleSummary = r => { const s = []; for (const f of RKEYS) if (has(r[f])) s.push(`${f} ${r[f].join(" | ")}`); if (r.project) s.push(`project ${r.project}`); if (r.title_regex) s.push(`title ~ ${r.title_regex}`); if (r.label) s.push(`label ${r.label}`); return s; };
+function evalRoute(t) {
+  const steps = []; let won = null;
+  const step = (s, name, w, extra = {}) => steps.push({ s, name, w, ...extra });
+  if (t.dispatch) { won = { p: t.dispatch, why: "dispatch choice" }; step("y", "Dispatch choice", `${t.dispatch} chosen for this run`); }
+  else step("s", "Dispatch choice", "none chosen");
+  if (won) step("s", "Task's saved profile", "skipped · dispatch choice wins");
+  else if (t.saved) { won = { p: t.saved, why: "the task's saved profile" }; step("y", "Task's saved profile", `${t.saved} saved on the task`); }
+  else step("s", "Task's saved profile", "none saved");
+  step("s", "Routing label", D.routing_labels ? "checked" : "labels not configured · tags don't route");
+  (D.routing || []).forEach((r, i) => {
+    const sh = shadowedBy(i), nm = `Rule ${i + 1} → ${r.profile}`;
+    if (won) { step("s", nm, sh >= 0 ? `never reached (rule ${sh + 1} first)` : "skipped · already decided", { rule: 1 }); return; }
+    const why = ruleWhy(r, t);
+    if (why.length) step("n", nm, why.join(" · "), { rule: 1 });
+    else { won = { p: r.profile, why: `matched rule ${i + 1}`, rule: i }; step("y", nm, `matches: ${ruleSummary(r).join(", ") || "any task"}`, { rule: 1 }); }
+  });
+  const pp = t.project && D.projects?.[t.project]?.profile;
+  if (won) step("s", "Project default", "skipped");
+  else if (pp) { won = { p: pp, why: `project ${t.project} default` }; step("y", "Project default", `projects.${t.project}.profile = ${pp}`); }
+  else step("n", "Project default", t.project ? `project ${t.project} sets no profile` : "no project");
+  if (won) step("s", "Workspace default", "skipped");
+  else if (D.defaults?.profile) { won = { p: D.defaults.profile, why: "workspace default" }; step("y", "Workspace default", `defaults.profile = ${D.defaults.profile}`); }
+  else step("n", "Workspace default", "unset · dispatch would be refused");
+  return { steps, won };
+}
+
+/* ===== model: live check ===== */
+function near(v, list) { const d = (a, b) => { const m = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) m[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return m[a.length][b.length]; }; return list.filter(x => d(v, x) <= 2)[0]; }
+function problems() {
+  const P = [], add = (key, msg) => P.push({ key, msg }), names = Object.keys(D.profiles), cfgs = Object.keys(D.configs || {});
+  const needP = (key, v, piOnly) => { if (v == null || v === "") return; if (!D.profiles[v]) { const n = near(v, names); add(key, `No profile named "${v}".${n ? ` Did you mean ${n}?` : ""}`); } else if (piOnly && !isPi(v)) add(key, `${v} runs on ${resolve(v).harness.v} (${hkind(resolve(v).harness.v)}); this role needs a Pi runtime.`); };
+  for (const [n, p] of Object.entries(D.profiles)) {
+    if (has(p.config)) { if (!D.configs?.[p.config]) { const s = near(p.config, cfgs); add(`profiles.${n}.config`, `No capability set named "${p.config}".${s ? ` Did you mean ${s}?` : ""} Known: ${cfgs.join(", ")}.`); } else if (hkind(resolve(n).harness.v) !== "pi") add(`profiles.${n}.config`, "Capability sets are Pi-only; this profile runs on an ACP or command runtime."); }
+    if (p.extends) { if (p.extends === n) add(`profiles.${n}.extends`, "A profile cannot extend itself."); else if (!D.profiles[p.extends]) add(`profiles.${n}.extends`, `No profile named "${p.extends}".`); else if (D.profiles[p.extends].extends) add(`profiles.${n}.extends`, `${p.extends} itself extends ${D.profiles[p.extends].extends}; only one level is allowed.`); }
+    if (resolve(n).service_tier.v === "priority" && !String(resolve(n).model.v).startsWith("openai-codex/")) add(`profiles.${n}.service_tier`, "Priority tier requires an openai-codex/ model.");
+  }
+  needP("startup.profile", D.startup?.profile, true); needP("startup.build_profile", D.startup?.build_profile); needP("startup.ask_profile", D.startup?.ask_profile, true); needP("defaults.profile", D.defaults?.profile);
+  for (const [k, p] of Object.entries(D.projects || {})) { needP(`projects.${k}.profile`, p.profile); needP(`projects.${k}.reviewer`, p.reviewer); }
+  (D.routing || []).forEach((r, i) => needP(`routing[${i}].profile`, r.profile));
+  for (const [c, cf] of Object.entries(D.configs || {})) { const dg = cf.delegation; if (!dg) continue; const ch = dg.children || [];
+    ch.forEach(x => needP(`configs.${c}.delegation.children`, x, true));
+    if (dg.default_child && !ch.includes(dg.default_child)) add(`configs.${c}.delegation.default_child`, `${dg.default_child} must be listed in children.`);
+    if (dg.review_child && !ch.includes(dg.review_child)) add(`configs.${c}.delegation.review_child`, `${dg.review_child} must be listed in children.`); }
+  for (const k of ["limits.running", "defaults.max_rounds"]) { const v = getP(D, k); if (v !== undefined && !(Number.isInteger(v) && v >= 1)) add(k, "Must be a whole number of 1 or more."); }
+  return P;
+}
+/* ===== field idiom ===== */
+function inp(path, o = {}) {
+  const v = getP(D, path), val = o.type === "list" ? (v || []).join(", ") : (v ?? "");
+  return `<input class="in${o.mono ? " mono" : ""}${o.sm ? " sm" : ""}" id="${idOf(path)}" data-path="${esc(path)}" data-type="${o.type || "str"}" value="${esc(val)}" placeholder="${esc(o.ph || "")}"${o.list ? ` list="${o.list}"` : ""}${o.label ? ` aria-label="${esc(o.label)}"` : ""} spellcheck="false" autocomplete="off">`;
+}
+function opts(list, cur) { return list.map(o => { const [v, l, dis] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}"${cur === v ? " selected" : ""}${dis ? " disabled" : ""}>${esc(l)}</option>`; }).join(""); }
+function sel(path, list, o = {}) {
+  const v = getP(D, path), L = (o.unset != null ? [["", o.unset]] : []).concat(list);
+  return `<select class="in" id="${idOf(path)}" data-path="${esc(path)}" data-type="str"${o.label ? ` aria-label="${esc(o.label)}"` : ""}>${opts(L, v ?? "")}</select>`;
+}
+function tog(path, def = false, label) { const v = getP(D, path), on = v ?? def; return `<button class="tog" id="${idOf(path)}" data-act="tog" data-path="${esc(path)}" data-def="${def}" aria-pressed="${on}"${label ? ` aria-label="${esc(label)}"` : ""}><span class="tr"></span><span>${on ? "On" : "Off"}${v === undefined ? ` <span class="faint">· default</span>` : ""}</span></button>`; }
+function F({ key, label, ctl, note = "", kshow, dev }) {
+  const pr = dev ? [] : probsAt(key), dirty = !dev && isDirty(key);
+  return `<div class="f${dirty ? " dirty" : ""}${pr.length ? " bad" : ""}" data-key="${esc(key)}"><div class="fl"><label class="lb" for="${idOf(key)}">${esc(label)}</label><span class="fk" title="${esc(kshow ?? key)}">${esc(kshow ?? key)}</span></div><div class="fc">${ctl}${note ? `<div class="fn">${note}</div>` : ""}${pr.map(p => `<div class="fe" role="alert">${ic("warn")}${esc(p.msg)}</div>`).join("")}</div><div class="fm">${dirty ? '<span class="edited">edited</span>' : ""}</div></div>`;
+}
+function genF([k, label, t, note]) {
+  let ctl;
+  if (t === "bool") ctl = tog(k, false);
+  else if (t.startsWith("sel:")) ctl = sel(k, t.slice(4).split("|"));
+  else ctl = inp(k, { type: t === "list" ? "list" : t === "num" ? "num" : "str", mono: true, ph: t === "num" ? "default" : "unset" });
+  return F({ key: k, label, ctl, note });
+}
+function devF(sec, [k, label, t, note]) {
+  const key = `device.${k}`, v = S.dev[k]; let ctl;
+  if (t === "bool") ctl = `<button class="tog" id="${idOf(key)}" data-act="dtog" data-arg="${k}" aria-pressed="${!!v}"><span class="tr"></span><span>${v ? "On" : "Off"}</span></button>`;
+  else if (t.startsWith("sel:")) ctl = `<select class="in" id="${idOf(key)}" data-dev="${k}">${opts(t.slice(4).split(",").map(x => x.split("|")), v)}</select>`;
+  else if (t.startsWith("ro:")) ctl = `<span class="ro" id="${idOf(key)}">${esc(t.slice(3))}</span>`;
+  else ctl = `<input class="in" id="${idOf(key)}" data-dev="${k}" value="${esc(v)}">`;
+  return F({ key, label, ctl, note, dev: true, kshow: `this device · ${k}` });
+}
+const blk = (title, body, o = {}) => `<section class="blk"${o.key ? ` data-key="${esc(o.key)}"` : ""}><h2>${title}${o.n != null ? `<span class="n">${o.n}</span>` : ""}${o.r ? `<span class="r">${o.r}</span>` : ""}</h2>${o.note ? `<p class="bn">${o.note}</p>` : ""}${body}</section>`;
+
+/* ===== Who runs what ===== */
+function whoRows() {
+  const st = D.startup || {}, b = st.build_profile, rows = [];
+  rows.push({ id: "ask", job: "Ask & Chat", key: "startup.ask_profile", p: st.ask_profile || null, from: st.ask_profile ? "set" : "bi", empty: "corral-pi default" });
+  rows.push({ id: "build", job: "Build (app)", key: "startup.build_profile", p: b === undefined ? (st.profile || null) : (b || null), from: b === undefined ? "inh" : "set", empty: "none · asked at launch" });
+  rows.push({ id: "term", job: "Terminal chat, Build, Code", key: "startup.profile", p: st.profile || null, from: st.profile ? "set" : "bi", empty: "corral-pi default" });
+  rows.push({ id: "tasks", job: "Task workers", key: "defaults.profile", p: D.defaults?.profile || null, from: D.defaults?.profile ? "set" : "bi", empty: "none · dispatch refuses" });
+  const bp = b === undefined ? st.profile : b, c = bp && D.profiles[bp] && !resolve(bp).config.bi ? resolve(bp).config.v : null, cf = D.configs?.[c], rc = cf?.delegation?.review_child;
+  rows.push({ id: "review", job: "Build review", key: cf ? `configs.${c}.delegation.review_child` : null, p: rc || null, from: rc ? "set" : "bi", empty: "default · parent's launch model", cfg: cf ? c : null });
+  return rows;
+}
+const FROM = { set: ["set here", ""], inh: ["inherited from startup.profile", "line"], bi: ["built-in", "line"] };
+function whoPick(r) {
+  if (r.id === "review" && !r.key) return `<span class="dim">Build profile has no capability set</span>`;
+  const pionly = ["ask", "term", "review"].includes(r.id);
+  let L = r.id === "build" ? [["__inh", `inherit (${D.startup?.profile || "none"})`], ["__none", "none · ask at launch"]] : r.id === "review" ? [["", "default"]] : r.id === "tasks" ? [["", "none"]] : [["", "built-in default"]];
+  Object.keys(D.profiles).forEach(n => L.push([n, n + (pionly && !isPi(n) ? " · needs Pi" : ""), pionly && !isPi(n)]));
+  const cur = r.id === "build" ? (D.startup?.build_profile === undefined ? "__inh" : D.startup.build_profile === "" ? "__none" : D.startup.build_profile) : (getP(D, r.key) ?? "");
+  return `<select class="in" id="who-${r.id}" data-who="${r.id}" aria-label="Profile for ${esc(r.job)}">${opts(L, cur)}</select>`;
+}
+function orderList() {
+  const R = D.routing || [], never = R.filter((_, i) => shadowedBy(i) >= 0).length;
+  const pp = Object.entries(D.projects || {}).map(([k, p]) => `${k} → ${p.profile || "none"}`).join(" · ");
+  return `<ol class="order">
+  <li><span>Dispatch choice</span><span class="d">picked in Dispatch… for one run (<span class="mono">--profile</span>)</span></li>
+  <li><span>Task's saved profile</span><span class="d">set on the task in More › Edit</span></li>
+  <li><span>First matching routing rule</span><span class="d">${plural(R.length, "rule")}${never ? ` · ${never} never reached` : ""} · <button class="lnk" data-act="sub" data-arg="routing">Task routing and the tester</button></span></li>
+  <li><span>Project default</span><span class="d mono">${esc(pp)}</span></li>
+  <li><span>Workspace default</span><span class="d"><span class="mono">defaults.profile</span> = ${esc(D.defaults?.profile || "unset")} · this row's picker</span></li></ol>`;
+}
+function whoTable(ro) {
+  return `<div class="card"><table class="wt${ro ? " rdo" : ""}"><thead><tr><th style="width:${ro ? 250 : 290}px">Job</th><th>Profile</th><th>Runtime · model · effort</th><th>From</th></tr></thead><tbody>${whoRows().map(r => {
+    const pname = r.p ? `<button class="lnk mono" data-act="goKey" data-key="profiles.${esc(r.p)}">${esc(r.p)}</button>` : `<span class="dim">${esc(r.empty)}</span>`;
+    const pr = r.key ? probsAt(r.key) : [], exp = r.id === "tasks" && !ro;
+    return `<tr class="${!ro && isDirty(r.key) ? "dirty" : ""}${pr.length ? " bad" : ""}" data-key="${esc(r.key || "who." + r.id)}"><td><div class="job">${exp ? `<button class="exp" data-act="exptasks" aria-expanded="${S.expTasks}" aria-label="Resolution order for task workers">${ic("chev")}</button>` : ""}${esc(r.job)}</div>${ro ? "" : `<div class="jk">${esc(r.key || "review_child of the Build profile's set")}</div>`}</td>
+    <td>${ro ? pname : whoPick(r)}${pr.map(p => `<div class="fe">${ic("warn")}${esc(p.msg)}</div>`).join("")}</td>
+    <td class="hm">${r.p && D.profiles[r.p] ? esc(hme(r.p)) : `<span class="faint">—</span>`}${r.cfg ? `<div class="faint" style="font-family:var(--font);font-size:11px">from the Build profile's set <span class="mono">${esc(r.cfg)}</span></div>` : ""}</td>
+    <td><span class="chip ${FROM[r.from][1]}">${FROM[r.from][0]}</span></td></tr>${exp && S.expTasks ? `<tr><td colspan="4" style="height:auto;padding-top:0">${orderList()}</td></tr>` : ""}`;
+  }).join("")}</tbody></table></div>`;
+}
+function whoCards() {
+  return `<div class="card">${whoRows().map(r => `<div class="wcard" data-key="${esc(r.key || "")}"><div class="h"><b>${esc(r.job)}</b><span class="chip ${FROM[r.from][1]}">${FROM[r.from][0]}</span></div>${whoPick(r)}<div class="hm">${r.p ? esc(r.p + " · " + hme(r.p)) : esc(r.empty)}</div><div class="fk">${esc(r.key || "")}</div>${r.id === "tasks" ? orderList() : ""}</div>`).join("")}</div>`;
+}
+
+/* ===== Overview ===== */
+function attention() {
+  const A = [];
+  PROBS.forEach(p => A.push({ sv: "fail", t: esc(p.msg), src: p.key, act: "Fix", key: p.key }));
+  for (const r of FACTS.runtimes) if (r.state === "missing") { const u = Object.keys(D.profiles).filter(n => resolve(n).harness.v === r.id); if (u.length) A.push({ sv: "fail", t: `Runtime <b>${r.name}</b> is not found on ${FACTS.daemon.host}; ${esc(u.join(", "))} cannot start.`, src: "harness_facts", act: "Open runtime", key: `runtime.${r.id}` }); }
+  for (const [a, f] of Object.entries(FACTS.automations)) if (f.error && D.automations?.[a]) A.push({ sv: "fail", t: `Automation <b>${a}</b> failed ${f.last.split(" · ")[0]}: ${esc(f.error)}.`, src: "automations", act: "Open automation", key: `automations.${a}` });
+  for (const [x, f] of Object.entries(FACTS.extensions)) if (f.last_error) A.push({ sv: "held", t: `Extension <b>${x}</b>: ${esc(f.last_error)} · ${f.skipped} events skipped.`, src: "extensions", act: "Reconnect", key: `extensions.${x}` });
+  (D.routing || []).forEach((r, i) => { const s = shadowedBy(i); if (s >= 0) A.push({ sv: "held", t: `Routing rule ${i + 1} is never reached: rule ${s + 1} matches every task it would.`, src: "[[routing]]", act: "Open rule", key: `routing[${i}]` }); });
+  for (const n of Object.keys(D.profiles)) if (isPi(n) && resolve(n).config.bi) { const w = refs(n).filter(r => /^(routing|projects|defaults|automations|startup)/.test(r.key)); if (w.length) A.push({ sv: "held", t: `Profile <b>${n}</b> has no capability set but ${esc(w.map(r => r.label.toLowerCase()).join(" and "))} start${w.length > 1 ? "" : "s"} it: no MCP, no repository skills, no task tool.`, src: "profiles", act: "Choose a set", key: `profiles.${n}.config` }); }
+  if (D.startup?.build_profile === "") A.push({ sv: "info", t: "Build has no default profile; every app Build asks which to use.", src: "startup", act: "Choose", key: "startup.build_profile" });
+  for (const n of Object.keys(D.profiles)) if (!refs(n).length && !inheritedBuild(n)) A.push({ sv: "info", t: `Profile <b>${n}</b> is not used by any job, rule, project or set.`, src: "profiles", act: "Open profile", key: `profiles.${n}` });
+  for (const [c, ok] of FACTS.caps) if (!ok) A.push({ sv: "info", t: `This daemon doesn't serve <span class="mono">${c}</span>; extension event history shows the last 50 only.`, src: "capabilities", act: "Open This daemon", key: "daemon.caps" });
+  return A;
+}
+const attCount = () => attention().filter(a => a.sv !== "info").length;
+function secOverview(ph) {
+  const A = attention();
+  const att = A.length ? `<div class="card">${A.map(a => `<div class="att"><span class="sv ${a.sv}" aria-label="${a.sv === "fail" ? "Problem" : a.sv === "held" ? "Warning" : "Info"}"></span><span class="tx">${a.t}<span class="src mono">${esc(a.src)}</span></span><button class="btn ghost sm" data-act="goKey" data-key="${esc(a.key)}">${esc(a.act)}</button></div>`).join("")}</div>` : `<div class="card att"><span class="sv info"></span><span class="tx">Nothing needs you.</span></div>`;
+  const P = D.projects || {};
+  const facts = `<div class="card facts"><div><div class="fh">Projects</div><div class="fv">${Object.keys(P).length}</div><div class="fx">${esc(Object.keys(P).join(", "))}</div></div><div><div class="fh">Running limit</div><div class="fv">${esc(D.limits?.running ?? 4)}</div><div class="fx">${Object.entries(P).filter(([, p]) => p.running).map(([k, p]) => `${k} ≤ ${p.running}`).join(" · ") || "no project caps"}</div></div><div><div class="fh">Devices</div><div class="fv">${FACTS.devices.length}</div><div class="fx">connected now: 2</div></div><div><div class="fh">Daemon</div><div class="fv mono" style="font-size:13.5px">${FACTS.daemon.version}</div><div class="fx">${FACTS.daemon.host} · revision ${REV}</div></div></div>`;
+  return blk("Needs attention", att, { n: A.length, note: "Each line is one fact with the fix that opens its field." }) +
+    blk("Who runs what", ph ? `<div class="card">${whoRows().map(r => `<div class="wcard"><div class="h"><b>${esc(r.job)}</b><span class="chip ${FROM[r.from][1]}">${FROM[r.from][0]}</span></div><div class="hm">${esc(r.p ? r.p + " · " + hme(r.p) : r.empty)}</div></div>`).join("")}</div>` : whoTable(true), { r: `<button class="btn quiet sm" data-act="sub" data-arg="who">Edit in Agents ${ic("chev")}</button>` }) +
+    blk("This workspace", facts);
+}
+
+/* ===== Profiles ===== */
+function plistHtml(ph) {
+  const names = Object.keys(D.profiles);
+  return `<div class="plist"><div class="lh">Profiles<span class="n">${names.length}</span></div>${names.map(n => {
+    const r = resolve(n), warn = isPi(n) && r.config.bi, bad = rtMissing(r.harness.v) || PROBS.some(p => p.key.startsWith(`profiles.${n}.`));
+    return `<button class="pi" data-act="prof" data-arg="${esc(n)}"${!ph && S.prof === n ? ' aria-current="true"' : ""}><span class="nm">${esc(n)}</span><span class="mk">${bad ? `<span class="x" title="Problem">${ic("warn")}</span>` : warn ? `<span class="w" title="No capability set">${ic("warn")}</span>` : ""}${isDirty("profiles." + n) ? '<span class="dd" title="Edited"></span>' : ""}${!refs(n).length && !inheritedBuild(n) ? '<span class="chip line">unused</span>' : ""}</span><span class="sub">${esc(hme(n))}</span></button>`;
+  }).join("")}<div style="position:relative"><button class="btn ghost newbtn" data-act="menu" data-arg="preset" aria-expanded="${S.menu === "preset"}" aria-haspopup="menu">${ic("plus")} New from preset</button>${S.menu === "preset" ? `<div class="menu" role="menu" style="top:36px;left:0">${PRESETS.map(([id, l, d]) => `<button role="menuitem" data-act="preset" data-arg="${id}"><span>${l}</span><span class="d">${d}</span></button>`).join("")}</div>` : ""}</div></div>`;
+}
+function capsLine(n) {
+  const r = resolve(n);
+  if (!isPi(n)) return `<div class="caps"><span class="lb">Capabilities</span><span class="dim">${esc(RTNAME(r.harness.v))} brings its own tools; capability sets are Pi-only.${hkind(r.harness.v) === "acp" ? " ACP profiles can't run Ask, reviews or children." : ""}</span></div>`;
+  const c = r.config.bi ? null : r.config.v, cf = c && D.configs?.[c];
+  if (!c) return `<div class="warnbox" role="note">${ic("warn")}<div><b>No capability set: no MCP, no repository skills, no <span class="mono">task</span> tool.</b> Also no hosted tools or web. Only bundled skills and AGENTS.md load.</div><div class="acts"><button class="btn sm" data-act="setcfg" data-arg="readonly">Use readonly</button><button class="btn ghost sm" data-act="goKey" data-key="profiles.${esc(n)}.config">Choose…</button></div></div>`;
+  if (!cf) return "";
+  const sk = cf.skills && cf.skills.enabled !== false, ht = Object.entries(cf.hosted_tools || {}).filter(([, v]) => v && v !== "off").map(([k]) => k), dg = cf.delegation;
+  return `<div class="caps"><span class="lb">Capabilities</span><span class="dim">from</span><button class="chip line" data-act="goKey" data-key="configs.${esc(c)}">${esc(c)}${r.config.src.startsWith("extends") ? " · via " + esc(D.profiles[n].extends) : ""}</button><span>MCP ${esc((cf.mcp || []).join(", ") || "none")}</span><span class="faint">·</span><span>skills ${sk ? "on" : "off"}</span><span class="faint">·</span><span>hosted ${esc(ht.join(", ") || "none")}</span><span class="faint">·</span><span>${dg ? `task tool${dg.children?.length ? " · children " + esc(dg.children.join(", ")) : " · default children only"}` : "no task tool"}</span></div>`;
+}
+function pfield(n, f) {
+  const p = D.profiles[n], key = `profiles.${n}.${f}`, r = resolve(n)[f], inh = !has(p[f]) && !r.bi, ph = inh ? `${fmt(r.v)} · ${r.src}` : r.bi ? BUILTIN[f] : "";
+  let ctl, note = "";
+  const hs = ["pi", "claude", "omo", "generic"].concat(D.harnesses?.codex ? ["codex"] : []);
+  switch (f) {
+    case "harness": ctl = sel(key, hs.map(h => [h, `${RTNAME(h)} · ${h}${rtMissing(h) ? " · not found" : ""}`]), { unset: p.extends ? `inherit (${fmt(r.v)})` : null });
+      note = rtMissing(r.v) ? `<span style="color:var(--fail);font-weight:600">${RTNAME(r.v)} is not found on ${FACTS.daemon.host}; this profile cannot start.</span>` : hkind(r.v) === "pi" ? "Pi: every job (chat, Build, workers, reviews, children)." : hkind(r.v) === "acp" ? "ACP: Build, Code and task workers only." : "Command template: task workers and reviewers only."; break;
+    case "model": ctl = inp(key, { ph, mono: 1 }); note = "Provider and model, e.g. <span class=mono>openai-codex/gpt-6.2-sol</span>."; break;
+    case "effort": ctl = sel(key, ["low", "medium", "high", "xhigh"], { unset: inh ? `inherit (${fmt(r.v)})` : "host default" }); break;
+    case "config": ctl = inp(key, { ph, mono: 1, list: "dl-cfg" }); note = "Which MCP servers, skills, hosted tools and children this profile gets. Pi only."; break;
+    case "description": ctl = inp(key, { ph: "What is this profile for?" }); note = "Shown in pickers. Never inherited."; break;
+    case "extends": ctl = sel(key, Object.keys(D.profiles).filter(x => x !== n), { unset: "none" }); note = "One level only: the parent may not extend another profile."; break;
+    case "mode": ctl = inp(key, { ph, mono: 1 }); note = "ACP session mode ID the agent advertises, e.g. <span class=mono>plan</span>."; break;
+    case "fallback": ctl = inp(key, { type: "list", ph, mono: 1 }); note = "Models to try in order when the first is unavailable."; break;
+    case "service_tier": ctl = sel(key, ["standard", "priority", "flex"], { unset: inh ? `inherit (${fmt(r.v)})` : "standard (default)" }); note = "Priority needs an openai-codex/ model. Pi only."; break;
+    case "args": ctl = inp(key, { type: "list", ph, mono: 1 }); note = "Extra arguments for command runtimes."; break;
+  }
+  if (inh) note = `Inherits <span class="mono">${esc(fmt(r.v))}</span> from ${esc(p.extends)}. ` + note;
+  return F({ key, label: PFL[f], ctl, note });
+}
+function pdetail(n) {
+  const p = D.profiles[n]; if (!p) return `<p class="dim">Pick a profile.</p>`;
+  const r = resolve(n), U = refs(n), base = `profiles.${n}`;
+  let h = `<div class="dhead" data-key="${esc(base)}"><div><h2>${esc(n)}</h2><div class="tk">[profiles.${esc(n)}]</div>${p.description ? `<div class="ds">${esc(p.description)}</div>` : ""}</div>
+  <div class="acts"><button class="btn ghost sm" data-act="resolved" aria-pressed="${S.resolved}">${S.resolved ? ic("check") : ""}Resolved</button><button class="btn ghost sm" data-act="rename" aria-expanded="${S.rename}">Rename…</button><button class="btn quiet sm" data-act="remove" aria-expanded="${S.remove}">Remove…</button></div></div>`;
+  if (S.rename) { const to = S.renameTo.trim(), ok = /^[A-Za-z0-9_-]+$/.test(to) && !D.profiles[to];
+    h += `<div class="pop"><div class="row"><label for="rn" class="dim">New name</label><input class="in mono" id="rn" value="${esc(S.renameTo)}" style="width:220px;min-width:0" autocomplete="off" spellcheck="false"><button class="btn" data-act="dorename"${ok ? "" : " disabled"}>Rename and update ${plural(U.length, "reference")}</button><button class="btn quiet" data-act="rename">Cancel</button></div><div class="fn">${to && !ok ? (D.profiles[to] ? `${esc(to)} already exists.` : "Use letters, digits, - and _.") : `Also updates ${esc(U.map(u => u.label).join(", ") || "nothing else")} in the same draft.`}</div></div>`; }
+  if (S.remove) { const others = Object.keys(D.profiles).filter(x => x !== n), ok = !U.length || S.removeTo;
+    h += `<div class="pop"><div class="row">${U.length ? `<label for="rm" class="dim">${plural(U.length, "reference")} will point to</label><select class="in" id="rm" style="width:180px;min-width:0">${opts([["", "choose…"], ...others], S.removeTo)}</select>` : `<span>No references. Remove <b class="mono">${esc(n)}</b> from the draft?</span>`}<button class="btn danger" data-act="doremove"${ok ? "" : " disabled"}>${U.length ? `Remove and update ${plural(U.length, "reference")}` : "Remove profile"}</button><button class="btn quiet" data-act="remove">Cancel</button></div></div>`; }
+  h += `<div class="usedby"><span class="lb">Used by</span>${U.map(u => `<button class="chip line" data-act="goKey" data-key="${esc(u.key)}">${esc(u.label)}${ic("chev")}</button>`).join("")}${inheritedBuild(n) ? `<button class="chip line" data-act="goKey" data-key="startup.build_profile">Build (app) · inherited${ic("chev")}</button>` : ""}${!U.length && !inheritedBuild(n) ? `<span class="dim">Nothing yet. Pick it in Who runs what, a routing rule or a project.</span>` : ""}</div>`;
+  h += capsLine(n);
+  if (S.resolved) return h + `<div class="card"><table class="rtab"><thead><tr><th>Field</th><th>Effective value</th><th>Source</th><th>Key</th></tr></thead><tbody>${PF.map(([f, l]) => { const x = r[f]; return `<tr data-key="profiles.${esc(n)}.${f}"><td>${l}</td><td class="v${x.bi ? " bi" : ""}">${esc(fmt(x.v))}</td><td><span class="chip ${x.bi ? "line" : ""}">${esc(x.src)}</span></td><td class="fk">profiles.${esc(n)}.${f}</td></tr>`; }).join("")}</tbody></table></div><p class="fn" style="margin-top:8px">What <span class="mono">corral-next profiles resolve ${esc(n)}</span> prints, computed from the draft.</p>`;
+  const set = ADV.filter(f => has(p[f])).length, bi = ADV.filter(f => r[f].bi).length;
+  return h + `<div class="card">${BASIC.map(f => pfield(n, f)).join("")}</div><button class="fold" data-act="advfold" aria-expanded="${S.advOpen}">${ic("chev")}Advanced <span class="n">· ${set} set · inherits ${bi} from built-in</span></button>${S.advOpen ? `<div class="card">${ADV.map(f => pfield(n, f)).join("")}</div>` : ""}`;
+}
+/* ===== Capability sets ===== */
+const cfgUsers = c => Object.keys(D.profiles).filter(n => !resolve(n).config.bi && resolve(n).config.v === c);
+function clist(ph) {
+  const names = Object.keys(D.configs || {});
+  return `<div class="plist"><div class="lh">Capability sets<span class="n">${names.length}</span></div>${names.map(c => `<button class="pi" data-act="cfg" data-arg="${esc(c)}"${!ph && S.cfg === c ? ' aria-current="true"' : ""}><span class="nm">${esc(c)}</span><span class="mk">${isDirty("configs." + c) ? '<span class="dd" title="Edited"></span>' : ""}</span><span class="sub">${cfgUsers(c).length ? "used by " + esc(cfgUsers(c).join(", ")) : "not used"}</span></button>`).join("")}<button class="btn ghost newbtn" data-act="newcfg">${ic("plus")} New capability set</button></div>`;
+}
+function cdetail(c) {
+  const cf = D.configs?.[c]; if (!cf) return `<p class="dim">Pick a capability set.</p>`;
+  const base = `configs.${c}`, U = cfgUsers(c), isNew = !SAVED.configs?.[c];
+  let h = `<div class="dhead" data-key="${esc(base)}"><div><h2>${esc(c)}</h2><div class="tk">[configs.${esc(c)}] · config/agents.toml</div><div class="ds">What a Pi profile can use: MCP servers, skills, hosted tools and children.</div></div></div>
+  <div class="usedby"><span class="lb">Used by</span>${U.length ? U.map(u => `<button class="chip line" data-act="goKey" data-key="profiles.${esc(u)}.config">${esc(u)}${ic("chev")}</button>`).join("") : `<span class="dim">No profile uses this set yet.</span>`}</div>`;
+  if (isNew) h += `<div class="warnbox info">${ic("info")}<div>New in this draft. Skills and hosted tools can be set now; everything here is sent with Save.</div></div>`;
+  h += `<div class="sub3">MCP servers <span class="k">${base}.mcp</span></div><div class="card" data-key="${base}.mcp">${Object.entries(D.mcp?.servers || {}).map(([s, sv]) => { const on = (cf.mcp || []).includes(s); return `<div class="srv"><button class="tog" id="mcp-${esc(s)}" data-act="mcp" data-arg="${esc(s)}" aria-pressed="${on}" aria-label="Use MCP server ${esc(s)}"><span class="tr"></span></button><span class="mono">${esc(s)}</span><span class="dim mono" style="font-size:11.5px">${esc(sv.command)} · ${esc(Object.entries(sv.tools || {}).map(([t, m]) => t + ": " + m).join(", "))}</span></div>`; }).join("")}</div>`;
+  const skOn = !!cf.skills && cf.skills.enabled !== false;
+  h += `<div class="sub3">Skills <span class="k">${base}.skills</span></div><div class="card">${F({ key: base + ".skills.enabled", label: "Repository and user skills", ctl: `<button class="tog" id="${idOf(base + ".skills.enabled")}" data-act="skills" aria-pressed="${skOn}"><span class="tr"></span><span>${skOn ? "On" : "Off"}</span></button>`, note: skOn ? "Repository skills and the folders below load." : "Only bundled skills load." })}${skOn ? F({ key: base + ".skills.user_dirs", label: "User skill folders", ctl: inp(base + ".skills.user_dirs", { type: "list", mono: 1, ph: "none" }) }) : ""}</div>`;
+  h += `<div class="sub3">Hosted tools <span class="k">${base}.hosted_tools</span></div><div class="card">${[["web_search", "Web search", "a search"], ["image_gen", "Image generation", "an image"]].map(([t, l, w]) => F({ key: `${base}.hosted_tools.${t}`, label: l, ctl: inp(`${base}.hosted_tools.${t}`, { mono: 1, ph: "off" }), note: `<span class=mono>off</span> or ${w} provider/model selector.` })).join("")}</div>`;
+  const dg = cf.delegation, db = base + ".delegation";
+  h += `<div class="sub3">Delegation <span class="k">${db}</span></div>`;
+  if (!dg) h += `<div class="warnbox info">${ic("info")}<div>No delegation table: sessions with this set get no <span class="mono">task</span> tool.</div><div class="acts"><button class="btn ghost sm" data-act="adddeleg">Add delegation</button></div></div>`;
+  else {
+    const ch = dg.children || [], pis = Object.keys(D.profiles).filter(isPi);
+    h += `<div class="card">${F({ key: db + ".children", label: "Children", ctl: `<div class="pills" id="${idOf(db + ".children")}">${pis.map(n => `<button class="pill" data-act="child" data-arg="${esc(n)}" aria-pressed="${ch.includes(n)}">${esc(n)}</button>`).join("")}</div>`, note: ch.length ? "Pi profiles the parent may start with <span class=mono>task</span>. A child brings model settings, not permissions or its own set." : "No named children: <span class=mono>task</span> starts only default children where the role allows." })}
+    ${F({ key: db + ".default_child", label: "Default child", ctl: sel(db + ".default_child", ch, { unset: "none · parent's launch model" }) })}
+    ${F({ key: db + ".review_child", label: "Build review child", ctl: sel(db + ".review_child", ch, { unset: "default" }), note: "Build's own review step uses this, else default." })}
+    ${F({ key: db + ".mode", label: "Delegation style", ctl: sel(db + ".mode", [["standard", "standard"], ["proactive", "proactive · delegate earlier"]], { unset: "standard (default)" }) })}</div>`;
+    const routes = dg.routes || [];
+    h += `<div class="sub3">Delegation hints <span class="k">${db}.routes</span></div><div class="warnbox info" style="margin-bottom:8px">${ic("info")}<div><b>The parent agent reads these in order; they are guidance, not rules.</b> Nothing here is matched by the engine, unlike Task routing, so there is no tester.</div></div>
+    <div class="card">${routes.map((r, i) => { const k = `${db}.routes[${i}]`; return `<div class="hint${isDirty(k) ? " dirty" : ""}" data-key="${k}"><span class="no">${i + 1}</span>${inp(k + ".match", { ph: "When the work is…", label: `Hint ${i + 1} text` })}${sel(k + ".kind", ["explore", "slice"], { label: `Hint ${i + 1} kind` })}${sel(k + ".profile", ["default", ...ch], { label: `Hint ${i + 1} profile` })}${sel(k + ".strategy", ["when_delegating", "prefer_child"], { label: `Hint ${i + 1} strategy` })}<button class="ibtn" data-act="delhint" data-arg="${i}" aria-label="Remove hint ${i + 1}">${ic("x")}</button></div>`; }).join("")}<div style="padding:6px 8px"><button class="btn quiet sm" data-act="addhint">${ic("plus")} Add hint</button></div></div>`;
+  }
+  h += `<div class="sub3">Other settings <span class="k">${base}.build · .explore · …</span></div><div class="card">${F({ key: base + ".build.max_parallel", label: "Parallel Build slices", ctl: inp(base + ".build.max_parallel", { type: "num", mono: 1, ph: "host default", sm: 1 }) })}${F({ key: base + ".explore.max_turns", label: "Explore turn limit", ctl: inp(base + ".explore.max_turns", { type: "num", mono: 1, ph: "host default", sm: 1 }) })}${F({ key: base + ".other", label: "web, browser, lsp, bash_rules, hooks…", ctl: `<span class="ro">not set</span>`, note: `Edit these tables in <button class="lnk" data-act="goKey" data-key="file.agents">File</button>; the Pi host validates them.`, kshow: "other settings tables" })}</div>`;
+  return h;
+}
+
+/* ===== Runtimes ===== */
+function secRuntimes() {
+  return blk("Runtimes", `<div class="rts">${FACTS.runtimes.map(rt => {
+    const added = rt.id !== "codex" || !!D.harnesses?.codex, users = Object.keys(D.profiles).filter(n => resolve(n).harness.v === rt.id);
+    const st = rt.state === "missing" ? "fail" : !added ? "line" : "ok";
+    let act = "";
+    if (rt.id === "claude") act = `<button class="btn ghost sm" data-act="toast" data-arg="Probe started for claude-acp · opens a temporary session, no prompt">Probe claude-acp</button>`;
+    if (rt.id === "codex") act = added ? `<span class="fn">Added to the draft as <span class="mono">[harnesses.codex]</span>. Point a profile at it after Save.</span>` : `<button class="btn ghost sm" data-act="addcodex">${ic("plus")} Add Codex ACP preset</button>`;
+    if (rt.id === "omo") act = `<button class="btn ghost sm" data-act="goKey" data-key="profiles.omo-fast.harness">Point omo-fast elsewhere</button>`;
+    return `<div class="card rt${isDirty("harnesses." + rt.id) ? " dirty" : ""}" data-key="runtime.${rt.id}"><div class="t"><b>${rt.name}</b><span class="chip line mono">${rt.id}</span><span class="r"><span class="chip">${rt.kind}</span><span class="chip ${st}">${rt.id === "codex" && added ? "ACP · added in draft" : rt.st}</span></span></div>${rt.facts.map(f => `<div class="fx${rt.state === "missing" ? " bad" : ""}">${esc(f)}</div>`).join("")}<div class="ub">Used by ${users.length ? users.map(u => `<button class="chip line" data-act="goKey" data-key="profiles.${esc(u)}.harness">${esc(u)}</button>`).join("") : "no profile"}</div>${act ? `<div>${act}</div>` : ""}</div>`;
+  }).join("")}</div>`, { note: "Detection facts come from the daemon host, not this device. ACP runtimes are opt-in: adding one writes <span class=mono>[harnesses.&lt;id&gt;]</span> with <span class=mono>kind = \"acp\"</span>. App startup defaults moved to Who runs what." });
+}
+
+/* ===== Task routing ===== */
+function secRouting() {
+  const t = S.tester, ev = evalRoute(t), R = D.routing || [], won = ev.won, P = Object.keys(D.profiles);
+  const tl = (k, label, ctl) => `<label for="t-${k}"><span>${label}</span>${ctl}</label>`;
+  const ts = (k, L) => `<select class="in" id="t-${k}" data-tester="${k}">${opts(L, t[k])}</select>`;
+  const tt = (k, ph, list) => `<input class="in" id="t-${k}" data-tester="${k}" value="${esc(t[k])}" placeholder="${ph}"${list ? ` list="${list}"` : ""} autocomplete="off" spellcheck="false">`;
+  const tester = blk(`Try a task <span class="chip line">runs against the draft</span>`, `<div class="card tester"><div class="ti">${tl("title", "Title", tt("title", "Task title"))}<div class="two">${tl("kind", "Kind", tt("kind", "unset", "dl-kind"))}${tl("project", "Project", ts("project", [["", "none"], ...Object.keys(D.projects || {})]))}</div><div class="two">${tl("size", "Size", ts("size", [["", "unset"], "xs", "s", "m", "l", "xl"]))}${tl("difficulty", "Difficulty", ts("difficulty", [["", "unset"], "routine", "standard", "hard"]))}</div>${tl("tags", "Tags", tt("tags", "comma separated"))}<div class="two">${tl("saved", "Task's saved profile", ts("saved", [["", "none"], ...P]))}${tl("dispatch", "Dispatch choice", ts("dispatch", [["", "none"], ...P]))}</div></div>
+    <div class="to"><ol class="steps">${ev.steps.map(s => `<li class="${s.s}${s.rule ? " rl" : ""}"><span class="m" aria-label="${s.s === "y" ? "matched" : s.s === "n" ? "no match" : "skipped"}">${s.s === "y" ? "✓" : s.s === "n" ? "✗" : "–"}</span><span>${esc(s.name)}</span><span class="w">${esc(s.w)}</span></li>`).join("")}</ol>
+    <div class="result" role="status">${won ? `<span class="dim">Picks</span><b>${esc(won.p)}</b><span class="mono dim">${esc(hme(won.p))}</span><span class="chip">${esc(won.why)}</span>${won.rule != null ? `<button class="btn quiet sm" data-act="goKey" data-key="routing[${won.rule}]">Show rule</button>` : ""}` : `<span style="color:var(--fail);font-weight:700">No profile resolves · dispatch would be refused</span>`}</div></div></div>`, { key: "tester", note: `Every step of the order with ✓ or ✗, the rule that matched and the profile it picks.${CH.length ? " Includes your unsaved changes." : ""} <span class="faint">(Mockup evaluates in the page; the app asks corrald via config.route_preview.)</span>` });
+  const rows = R.map((r, i) => {
+    const sh = shadowedBy(i), k = `routing[${i}]`, s = ruleSummary(r), ed = S.ruleEdit === i;
+    const why = sh >= 0 ? `Never reached: rule ${sh + 1} matches every task this rule would. Move it above rule ${sh + 1} or narrow rule ${sh + 1}.` : isCatchAll(r) ? "Catches every task: project defaults and the workspace default are never used for workers." : "";
+    return `<div class="rule${sh >= 0 ? " never" : ""}${isDirty(k) ? " dirty" : ""}" data-key="${k}"><span class="no">${i + 1}</span><span class="mt">${s.length ? s.map(x => `<span class="chip">${esc(x)}</span>`).join("") : `<span class="chip held">any task · catch-all</span>`}${won?.rule === i ? `<span class="chip ok">matches the test task</span>` : ""}</span><span class="dim" aria-hidden="true">→</span>${sel(k + ".profile", P, { label: `Profile for rule ${i + 1}` })}<span class="acts"><button class="ibtn" data-act="redit" data-arg="${i}" aria-expanded="${ed}" aria-label="Edit rule ${i + 1}">${ic("settings")}</button><button class="ibtn" data-act="rmove" data-arg="${i}" data-dir="-1"${i === 0 ? " disabled" : ""} aria-label="Move rule ${i + 1} up">${ic("up")}</button><button class="ibtn" data-act="rmove" data-arg="${i}" data-dir="1"${i === R.length - 1 ? " disabled" : ""} aria-label="Move rule ${i + 1} down">${ic("down")}</button><button class="ibtn" data-act="rdel" data-arg="${i}" aria-label="Remove rule ${i + 1}">${ic("x")}</button></span>${why ? `<span class="why">${why}</span>` : ""}${probsAt(k + ".profile").map(p => `<span class="why" style="color:var(--fail)">${esc(p.msg)}</span>`).join("")}${ed ? `<div class="redit">${["kind", "size", "difficulty"].map(f => `<label>${f}${inp(`${k}.${f}`, { type: "list", mono: 1, ph: "any" })}</label>`).join("")}<label>project${sel(k + ".project", Object.keys(D.projects || {}), { unset: "any" })}</label><label>title_regex${inp(k + ".title_regex", { mono: 1, ph: "any" })}</label></div>` : ""}</div>`;
+  });
+  return tester + blk("Rules", `<div class="card rules">${rows.join("") || `<div class="att"><span class="sv info"></span><span class="tx">No rules: tasks use the project default, then the workspace default.</span></div>`}</div><div style="margin-top:8px"><button class="btn ghost sm" data-act="addrule">${ic("plus")} Add rule</button></div>`, { n: R.length, key: "routing", note: "<span class=mono>[[routing]]</span> · first match wins · keys are ANDed; kind, size and difficulty match any listed word; an unset key restricts nothing." });
+}
+
+/* ===== Advanced and the rest ===== */
+const LIM = [["limits.running", "Running tasks at once", "num", "Tasks in Running, Blocked or Review each hold one slot until Done or Dropped. Default 4."], ["defaults.auto_dispatch", "Start Ready tasks automatically", "bool", "Dispatch a Ready task when a slot is free."], ["defaults.auto_land", "Land without you after gate and review", "bool", "Off: a task that passes waits in Review for you."], ["defaults.max_rounds", "Review rounds before asking you", "num", "Send-backs per task before it comes to you."], ["defaults.branch_prefix", "Branch name prefix", "str", "Task branches are named &lt;prefix&gt;&lt;id&gt;."], ["runner.mode", "Where sessions run", "sel:herdr|process", "herdr: one pane per session · process: headless child process."], ["runner.wrap", "Wrap sessions in", "str", "Optional template around the launch command; must contain <span class=mono>{command}</span>."]];
+const ART = [["artifacts.globs", "Files kept as artifacts", "list", "Paths matching these globs in a task's worktree are kept with the task."], ["artifacts.max_bytes", "Largest artifact (bytes)", "num", "20000000 is 20 MB."]];
+function fileView() {
+  const f = S.fileTab, now = toml(f, D), old = new Set(toml(f, SAVED));
+  return `<div class="card"><div class="ftabs" role="tablist">${Object.entries(FILES).map(([k, n]) => `<button role="tab" data-act="ftab" data-arg="${k}" aria-selected="${f === k}">${n}${FCH.includes(k) ? ` <span class="faint">· edited</span>` : ""}</button>`).join("")}<span style="margin-left:auto;align-self:center" class="dim">read-only here · comments and unknown tables survive edits</span></div><pre class="fileview" data-key="file.${f}" tabindex="0" aria-label="${FILES[f]}">${now.map((l, i) => `<div class="ln${!old.has(l) && l ? " ch" : ""}"><span>${i + 1}</span><span class="${l.startsWith("#") ? "cm" : l.startsWith("[") ? "hd" : ""}">${esc(l) || " "}</span></div>`).join("")}</pre></div>`;
+}
+function secAdvanced() {
+  const tabs = `<div class="seg" role="tablist" style="margin-bottom:16px">${ADVS.map(([k, l]) => `<button role="tab" data-act="adv" data-arg="${k}" aria-selected="${S.adv === k}">${l}</button>`).join("")}</div>`;
+  if (S.adv === "file") return tabs + fileView();
+  if (S.adv === "artifacts") return tabs + blk("Artifacts", `<div class="card">${ART.map(genF).join("")}</div>`, { note: "<span class=mono>[artifacts]</span>" });
+  return tabs + blk("Limits and board defaults", `<div class="card">${LIM.map(genF).join("")}</div>`, { note: `The workspace's worker default moved to <button class="lnk" data-act="goKey" data-key="defaults.profile">Agents › Who runs what</button>.` });
+}
+function secProjects() {
+  const P = Object.keys(D.profiles);
+  return Object.entries(D.projects || {}).map(([k, p]) => { const b = `projects.${k}`; return blk(`<span class="mono">${esc(k)}</span>`, `<div class="card">${F({ key: b + ".path", label: "Checkout", ctl: inp(b + ".path", { mono: 1 }), note: "Relative to the workspace root." })}${F({ key: b + ".gate", label: "Gate commands", ctl: inp(b + ".gate", { type: "list", mono: 1, ph: "none · no gate" }), note: "Each runs with <span class=mono>sh -c</span> in the worktree; exit 0 passes." })}${F({ key: b + ".profile", label: "Worker profile", ctl: sel(b + ".profile", P, { unset: `workspace default (${D.defaults?.profile || "none"})` }), note: "Used when no routing rule matches a task in this project." })}${F({ key: b + ".reviewer", label: "Reviewer profile", ctl: sel(b + ".reviewer", P, { unset: "none · no review pass" }) })}${F({ key: b + ".running", label: "Running tasks at once", ctl: inp(b + ".running", { type: "num", mono: 1, ph: "no project cap", sm: 1 }) })}${F({ key: b + ".auto_land", label: "Land without you", ctl: tog(b + ".auto_land", !!D.defaults?.auto_land), note: "Unset follows the workspace default." })}</div>`, { key: b, r: `<span class="fk">[projects.${esc(k)}]</span>` }); }).join("") + `<button class="btn ghost sm" data-act="toast" data-arg="Add project opens the registration sheet (unchanged)">${ic("plus")} Add project</button>`;
+}
+function secAutomations() {
+  return Object.entries(D.automations || {}).map(([k, a]) => { const b = `automations.${k}`, f = FACTS.automations[k] || {}; return blk(`<span class="mono">${esc(k)}</span>${f.error ? '<span class="chip fail">error</span>' : '<span class="chip ok">ok</span>'}`, `${f.error ? `<div class="warnbox fail">${ic("warn")}<div>Last run ${esc(f.last)}: ${esc(f.error)}</div><div class="acts"><button class="btn ghost sm" data-act="goKey" data-key="profiles.${esc(a.profile)}.harness">Open profile</button></div></div>` : ""}<div class="card">${F({ key: b + ".schedule", label: "Schedule", ctl: inp(b + ".schedule", { mono: 1 }), note: "cron, daemon local time" })}${F({ key: b + ".profile", label: "Profile", ctl: sel(b + ".profile", Object.keys(D.profiles)), note: "Automations need a Pi runtime." })}${F({ key: b + ".enabled", label: "Enabled", ctl: tog(b + ".enabled", true) })}${F({ key: b + ".last", label: "Last run", ctl: `<span class="ro">${esc(f.last || "never")}</span>`, kshow: "served by corrald" })}</div>`, { key: b }); }).join("");
+}
+function secExtensions() {
+  return Object.entries(D.extensions || {}).map(([k, x]) => { const b = `extensions.${k}`, f = FACTS.extensions[k] || {}; return blk(`<span class="mono">${esc(k)}</span><span class="chip line">${esc(f.version || "")}</span>${f.last_error ? '<span class="chip held">last_error</span>' : ""}`, `${f.last_error ? `<div class="warnbox">${ic("warn")}<div><b>${esc(f.last_error)}</b> · ${f.skipped} events skipped since.</div><div class="acts"><button class="btn sm" data-act="toast" data-arg="Reconnect opens github-sync's sign-in on the daemon host">Reconnect</button></div></div>` : ""}<div class="card">${F({ key: b + ".enabled", label: "Enabled", ctl: tog(b + ".enabled", true) })}${Object.keys(x).filter(y => y !== "enabled").map(y => F({ key: `${b}.${y}`, label: y === "repo" ? "Repository" : y === "channel" ? "Channel" : y, ctl: inp(`${b}.${y}`, { mono: 1 }) })).join("")}</div>`, { key: b }); }).join("");
+}
+const DEVF = {
+  general: [["login", "Open Corral at login", "bool"], ["landing", "Settings opens on", "sel:last|Last section you used,overview|Overview"], ["confirm", "Confirm before a forced dispatch", "bool"]],
+  appearance: [["theme", "Theme", "sel:dark|Dark,light|Light,system|Match system"], ["density", "Density", "sel:comfortable|Comfortable · 30 px rows,compact|Compact · 26 px rows"], ["text", "Text size", "sel:90|90 %,100|100 %,115|115 %"], ["motion", "Motion", "sel:system|Follow system,reduce|Reduce"]],
+  notifications: [["n_needs", "Something needs you", "bool"], ["n_landed", "A task landed", "bool"], ["n_gate", "A gate failed", "bool"], ["n_quiet", "Quiet hours", "str"]],
+  connection: [["addr", "Daemon address", "ro:studio.lan:7531"], ["state", "Now", "ro:connected · direct · lan · 8 ms"], ["relay", "Fall back to relay (end-to-end encrypted)", "bool"]],
+};
+function secDevice(s) { return blk("On this device", `<div class="card">${DEVF[s].map(x => devF(s, x)).join("")}</div>`, { note: "Saves immediately. Not part of the workspace files or the draft." }); }
+function secDevices() { return blk("Paired devices", `<div class="card"><table class="devtable"><thead><tr><th>Name</th><th>Platform</th><th>Last seen</th><th>Reach</th><th></th></tr></thead><tbody>${FACTS.devices.map(([n, p, l, r], i) => `<tr data-key="devices.${i}"><td><b>${esc(n)}</b></td><td class="dim">${esc(p)}</td><td class="mono">${esc(l)}</td><td class="mono">${esc(r)}</td><td style="text-align:right">${i ? `<button class="btn danger sm" data-act="toast" data-arg="Revoke asks for confirmation (unchanged)">Revoke</button>` : '<span class="faint">this daemon</span>'}</td></tr>`).join("")}</tbody></table></div><div style="margin-top:10px"><button class="btn ghost sm" data-act="toast" data-arg="Pairing shows the QR stepper (unchanged)">Pair a device…</button></div>`, { n: FACTS.devices.length, note: "Changes apply immediately." }); }
+function secDaemon() { return blk("This daemon", `<div class="card">${[["Host", FACTS.daemon.host], ["Version", FACTS.daemon.version], ["Workspace", "~/main-workspace/corral"], ["Config revision", String(REV)]].map(([l, v]) => F({ key: "daemon." + l.toLowerCase(), label: l, ctl: `<span class="ro">${esc(v)}</span>`, kshow: "served", dev: true })).join("")}${F({ key: "daemon.caps", label: "Capabilities", dev: true, kshow: "served", ctl: `<div class="pills">${FACTS.caps.map(([c, ok]) => `<span class="chip ${ok ? "ok" : "held"} mono">${ok ? "✓" : "✗"} ${c}</span>`).join("")}</div>`, note: "config.check and config.route_preview are the proposed read-only RPCs for live checks and the tester." })}</div>`); }
+const LEDE = { overview: "What needs you, who runs what, and this workspace at a glance.", agents: "Which profile runs each job, what each profile is, and how tasks pick one.", projects: "Registered checkouts, their gates and per-project defaults.", automations: "Scheduled agent runs.", extensions: "Integrations that feed or follow the board.", advanced: "Limits, board defaults, artifacts and the files themselves.", general: "How the app behaves on this device.", appearance: "Theme, density and text size on this device.", notifications: "What this device alerts you about.", connection: "How this device reaches the daemon.", devices: "Paired devices that can reach this daemon.", daemon: "The daemon serving this workspace." };
+function body(ph) {
+  switch (S.sec) {
+    case "overview": return secOverview(ph);
+    case "agents": switch (S.sub) {
+      case "who": return blk("Jobs", ph ? whoCards() : whoTable(false), { note: "One row per job, in the order the engine resolves it. Changing a row edits that key in the draft." });
+      case "profiles": return ph ? (S.pv === "entry" ? pdetail(S.prof) : plistHtml(true)) : `<div class="split">${plistHtml(false)}<div>${pdetail(S.prof)}</div></div>`;
+      case "caps": return ph ? (S.pv === "entry" ? cdetail(S.cfg) : clist(true)) : `<div class="split">${clist(false)}<div>${cdetail(S.cfg)}</div></div>`;
+      case "runtimes": return secRuntimes();
+      case "routing": return secRouting();
+    } break;
+    case "projects": return secProjects();
+    case "automations": return secAutomations();
+    case "extensions": return secExtensions();
+    case "advanced": return secAdvanced();
+    case "devices": return secDevices();
+    case "daemon": return secDaemon();
+    default: return secDevice(S.sec);
+  }
+}
+const SUBLEDE = { who: "Which profile each job uses, in the order the engine resolves it.", profiles: "Each profile with what uses it, its resolved values and what it can do.", caps: "What a Pi profile can use: MCP servers, skills, hosted tools and children.", runtimes: "Harnesses the daemon host can run, and the profiles on each.", routing: "How a task worker picks its profile. Test a task against the draft." };
+const addr = () => `settings/${S.sec}${S.sec === "agents" ? "/" + S.sub + (S.sub === "profiles" ? "/" + S.prof : S.sub === "caps" ? "/" + S.cfg : "") : S.sec === "advanced" ? "/" + S.adv : ""}`;
+/* ===== search and navigation ===== */
+function catalog() {
+  const C = [], add = (sec, sub, label, key, note = "", val = "") => C.push({ sec, sub, label, key, note, val: val == null ? "" : String(val) });
+  whoRows().forEach(r => add("agents", "who", r.job + " profile", r.key || "who.review", "who runs what", r.p || r.empty));
+  for (const n of Object.keys(D.profiles)) for (const [f, l] of PF) add("agents", "profiles", `${n} › ${l}`, `profiles.${n}.${f}`, "", fmt(D.profiles[n][f]));
+  for (const c of Object.keys(D.configs || {})) {
+    const b = `configs.${c}`;
+    [["MCP servers", ".mcp"], ["Repository and user skills", ".skills.enabled"], ["Web search", ".hosted_tools.web_search"], ["Image generation", ".hosted_tools.image_gen"], ["Children", ".delegation.children"], ["Default child", ".delegation.default_child"], ["Build review child", ".delegation.review_child"], ["Delegation hints", ".delegation.routes"]].forEach(([l, s]) => add("agents", "caps", `${c} › ${l}`, b + s, "capability set config", fmt(getP(D, b + s)?.length > 60 ? "" : getP(D, b + s))));
+  }
+  FACTS.runtimes.forEach(r => add("agents", "runtimes", r.name, `runtime.${r.id}`, "harness runtime " + r.kind, r.st));
+  (D.routing || []).forEach((r, i) => add("agents", "routing", `Rule ${i + 1} → ${r.profile}`, `routing[${i}]`, "routing rule", ruleSummary(r).join(", ")));
+  add("agents", "routing", "Try a task (routing tester)", "tester", "route preview test");
+  LIM.forEach(([k, l, , n]) => add("advanced", "limits", l, k, n.replace(/<[^>]+>|&[a-z]+;/g, ""), getP(D, k)));
+  ART.forEach(([k, l, , n]) => add("advanced", "artifacts", l, k, n, fmt(getP(D, k))));
+  add("advanced", "file", "corral.toml", "file.corral", "toml text"); add("advanced", "file", "config/agents.toml", "file.agents", "toml text");
+  for (const [k, p] of Object.entries(D.projects || {})) [["Checkout", "path"], ["Gate commands", "gate"], ["Worker profile", "profile"], ["Reviewer profile", "reviewer"], ["Running tasks at once", "running"]].forEach(([l, f]) => add("projects", null, `${k} › ${l}`, `projects.${k}.${f}`, "project", fmt(p[f])));
+  for (const [k, a] of Object.entries(D.automations || {})) [["Schedule", "schedule"], ["Profile", "profile"], ["Enabled", "enabled"]].forEach(([l, f]) => add("automations", null, `${k} › ${l}`, `automations.${k}.${f}`, "automation", fmt(a[f])));
+  for (const k of Object.keys(D.extensions || {})) add("extensions", null, `${k} › Enabled`, `extensions.${k}.enabled`, "extension", FACTS.extensions[k]?.last_error || "");
+  for (const [s, L] of Object.entries(DEVF)) L.forEach(([k, l]) => add(s, null, l, `device.${k}`, "this device", S.dev[k] ?? ""));
+  add("devices", null, "Paired devices", "devices.0", "pair revoke"); add("daemon", null, "Capabilities", "daemon.caps", "version host");
+  return C;
+}
+function search(q) { const T = q.toLowerCase().split(/\s+/).filter(Boolean); if (!T.length) return []; return catalog().filter(e => { const h = `${SEC[e.sec].name} ${e.sub ? SUBNAME[e.sub] || "" : ""} ${e.label} ${e.key} ${e.note} ${e.val}`.toLowerCase(); return T.every(t => h.includes(t)); }).slice(0, 9); }
+const crumb = e => [SEC[e.sec].name, e.sub && e.sec === "agents" ? SUBNAME[e.sub] : e.sub && e.sec === "advanced" ? ADVS.find(a => a[0] === e.sub)[1] : null].filter(Boolean).join(" › ");
+function locate(key) {
+  const k = parts(key), h = k[0];
+  S.rename = S.remove = false; S.menu = null;
+  const to = (s, sub) => { S.sec = s; if (sub && s === "agents") S.sub = sub; if (sub && s === "advanced") S.adv = sub; };
+  if (h === "startup" || key === "defaults.profile" || h === "who") to("agents", "who");
+  else if (h === "defaults" || h === "limits" || h === "runner") to("advanced", "limits");
+  else if (h === "artifacts") to("advanced", "artifacts");
+  else if (h === "file") { to("advanced", "file"); S.fileTab = k[1] || "corral"; }
+  else if (h === "profiles") { to("agents", "profiles"); if (D.profiles[k[1]]) S.prof = k[1]; if (ADV.includes(k[2])) S.advOpen = true; if (k[2]) S.resolved = false; }
+  else if (h === "configs") { to("agents", "caps"); if (D.configs?.[k[1]]) S.cfg = k[1]; }
+  else if (h === "mcp") to("agents", "caps");
+  else if (h === "runtime" || h === "harnesses") to("agents", "runtimes");
+  else if (h === "routing" || h === "tester") to("agents", "routing");
+  else if (["projects", "automations", "extensions", "devices", "daemon"].includes(h)) to(h);
+  else if (h === "device") to(Object.keys(DEVF).find(s => DEVF[s].some(x => x[0] === k[1])) || "general");
+  S.pv = S.sec === "agents" ? ((h === "profiles" && k[1]) || (h === "configs" && k[1]) ? "entry" : "part") : "sec";
+}
+function secOfKey(key) { const keep = { ...S }; locate(key); const r = S.sec; Object.assign(S, keep); return r; }
+function goKey(key) { locate(key); S.q = ""; S.review = false; S.tq = null; S.hl = String(key).replace(/^harnesses\./, "runtime."); render(); }
+function doHighlight() {
+  if (!S.hl) return; let k = S.hl, el; S.hl = null;
+  const all = [...$("#stage").querySelectorAll("[data-key]")];
+  while (k) { el = all.find(e => e.dataset.key === k); if (el) break; const cut = Math.max(k.lastIndexOf("."), k.lastIndexOf("[")); if (cut <= 0) break; k = k.slice(0, cut); }
+  if (!el) return;
+  el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1700);
+  const f = el.matches("input,select,pre") ? el : el.querySelector("input,select,.tog,.pill,pre[tabindex]");
+  if (f) f.focus({ preventScroll: true });
+}
+
+/* ===== save bar, review, toast ===== */
+function savebar(ph) {
+  if (!CH.length && !PROBS.length) return "";
+  const n = CH.length, m = FCH.length, np = PROBS.length;
+  if (ph) return `<div class="psave" role="region" aria-label="Unsaved changes"><div class="c"><b>${plural(n, "unsaved change")}</b>${np ? `<span class="bad">${plural(np, "problem")} · fix to save</span>` : `in ${plural(m, "file")}`}</div><button class="pbtn ghost" data-act="review">Review</button><button class="pbtn" data-act="save"${np ? " disabled" : ""}>Save</button></div>`;
+  return `<div class="savebar" role="region" aria-label="Unsaved changes"><span class="cnt"><span class="dot"></span>${plural(n, "unsaved change")} in ${plural(m, "file")}</span>${np ? `<button class="prob" data-act="goKey" data-key="${esc(PROBS[0].key)}">${ic("warn")}${plural(np, "problem")} · Save is off until fixed</button>` : `<span class="ok">${ic("check")} draft checks out</span>`}<span class="r"><button class="btn ghost" data-act="review">Review</button><button class="btn quiet" data-act="discard">Discard</button><button class="btn" data-act="save"${np ? " disabled" : ""}>Save</button></span></div>`;
+}
+function keyLabel(key) { const e = catalog().find(x => x.key === key); return e ? crumb(e) + " › " + e.label : SEC[secOfKey(key)].name; }
+function reviewSheet(ph) {
+  const files = FCH.length ? FCH : ["corral"]; if (!files.includes(S.revFile)) S.revFile = files[0];
+  const H = hunks(S.revFile);
+  const tabs = `<div class="ftabs" role="tablist" aria-label="Files">${files.map(f => { const h = hunks(f); return `<button role="tab" id="rvt-${f}" data-act="revfile" data-arg="${f}" aria-selected="${S.revFile === f}">${FILES[f]} <span class="pl">+${h.reduce((a, x) => a + x.add, 0)}</span><span class="mi">−${h.reduce((a, x) => a + x.del, 0)}</span></button>`; }).join("")}</div>`;
+  const hk = H.map(h => `<div class="hunk"><div class="hh"><span class="at">@@ −${h.oldStart} +${h.newStart} @@</span><span class="mono">${esc(h.key)}</span><span class="dim">${esc(keyLabel(h.key))}</span><button class="btn quiet sm" data-act="goKey" data-key="${esc(h.key)}">Open field${ic("chev")}</button></div><div class="diff">${h.lines.map(l => `<div class="dl ${l[0] === "+" ? "a" : l[0] === "-" ? "d" : ""}"><span>${l[2] != null ? l[2] + 1 : ""}</span><span>${l[3] != null ? l[3] + 1 : ""}</span><span>${l[0] === " " ? "" : l[0]}</span><span>${esc(l[1]) || " "}</span></div>`).join("")}</div></div>`).join("") || `<p class="dim">No changes in this file.</p>`;
+  const np = PROBS.length;
+  if (ph) return `<div class="preview" role="dialog" aria-modal="true" aria-label="Review changes"><div class="pnav"><button class="back" data-act="closereview">${ic("back")}Back</button><span class="ttl">Review ${plural(CH.length, "change")}</span><span class="sp"></span></div>${tabs}<div class="pbody" style="padding:12px">${hk}</div><div class="psave"><div class="c">${np ? `<span class="bad">${plural(np, "problem")}</span>` : `<b>Sent once</b>at revision ${REV}`}</div><button class="pbtn ghost" data-act="discard">Discard</button><button class="pbtn" data-act="save"${np ? " disabled" : ""}>Save</button></div></div>`;
+  return `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="rvh"><div class="shh"><h2 id="rvh">Review ${plural(CH.length, "unsaved change")}</h2><span class="dim">in ${plural(FCH.length, "file")} · sent once on Save against revision ${REV}</span><button class="ibtn" style="margin-left:auto" data-act="closereview" aria-label="Close review">${ic("x")}</button></div>${tabs}<div class="shb">${hk}</div><div class="shf">${np ? `<span class="fe">${ic("warn")}${esc(PROBS[0].msg)}</span>` : `<span class="dim">Each hunk opens its field. Comments and unknown tables are kept.</span>`}<span style="margin-left:auto;display:flex;gap:8px"><button class="btn quiet" data-act="discard">Discard all</button><button class="btn" data-act="save"${np ? " disabled" : ""}>Save ${plural(CH.length, "change")}</button></span></div></div></div>`;
+}
+const toastHtml = () => S.toast ? `<div class="toast" role="status">${ic("check")}${esc(S.toast)}</div>` : "";
+let TT; function toast(m) { S.toast = m; render(); clearTimeout(TT); TT = setTimeout(() => { S.toast = null; render(); }, 2400); }
+const datalists = () => `<datalist id="dl-cfg">${Object.keys(D.configs || {}).map(c => `<option value="${esc(c)}">`).join("")}</datalist><datalist id="dl-kind">${["ui", "bug", "feature", "docs", "research", "spike", "refactor"].map(k => `<option value="${k}">`).join("")}</datalist>`;
+
+/* ===== desktop frame ===== */
+function snav() {
+  const hits = S.q ? search(S.q) : [], ac = attCount();
+  return `<nav class="snav" aria-label="Settings"><div class="sh">Settings</div><div class="srch" role="search">${ic("search")}<input id="sq" type="text" role="combobox" aria-expanded="${!!S.q}" aria-controls="sres" aria-autocomplete="list" aria-label="Search settings" placeholder="Search settings" value="${esc(S.q)}" autocomplete="off" spellcheck="false"${S.q && hits.length ? ` aria-activedescendant="hit-${S.qi}"` : ""}>${S.q ? "" : '<span class="kbd">/</span>'}${S.q ? `<div class="sres" id="sres" role="listbox" aria-label="Matching settings">${hits.length ? hits.map((e, i) => `<button class="hit" id="hit-${i}" role="option" aria-selected="${i === S.qi}" data-act="goKey" data-key="${esc(e.key)}" tabindex="-1"><span class="p"><span class="cr">${esc(crumb(e))} › </span>${esc(e.label)}</span><span class="k">${esc(e.key)}${e.val ? ` <span class="v">= ${esc(e.val.slice(0, 40))}</span>` : ""}</span></button>`).join("") : `<div class="none">No setting matches “${esc(S.q)}”.</div>`}</div>` : ""}</div>
+  <div class="sgroups">${SECTIONS.map(([g, L]) => `<div class="sgh">${g}${g === "Workspace" ? '<span class="sc-note">one draft</span>' : g === "This device" ? '<span class="sc-note">saves at once</span>' : ""}</div>${L.map(([id, name, icon]) => { const dd = isWs(id) && CH.some(c => secOfKey(c) === id); return `<button class="si" data-act="sec" data-arg="${id}"${S.sec === id ? ' aria-current="page"' : ""}>${ic(icon)}<span>${name}</span>${id === "overview" && ac ? `<span class="badge" aria-label="${ac} need attention">${ac}</span>` : ""}${dd ? '<span class="ddot" title="Unsaved changes"></span>' : ""}</button>`; }).join("")}`).join("")}</div></nav>`;
+}
+function phead() {
+  const ws = isWs(S.sec);
+  return `<div class="phead"><div class="crumb">Settings${ic("chev")}${SEC[S.sec].group}${S.sec === "agents" ? ic("chev") + "Agents" : ""}</div><div class="ph1"><h1>${esc(S.sec === "agents" ? SUBNAME[S.sub] : SEC[S.sec].name)}</h1><span class="chip ${ws ? "" : "line"}">${ws ? "Workspace · saved together" : "Saves immediately"}</span><button class="addr" data-act="copy" title="Copy a link to this page">${ic("link")}${esc(addr())}</button></div><p class="lede">${esc(S.sec === "agents" ? SUBLEDE[S.sub] : LEDE[S.sec])}</p>${S.sec === "agents" ? `<div class="stabs"><div class="seg" role="tablist" aria-label="Agents">${SUBS.map(([k, l]) => `<button role="tab" data-act="sub" data-arg="${k}" aria-selected="${S.sub === k}">${l}</button>`).join("")}</div></div>` : ""}</div>`;
+}
+function desktop() {
+  const nav = [["inbox", "Inbox", 4], ["now", "Now"], ["changes", "Changes", 12], ["plans", "Plans", 6], ["builds", "Builds"], ["agents", "Agents", 7], ["review", "Review", 3], ["timeline", "Timeline"], ["usage", "Usage"]];
+  return `<div class="win" role="application" aria-label="Corral desktop, Settings">
+  <div class="titlebar"><span class="app">${ic("brand")}Corral</span><span class="ws">~/main-workspace/corral</span><span class="health"><span><i></i>corrald <span class="k">healthy</span></span><span><i></i>herdr-core <span class="k">ok</span></span><span><i></i>PM <span class="k">live</span></span></span><span class="tb-right"><span>direct · lan</span><span class="clock">22:12</span></span></div>
+  <div class="wbody"><nav class="side" aria-label="Destinations"><div class="proj"><b>corral</b><span>Autopilot · independent work continues</span></div>${nav.map(([k, l, n]) => `<button class="nav" data-act="toast" data-arg="Only Settings is part of this mockup">${ic(k)}<span>${l}</span>${n ? `<span class="n${k === "inbox" ? " you" : ""}">${n}</span>` : ""}</button>`).join("")}<div class="grow"></div><div class="foot"><button class="nav" aria-current="page" data-act="sec" data-arg="overview">${ic("settings")}<span>Settings</span><span class="key">,</span></button></div></nav>
+  <div class="main"><div class="set">${snav()}<section class="sc" aria-label="${esc(SEC[S.sec].name)}">${phead()}<div class="sbody" id="sbody">${body(false)}</div>${savebar(false)}</section></div></div></div>
+  ${S.review ? reviewSheet(false) : ""}${toastHtml()}${datalists()}</div>`;
+}
+
+/* ===== phone frame ===== */
+function proot() {
+  const srch = `<div class="psrch">${ic("search")}<input id="pq" type="text" placeholder="Search settings" aria-label="Search settings" value="${esc(S.q)}" autocomplete="off" spellcheck="false"></div>`;
+  if (S.q) { const hits = search(S.q); return srch + `<div class="pgroup" style="margin-top:8px">${hits.map(e => `<button class="prow" data-act="goKey" data-key="${esc(e.key)}"><span></span><span class="tt"><span class="t" style="font-size:15px">${esc(e.label)}</span><span class="s">${esc(crumb(e))} · <span class="mono">${esc(e.key)}</span></span></span><span></span>${ic("chev", "chev")}</button>`).join("") || `<div class="prow"><span></span><span class="s">No setting matches</span></div>`}</div>`; }
+  const ac = attCount(), sum = { overview: ac ? `${ac} need attention` : "Nothing needs you", agents: `${Object.keys(D.profiles).length} profiles · ${Object.keys(D.configs || {}).length} sets · ${plural((D.routing || []).length, "rule")}`, projects: Object.keys(D.projects || {}).join(", "), automations: `${Object.keys(D.automations || {}).length} scheduled · 1 failing`, extensions: "github-sync needs a token", advanced: `${D.limits?.running ?? 4} running at once · files`, general: "Open at login", appearance: S.dev.theme === "dark" ? "Dark" : S.dev.theme === "light" ? "Light" : "Match system", notifications: "Needs you, landed, gate failed", connection: "direct · lan", devices: `${FACTS.devices.length} paired`, daemon: FACTS.daemon.version };
+  return srch + SECTIONS.map(([g, L]) => `<div class="pgh">${g}</div><div class="pgroup">${L.map(([id, name, icon]) => `<button class="prow" data-act="psec" data-arg="${id}">${ic(icon)}<span class="tt"><span class="t">${name}</span><span class="s">${esc(sum[id])}</span></span>${id === "overview" && ac ? `<span class="badge">${ac}</span>` : isWs(id) && CH.some(c => secOfKey(c) === id) ? '<span class="dot" style="color:var(--ink-2)" title="Unsaved changes"></span>' : "<span></span>"}${ic("chev", "chev")}</button>`).join("")}</div>`).join("") + `<div style="height:20px"></div>`;
+}
+function pagents() {
+  const R = D.routing || [], never = R.filter((_, i) => shadowedBy(i) >= 0).length, W = whoRows();
+  const sum = { who: `Build ${W[1].p || "none"} · Ask ${W[0].p || "default"} · tasks ${D.defaults?.profile || "none"}`, profiles: Object.keys(D.profiles).join(", "), caps: Object.keys(D.configs || {}).join(", "), runtimes: `${FACTS.runtimes.length} · OMO not found`, routing: `${plural(R.length, "rule")}${never ? ` · ${never} never reached` : ""}` };
+  return `<div class="ph-in"><p class="lede">${esc(LEDE.agents)}</p></div><div class="pgroup">${SUBS.map(([k, l], i) => `<button class="prow" data-act="ppart" data-arg="${k}"><span class="mono" style="color:var(--ink-4);text-align:center">${i + 1}</span><span class="tt"><span class="t">${l}</span><span class="s">${esc(sum[k])}</span></span><span></span>${ic("chev", "chev")}</button>`).join("")}</div>`;
+}
+function phone() {
+  let title = "Settings", back = null, inner;
+  if (S.pv === "root") inner = proot();
+  else if (S.pv === "sec" || (S.sec !== "agents")) { title = SEC[S.sec].name; back = ["Settings", "root"]; inner = S.sec === "agents" ? pagents() : `<div class="ph-in"><p class="lede">${esc(LEDE[S.sec])}</p>${S.sec === "advanced" || S.sec === "overview" ? body(true) : body(true)}</div>`; }
+  else if (S.pv === "part" || !["profiles", "caps"].includes(S.sub)) { title = SUBNAME[S.sub]; back = ["Agents", "sec"]; inner = `<div class="ph-in">${body(true)}</div>`; }
+  else { title = S.sub === "profiles" ? S.prof : S.cfg; back = [S.sub === "profiles" ? "Profiles" : "Sets", "part"]; inner = `<div class="ph-in">${body(true)}</div>`; }
+  const nav = S.pv === "root" ? `<div class="plarge"><h1>Settings</h1></div>` : `<div class="pnav"><button class="back" data-act="pback" data-arg="${back[1]}">${ic("back")}${esc(back[0])}</button><span class="ttl">${esc(title)}</span><span class="sp"></span></div>`;
+  const tabs = `<nav class="ptab" aria-label="Tabs">${[["inbox", "Inbox"], ["now", "Now"], ["agents", "Agents"], ["plans", "Plans"], ["more", "More"]].map(([k, l]) => `<button${k === "more" ? ' aria-current="page"' : ""} data-act="toast" data-arg="Only Settings is part of this mockup">${ic(k === "more" ? "more" : k)}<span>${l}</span></button>`).join("")}</nav>`;
+  return `<div class="phone" role="application" aria-label="Corral phone, Settings"><div class="island"></div><div class="pstatus"><span>22:12</span><span style="font-size:12px">5G ▮▮▮</span></div>${nav}<div class="pbody" id="pbody">${inner}</div>${CH.length || PROBS.length ? savebar(true) : tabs}<div class="homeind"></div>${S.review ? reviewSheet(true) : ""}${toastHtml()}${datalists()}</div>`;
+}
+
+/* ===== terminal frame ===== */
+const tp = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s.padEnd(n); };
+const unesc = s => String(s).replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+function tline(segs, w) {
+  let out = "", len = 0;
+  for (let s of segs) {
+    if (s == null) continue; if (typeof s === "string") s = [s];
+    let [t, c, a, g] = s; t = String(t).replace(/→/g, ">"); if (len >= w) break;
+    if (len + t.length > w) t = t.slice(0, Math.max(0, w - len - 1)) + "…";
+    len += t.length;
+    const x = esc(t).replace(/[^\x00-\x7f]/g, ch => `<i class="w1">${ch}</i>`);
+    out += a ? `<button class="${c || ""}" data-act="${a}" data-arg="${esc(g || "")}" data-key="${esc(g || "")}" tabindex="-1">${x}</button>` : c ? `<span class="${c}">${x}</span>` : x;
+  }
+  return out + " ".repeat(Math.max(0, w - len));
+}
+const TSUB = { who: "Who runs what", profiles: "Profiles", caps: "Cap sets", runtimes: "Runtimes", routing: "Routing" };
+const TJOB = { ask: "Ask & Chat", build: "Build (app)", term: "Terminal chat/Build/Code", tasks: "Task workers", review: "Build review" };
+const TFROM = { set: "set", inh: "inherits", bi: "built-in" };
+const EFS = { low: "low", medium: "med", high: "hi", xhigh: "xhi" };
+const thm = n => { if (!n || !D.profiles[n]) return ""; const r = resolve(n); return `${r.harness.v} ${short(r.model.v)}${r.effort.bi ? "" : " " + (EFS[r.effort.v] || r.effort.v)}`; };
+function tcontent() {
+  const L = [], P = (...s) => L.push(s);
+  if (S.tq != null) { P(["Search settings", "b"]); P(); const h = search(S.tq); h.forEach(e => P([tp(crumb(e) + " › " + e.label, 36), "", "goKey", e.key], [" " + e.key, "d"])); if (!h.length) P([S.tq ? "no matches" : "type to search labels, keys, notes and values", "d"]); return L; }
+  switch (S.sec) {
+    case "overview": { const A = attention(); P([`Needs attention (${A.length})`, "b"]);
+      A.forEach(a => P([a.sv === "fail" ? "✗ " : a.sv === "held" ? "! " : "· ", a.sv === "fail" ? "r" : a.sv === "held" ? "y" : "d"], [unesc(a.t), "", "goKey", a.key]));
+      P(); P(["Who runs what", "b"]); whoRows().forEach(r => P([tp(TJOB[r.id], 25)], [tp(r.p || r.empty, 12), r.p ? "c" : "d"], [thm(r.p), "d"]));
+      P(); P(["This workspace", "b"]); P(`projects ${Object.keys(D.projects || {}).join(", ")} · ${D.limits?.running ?? 4} running at once · ${FACTS.devices.length} devices`); P([`${FACTS.daemon.version} on ${FACTS.daemon.host} · revision ${REV}`, "d"]); break; }
+    case "agents": {
+      P(...SUBS.flatMap(([k], i) => [i ? " " : null, [`[${i + 1}]${TSUB[k]}`, S.sub === k ? "inv" : "c", "sub", k]])); P();
+      if (S.sub === "who") { P([tp("Job", 25), "d"], [tp("Profile", 11), "d"], [tp("Runtime/model", 19), "d"], ["From", "d"]); whoRows().forEach(r => P([tp(TJOB[r.id], 24) + " ", isDirty(r.key) ? "y" : ""], [tp(r.p || "default", 10), r.p ? "c" : "d", "goKey", r.p ? "profiles." + r.p : r.key], [" " + tp(thm(r.p), 18) + " "], [TFROM[r.from], "d"])); P(); P(["Task workers resolve in order:", "d"]); P(["dispatch > task > first rule > project > defaults.profile", "d"]); P(); P(["Build review: review_child of the Build profile's set", "d"]); }
+      if (S.sub === "profiles") { const n = S.prof, p = D.profiles[n], r = resolve(n), U = refs(n);
+        P(...Object.keys(D.profiles).flatMap((x, i) => [i ? " " : null, [x, x === n ? "inv" : "c", "prof", x]])); P();
+        P([`[profiles.${n}]`, "b"], [isDirty("profiles." + n) ? " *edited" : "", "y"]); if (p.description) P([p.description, "d"]);
+        PF.forEach(([f, l]) => { if (!BASIC.includes(f) && r[f].bi) return; const pr = probsAt(`profiles.${n}.${f}`); P([tp(l, 15), "d"], [tp(fmt(r[f].v), 28), pr.length ? "r" : r[f].bi ? "d" : ""], [r[f].src, "d"]); });
+        P(); P(["Used by ", "d"], [U.map(u => u.label).join(", ") || "nothing"]);
+        if (isPi(n) && r.config.bi) P(["! no capability set: no MCP, no repo skills, no task tool", "y"]);
+        P(); P(["h/l switch profile · resolved values with their source", "d"]); }
+      if (S.sub === "caps") { for (const [c, cf] of Object.entries(D.configs || {})) { const dg = cf.delegation; P([`[configs.${c}]`, "b"], ["  used by " + (cfgUsers(c).join(", ") || "none"), "d"]);
+        P(`  MCP ${(cf.mcp || []).join(", ") || "none"} · skills ${cf.skills && cf.skills.enabled !== false ? "on" : "off"} · hosted ${Object.entries(cf.hosted_tools || {}).filter(([, v]) => v && v !== "off").map(([k]) => k).join(", ") || "none"}`);
+        P(`  task ${dg ? (dg.children?.length ? "children " + dg.children.join(", ") : "default children only") : "off"}${dg?.review_child ? " · review " + dg.review_child : ""}`);
+        (dg?.routes || []).forEach((h, i) => P([`  hint ${i + 1}: ${h.match} → ${h.profile}`, "d"])); P(); }
+        P(["Delegation hints are guidance the parent reads, not rules.", "d"]); }
+      if (S.sub === "runtimes") FACTS.runtimes.forEach(rt => { const added = rt.id !== "codex" || !!D.harnesses?.codex, u = Object.keys(D.profiles).filter(n => resolve(n).harness.v === rt.id); P([rt.state === "missing" ? "✗ " : added ? "✓ " : "· ", rt.state === "missing" ? "r" : added ? "g" : "d"], [tp(rt.name, 17), "b"], [tp(rt.id === "codex" && added ? "added in draft" : rt.st, 20), rt.state === "missing" ? "r" : "d"], [u.join(", ") || "unused"]); P(["  " + rt.facts[0], "d"]); });
+      if (S.sub === "routing") { const t = S.tester, ev = evalRoute(t);
+        P(["Test ", "d"], [`"${t.title}"`]); P(["     ", ""], [`kind ${t.kind || "-"} · size ${t.size || "-"} · ${t.difficulty || "-"} · ${t.project || "no project"}`, "d"]);
+        ev.steps.forEach(s => P([s.rule ? "   " : " "], [s.s === "y" ? "✓ " : s.s === "n" ? "✗ " : "- ", s.s === "y" ? "g" : s.s === "n" ? "r" : "d"], [tp(s.name, s.rule ? 21 : 23), s.s === "s" ? "d" : ""], [" " + s.w, "d"]));
+        P(["→ ", "b"], [ev.won ? `${ev.won.p}  (${ev.won.why})` : "no profile · dispatch refused", ev.won ? "g" : "r"]);
+        P(); P(["Rules · first match wins", "b"]);
+        (D.routing || []).forEach((r, i) => { const sh = shadowedBy(i); P([`#${i + 1} `, "d"], [tp(ruleSummary(r).join(", ") || "any task", 32), sh >= 0 ? "s" : ""], [tp(" → " + r.profile, 14), sh >= 0 ? "d" : "c"], [sh >= 0 ? "never reached" : "", "y"]); }); }
+      break; }
+    case "advanced": P(["Limits and board defaults", "b"]); LIM.forEach(([k, l]) => P([isDirty(k) ? "*" : " ", "y"], [tp(l, 33)], [tp(fmt(getP(D, k)) || "default", 11), "c"], [k, "d"])); P(); P(["Artifacts", "b"]); ART.forEach(([k, l]) => P([" "], [tp(l, 33)], [tp(fmt(getP(D, k)), 11), "c"], [k, "d"])); P(); P(["File: corral.toml + config/agents.toml · r shows the draft diff", "d"]); break;
+    case "projects": case "automations": case "extensions": catalog().filter(e => e.sec === S.sec).forEach(e => P([isDirty(e.key) ? "*" : " ", "y"], [tp(e.label, 31)], [tp(e.val || "–", 13), "c"], [e.key, "d"])); if (S.sec === "automations") { P(); P(["✗ nightly-deps failed 03:00: harness omo not found", "r"]); } if (S.sec === "extensions") { P(); P(["! github-sync: 401 token expired · 3 events skipped", "y"]); } break;
+    case "devices": FACTS.devices.forEach(d => P([tp(d[0], 17), "b"], [tp(d[1], 22)], [tp(d[2], 11), "d"], [d[3], "c"])); break;
+    case "daemon": P([tp("Host", 18), "d"], FACTS.daemon.host); P([tp("Version", 18), "d"], FACTS.daemon.version); P([tp("Revision", 18), "d"], String(REV)); P(); FACTS.caps.forEach(([c, ok]) => P([ok ? "✓ " : "✗ ", ok ? "g" : "y"], c)); break;
+    default: DEVF[S.sec].forEach(([k, l, t]) => P([tp(l, 42)], [t.startsWith("ro:") ? t.slice(3) : String(S.dev[k] === true ? "on" : S.dev[k] === false ? "off" : S.dev[k]), "c"])); P(); P(["This device · saves immediately, not part of the draft", "d"]);
+  }
+  return L;
+}
+function terminal() {
+  const W = 80, H = 22, n = CH.length, np = PROBS.length, rows = [];
+  rows.push(tline([[tp(" corral-next settings · ~/main-workspace/corral", 56) + `rev ${REV}${n ? " · draft" : ""} `.padStart(24), "hdr"]], W));
+  if (S.review) {
+    const f = FCH.includes(S.revFile) ? S.revFile : (FCH[0] || "corral"), Hs = hunks(f), C = []; S.revFile = f;
+    C.push([[`Review · ${FILES[f]}`, "b"], [`  ${plural(Hs.length, "hunk")} · ${FCH.map(x => FILES[x]).join(" + ")}`, "d"]]);
+    const cur = Hs.length ? S.thunk % Hs.length : 0; let at = 0;
+    Hs.forEach((h, i) => { if (i === cur) at = C.length; C.push([[` @@ −${h.oldStart} +${h.newStart} @@ ${h.key} `, i === cur ? "inv" : "c", "goKey", h.key]]); h.lines.forEach(l => C.push([[tp(`${l[0]} ${l[1]}`, W), l[0] === "+" ? "ga" : l[0] === "-" ? "rd" : "d"]])); });
+    const top = Math.max(0, Math.min(at - 1, C.length - H));
+    for (let i = 0; i < H; i++) rows.push(tline(C[top + i] || [], W));
+  } else {
+    const left = [];
+    SECTIONS.forEach(([g, Ls]) => { left.push([[("─ " + g + " ").padEnd(15, "─"), "d"]]); Ls.forEach(([id, name]) => left.push([[tp(" " + name + (isWs(id) && CH.some(c => secOfKey(c) === id) ? " *" : ""), 15), S.sec === id ? "inv" : "", "sec", id]])); });
+    const C = tcontent(), st = S.sec === "agents" && S.tq == null ? 2 : 0, room = H - st, max = Math.max(0, C.length - st - room);
+    if (S.tscroll > max) S.tscroll = max;
+    const vis = C.slice(0, st).concat(C.slice(st + S.tscroll, st + S.tscroll + room));
+    if (C.length - st - S.tscroll > room) vis[H - 1] = [["↓ more · j/k scroll", "d"]];
+    for (let i = 0; i < H; i++) rows.push(tline(left[i] || [], 15) + `<span class="d">│</span>` + tline([" ", ...(vis[i] || [])], 64));
+  }
+  const foot = S.review ? [[" n/p hunk · Tab file · s save · d discard · Esc back", "d"]]
+    : S.tq != null ? [[" / " + S.tq + "_", "b"], ["   Enter open · Esc cancel", "d"]]
+    : n ? [[` ${n} unsaved`, "y"], [" · "], ["r", "b", "review"], [" review · "], ["s", np ? "r" : "b", "save"], [np ? ` save (off: ${plural(np, "problem")}) · ` : " save · "], ["d", "b", "discard"], [" discard"], ["    ↑↓ section · 1-5 tab · / search", "d"]]
+    : [[" ↑↓ section · 1-5 agents tab · j/k scroll · h/l profile · / search", "d"]];
+  rows.push(tline(foot, W));
+  return `<div><div class="twin" id="term" tabindex="0" role="application" aria-label="Terminal settings, 80 by 24. Up and down move sections, 1 to 5 pick an Agents tab, r review, s save, d discard, slash searches."><div class="tt"><i></i><i></i><i></i><span>corral-next settings — 80×24</span></div><pre class="tscr">${rows.map(r => `<div class="ln">${r}</div>`).join("")}</pre></div><p class="tnote">Click the terminal, then use the keys in its footer. Same draft as the other frames.</p>${toastHtml()}</div>`;
+}
+
+/* ===== render, hash, events ===== */
+function studio() {
+  const b = (k, v, l) => `<button data-act="${k}" data-arg="${v}" aria-pressed="${S[k] === v}">${l}</button>`;
+  return `<b>Corral · Settings redesign</b><span class="sb-group"><span class="sb-label">Frame</span><span class="sb-seg">${b("frame", "desktop", "Desktop 1440×900")}${b("frame", "phone", "Phone 390×844")}${b("frame", "terminal", "Terminal 80×24")}</span></span><span class="sb-group"><span class="sb-label">Theme</span><span class="sb-seg">${b("theme", "dark", "Dark")}${b("theme", "light", "Light")}</span></span><span class="sb-group"><span class="sb-label">Try</span><span class="sb-seg"><button data-act="demo" data-arg="dirty">3 edits</button><button data-act="demo" data-arg="error">Unknown set name</button><button data-act="demo" data-arg="reset">Reset</button></span></span><span class="sb-note">Sample data, illustrative · spec: SETTINGS-REDESIGN.md · <span class="mono">/</span> search</span>`;
+}
+let LASTVIEW = "";
+function render() {
+  document.documentElement.className = "t-" + S.theme;
+  recompute();
+  const ae = document.activeElement, fid = ae && ae.id, isIn = ae && ae.tagName === "INPUT", raw = isIn ? ae.value : null, selr = isIn ? [ae.selectionStart, ae.selectionEnd] : null;
+  const sb = $("#sbody") || $("#pbody"), top = sb ? sb.scrollTop : 0, view = [S.frame, S.sec, S.sub, S.prof, S.cfg, S.adv, S.pv, S.review].join("|");
+  $("#studio").innerHTML = studio();
+  $("#stage").innerHTML = S.frame === "desktop" ? desktop() : S.frame === "phone" ? phone() : terminal();
+  document.querySelectorAll("[data-act]:not([id])").forEach(b => { b.id = ("a-" + b.dataset.act + "-" + (b.dataset.arg || b.dataset.key || "") + (b.dataset.dir ? "_" + b.dataset.dir : "")).replace(/[^A-Za-z0-9_-]/g, "_"); });
+  const nb = $("#sbody") || $("#pbody"); if (nb && view === LASTVIEW) nb.scrollTop = top; LASTVIEW = view;
+  const want = S.focus || fid; S.focus = null;
+  if (want) { const el = document.getElementById(want); if (el) { el.focus({ preventScroll: true }); if (el.tagName === "INPUT" && want === fid && raw != null) { el.value = raw; try { el.setSelectionRange(selr[0], selr[1]); } catch (e) { /* not a text input */ } } } }
+  doHighlight(); writeHash();
+}
+function hashOf() {
+  const a = [S.frame, S.theme], ph = S.frame === "phone";
+  if (ph && S.pv === "root") return a.join("/");
+  a.push(S.sec);
+  if (S.sec === "agents" && !(ph && S.pv === "sec")) { a.push(S.sub); if (!(ph && S.pv !== "entry")) { if (S.sub === "profiles") a.push(S.prof); if (S.sub === "caps") a.push(S.cfg); } }
+  if (S.sec === "advanced") a.push(S.adv);
+  return a.join("/");
+}
+function writeHash() { const h = "#" + hashOf(); if (location.hash !== h) history.replaceState(null, "", h); }
+function demo(k, quiet) {
+  if (k === "reset") { SAVED = clone(BASE); REV = FACTS.daemon.rev; }
+  D = clone(SAVED);
+  if (k === "dirty") { D.limits.running = 5; D.defaults.auto_land = true; D.profiles.trace.config = "readonly"; }
+  if (k === "error") { D.profiles.trace.config = "codng"; if (!quiet) { locate("profiles.trace.config"); S.hl = "profiles.trace.config"; } }
+}
+function readHash() {
+  const seg = decodeURIComponent(location.hash.slice(1)).split("/").filter(Boolean), flags = [], pos = [];
+  seg.forEach(s => (/^(dirty|error|review|resolved|adv|menu|search=.*)$/.test(s) ? flags : pos).push(s));
+  if (["desktop", "phone", "terminal"].includes(pos[0])) S.frame = pos.shift();
+  if (["dark", "light"].includes(pos[0])) S.theme = S.dev.theme = pos.shift();
+  S.pv = "root";
+  if (SEC[pos[0]]) {
+    S.sec = pos.shift(); S.pv = "sec";
+    if (S.sec === "agents" && SUBNAME[pos[0]]) { S.sub = pos.shift(); S.pv = "part"; if (S.sub === "profiles" && D.profiles[pos[0]]) { S.prof = pos.shift(); S.pv = "entry"; } else if (S.sub === "caps" && D.configs[pos[0]]) { S.cfg = pos.shift(); S.pv = "entry"; } }
+    else if (S.sec === "advanced" && ADVS.some(x => x[0] === pos[0])) S.adv = pos.shift();
+  }
+  for (const f of flags) { if (f === "dirty") demo("dirty", 1); if (f === "error") demo("error", 1); if (f === "review") S.review = true; if (f === "resolved") S.resolved = true; if (f === "adv") S.advOpen = true; if (f === "menu") S.menu = "preset"; if (f.startsWith("search=")) S.q = f.slice(7); }
+}
+function save() { if (PROBS.length || !CH.length) return; const n = CH.length; SAVED = clone(D); REV++; S.review = false; toast(`Saved ${plural(n, "change")} · revision ${REV}`); }
+function whoSet(id, v) {
+  if (id === "build") { setP(D, "startup.build_profile", v === "__inh" ? undefined : v === "__none" ? "" : v); return; }
+  if (id === "review") { const r = whoRows().find(x => x.id === "review"), cf = D.configs[r.cfg], d = (cf.delegation ||= { children: [] }); if (!v) delete d.review_child; else { d.review_child = v; if (!(d.children || []).includes(v)) d.children = [...(d.children || []), v]; } return; }
+  setP(D, { ask: "startup.ask_profile", term: "startup.profile", tasks: "defaults.profile" }[id], v || undefined);
+}
+function apply(t) {
+  const p = t.dataset.path, ty = t.dataset.type, raw = t.value; let v;
+  if (ty === "list") { v = raw.split(",").map(s => s.trim()).filter(Boolean); if (!v.length) v = undefined; }
+  else if (ty === "num") v = raw.trim() === "" ? undefined : /^\d+$/.test(raw.trim()) ? +raw.trim() : raw;
+  else v = raw === "" ? undefined : raw;
+  setP(D, p, v);
+}
+const orderBy = (l, ref) => [...l].sort((a, b) => ref.indexOf(a) - ref.indexOf(b));
+function act(a, g, el) {
+  const pc = () => D.configs[S.cfg];
+  switch (a) {
+    case "frame": S.frame = g; S.pv = S.sec === "overview" ? "root" : S.sec === "agents" ? "part" : "sec"; S.review = false; if (g === "terminal") S.focus = "term"; break;
+    case "theme": S.theme = S.dev.theme = g; break;
+    case "demo": demo(g); break;
+    case "sec": S.sec = g; S.q = ""; S.rename = S.remove = false; S.tscroll = 0; S.pv = g === "agents" ? "part" : "sec"; break;
+    case "sub": S.sec = "agents"; S.sub = g; S.pv = "part"; S.tscroll = 0; S.focus = S.frame === "desktop" ? `a-sub-${g}` : null; break;
+    case "adv": S.adv = g; break;
+    case "ftab": S.fileTab = g; break;
+    case "prof": S.prof = g; S.rename = S.remove = false; S.pv = "entry"; break;
+    case "cfg": S.cfg = g; S.pv = "entry"; break;
+    case "psec": S.sec = g; S.pv = "sec"; S.q = ""; break;
+    case "ppart": S.sub = g; S.pv = "part"; break;
+    case "pback": S.pv = g; S.rename = S.remove = false; break;
+    case "goKey": goKey(el.dataset.key || g); return;
+    case "tog": { const p = el.dataset.path, v = getP(D, p) ?? el.dataset.def === "true"; setP(D, p, !v); break; }
+    case "dtog": S.dev[g] = !S.dev[g]; toast("Saved on this device"); return;
+    case "mcp": { const l = pc().mcp || []; pc().mcp = l.includes(g) ? l.filter(x => x !== g) : orderBy([...l, g], Object.keys(D.mcp.servers)); break; }
+    case "skills": { const c = pc(), on = !!c.skills && c.skills.enabled !== false; c.skills = { ...(c.skills || {}) }; if (on) c.skills.enabled = false; else delete c.skills.enabled; break; }
+    case "child": { const d = pc().delegation, ch = d.children || []; d.children = ch.includes(g) ? ch.filter(x => x !== g) : orderBy([...ch, g], Object.keys(D.profiles)); break; }
+    case "adddeleg": pc().delegation = { children: [] }; break;
+    case "addhint": (pc().delegation.routes ||= []).push({ match: "", kind: "explore", profile: "default", strategy: "when_delegating" }); break;
+    case "delhint": { const d = pc().delegation; d.routes.splice(+g, 1); if (!d.routes.length) delete d.routes; break; }
+    case "newcfg": { let n = "new-set", i = 2; while (D.configs[n]) n = "new-set-" + i++; D.configs[n] = { skills: {}, delegation: { children: [] } }; S.cfg = n; S.pv = "entry"; break; }
+    case "setcfg": D.profiles[S.prof].config = g; break;
+    case "addcodex": D.harnesses = { ...(D.harnesses || {}), codex: { kind: "acp", acp_argv: ["codex-acp"] } }; break;
+    case "resolved": S.resolved = !S.resolved; break;
+    case "advfold": S.advOpen = !S.advOpen; break;
+    case "exptasks": S.expTasks = !S.expTasks; break;
+    case "rename": S.rename = !S.rename; S.remove = false; S.renameTo = S.prof; if (S.rename) S.focus = "rn"; break;
+    case "dorename": { const from = S.prof, to = S.renameTo.trim(), c = refs(from).length; renameProfile(from, to); S.rename = false; toast(`Renamed ${from} to ${to} and updated ${plural(c, "reference")} in the draft`); return; }
+    case "remove": S.remove = !S.remove; S.rename = false; S.removeTo = ""; if (S.remove) S.focus = "rm"; break;
+    case "doremove": { const n = S.prof, c = refs(n).length; removeProfile(n, S.removeTo); S.remove = false; toast(`Removed ${n}${c ? ` · ${plural(c, "reference")} now point to ${S.removeTo}` : ""}`); return; }
+    case "menu": S.menu = S.menu === g ? null : g; if (S.menu) S.focus = "a-preset-" + PRESETS[0][0]; break;
+    case "preset": { const p = PRESETS.find(x => x[0] === g); let n = g, i = 2; while (D.profiles[n]) n = g + "-" + i++; D.profiles[n] = clone(p[3]); S.prof = n; S.menu = null; S.pv = "entry"; toast(`Draft profile ${n} added from ${p[1]} · edit before saving`); return; }
+    case "redit": S.ruleEdit = S.ruleEdit === +g ? null : +g; break;
+    case "rmove": { const i = +g, d = +el.dataset.dir, j = i + d, R = D.routing; [R[i], R[j]] = [R[j], R[i]]; if (S.ruleEdit === i) S.ruleEdit = j; S.focus = `a-rmove-${j}_${d}`; break; }
+    case "rdel": D.routing.splice(+g, 1); S.ruleEdit = null; break;
+    case "addrule": (D.routing ||= []).push({ profile: D.defaults?.profile || Object.keys(D.profiles)[0] }); S.ruleEdit = D.routing.length - 1; break;
+    case "review": S.review = true; S.revFile = FCH[0] || "corral"; S.thunk = 0; S.focus = "rvt-" + S.revFile; break;
+    case "closereview": S.review = false; break;
+    case "scrim": S.review = false; break;
+    case "revfile": S.revFile = g; break;
+    case "save": save(); return;
+    case "discard": D = clone(SAVED); S.review = false; toast("Draft discarded"); return;
+    case "copy": try { navigator.clipboard?.writeText(addr()).catch(() => {}); } catch (e) { /* file:// */ } toast("Copied " + addr()); return;
+    case "toast": toast(g); return;
+    default: return;
+  }
+  render();
+}
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-act]");
+  if (!el) { if (S.menu && !e.target.closest(".menu")) { S.menu = null; render(); } return; }
+  if (el.disabled) return;
+  if (el.dataset.act === "scrim" && e.target !== el) return;
+  act(el.dataset.act, el.dataset.arg, el);
+});
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (t.id === "sq" || t.id === "pq") { S.q = t.value; S.qi = 0; render(); return; }
+  if (t.id === "rn") { S.renameTo = t.value; render(); return; }
+  if (t.tagName !== "INPUT") return;
+  if (t.dataset.tester) { S.tester[t.dataset.tester] = t.value; render(); }
+  else if (t.dataset.path) { apply(t); render(); }
+  else if (t.dataset.dev) S.dev[t.dataset.dev] = t.value;
+});
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (t.tagName !== "SELECT") { if (t.dataset.dev) toast("Saved on this device"); return; }
+  if (t.id === "rm") S.removeTo = t.value;
+  else if (t.dataset.tester) S.tester[t.dataset.tester] = t.value;
+  else if (t.dataset.who) whoSet(t.dataset.who, t.value);
+  else if (t.dataset.dev) { S.dev[t.dataset.dev] = t.value; if (t.dataset.dev === "theme" && t.value !== "system") S.theme = t.value; toast("Saved on this device"); return; }
+  else if (t.dataset.path) apply(t);
+  render();
+});
+function termKey(e) {
+  const k = e.key;
+  if (S.tq != null) { if (k === "Escape") S.tq = null; else if (k === "Enter") { const h = search(S.tq)[0]; S.tq = null; if (h) locate(h.key); } else if (k === "Backspace") S.tq = S.tq.slice(0, -1); else if (k.length === 1) S.tq += k; else return false; render(); return true; }
+  if (S.review) { if (k === "Escape" || k === "q") S.review = false; else if (k === "n") S.thunk++; else if (k === "p") S.thunk = Math.max(0, S.thunk - 1); else if (k === "Tab") { S.revFile = FCH[(FCH.indexOf(S.revFile) + 1) % FCH.length]; S.thunk = 0; } else if (k === "s") { save(); return true; } else if (k === "d") { D = clone(SAVED); S.review = false; toast("Draft discarded"); return true; } else return false; render(); return true; }
+  const i = SECIDS.indexOf(S.sec);
+  if (k === "ArrowDown" || k === "ArrowUp") { S.sec = SECIDS[(i + (k === "ArrowDown" ? 1 : -1) + SECIDS.length) % SECIDS.length]; S.tscroll = 0; }
+  else if (/^[1-5]$/.test(k)) { S.sec = "agents"; S.sub = SUBS[+k - 1][0]; S.tscroll = 0; }
+  else if (k === "j") S.tscroll++; else if (k === "k") S.tscroll = Math.max(0, S.tscroll - 1);
+  else if (k === "h" || k === "l") { const P = Object.keys(D.profiles), j = P.indexOf(S.prof); S.prof = P[(j + (k === "l" ? 1 : -1) + P.length) % P.length]; }
+  else if (k === "r" && CH.length) { S.review = true; S.revFile = FCH[0]; S.thunk = 0; }
+  else if (k === "s" && CH.length) { save(); return true; }
+  else if (k === "d" && CH.length) { D = clone(SAVED); toast("Draft discarded"); return true; }
+  else if (k === "/") S.tq = "";
+  else return false;
+  render(); return true;
+}
+document.addEventListener("keydown", e => {
+  const t = e.target, typing = t.matches && t.matches("input,select,textarea");
+  if (S.frame === "terminal" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { if (termKey(e)) e.preventDefault(); return; }
+  if (t.id === "sq" && S.q) {
+    const hits = search(S.q);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); S.qi = Math.max(0, Math.min(hits.length - 1, S.qi + (e.key === "ArrowDown" ? 1 : -1))); render(); }
+    else if (e.key === "Enter" && hits[S.qi]) { e.preventDefault(); goKey(hits[S.qi].key); }
+    else if (e.key === "Escape") { S.q = ""; render(); }
+    return;
+  }
+  if (t.id === "pq" && e.key === "Enter") { const h = search(S.q)[0]; if (h) goKey(h.key); return; }
+  if (e.key === "Escape") { if (S.review) { S.review = false; S.focus = "a-review-"; render(); } else if (S.menu || S.rename || S.remove) { S.menu = null; S.rename = S.remove = false; render(); } return; }
+  if (e.key === "/" && !typing && S.frame === "desktop" && !S.review) { e.preventDefault(); $("#sq")?.focus(); return; }
+  if (e.key === "Tab" && S.review && S.frame === "desktop") { const f = [...$(".sheet").querySelectorAll("button:not([disabled])")], i = f.indexOf(document.activeElement); if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); } }
+});
+window.addEventListener("hashchange", () => { readHash(); render(); });
+readHash();
+render();
+</script>
+</body>
+</html>
