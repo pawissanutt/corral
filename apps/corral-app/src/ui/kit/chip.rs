@@ -12,7 +12,7 @@ use crate::model::hue::Hue;
 use crate::state::AppState;
 use crate::ui::kit::marks::{hue_fill, hue_ink};
 use crate::ui::term::cells;
-use crate::ui::tokens::{FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_TEXT, RADIUS_XS, Token, color};
 
 /// The ink of a chip's words: the hue's colour, ink-2 for a neutral chip (ink in a terminal,
 /// where ink-2 fades and would read as disabled).
@@ -46,10 +46,17 @@ pub fn chip(app: AppState, label: impl Into<String>, hue: Hue) -> AnyElement {
             } else {
                 (18.0, 11.0)
             };
+            let border = if hue == Hue::Neutral {
+                color(Token::Rule)
+            } else {
+                hue_ink(hue).opacity(0.25)
+            };
             shell
                 .h(px(height))
                 .px(px(6.0))
-                .rounded(px(4.0))
+                .rounded(px(RADIUS_XS))
+                .border_1()
+                .border_color(border)
                 .child(words.font_family(FONT_TEXT).text_size(px(size)))
                 .into_element()
         }

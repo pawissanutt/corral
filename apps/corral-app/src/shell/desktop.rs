@@ -20,20 +20,20 @@ use crate::shell::{
 };
 use crate::state::AppState;
 use crate::ui::ask;
-use crate::ui::atoms::{area_spoken, control_height, count, key_hint, nav_row, nav_row_icon};
+use crate::ui::atoms::{area_spoken, control_height, count, nav_row, nav_row_icon, shell_key_hint};
 use crate::ui::health_line::{HealthLayout, health_line};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::notice;
 use crate::ui::kit::scope::{ScopeFace, scope_switcher};
 use crate::ui::palette::palette;
-use crate::ui::tokens::{FONT_MONO, Token, color, row_height, text_size};
+use crate::ui::tokens::{FONT_MONO, RADIUS_SM, Token, color, row_height, scrim, text_size};
 
 const TOP_BAR_HEIGHT: f32 = 38.0;
 const SIDEBAR_WIDTH: f32 = 208.0;
 /// The folded sidebar: room for a destination's icon and its count badge.
 const RAIL_WIDTH: f32 = 56.0;
 const RAIL_BUTTON: f32 = 40.0;
-const RADIUS_CONTROL: f32 = 6.0;
+const RADIUS_CONTROL: f32 = RADIUS_SM;
 const FOCUS_RING: f32 = 2.0;
 /// Settings sections sit past the width of a destination's icon and the gap after it (16 + 10),
 /// so their labels line up with the destinations' labels.
@@ -101,7 +101,7 @@ fn top_bar(app: AppState, workspace: Memo<Option<Workspace>>, collapsed: Memo<bo
                 .items_center()
                 .gap(px(8.0))
                 .child(sidebar_toggle(app, collapsed))
-                .child(icon(Icon::Brand, 18.0, color(Token::ShellInk)))
+                .child(icon(Icon::Brand, 18.0, color(Token::ShellAccent)))
                 .child(
                     text("Corral")
                         .text_size(px(text_size(app.form) - 1.0))
@@ -129,7 +129,6 @@ fn top_bar(app: AppState, workspace: Memo<Option<Workspace>>, collapsed: Memo<bo
 /// The top bar's Side pane control, in the shell's colours: shows or hides the pane (tinted
 /// while it shows), with its chord. test_id "side-pane-open-bar".
 fn bar_pane_toggle(app: AppState) -> AnyElement {
-    let ink = color(Token::ShellInk);
     let quiet = color(Token::ShellInk2);
     let open = computed(move || app.pane_open());
     let held = computed(move || app.dock_tabs().len());
@@ -156,13 +155,13 @@ fn bar_pane_toggle(app: AppState) -> AnyElement {
         .duration(120.0_f32)
         .bg(move || {
             if open.get() {
-                ink.opacity(0.14)
+                color(Token::ShellSel)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
         })
-        .hover(move |s| s.bg(ink.opacity(0.1)))
-        .active(move |s| s.bg(ink.opacity(0.16)))
+        .hover(|s| s.bg(color(Token::ShellHover)))
+        .active(|s| s.bg(color(Token::ShellSel)))
         .focus_visible(focus_ring)
         .role(AccessibilityRole::Button)
         .label(dock::TOGGLE)
@@ -180,7 +179,7 @@ fn bar_pane_toggle(app: AppState) -> AnyElement {
                 .text_color(quiet),
         )
         .child(tab_count)
-        .child(key_hint(dock::KEY))
+        .child(shell_key_hint(dock::KEY))
         .into_element()
 }
 
@@ -230,6 +229,8 @@ fn sidebar(
         .px(px(8.0))
         .gap(px(2.0))
         .bg(color(Token::Shell))
+        .border_r(px(1.0))
+        .border_r_color(color(Token::ShellRule))
         .child(scope_switcher(app, ScopeFace::Sidebar))
         .child(scroll().flex_1().min_h(px(0.0)).child(rows))
         .child(agents_opener(app))
@@ -248,7 +249,6 @@ fn sidebar(
 /// Folds or unfolds the sidebar, drawn as a window with its sidebar (a back chevron would read
 /// as leaving the page); it says whether the labels are shown. test_id "sidebar-toggle".
 pub(crate) fn sidebar_toggle(app: AppState, collapsed: Memo<bool>) -> AnyElement {
-    let ink = color(Token::ShellInk);
     view()
         .size(px(control_height(28.0)))
         .flex_shrink_0()
@@ -258,8 +258,8 @@ pub(crate) fn sidebar_toggle(app: AppState, collapsed: Memo<bool>) -> AnyElement
         .cursor_pointer()
         .transition_colors()
         .duration(120.0_f32)
-        .hover(move |s| s.bg(ink.opacity(0.1)))
-        .active(move |s| s.bg(ink.opacity(0.16)))
+        .hover(|s| s.bg(color(Token::ShellHover)))
+        .active(|s| s.bg(color(Token::ShellSel)))
         .focus_visible(focus_ring)
         .role(AccessibilityRole::Button)
         .label("Show or hide sidebar labels")
@@ -291,7 +291,7 @@ fn peek(
             view()
                 .absolute()
                 .inset_0()
-                .bg(color(Token::Shell).opacity(0.35))
+                .bg(scrim().opacity(0.35))
                 .focusable(false)
                 .accessibility_elements_hidden(true)
                 .on_press(move || {
@@ -307,7 +307,7 @@ fn peek(
                 .flex_row()
                 .bg(color(Token::Shell))
                 .shadow_2xl()
-                .shadow_color(color(Token::Shell))
+                .shadow_color(scrim())
                 .child(sidebar(app, current, shown, workspace)),
         )
         .into_element()
@@ -339,6 +339,8 @@ fn rail(app: AppState, current: Memo<Area>, shown: Memo<Vec<Area>>) -> AnyElemen
         .pb(px(10.0))
         .gap(px(2.0))
         .bg(color(Token::Shell))
+        .border_r(px(1.0))
+        .border_r_color(color(Token::ShellRule))
         .child(scope_switcher(app, ScopeFace::Rail))
         .child(scroll().flex_1().min_h(px(0.0)).child(rows))
         .child(
@@ -380,7 +382,7 @@ fn rail(app: AppState, current: Memo<Area>, shown: Memo<Vec<Area>>) -> AnyElemen
 /// A place in the rail: its icon and count, and under Activity, while one of its pages
 /// shows, the pages as icons.
 fn rail_place(app: AppState, current: Memo<Area>, area: Area) -> AnyElement {
-    let ink = color(Token::ShellInk);
+    let selected = move || current.get() == area;
     let button = rail_button(
         app,
         Hint {
@@ -389,10 +391,20 @@ fn rail_place(app: AppState, current: Memo<Area>, area: Area) -> AnyElement {
         },
         area_spoken(app, area),
         format!("nav-{}", area.slug()),
-        move || current.get() == area,
+        selected,
         move || app.go_area(area),
     )
-    .child(icon(Icon::area(area), 18.0, ink))
+    .child(dynamic(move || {
+        icon(
+            Icon::area(area),
+            18.0,
+            color(if selected() {
+                Token::ShellAccent
+            } else {
+                Token::ShellInk2
+            }),
+        )
+    }))
     .children(area.counted().map(|counted| {
         view()
             .absolute()
@@ -419,7 +431,6 @@ fn rail_place(app: AppState, current: Memo<Area>, area: Area) -> AnyElement {
 /// one faint ground so they read as the place's; the hint and assistive technology give the name.
 fn rail_pages(app: AppState, area: Area) -> AnyElement {
     let pages = computed(move || area_pages(app, area));
-    let ink = color(Token::ShellInk);
     dynamic(move || {
         let pages = pages.get();
         untracked(move || {
@@ -428,7 +439,7 @@ fn rail_pages(app: AppState, area: Area) -> AnyElement {
                 .gap(px(2.0))
                 .py(px(3.0))
                 .rounded(px(RADIUS_CONTROL))
-                .bg(ink.opacity(0.05))
+                .bg(color(Token::ShellHover).opacity(0.6))
                 .children(pages.into_iter().map(|page| {
                     let name = page.label();
                     rail_button(
@@ -521,7 +532,6 @@ fn rail_button(
     selected: impl Fn() -> bool + 'static,
     on_press: impl Fn() + 'static,
 ) -> View {
-    let ink = color(Token::ShellInk);
     let selected = computed(selected);
     view()
         .relative()
@@ -536,13 +546,13 @@ fn rail_button(
         .duration(120.0_f32)
         .bg(move || {
             if selected.get() {
-                ink.opacity(0.14)
+                color(Token::ShellSel)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
         })
-        .hover(move |s| s.bg(ink.opacity(0.1)))
-        .active(move |s| s.bg(ink.opacity(0.18)))
+        .hover(|s| s.bg(color(Token::ShellHover)))
+        .active(|s| s.bg(color(Token::ShellSel)))
         .focus_visible(focus_ring)
         .role(AccessibilityRole::Button)
         .label(spoken)
@@ -621,7 +631,6 @@ fn opener(
     shown: Option<(AnyElement, Memo<bool>)>,
     on_press: impl Fn() + 'static,
 ) -> AnyElement {
-    let ink = color(Token::ShellInk);
     let quiet = color(Token::ShellInk2);
     let (trailing, open) = match shown {
         Some((trailing, open)) => (Some(trailing), Some(open)),
@@ -640,13 +649,13 @@ fn opener(
         .duration(120.0_f32)
         .bg(move || {
             if open.is_some_and(|open| open.get()) {
-                ink.opacity(0.14)
+                color(Token::ShellSel)
             } else {
                 AdaptiveColor::TRANSPARENT
             }
         })
-        .hover(move |s| s.bg(ink.opacity(0.1)))
-        .active(move |s| s.bg(ink.opacity(0.16)))
+        .hover(|s| s.bg(color(Token::ShellHover)))
+        .active(|s| s.bg(color(Token::ShellSel)))
         .focus_visible(focus_ring)
         .role(AccessibilityRole::Button)
         .label(label)
@@ -666,7 +675,7 @@ fn opener(
                 .text_color(quiet),
         )
         .children(trailing)
-        .child(key_hint(key))
+        .child(shell_key_hint(key))
         .into_element()
 }
 

@@ -17,7 +17,7 @@ use crate::state::AppState;
 use crate::ui::composer::copyable_confirmation_input;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
 use crate::ui::term;
-use crate::ui::tokens::{FONT_TEXT, Token, color, text_size};
+use crate::ui::tokens::{FONT_TEXT, Token, color, scrim, text_size};
 
 /// How long a toast stays, as the mockup's `toast()`.
 const TOAST_MS: u64 = 3400;
@@ -185,7 +185,7 @@ fn modal_with_width(
                 .open(move || Some(open()))
                 .close_on_swipe(true)
                 .on_open_change(move |_: &SheetEvent| close())
-                .backdrop_style(|s| s.bg(color(Token::Shell).opacity(0.5)))
+                .backdrop_style(|s| s.bg(scrim().opacity(0.5)))
                 // Made on each opening and untracked, as the Ask sheet is: a signal the content
                 // reads must not rebuild the open sheet.
                 .child(dynamic(move || {
@@ -247,7 +247,7 @@ fn toast_face(app: AppState, message: String) -> AnyElement {
         .rounded(px(8.0))
         .bg(color(Token::Btn))
         .shadow_lg()
-        .shadow_color(color(Token::Shell))
+        .shadow_color(scrim())
         .bind_motion(&rise)
         .child(
             text(message)
@@ -306,7 +306,7 @@ fn desktop_dialog(
         .inset_0()
         .focusable(false)
         .accessibility_elements_hidden(true)
-        .bg(color(Token::Shell).opacity(0.45))
+        .bg(scrim().opacity(0.45))
         .on_press(move || close());
     let head = view()
         .flex_row()
@@ -369,7 +369,7 @@ fn desktop_dialog(
         .border_1()
         .border_color(color(Token::Rule2))
         .shadow_2xl()
-        .shadow_color(color(Token::Shell))
+        .shadow_color(crate::ui::tokens::scrim())
         .child(head)
         .when_some(sub.clone(), |panel, sub| {
             panel.child(
@@ -507,7 +507,7 @@ fn phone_sheet(app: AppState, modal: Modal, on_close: Rc<dyn Fn()>) -> AnyElemen
         .border_t(px(1.0))
         .border_color(color(Token::Rule2))
         .shadow_2xl()
-        .shadow_color(color(Token::Shell))
+        .shadow_color(crate::ui::tokens::scrim())
         .child(
             view()
                 .flex_none()

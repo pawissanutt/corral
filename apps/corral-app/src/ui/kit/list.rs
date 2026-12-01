@@ -559,6 +559,7 @@ fn section_head(
             .pl(px(PAD_LEFT))
             .pr(px(PAD_RIGHT))
             .gap_x(px(GAP))
+            .bg(color(Token::BgSunk))
             .border_b(px(1.0))
             .border_color(color(Token::Rule))
             .child(
@@ -689,8 +690,8 @@ fn table_row(
                     .left(px(0.0))
                     .top(px(4.0))
                     .bottom(px(4.0))
-                    .w(px(2.0))
-                    .bg(color(Token::Ink))
+                    .w(px(1.0))
+                    .bg(color(Token::AccentInk))
                     .opacity(move || if is_selected.get() { 1.0_f32 } else { 0.0_f32 }),
             )
             .children(slotted(form, columns, shown, content))

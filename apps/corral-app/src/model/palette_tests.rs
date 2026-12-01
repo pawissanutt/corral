@@ -178,3 +178,46 @@ fn colorful_markdown_changes_only_the_markdown_tokens() {
     assert_eq!(quiet["md-heading"], nord.roles["text"]);
     assert_eq!(quiet["syn-keyword"], nord.roles["syntax_keyword"]);
 }
+
+fn srgb_luminance(hex: &str) -> f64 {
+    let raw = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap();
+    let channels = [((raw >> 16) & 0xff), ((raw >> 8) & 0xff), (raw & 0xff)].map(|c| {
+        let s = f64::from(c) / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+}
+
+fn hex_contrast(a: &str, b: &str) -> f64 {
+    let (la, lb) = (srgb_luminance(a), srgb_luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+#[test]
+fn every_catalog_preset_preserves_aa_shell_status_and_swatch_colors() {
+    let catalog = theme_catalog::catalog().unwrap();
+    for (id, preset) in &catalog.presets {
+        let shell = &preset.roles["shell_background"];
+        for role in ["success", "warning", "error", "accent"] {
+            let ratio = hex_contrast(&preset.roles[role], shell);
+            assert!(
+                ratio >= 4.5,
+                "{id}: {role} on shell_background is {ratio:.2}"
+            );
+        }
+        let on_fail = hex_contrast(&preset.roles["background"], &preset.roles["error"]);
+        assert!(on_fail >= 4.5, "{id}: background on error is {on_fail:.2}");
+    }
+    assert_eq!(
+        swatch(None, Appearance::Light),
+        [0xeff3f6, 0xfdfeff, 0x0052b7, 0x006a29]
+    );
+    assert_eq!(
+        swatch(Some("dracula-dark"), Appearance::Dark),
+        [0x282a36, 0x2d303e, 0xcaa9fa, 0x50fa7b]
+    );
+}

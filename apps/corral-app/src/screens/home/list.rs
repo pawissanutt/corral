@@ -12,7 +12,7 @@ use crate::model::{Id, home};
 use crate::state::AppState;
 use crate::ui::kit::board_status::{board_status, dim_stale};
 use crate::ui::kit::list::{ListPage, Row, cell_mono, cell_text, list_page};
-use crate::ui::kit::next::{more_button, next_button};
+use crate::ui::kit::next::{more_button, row_next_button};
 use crate::ui::kit::page::head;
 use crate::ui::kit::status::look_word;
 
@@ -128,7 +128,7 @@ fn row(app: AppState, id: &Id) -> Row {
                     .flex_row()
                     .items_center()
                     .gap(px(4.0))
-                    .children(next.map(|next| next_button(app, &shown, &next, false)))
+                    .children(next.map(|next| row_next_button(app, &shown, &next)))
                     .child(more_button(app, record, true))
                     .into_element()
             })

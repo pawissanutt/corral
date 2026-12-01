@@ -14,7 +14,7 @@ use crate::state::AppState;
 use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::text::plain;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_TEXT, RADIUS_MD, Token, color};
 
 use super::line;
 use super::parts::{disclosure, pressable, sections, small};
@@ -33,8 +33,10 @@ pub(super) fn block(form: Form, content: View) -> AnyElement {
                 .min_w(px(0.0))
                 .px(px(12.0))
                 .py(px(8.0))
-                .rounded(px(8.0))
-                .bg(color(Token::Surface2)),
+                .rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(color(Token::Rule))
+                .bg(color(Token::SurfaceUser)),
         )
         .into_element()
 }

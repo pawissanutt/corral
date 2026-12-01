@@ -95,8 +95,9 @@ fn span_of(app: AppState, run: &Span, size: f32) -> Text {
 
 fn link_style(piece: Text) -> Text {
     piece
+        .text_color(color(Token::AccentInk))
         .underline()
-        .text_decoration_color(color(Token::Ink).opacity(0.35))
+        .text_decoration_color(color(Token::AccentInk).opacity(0.45))
         .underline_offset(px(2.0))
         .cursor_pointer()
         .role(AccessibilityRole::Link)

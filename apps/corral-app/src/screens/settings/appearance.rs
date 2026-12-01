@@ -4,6 +4,9 @@
 //! shows across the app at once; Apply stores it on this device, Cancel puts back what showed
 //! before, Reset proposes the defaults. Needs no connection.
 
+use std::rc::Rc;
+
+use nsh_base::{toggle, toggle_group};
 use nsh_core::LiveRegion;
 use nsh_core::prelude::*;
 
@@ -20,11 +23,12 @@ use crate::screens::markdown::artifact_markdown;
 use crate::state::AppState;
 use crate::ui::composer::copyable_input;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with, seg, seg_named};
+use crate::ui::kit::chip::chip;
 use crate::ui::kit::entry;
 use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::refocus;
 use crate::ui::term;
-use crate::ui::tokens::{Token, color};
+use crate::ui::tokens::{FONT_TEXT, RADIUS_MD, RADIUS_PHONE, RADIUS_SM, TYPE_META, Token, color};
 
 /// From this width (points) the preview sits beside the controls.
 const BESIDE: f32 = 880.0;
@@ -191,30 +195,189 @@ fn controls(app: AppState) -> AnyElement {
         .into_element()
 }
 
-/// The preset an appearance slot draws, the original theme first. An unknown or
+/// The preset an appearance slot draws, the original theme first. Desktop and phone show each
+/// preset with four colour swatch dots; terminal keeps the text segmented control. An unknown or
 /// wrong-appearance stored ID shows the preset drawn in its place.
 fn slot(app: AppState, label: &'static str, appearance: Appearance, test_id: &str) -> AnyElement {
     let prefix = test_id.to_owned();
-    seg_named(
-        app,
-        label,
-        &palette::choices(appearance),
-        move || {
-            app.palettes.with(|palettes| {
-                palette::drawn(palettes.slot(appearance), appearance).map(|(id, _)| id)
-            })
-        },
-        move |id| {
-            let at = palette::choices(appearance)
-                .iter()
-                .position(|(choice, _)| *choice == id);
-            if let Some(at) = at {
-                focus_next(app, format!("{prefix}-{at}"));
+    let choices = palette::choices(appearance);
+    if app.form == Form::Terminal {
+        return seg_named(
+            app,
+            label,
+            &choices,
+            move || {
+                app.palettes.with(|palettes| {
+                    palette::drawn(palettes.slot(appearance), appearance).map(|(id, _)| id)
+                })
+            },
+            move |id| {
+                let at = palette::choices(appearance)
+                    .iter()
+                    .position(|(choice, _)| *choice == id);
+                if let Some(at) = at {
+                    focus_next(app, format!("{prefix}-{at}"));
+                }
+                app.edit_palette(appearance, id)
+            },
+            test_id,
+        );
+    }
+    palette_picker(app, label, appearance, &choices, &prefix)
+}
+
+fn palette_picker(
+    app: AppState,
+    label: &'static str,
+    appearance: Appearance,
+    choices: &[(Option<&'static str>, &'static str)],
+    prefix: &str,
+) -> AnyElement {
+    let form = app.form;
+    let current = computed(move || {
+        app.palettes.with(|palettes| {
+            palette::drawn(palettes.slot(appearance), appearance).map(|(id, _)| id)
+        })
+    });
+    let prefix_pick = prefix.to_owned();
+    let pick: Rc<dyn Fn(Option<&'static str>, usize)> = Rc::new(move |id, at| {
+        focus_next(app, format!("{prefix_pick}-{at}"));
+        app.edit_palette(appearance, id);
+    });
+    let group = toggle_group()
+        .flex_row()
+        .items_center()
+        .flex_wrap()
+        .border_1()
+        .border_color(color(Token::Rule))
+        .bg(color(Token::BgSunk));
+    let group = match form {
+        Form::Phone => group
+            .flex_shrink_0()
+            .gap(px(4.0))
+            .gap_y(px(12.0))
+            .p(px(3.0))
+            .rounded(px(RADIUS_PHONE)),
+        Form::Desktop | Form::Terminal => group
+            .self_start()
+            .gap(px(4.0))
+            .p(px(3.0))
+            .rounded(px(RADIUS_MD)),
+    };
+    let group = group.children(choices.iter().enumerate().map(|(at, &(id, name))| {
+        let pick = Rc::clone(&pick);
+        let on = move || current.get() == id;
+        swatch_option(
+            form,
+            appearance,
+            id,
+            name,
+            format!("{prefix}-{at}"),
+            on,
+            move || pick(id, at),
+        )
+    }));
+    view()
+        .min_w(px(0.0))
+        .role(AccessibilityRole::Group)
+        .label(label)
+        .child(group)
+        .into_element()
+}
+
+fn swatch_option(
+    form: Form,
+    appearance: Appearance,
+    id: Option<&'static str>,
+    name: &'static str,
+    test_id: String,
+    on: impl Fn() -> bool + Copy + 'static,
+    pick: impl Fn() + 'static,
+) -> AnyElement {
+    let (height, size, radius, pad, dot) = if form == Form::Phone {
+        (32.0, 12.5, 7.0, 8.0, 8.0)
+    } else {
+        (26.0, TYPE_META, RADIUS_SM, 8.0, 7.0)
+    };
+    let swatches = palette::swatch(id, appearance);
+    let dots = view()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .accessibility_elements_hidden(true)
+        .children(swatches.into_iter().map(|hex| {
+            view()
+                .size(px(dot))
+                .rounded_full()
+                .bg(rgb(hex))
+                .border_1()
+                .border_color(color(Token::Rule2).opacity(0.6))
+                .into_element()
+        }));
+    let words = text(name)
+        .number_of_lines(1u32)
+        .font_family(FONT_TEXT)
+        .text_size(px(size))
+        .text_color(move || {
+            if on() {
+                color(Token::Ink)
+            } else {
+                color(Token::Ink3)
             }
-            app.edit_palette(appearance, id)
-        },
-        test_id,
-    )
+        })
+        .style_when(on, |s| s.font_weight(FontWeight::BOLD));
+    let handle = element_ref();
+    refocus::watch(&test_id, handle);
+    toggle()
+        .element_ref(&handle)
+        .pressed(on)
+        .on_change(move |_: &bool| pick())
+        .h(px(height))
+        .px(px(pad))
+        .rounded(px(radius))
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .when(form == Form::Phone, |t| {
+            let slop = px((44.0 - height) / 2.0);
+            t.hit_slop(EdgeInsets {
+                top: slop,
+                right: px(0.0),
+                bottom: slop,
+                left: px(0.0),
+            })
+        })
+        .border_1()
+        .bg(move || {
+            if on() {
+                color(Token::Surface)
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .border_color(move || {
+            if on() {
+                color(Token::AccentInk)
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .hover(|s| s.bg(color(Token::Hover)))
+        .focus_visible(|s| {
+            s.outline(px(2.0))
+                .outline_color(color(Token::Focus))
+                .outline_offset(px(2.0))
+        })
+        .child(
+            view()
+                .test_id(&test_id)
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(dots)
+                .child(words),
+        )
+        .into_element()
 }
 
 /// The marked phrases, each with its Remove, and the field that adds one.
@@ -378,13 +541,38 @@ fn actions(app: AppState) -> AnyElement {
     .into_element()
 }
 
-/// A review in the chosen look, then a selected row and a focused control.
+/// A review in the chosen look, then controls, status chips, a selected row and a focused control.
 fn preview(app: AppState) -> AnyElement {
     let form = app.form;
     let pad = |v: View| match form {
         Form::Terminal => v.px(term::cells(1.0)),
-        _ => v.px(px(10.0)).py(px(6.0)).rounded(px(6.0)),
+        _ => v.px(px(10.0)).py(px(6.0)).rounded(px(RADIUS_SM)),
     };
+    let controls_strip = (form != Form::Terminal).then(|| {
+        view()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .child(button(
+                app,
+                "Approve",
+                ButtonKind::Primary,
+                "preview-primary",
+                || {},
+            ))
+            .child(button(
+                app,
+                "Review",
+                ButtonKind::Ghost,
+                "preview-ghost",
+                || {},
+            ))
+            .child(chip(app, "Blocked", Hue::You))
+            .child(chip(app, "Working", Hue::Worker))
+            .child(chip(app, "Passed", Hue::Ok))
+            .into_element()
+    });
     let selected = pad(view())
         .bg(color(Token::Sel))
         .test_id("preview-selected")
@@ -419,12 +607,13 @@ fn preview(app: AppState) -> AnyElement {
         .when(form == Form::Terminal, |v| v.px(term::cells(1.0)))
         .when(form != Form::Terminal, |v| {
             v.p(px(14.0))
-                .rounded(px(8.0))
+                .rounded(px(RADIUS_MD))
                 .border_1()
                 .border_color(color(Token::Rule))
                 .bg(color(Token::Bg))
         })
         .child(artifact_markdown(app, appearance::SAMPLE_REVIEW))
+        .children(controls_strip)
         .child(selected)
         .child(view().test_id("preview-focused").child(focused));
     let sheet = if form == Form::Terminal {

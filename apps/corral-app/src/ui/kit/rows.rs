@@ -275,7 +275,7 @@ fn shell(
                     .top(px(4.0))
                     .bottom(px(4.0))
                     .w(px(1.0))
-                    .bg(color(Token::Ink))
+                    .bg(color(Token::AccentInk))
                     .opacity(move || if selected.get() { 1.0_f32 } else { 0.0_f32 }),
             ),
         Form::Phone => row

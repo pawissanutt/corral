@@ -18,7 +18,7 @@ use crate::ui::kit::board_status::{board_status, dim_stale};
 use crate::ui::kit::hint::tip;
 use crate::ui::kit::page;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, MEASURE_PAGE, Token, color};
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, MEASURE_PAGE, RADIUS_MD, TYPE_METRIC, Token, color};
 
 use super::parts::ask_project;
 use super::{cards, panels};
@@ -228,7 +228,7 @@ fn tile_frame(app: AppState, tile: Tile, fill: bool, strip: bool, first: bool) -
                 })
                 .when(!strip, |v| {
                     v.pt(px(9.0))
-                        .rounded(px(8.0))
+                        .rounded(px(RADIUS_MD))
                         .border_1()
                         .border_color(color(if tile.you { Token::You } else { Token::Rule }))
                         .bg(color(Token::Surface))
@@ -247,8 +247,8 @@ fn tile_frame(app: AppState, tile: Tile, fill: bool, strip: bool, first: bool) -
                 value
                     .font_family(FONT_MONO)
                     .tabular_nums()
-                    .text_size(px(20.0))
-                    .line_height(px(24.0)),
+                    .text_size(px(TYPE_METRIC))
+                    .line_height(px(26.0)),
             )
             .child(
                 view()
@@ -280,7 +280,7 @@ fn tile_frame(app: AppState, tile: Tile, fill: bool, strip: bool, first: bool) -
                     if strip {
                         s
                     } else {
-                        s.border_color(color(Token::Rule2))
+                        s.border_color(color(Token::AccentInk).opacity(0.6))
                     }
                 })
             })

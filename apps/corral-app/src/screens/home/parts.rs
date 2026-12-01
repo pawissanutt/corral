@@ -13,9 +13,9 @@ use crate::state::AppState;
 use crate::ui::icons::Icon;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with};
 use crate::ui::kit::hint::hinted;
-use crate::ui::kit::marks::hue_fill;
+use crate::ui::kit::marks::hue_ink;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, RADIUS_MD, Token, color};
 
 /// While task `id`'s card or row shows, watches its Blocked Pi run (`home::watched_run`), so
 /// the host's state says whether it asks an owner question Answer can open. Released when the
@@ -105,14 +105,14 @@ pub(crate) fn panel(
     let link = link.map(|link| {
         let words = text(link.words)
             .number_of_lines(1u32)
-            .text_color(color(Token::Ink3));
+            .text_color(color(Token::AccentInk));
         let words = match form {
             Form::Terminal => words,
             Form::Desktop | Form::Phone => words
                 .font_family(FONT_TEXT)
                 .text_size(px(12.0))
                 .underline()
-                .text_decoration_color(color(Token::Ink3).opacity(0.5))
+                .text_decoration_color(color(Token::AccentInk).opacity(0.45))
                 .underline_offset(px(3.0)),
         };
         let press = link.press;
@@ -153,6 +153,7 @@ pub(crate) fn panel(
                     .px(px(12.0))
                     .pt(px(8.0))
                     .pb(px(7.0))
+                    .bg(color(Token::BgSunk).opacity(0.55))
                     .child(title.font_family(FONT_TEXT).text_size(px(12.5)))
                     .child(view().flex_1().min_w(px(0.0)).children(note.map(|note| {
                         words(form, note, 12.0, Token::Ink3)
@@ -176,7 +177,7 @@ pub(super) fn surface(test_id: &str) -> View {
         .bg(color(Token::Surface))
         .border_1()
         .border_color(color(Token::Rule))
-        .rounded(px(8.0))
+        .rounded(px(RADIUS_MD))
         .overflow_hidden()
 }
 
@@ -246,13 +247,20 @@ pub(super) fn bar(form: Form, fraction: f32, hue: Hue, width: Points) -> AnyElem
         Form::Terminal => term::rows(1.0),
         Form::Desktop | Form::Phone => px(6.0),
     };
+    let fill = if hue == Hue::Neutral {
+        color(Token::AccentInk)
+    } else {
+        hue_ink(hue)
+    };
     view()
         .relative()
         .w(width)
         .flex_shrink_0()
         .h(height)
         .rounded(px(3.0))
-        .when(form != Form::Terminal, |track| track.bg(color(Token::Rule)))
+        .when(form != Form::Terminal, |track| {
+            track.bg(color(Token::Surface2))
+        })
         .child(
             view()
                 .absolute()
@@ -261,7 +269,7 @@ pub(super) fn bar(form: Form, fraction: f32, hue: Hue, width: Points) -> AnyElem
                 .bottom(px(0.0))
                 .w(relative(fraction.clamp(0.0, 1.0)))
                 .rounded(px(3.0))
-                .bg(hue_fill(hue)),
+                .bg(fill),
         )
         .into_element()
 }
