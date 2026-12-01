@@ -15,6 +15,8 @@ The owner decided on 2026-11-30:
 - **`[build.profiles]` is retired by a one-time migration.** After it, the old table is a
   config error, not a deprecated alias.
 - **Single-level `extends`.** A profile may extend one other profile.
+- **One way to start a child.** `task` starts every child and `agent_wait` collects it. The
+  `explore` and `corral_expert` tools are removed, not kept as wrappers.
 
 Not changing: which harness may do which job (ACP reviewers, ACP chat and ACP automation stay
 refused for their recorded reasons), role authority, hosted tool backends, provider
@@ -65,7 +67,9 @@ child profile literally named `review` if one exists (`build/tools.ts`).
 `[explore].model` and pins it to the parent's provider. `corral_expert` runs on a second
 runtime (`AuxiliaryRuntime` in `extensions/subagent/runtime.ts`) with its model from
 `[expert]`, also on the parent's provider. A Build parent does the same two jobs with
-`task` and a named child profile on any approved provider.
+`task` and a named child profile on any approved provider. Worker and chat sessions already
+have `task` with `kind = "explore"` next to the `explore` tool (`boundFleetSettings` in
+`extensions/fleet/settings.ts`), so the same job has two entry points with different models.
 
 **Effort means two things.** A `[build.profiles]` entry without `effort` asks Pi for `off`
 (`childThinking`). A `[profiles]` entry without `effort` passes no flag and gets the
@@ -188,8 +192,10 @@ Changed:
 | child offered because it sits in `[build.profiles]` | `pi.toml [children] profiles = ["trace", ...]` |
 | child named `default`, or `[build.profiles.default]` | keyword `default`; optional `[children] default = "<profile>"` |
 | child named `review` | optional `[children] review = "<profile>"` |
-| `[explore].model`, pinned to the parent's provider | optional `[children] explore = "<profile>"` |
-| `[expert].model`, on the parent's provider | `[children] expert = "<profile>"` |
+| the `explore` and `corral_expert` tools | `task` with `kind = "explore"`, then `agent_wait` |
+| `[explore].model`, pinned to the parent's provider | a profile, named by a delegation route |
+| `[expert]`, on the parent's provider | a profile, named by a delegation route |
+| `[build.delegation]`, shown to Build only | `[children.delegation]`, shown to every role that delegates |
 | `[startup].build_model` | `[startup].build_profile` |
 | `[startup].model` | `[startup].profile` |
 | `BuildStart.harness_profile` and `.profile` | one `profile`; `model`, `effort`, `mode`, `fallback` stay as overrides |
@@ -201,7 +207,9 @@ parent, the names a route may use, and the providers a worker loads for its chil
 (`childProfileProviders` in `host/capabilities.ts`). Without it, merging the namespaces
 would load every profile's provider, including metered ones, into worker sessions.
 
-A worker's `task` child still requires a named child and refuses `default` and raw models.
+A worker's `slice` and `review` children still require a named child and refuse `default`
+and raw models. An `explore` child may use `default` in every role, so a worker with no
+child profiles can still explore on its own model, as the `explore` tool lets it today.
 
 Per-launch overrides stay: a model, effort or mode chosen at launch wins over the profile
 for that session and is recorded as an override. Interactive sessions can still switch
@@ -209,37 +217,78 @@ models; the profile is their starting setup.
 
 Hosted tool backends (`[hosted_tools]`) stay raw models. They are not agents.
 
-### One kind of child
+### One kind of child, one way to start it
 
 Every agent a session starts is a child: a separate session that runs a profile from
 `[children] profiles` under the ceiling of its kind (`slice`, `explore` or `review`). The
-profile's `use` selection applies to it.
+profile's `use` selection applies to it. `task` is the only tool that starts a child and
+`agent_wait` collects its report.
 
 ```toml
+# corral.toml
+[profiles.trace]
+harness = "pi"
+model = "openai-codex/gpt-6-luna"
+effort = "medium"
+service_tier = "priority"
+description = "Bounded read-only codebase exploration"
+
+[profiles.architect]
+harness = "pi"
+model = "anthropic/claude-fable-5-2"
+effort = "high"
+description = "Read-only consultation on hard design questions"
+instructions = "Cite path:line evidence and state uncertainties. Your answer is advice."
+
+# pi.toml
 [children]
-profiles = ["trace", "ui-hard", "architect"]
-explore = "trace"        # the explore tool; absent inherits the parent
-expert = "architect"     # corral_expert; the tool is absent when unset
+profiles = ["trace", "architect", "ui-hard", "sol-high"]
 review = "sol-high"      # build_review; absent uses default
+
+[[children.delegation.routes]]
+match = "Bounded read-only codebase exploration or execution-path tracing"
+kind = "explore"
+profile = "trace"
+strategy = "prefer_child"
+
+[[children.delegation.routes]]
+match = "A hard design or diagnosis question that needs a stronger model's opinion"
+kind = "explore"
+profile = "architect"
 ```
 
-- `task` starts children and returns at once; reports arrive later.
-- `explore` stays as a tool: it starts one `explore` child and waits for its findings. Its
-  research options keep their meaning; rename its `profile` argument (`code` or `docs`).
-- `corral_expert` stays as a tool: it starts one `explore` child on the `expert` profile
-  with its consult prompt and waits.
+What replaces each removed piece:
 
-The `explore` and `expert` entries must be in `profiles`. Turn, time and concurrency
-ceilings stay in `[explore]` and `[expert]`: they limit the job, not the agent.
+| Today | After |
+|---|---|
+| `explore(prompt, effort)` | `task` with `kind = "explore"` and `effort`, then `agent_wait` |
+| explore `profile` (`code` or `docs`) | `focus` on an explore child in `task` |
+| explore `scope`, `starting_points`, `constraints` | part of the brief |
+| `corral_expert(question, context, paths)` | `task` with `kind = "explore"` on a consult profile |
+| the expert's fixed consult prompt | that profile's `instructions` |
+| `[expert] max_turns`, `timeout_secs`, `max_parallel` | removed; the explore ceilings apply |
 
-Two behaviors change. An explore or expert profile on another provider now uses that
-provider's login, where today a mismatched `[explore].model` silently falls back to the
-parent's model. And `corral_expert` moves from `AuxiliaryRuntime` to the fleet runtime, so
-its isolation from the parent's extensions, client and hooks must be shown equal first.
-A parent on local inference still never reaches a cloud login for a child.
+- The delegation policy moves from `[build.delegation]` to `[children.delegation]` with the
+  same fields. Each role sees the routes for the kinds it may start: Build all three, a
+  worker `slice`, `review` and `explore`, chat `explore` and `review`. A reviewer starts
+  none.
+- `[explore] max_turns` and `timeout_secs` stay as the ceilings for every explore child.
+  They limit the job, not the agent.
+- `web_search` is not a child. It is one hosted request, stays in `AuxiliaryRuntime` and
+  keeps its model in `[hosted_tools]`. That runtime loses its explore and expert branches.
 
-`web_search` is not a child. It is one hosted request, stays in `AuxiliaryRuntime` and
-keeps its model in `[hosted_tools]`.
+What changes for a session:
+
+- **Two calls instead of one.** A parent starts the child and then waits, or keeps working
+  and receives the report as a message. Progress shows on the Agents panel, not in a tool
+  card.
+- **The profile's login is used.** A child on another provider bills that provider. Today a
+  mismatched `[explore].model` silently falls back to the parent's model, and the expert
+  cannot leave the parent's provider at all. A parent on local inference still never
+  reaches a cloud login for a child.
+- **Consultation is no longer chat-only.** `corral_expert` exists only in chat sessions.
+  Any role that may start an explore child can now use a consult profile in
+  `[children] profiles`.
 
 ### Two routers, one namespace
 
@@ -249,8 +298,9 @@ Both routers keep their own rules and now name the same profiles.
   to a worker profile, after a dispatch override and a saved task override and before the
   project and workspace defaults (`resolve_worker_route`). A rule's profile is checked
   against the worker row of the eligibility table when the config is checked.
-- **Delegation routing** (`[[build.delegation.routes]]` in `pi.toml`) is the parent model
-  judging an assignment against each route's `match` text to pick a child kind and profile.
+- **Delegation routing** (`[[children.delegation.routes]]` in `pi.toml`) is the parent
+  model, in any role that delegates, judging an assignment against each route's `match`
+  text to pick a child kind and profile.
   A route's profile must be in `[children] profiles` or be `default`.
 
 A setup that is defined twice today, once as a worker profile and once as a child profile
@@ -307,16 +357,19 @@ from the snapshot, so "same name, different agent" is visible.
 - `[build.profiles.default]` becomes `[profiles.build-default]` with
   `[children] default = "build-default"`. `[build.profiles.review]` becomes
   `[children] review = "review"`.
-- `acp_mode` becomes `mode`. Startup, explore and expert models become profiles named
-  after the model, reusing an existing profile when one resolves identically. The
-  migrated explore profile is reported, because a provider that differs from the parent's
-  no longer falls back to the parent's model.
+- `acp_mode` becomes `mode`. Startup models become profiles named after the model,
+  reusing an existing profile when one resolves identically.
+- `[build.delegation]` moves to `[children.delegation]` unchanged.
+- `[explore].model` and `[expert].model` each become a profile in `[children] profiles`
+  with a route of `kind = "explore"` appended after the existing routes. Both are
+  reported: the explore profile because a provider that differs from the parent's no
+  longer falls back, the expert profile because its `[expert]` limits are dropped.
 - A name present in both tables with different content stops the migration and lists both.
   Nothing is renamed automatically.
 
 After the migration release, `[build.profiles]`, `acp_mode`, `[startup].model`,
-`[startup].build_model`, `[explore].model` and `[expert].model` are config errors that name
-this command,
+`[startup].build_model`, `[build.delegation]`, `[explore].model` and `[expert]` are config
+errors that name this command,
 following the `RemovedModelOption` precedent in `build/profiles.ts`.
 
 ## 7. Phases
@@ -328,16 +381,18 @@ Each phase lands on its own and leaves the system working.
    changes meaning. Check: existing engine and daemon tests pass unchanged; one test per
    table row that is a refusal today.
 2. **One namespace.** `profiles resolve`, the `[children]` table with `profiles`,
-   `default` and `review`, the migration command and the removal errors. The Pi host drops its two
-   parsers. Check: a migrated fixture resolves every child to the same provider, model,
-   effort and tier as before.
+   `default`, `review` and `delegation`, the migration command and the removal errors.
+   The Pi host drops its two parsers and shows the delegation policy to workers and chat.
+   Check: a migrated fixture resolves every child to the same provider, model, effort and
+   tier as before.
 3. **References and wire.** Startup names profiles; `BuildStart` takes one
    `profile`, with `harness_profile` accepted as an alias until the app follows.
-   `[children] explore` replaces `[explore].model` and its provider pin; the unreachable
-   explore branch of `AuxiliaryRuntime` is removed.
-4. **Expert as a child.** `corral_expert` starts an `explore` child on `[children] expert`.
-   Check first: a comparison of what `runAuxiliarySession` and a fleet explore child
-   withhold from the parent, with any gap closed in the fleet path.
+4. **One way to start a child.** Add `focus` to explore children and allow `default` for
+   them in workers. Remove the `explore` and `corral_expert` tools, `FleetRuntime.explore`,
+   `[explore].model`, `[expert]` and the explore and expert branches of `AuxiliaryRuntime`.
+   Check first: an explore child's report gives the parent the status, stop reason, depth
+   and transcript reference the `explore` tool prints, and an explore child withholds from
+   the parent everything `runAuxiliarySession` does; close any gap in the fleet path.
 5. **Records.** The snapshot column, the profile name in the Pi session record, and the
    changed-since marker.
 6. **Selection.** `[profiles.<name>.use]`, and the stale `agent.capabilities` messages
@@ -361,9 +416,9 @@ Rename `SummaryProfile` and `ResearchProfile` in whichever phase touches those f
    one. This changes a daily interaction and needs the owner's agreement.
 3. **Selection shape.** `mcp` is an allowlist and the other two are deny lists. That
    follows what each controls, at the cost of two conventions in one table.
-4. **Keep the `explore` and `corral_expert` tools.** Recommended: keep both as thin entry
-   points over a child, because they block and return findings where `task` does not. The
-   alternative is one `task` tool and delegation routes for both jobs.
+4. **One child list for every role.** `[children] profiles` is shared, so a worker may use
+   a consult profile that only chat reaches today. Recommended: start with one list and
+   add per-role lists only if cost shows a need.
 5. **Built-in profiles.** `omo`, `omp`, `claude`, `pi` and `generic` are profiles named
    after harnesses, and the built-in default is `omp-sol`. Whether to keep shipping them is
    separate from this design and not decided here.
@@ -374,4 +429,6 @@ The app's Settings panels were checked only at `model/settings/profiles.rs`,
 `harnesses.rs` and `pi_app_startup.rs`; phase 7 needs a full pass. The interaction between
 the saved startup preference outside a workspace (`host/preferences.ts`) and model
 favorites was not traced. The isolation of `runAuxiliarySession` and of a fleet explore
-child was not compared line by line. `[expert]` has no guide today.
+child was not compared line by line, nor whether an explore child's prompt frames file and
+log contents as untrusted data the way the expert prompt does. `[expert]` has no guide
+today.
