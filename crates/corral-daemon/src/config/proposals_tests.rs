@@ -1,4 +1,4 @@
-use std::fs;
+use std::{cell::Cell, fs};
 
 use corral_protocol::config::{ChangeEdit, ConfigDocument, ConfigFileDocument};
 
@@ -91,6 +91,40 @@ fn declined_expired_and_competing_proposals_never_publish() {
 }
 
 #[test]
+fn expiry_after_arming_prevents_publication_and_is_terminal() {
+    let fixture = Fixture::new();
+    let shared = fixture.shared();
+    let before = config::get(shared).unwrap();
+    let proposal = prepare(shared, request("short-lived", 2)).unwrap();
+    let deadline: Timestamp = proposal.expires_at.parse().unwrap();
+    let just_before = Timestamp::from_second(deadline.as_second() - 1).unwrap();
+    let file = state_dir(shared).join(journal::JOURNAL);
+    let advanced = Cell::new(false);
+    let clock = || {
+        let journal: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let armed = journal["records"][0]["phase"]["phase"] == "armed";
+        if armed && !advanced.replace(true) {
+            return deadline;
+        }
+        // An expired decision stays terminal even if the clock moves back.
+        just_before
+    };
+
+    let apply = decision(&proposal.id, OwnerDecision::Apply);
+    let expired = decide_with_clock(shared, apply.clone(), "owner", &clock).unwrap();
+    assert!(
+        advanced.get(),
+        "the fake clock must advance only after arming"
+    );
+    assert_eq!(config::get(shared).unwrap(), before);
+    assert_eq!(expired.state, ProposalState::Expired);
+    assert_eq!(expired.saved_revision, None);
+    assert_eq!(status(shared, target(&proposal.id)).unwrap(), expired);
+    assert_eq!(decide(shared, apply, "owner").unwrap(), expired);
+    assert_eq!(config::get(shared).unwrap(), before);
+}
+
+#[test]
 fn recovery_distinguishes_our_rename_from_a_competing_save_of_the_same_candidate() {
     let fixture = Fixture::new();
     let shared = fixture.shared();
@@ -110,14 +144,22 @@ fn recovery_distinguishes_our_rename_from_a_competing_save_of_the_same_candidate
         let mut journal = Journal::open(dir.clone()).unwrap();
         let index = journal.index(&a.id).unwrap();
         // Simulate interruption with a durable apply intent but before publication.
-        let result = set::write_proposal(&dir, base, &snapshot, &change, &a.id, |witness| {
-            journal.records[index].phase = Phase::Armed {
-                witness,
-                owner: owner.clone(),
-            };
-            journal.save()?;
-            bail!("interrupted before rename");
-        });
+        let result = set::write_proposal(
+            &dir,
+            base,
+            &snapshot,
+            &change,
+            &a.id,
+            |witness| {
+                journal.records[index].phase = Phase::Armed {
+                    witness,
+                    owner: owner.clone(),
+                };
+                journal.save()?;
+                bail!("interrupted before rename");
+            },
+            || panic!("an interrupted arm must stop before exchange"),
+        );
         assert!(result.is_err());
     }
     assert_eq!(config::get(shared).unwrap(), before);
@@ -139,7 +181,7 @@ fn recovery_distinguishes_our_rename_from_a_competing_save_of_the_same_candidate
         let mut journal = Journal::open(dir.clone()).unwrap();
         let index = journal.index(&b.id).unwrap();
         // Simulate interruption after the normal fenced save, before persisting Saved.
-        apply(shared, &mut journal, index, owner).unwrap();
+        apply(shared, &mut journal, index, owner, &Timestamp::now).unwrap();
         assert!(matches!(journal.records[index].phase, Phase::Armed { .. }));
     }
     let current = config::get(shared).unwrap();
@@ -155,7 +197,14 @@ fn recovery_distinguishes_our_rename_from_a_competing_save_of_the_same_candidate
         },
     )
     .unwrap();
-    let recovered = decide(shared, decision(&b.id, OwnerDecision::Apply), "owner").unwrap();
+    let after_expiry = b.expires_at.parse::<Timestamp>().unwrap();
+    let recovered = decide_with_clock(
+        shared,
+        decision(&b.id, OwnerDecision::Apply),
+        "owner",
+        &|| after_expiry,
+    )
+    .unwrap();
     assert_eq!(recovered.state, ProposalState::Saved);
     assert_eq!(recovered.saved_revision, Some(review.candidate_revision));
     assert_eq!(config::get(shared).unwrap(), later);
@@ -237,7 +286,7 @@ fn copied_or_replaced_journal_cannot_move_a_proposal_between_workspaces() {
         device: "fixture".into(),
         at: Timestamp::now().to_string(),
     };
-    apply(shared, &mut journal, index, owner).unwrap();
+    apply(shared, &mut journal, index, owner, &Timestamp::now).unwrap();
     // The config was written to this directory, but the workspace path is swapped
     // before the owner/app can receive a positively confirmed receipt.
     let moved = dir.with_extension("old");

@@ -57,6 +57,7 @@ pub fn write_proposal(
     _change: &FileChange,
     _id: &str,
     _arm: impl FnOnce(PublicationWitness) -> Result<()>,
+    _before_exchange: impl FnOnce() -> Result<()>,
 ) -> Result<String> {
     anyhow::bail!("saving a configuration set requires a supported Unix host")
 }
@@ -124,8 +125,9 @@ mod unix {
         Ok((snapshot.files, base))
     }
 
-    /// Exchange one existing file with a staged replacement. `arm` must persist the witness
-    /// before returning `Ok(())`. The hidden marker stays intact even if `arm` reports an error.
+    /// Exchange one existing file with a staged replacement. `arm` must persist the witness.
+    /// `before_exchange` runs under the save lock, after arming and the final snapshot checks.
+    /// The hidden marker stays intact if either callback returns an error.
     pub fn write_proposal(
         state_dir: &Path,
         expected_revision: &str,
@@ -133,6 +135,7 @@ mod unix {
         change: &FileChange,
         id: &str,
         arm: impl FnOnce(PublicationWitness) -> Result<()>,
+        before_exchange: impl FnOnce() -> Result<()>,
     ) -> Result<String> {
         ensure!(
             cfg!(any(
@@ -152,6 +155,7 @@ mod unix {
             file: &change.name,
             base,
             arm: Box::new(arm),
+            before_exchange: Box::new(before_exchange),
         };
         disk::save(
             state_dir,
@@ -383,6 +387,7 @@ mod unix {
         file: &'a str,
         base: &'a ProposalBase,
         arm: Box<dyn FnOnce(PublicationWitness) -> Result<()> + 'a>,
+        before_exchange: Box<dyn FnOnce() -> Result<()> + 'a>,
     }
 
     impl Proposal<'_> {
@@ -446,6 +451,7 @@ mod unix {
                     == Some(staged),
                 StaleRevision
             );
+            (self.before_exchange)()?;
             exchange(state, &temp.name, dir, dest)?;
             sync_dirs(state, dir, self.file != MAIN)
         }

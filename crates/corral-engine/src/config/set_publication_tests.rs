@@ -25,10 +25,18 @@ fn arm_error_preserves_the_durable_source_until_discard() -> Result<()> {
     };
     let (files, base) = read_proposal_base(&state)?;
     let mut persisted = None;
-    let err = write_proposal(&state, &revision(&files), &base, &change, ID, |witness| {
-        persisted = Some(serde_json::to_vec(&witness)?);
-        bail!("injected post-arm failure");
-    })
+    let err = write_proposal(
+        &state,
+        &revision(&files),
+        &base,
+        &change,
+        ID,
+        |witness| {
+            persisted = Some(serde_json::to_vec(&witness)?);
+            bail!("injected post-arm failure");
+        },
+        || panic!("an arm error must stop before exchange"),
+    )
     .unwrap_err();
     assert_eq!(err.to_string(), "injected post-arm failure");
     let witness: PublicationWitness = serde_json::from_slice(&persisted.unwrap())?;
@@ -64,10 +72,18 @@ fn exchanged_marker_remains_proven_after_another_save() -> Result<()> {
     let (files, base) = read_proposal_base(&state)?;
     let before_revision = revision(&files);
     let mut witness = None;
-    let saved_revision = write_proposal(&state, &before_revision, &base, &change, ID, |armed| {
-        witness = Some(armed);
-        Ok(())
-    })?;
+    let saved_revision = write_proposal(
+        &state,
+        &before_revision,
+        &base,
+        &change,
+        ID,
+        |armed| {
+            witness = Some(armed);
+            Ok(())
+        },
+        || Ok(()),
+    )?;
     assert_eq!(fs::read_to_string(state.join(FRAGMENT))?, CANDIDATE);
 
     write(
@@ -81,9 +97,15 @@ fn exchanged_marker_remains_proven_after_another_save() -> Result<()> {
     let (files, latest) = read_proposal_base(&state)?;
     assert_eq!(revision(&files), before_revision);
     assert_ne!(latest, base);
-    let err = write_proposal(&state, &before_revision, &base, &change, ID, |_| {
-        panic!("a stale base must not arm")
-    })
+    let err = write_proposal(
+        &state,
+        &before_revision,
+        &base,
+        &change,
+        ID,
+        |_| panic!("a stale base must not arm"),
+        || panic!("a stale base must not reach exchange"),
+    )
     .unwrap_err();
     assert!(err.is::<super::StaleRevision>(), "{err:#}");
     assert_eq!(
@@ -109,12 +131,20 @@ fn replaced_fragment_directory_cannot_prove_publication() -> Result<()> {
     let (files, base) = read_proposal_base(&state)?;
     let mut witness = None;
     // Simulate byte-identical restoration while the daemon is persisting the witness.
-    let err = write_proposal(&state, &revision(&files), &base, &change, ID, |armed| {
-        witness = Some(armed);
-        fs::write(state.join(FRAGMENT), "[limits]\nrunning = 9\n")?;
-        fs::write(state.join(FRAGMENT), BEFORE)?;
-        Ok(())
-    })
+    let err = write_proposal(
+        &state,
+        &revision(&files),
+        &base,
+        &change,
+        ID,
+        |armed| {
+            witness = Some(armed);
+            fs::write(state.join(FRAGMENT), "[limits]\nrunning = 9\n")?;
+            fs::write(state.join(FRAGMENT), BEFORE)?;
+            Ok(())
+        },
+        || panic!("the snapshot check must precede the final guard"),
+    )
     .unwrap_err();
     assert!(err.is::<super::StaleRevision>(), "{err:#}");
     let witness = witness.unwrap();

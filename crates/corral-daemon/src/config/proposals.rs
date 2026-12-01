@@ -82,6 +82,17 @@ impl std::fmt::Display for Unconfirmed {
 
 impl std::error::Error for Unconfirmed {}
 
+#[derive(Debug)]
+struct PublicationExpired;
+
+impl std::fmt::Display for PublicationExpired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("proposal expired before publication")
+    }
+}
+
+impl std::error::Error for PublicationExpired {}
+
 impl Record {
     fn status(&self) -> Result<ProposalStatus> {
         let state = match self.phase {
@@ -234,8 +245,17 @@ pub(crate) fn decide(
     request: DecideChangeSet,
     owner_device: &str,
 ) -> Result<ProposalStatus> {
+    decide_with_clock(shared, request, owner_device, &Timestamp::now)
+}
+
+fn decide_with_clock(
+    shared: &Shared,
+    request: DecideChangeSet,
+    owner_device: &str,
+    clock: &impl Fn() -> Timestamp,
+) -> Result<ProposalStatus> {
     let mut journal = Journal::open(state_dir(shared))?;
-    let now = Timestamp::now();
+    let now = clock();
     journal.prune(now.as_second())?;
     let index = journal.index(&request.id)?;
     let record = journal.observe(index, now.as_second())?;
@@ -253,13 +273,22 @@ pub(crate) fn decide(
         return journal.records[index].status();
     }
 
-    let error = apply(shared, &mut journal, index, owner).err();
+    let error = apply(shared, &mut journal, index, owner, clock).err();
     if error.is_some() {
         // An error (including persisting the arm) is not proof that no rename occurred.
         journal.reload()?;
     }
+    let mut observed_at = clock().as_second();
+    if error
+        .as_ref()
+        .is_some_and(|error| error.is::<PublicationExpired>())
+    {
+        // The publication guard already saw expiry. A clock correction must not
+        // turn this aborted decision back into a pending one.
+        observed_at = observed_at.max(journal.records[index].expires);
+    }
     // Even on success, confirm we did not publish into a directory that was replaced.
-    let record = journal.observe(index, Timestamp::now().as_second())?;
+    let record = journal.observe(index, observed_at)?;
     if !record.pending() {
         let status = record.status()?;
         if error.is_some() && status.state == ProposalState::Saved {
@@ -276,7 +305,13 @@ pub(crate) fn decide(
     bail!("could not save the config proposal; check its status before trying again")
 }
 
-fn apply(shared: &Shared, journal: &mut Journal, index: usize, owner: OwnerReceipt) -> Result<()> {
+fn apply(
+    shared: &Shared,
+    journal: &mut Journal,
+    index: usize,
+    owner: OwnerReceipt,
+    clock: &impl Fn() -> Timestamp,
+) -> Result<()> {
     let record = &journal.records[index];
     let (files, snapshot) = saved_base(&journal.dir)?;
     if snapshot != record.base_snapshot || set::revision(&files) != record.base_revision {
@@ -291,6 +326,11 @@ fn apply(shared: &Shared, journal: &mut Journal, index: usize, owner: OwnerRecei
     let base = record.base_revision.clone();
     let candidate = record.candidate_revision.clone();
     let generation = record.base_generation;
+    let expires = record.expires;
+    let check_deadline = || -> Result<()> {
+        ensure!(clock().as_second() < expires, PublicationExpired);
+        Ok(())
+    };
     publish(
         shared,
         Some(&base),
@@ -298,14 +338,19 @@ fn apply(shared: &Shared, journal: &mut Journal, index: usize, owner: OwnerRecei
         None,
         Some((&candidate, generation)),
         |dir, revision, changes| {
-            set::write_proposal(dir, revision, &snapshot, &changes[0], &id, |witness| {
-                ensure!(
-                    Timestamp::now().as_second() < journal.records[index].expires,
-                    "proposal expired before publication"
-                );
-                journal.records[index].phase = Phase::Armed { witness, owner };
-                journal.save()
-            })
+            set::write_proposal(
+                dir,
+                revision,
+                &snapshot,
+                &changes[0],
+                &id,
+                |witness| {
+                    check_deadline()?;
+                    journal.records[index].phase = Phase::Armed { witness, owner };
+                    journal.save()
+                },
+                check_deadline,
+            )
         },
     )?;
     Ok(())
