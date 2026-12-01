@@ -3360,14 +3360,14 @@
             ]
           },
           "refusal": {
-            "description": "A draft or routing problem. This does not check other dispatch prerequisites.",
+            "description": "A saved revision, draft or routing problem. This does not check other dispatch prerequisites.",
             "type": [
               "string",
               "null"
             ]
           },
           "steps": {
-            "description": "Decision order. Empty when the draft cannot be parsed.",
+            "description": "Decision order. Empty when the saved revision is stale or the draft cannot be parsed.",
             "items": {
               "$ref": "#/components/schemas/ConfigRouteStep"
             },
@@ -3388,6 +3388,13 @@
               "$ref": "#/components/schemas/ConfigFileDocument"
             },
             "type": "array"
+          },
+          "revision": {
+            "description": "The saved file set the draft was based on, as returned by `config.get`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "task": {
             "$ref": "#/components/schemas/ConfigRouteTask"
@@ -16917,6 +16924,17 @@
               "$ref": "#/components/schemas/ConfigFileDocument"
             },
             "type": "array"
+          }
+        },
+        {
+          "name": "revision",
+          "required": false,
+          "schema": {
+            "description": "The saved file set the draft was based on, as returned by `config.get`.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {

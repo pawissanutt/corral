@@ -36,6 +36,9 @@ pub struct ConfigCheckProblem {
 /// Predict worker routing against the draft, not the saved config or a past run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ConfigRoutePreviewRequest {
+    /// The saved file set the draft was based on, as returned by `config.get`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     pub toml: String,
     /// As in `config.put`, only listed files change.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -61,12 +64,12 @@ pub struct ConfigRouteTask {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ConfigRoutePreview {
-    /// Decision order. Empty when the draft cannot be parsed.
+    /// Decision order. Empty when the saved revision is stale or the draft cannot be parsed.
     pub steps: Vec<ConfigRouteStep>,
     pub profile: Option<String>,
     /// Canonical label selected from the tags, even when no worker rule matches it.
     pub label: Option<String>,
-    /// A draft or routing problem. This does not check other dispatch prerequisites.
+    /// A saved revision, draft or routing problem. This does not check other dispatch prerequisites.
     pub refusal: Option<String>,
 }
 

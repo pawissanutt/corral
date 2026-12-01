@@ -149,3 +149,40 @@ fn config_route_preview_traces_the_draft_and_returns_parse_problems_without_savi
     assert_eq!(crate::config::get(fixture.shared()).unwrap(), before);
     assert_eq!(fixture.shared().revision(), daemon_revision);
 }
+
+#[test]
+fn config_route_preview_refuses_a_stale_saved_set_revision() {
+    let fixture = Fixture::new();
+    let dir = fixture.root().join(crate::STATE_DIR).join("config");
+    fs::create_dir(&dir).unwrap();
+    let fragment = dir.join("routing.toml");
+    let docs = "[[routing]]\nkind = ['docs']\nprofile = 'generic'\n";
+    let bug = "[[routing]]\nkind = ['bug']\nprofile = 'generic'\n";
+    fs::write(&fragment, format!("{docs}{bug}")).unwrap();
+    let before = crate::config::get(fixture.shared()).unwrap();
+    fs::write(&fragment, format!("{bug}{docs}")).unwrap();
+    let current = crate::config::get(fixture.shared()).unwrap();
+    assert_ne!(before.revision, current.revision);
+    assert_eq!(before.toml, current.toml);
+
+    let mut params = json!({"revision": before.revision, "toml": before.toml,
+        "task": {"title": "Fix a crash", "kind": "bug"}});
+    let preview: ConfigRoutePreview =
+        serde_json::from_value(ok(&fixture, config::CONFIG_ROUTE_PREVIEW, params.clone())).unwrap();
+    assert!(preview.refusal.is_some());
+    assert!(preview.steps.is_empty());
+    assert!(preview.profile.is_none());
+
+    params["revision"] = json!(current.revision);
+    let preview: ConfigRoutePreview =
+        serde_json::from_value(ok(&fixture, config::CONFIG_ROUTE_PREVIEW, params)).unwrap();
+    assert!(preview.refusal.is_none());
+    assert_eq!(preview.profile.as_deref(), Some("generic"));
+    assert!(
+        preview
+            .steps
+            .iter()
+            .any(|row| row.step == ConfigRouteStepKind::Rule { index: 0 }
+                && row.outcome == ConfigRouteOutcome::Matched)
+    );
+}

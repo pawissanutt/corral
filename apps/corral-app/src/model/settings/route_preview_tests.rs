@@ -146,6 +146,51 @@ fn an_answer_for_an_older_draft_marks_no_rule() {
     assert_eq!(matched_rule(&tester, &editor, &inputs), None);
 }
 
+#[test]
+fn reloading_a_reordered_saved_fragment_invalidates_the_answer_and_retests() {
+    let docs = "[[routing]]\nkind = ['docs']\nprofile = 'a'\n";
+    let bug = "[[routing]]\nkind = ['bug']\nprofile = 'b'\n";
+    let editor = |revision: &str, rules: String| Editor {
+        saved: Some(String::new()),
+        revision: Some(revision.into()),
+        files: vec![SetFile {
+            name: "config/routes.toml".into(),
+            saved: rules.clone(),
+            draft: rules,
+        }],
+        ..Editor::default()
+    };
+    let original = editor("r1", format!("{docs}{bug}"));
+    let mut inputs = Inputs::default();
+    inputs.set(Input::Kind, "bug".into());
+    let mut tester = Tester::default();
+    let asked = request(&original, &inputs);
+    assert!(tester.want(asked.clone(), false).is_some());
+    let key = Id::from("one");
+    tester.sent(key.clone(), true);
+    tester.settle(
+        &key,
+        &reply(&ConfigRoutePreview {
+            steps: vec![ConfigRouteStep {
+                step: ConfigRouteStepKind::Rule { index: 1 },
+                outcome: ConfigRouteOutcome::Matched,
+                reason: "kind matches".into(),
+            }],
+            ..picks("b")
+        }),
+    );
+    assert_eq!(matched_rule(&tester, &original, &inputs), Some(1));
+
+    let reloaded = editor("r2", format!("{bug}{docs}"));
+    let current = request(&reloaded, &inputs);
+    assert_eq!(current.toml, asked.toml);
+    assert_eq!(current.task, asked.task);
+    assert!(current.files.is_empty() && asked.files.is_empty());
+    assert!(tester.stale(&current));
+    assert_eq!(matched_rule(&tester, &reloaded, &inputs), None);
+    assert_eq!(tester.want(current.clone(), false), Some(current));
+}
+
 /// The preview answers through the app's mirror of the engine's order: a catch-all rule
 /// picks every task, so the rules below it are never reached and the defaults are skipped.
 #[test]
@@ -155,6 +200,7 @@ fn the_preview_answers_a_catch_all_with_later_rules_never_reached() {
     inputs.set(Input::Title, "Fix a crash".into());
     inputs.set(Input::Kind, "bug".into());
     let request = ConfigRoutePreviewRequest {
+        revision: Some("sample-revision".into()),
         toml: toml.into(),
         files: Vec::new(),
         task: inputs.task(),
@@ -208,6 +254,7 @@ fn the_preview_answers_a_catch_all_with_later_rules_never_reached() {
 fn the_preview_refuses_a_matched_rule_naming_a_missing_profile() {
     let toml = "[defaults]\nprofile = \"omp-sol\"\n\n[[routing]]\nprofile = \"gone\"\n";
     let request = ConfigRoutePreviewRequest {
+        revision: None,
         toml: toml.into(),
         files: Vec::new(),
         task: Inputs::default().task(),

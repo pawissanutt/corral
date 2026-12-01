@@ -1,10 +1,11 @@
 //! Agents › Task routing's tester: a sample task routed against the **draft** by corrald itself
 //! (`config.route_preview`, under `config.route_preview.v1`), so the app keeps no second copy
 //! of the engine's order. A request carries the draft as `config.put` would send it:
-//! corral.toml's draft and the set's changed files (`Editor::changed_files`). A new request
-//! replaces the one in flight, whose reply is then dropped; the last answer stays shown until
-//! the next lands, kept with the request it answers, and is stale (`Tester::stale`: its rule
-//! indices name no rule of the current draft) once the draft or inputs differ or a retest fails. The sample preview answers from its mirror (`preview::config_route_preview`).
+//! the saved set's revision, corral.toml's draft and the changed fragments (`Editor::changed_files`).
+//! A new request replaces the one in flight, whose reply is then dropped. The last answer stays
+//! shown until the next lands. It is stale when the saved revision, draft or inputs differ, or a
+//! retest fails; a stale answer's rule indices do not mark the current rules. The sample preview
+//! answers from its mirror (`preview::config_route_preview`).
 
 use corral_protocol::config::{
     CONFIG_ROUTE_PREVIEW_V1, ConfigRouteOutcome, ConfigRoutePreview, ConfigRoutePreviewRequest,
@@ -30,8 +31,9 @@ pub const TOO_OLD: &str = "This corrald is too old to test a task against the dr
 /// Said in the tester's place while no daemon is connected.
 pub const NOT_CONNECTED: &str = "Connect to corrald to test a task against the draft.";
 
-/// Said over an answer computed for an earlier draft or task, or whose retest failed.
-pub const STALE: &str = "Out of date: the draft or the task changed since this answer. It shows again once a new test answers.";
+/// Said over an answer computed for an earlier revision, draft or task, or whose retest failed.
+pub const STALE: &str =
+    "Out of date: a new test must answer for the current configuration and task.";
 
 /// What the tester's head says it does.
 pub const NOTE: &str = "Every step of the engine's order for this task, against your draft (unsaved changes included).";
@@ -154,6 +156,7 @@ impl Inputs {
 /// The request testing `inputs` against `editor`'s draft, in the shape a save sends the set.
 pub fn request(editor: &Editor, inputs: &Inputs) -> ConfigRoutePreviewRequest {
     ConfigRoutePreviewRequest {
+        revision: editor.revision.clone(),
         toml: editor.draft.clone(),
         files: editor.changed_files(),
         task: inputs.task(),
@@ -309,8 +312,8 @@ impl Tester {
         self.answer.as_ref().map(|(_, answer)| answer)
     }
 
-    /// Whether the last answer no longer speaks for `current` (the draft and inputs as they are
-    /// now): it was computed for another request, or the latest asking failed. Its steps' rule
+    /// Whether the last answer no longer speaks for `current` (the saved revision, overlay and
+    /// inputs): it was computed for another request, or the latest asking failed. Its steps' rule
     /// indices may then name other rules, so no rule is shown as matched until a fresh one lands.
     pub fn stale(&self, current: &ConfigRoutePreviewRequest) -> bool {
         let failed = matches!(self.reply, Reply::Unsent | Reply::Failed(_));

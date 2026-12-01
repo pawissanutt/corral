@@ -45,10 +45,18 @@ pub(crate) fn route_preview(
     request: ConfigRoutePreviewRequest,
 ) -> Result<ConfigRoutePreview> {
     let files = saved_files(&shared.root().join(crate::STATE_DIR))?;
-    let changes = file_changes(request.toml, request.files);
-    let config = draft_files(&files, &changes)
-        .map_err(|refusal| refusal.reason)
-        .and_then(|files| set::parse(&files).map_err(|problem| problem.to_string()));
+    let config = if request
+        .revision
+        .as_deref()
+        .is_some_and(|expected| expected != set::revision(&files))
+    {
+        Err("The saved configuration changed. Read it again before testing.".into())
+    } else {
+        let changes = file_changes(request.toml, request.files);
+        draft_files(&files, &changes)
+            .map_err(|refusal| refusal.reason)
+            .and_then(|files| set::parse(&files).map_err(|problem| problem.to_string()))
+    };
     let config = match config {
         Ok(config) => config,
         Err(reason) => {
