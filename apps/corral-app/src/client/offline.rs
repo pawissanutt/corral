@@ -1,10 +1,10 @@
 //! Restart-only hints, never an authenticated transport or a live projection.
 //!
-//! Only complete wire Tasks/Plans/Projects snapshots and Health are retained. Later
-//! complete deltas patch their saved baseline transactionally; partial pages and
-//! deltas without a baseline are not saved. An oversized update fails without
-//! truncating or replacing the last complete snapshot (2 MiB encoded limit). A snapshot
-//! saved by an older wire version is discarded, not migrated.
+//! Only complete wire Tasks/Plans/Projects snapshots and Health are retained. Negotiated
+//! Tasks patches use the live subscription baseline; other updates use saved baselines.
+//! Partial pages and deltas without a baseline are not saved. An oversized update fails
+//! without truncating or replacing the last complete snapshot (2 MiB encoded limit).
+//! A snapshot saved by an older wire version is discarded, not migrated.
 //!
 //! Namespace switches and `deactivate()` discard hints, not pending owner words.
 //! Explicit `forget()` removes the active hint and namespace records and writes a
@@ -98,7 +98,7 @@ fn stored(value: Value) -> Result<Snapshot, String> {
     decode(value)
 }
 
-/// Owned capture context. Saving always patches the latest durable DTOs, not stale memory.
+/// Owned capture context. Each transaction preserves the latest durable data for other topics.
 #[derive(Default)]
 pub(super) struct Cache {
     marker: Option<Marker>,
@@ -213,7 +213,7 @@ impl Cache {
         Ok(())
     }
 
-    /// Persist only complete supported events, deriving each patch from the latest snapshot.
+    /// Persist complete supported events before they are applied to the live feed.
     pub(super) async fn capture(&mut self, event: &Event) -> Result<(), String> {
         if !cacheable(event) {
             return Ok(());
@@ -245,7 +245,7 @@ impl Cache {
                 Some(value) => stored(value.clone())?,
                 None => Snapshot::default(),
             };
-            if !apply_event(&mut snapshot, event) {
+            if !apply_event(&mut snapshot, event, self.feed) {
                 return Ok(None);
             }
             let value = encode(&snapshot)?;
@@ -337,7 +337,7 @@ fn cacheable(event: &Event) -> bool {
     )
 }
 
-fn apply_event(snapshot: &mut Snapshot, event: &Event) -> bool {
+fn apply_event(snapshot: &mut Snapshot, event: &Event, feed: Option<Signal<Feed>>) -> bool {
     match event {
         Event::Health(health) => {
             snapshot.health = Some(health.clone());
@@ -346,15 +346,26 @@ fn apply_event(snapshot: &mut Snapshot, event: &Event) -> bool {
         Event::Rows {
             delta: SubDelta::Tasks { delta },
             replacement,
-            ..
-        } if !delta.more => apply_topic(
-            &mut snapshot.tasks,
-            delta.epoch,
-            &delta.rows,
-            &delta.left,
-            *replacement,
-            |row| &row.task.id,
-        ),
+            subscription,
+        } if !delta.more => {
+            if !replacement && let Some(feed) = feed {
+                feed.with_untracked(|feed| {
+                    if feed.capable(corral_protocol::TASKS_DELTA_V1) {
+                        // The durable copy may have missed updates (for example at the size
+                        // limit). The live board has applied them even if saving failed.
+                        snapshot.tasks = live_tasks_base(feed, delta.epoch, *subscription);
+                    }
+                });
+            }
+            apply_topic(
+                &mut snapshot.tasks,
+                delta.epoch,
+                &delta.rows,
+                &delta.left,
+                *replacement,
+                |row| &row.task.id,
+            )
+        }
         Event::Rows {
             delta: SubDelta::Plans { delta },
             replacement,
@@ -381,6 +392,26 @@ fn apply_event(snapshot: &mut Snapshot, event: &Event) -> bool {
         ),
         _ => false,
     }
+}
+
+fn live_tasks_base(
+    feed: &Feed,
+    epoch: u64,
+    subscription: Option<u64>,
+) -> Option<TopicRows<TaskRow>> {
+    let board = &feed.board;
+    (feed.projection_ready
+        && board.complete
+        && board.epoch == epoch
+        && subscription.is_none_or(|id| board.subscription == id))
+    .then(|| TopicRows {
+        epoch,
+        rows: board
+            .tasks()
+            .iter()
+            .map(|task| (task.id.to_string(), task.row.clone()))
+            .collect(),
+    })
 }
 
 fn apply_topic<T: Clone>(

@@ -57,7 +57,7 @@ fn delta<T>(epoch: u64, rows: Vec<T>, left: Vec<String>, more: bool) -> RowsDelt
 
 fn tasks(epoch: u64, rows: Vec<corral_types::Task>, left: Vec<String>, replacement: bool) -> Event {
     Event::Rows {
-        subscription: None,
+        subscription: Some(1),
         replacement,
         delta: SubDelta::Tasks {
             delta: delta(
@@ -211,6 +211,73 @@ fn partial_or_oversized_updates_never_replace_the_complete_saved_topic() {
         assert_eq!(feed.board.tasks().len(), 1);
         assert_eq!(feed.board.task("T-1").unwrap().title(), "retained");
         assert!(feed.plans.is_empty());
+    });
+}
+
+#[test]
+fn rejected_tasks_patch_does_not_poison_the_next_offline_snapshot() {
+    let runtime = nsh_core::element::Runtime::default();
+    let _entered = runtime.enter();
+    reset();
+    let feed = live_feed("/workspace/.corral");
+    feed.update(|feed| {
+        feed.capabilities
+            .insert(corral_protocol::TASKS_DELTA_V1.into());
+        feed.transport_ready = true;
+    });
+    let mut app = super::super::app::AppState::new();
+    app.event(
+        feed,
+        Event::Reply {
+            method: corral_protocol::app::APP_SESSION,
+            tag: None,
+            params: json!({}),
+            outcome: Ok(json!(session("device-a"))),
+            error_data: None,
+        },
+    )
+    .unwrap();
+    // Test the persistence boundary with two rows, without walking wire pages.
+    let initial_len = MAX_BYTES / 2 - 1024;
+    let mut a = task("T-1", "Task A");
+    let mut b = task("T-2", "Task B");
+    a.body = "a".repeat(initial_len);
+    b.body = "b".repeat(initial_len);
+    app.event(feed, tasks(7, vec![a.clone(), b.clone()], vec![], true))
+        .unwrap();
+    let before = wait(durable::read()).unwrap();
+    assert!(before.1.contains_key(&snapshot_key(&namespace_key(
+        "/workspace/.corral",
+        "device-a"
+    ))));
+
+    a.body.push_str(&"a".repeat(4096));
+    feed.update(|feed| feed.clock = "10:02".into());
+    app.event(feed, tasks(7, vec![a], vec![], false)).unwrap();
+    assert_eq!(
+        wait(durable::read()).unwrap(),
+        before,
+        "failed save must not advance the snapshot or marker"
+    );
+    feed.with_untracked(|feed| {
+        assert_eq!(
+            feed.board.task("T-1").unwrap().task().body.len(),
+            initial_len + 4096
+        );
+    });
+
+    b.body = "shortened".into();
+    feed.update(|feed| feed.clock = "10:03".into());
+    app.event(feed, tasks(7, vec![b], vec![], false)).unwrap();
+    let restarted = signal(Feed::default());
+    restore_device(restarted, "device-a").unwrap();
+    restarted.with_untracked(|feed| {
+        assert_eq!(
+            feed.board.task("T-1").unwrap().task().body.len(),
+            initial_len + 4096
+        );
+        assert_eq!(feed.board.task("T-2").unwrap().task().body, "shortened");
+        assert_eq!(feed.synced.as_deref(), Some("10:03"));
     });
 }
 
