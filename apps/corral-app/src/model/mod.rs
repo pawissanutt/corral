@@ -41,6 +41,7 @@ pub mod health;
 pub mod history;
 /// Home: what waits on the owner, then what is working.
 pub mod home;
+pub mod horizon;
 /// Host performance of the machine running corrald.
 pub mod host;
 /// Semantic state colours.
@@ -71,6 +72,7 @@ pub mod provenance;
 pub mod reading;
 /// Independent review and candidate evidence.
 pub mod review;
+pub mod revised;
 /// The one session page every role opens in: header, tabs, transcript, dock, composer.
 pub mod session;
 /// Sessions: every session, grouped by state.

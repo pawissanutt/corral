@@ -12,6 +12,7 @@ use nsh_core::prelude::*;
 use crate::model::Form;
 use crate::model::session::Transcript;
 use crate::model::session::find::{TranscriptFind, step};
+use crate::model::session::transcript::Shared;
 use crate::state::AppState;
 use crate::ui::composer::copyable_input;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with};
@@ -101,7 +102,7 @@ fn keys(app: AppState, finding: Finding, walk: impl Fn(isize) + Clone + 'static)
 pub(super) fn bar(
     app: AppState,
     reader: Reader,
-    said: Memo<Option<Transcript>>,
+    said: Memo<Option<Shared<Transcript>>>,
     finding: Finding,
 ) -> AnyElement {
     let found = computed(move || {

@@ -25,6 +25,8 @@ mod items;
 mod journal;
 mod live;
 mod marks;
+mod memo;
+pub use memo::shared_transcript;
 pub(crate) mod mirror;
 mod overlay;
 mod pairs;
@@ -446,4 +448,42 @@ pub(crate) fn failure(cache: Option<&DetailCache>) -> Option<String> {
         .error
         .as_ref()
         .map(|error| format!("{} ({})", error.message, error.code))
+}
+
+/// A transcript every view of the same inputs shares: equal when it is the same build, so a
+/// page memo compares a kept transcript without walking it.
+#[derive(Debug, Clone)]
+pub struct Shared<T>(std::rc::Rc<T>);
+
+impl<T> Shared<T> {
+    pub fn new(value: T) -> Self {
+        Self(std::rc::Rc::new(value))
+    }
+
+    /// The value to change, copied first when another view shares it.
+    pub fn make_mut(&mut self) -> &mut T
+    where
+        T: Clone,
+    {
+        std::rc::Rc::make_mut(&mut self.0)
+    }
+}
+
+impl<T> From<std::rc::Rc<T>> for Shared<T> {
+    fn from(value: std::rc::Rc<T>) -> Self {
+        Self(value)
+    }
+}
+
+impl<T: PartialEq> PartialEq for Shared<T> {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
+    }
+}
+
+impl<T> std::ops::Deref for Shared<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
 }

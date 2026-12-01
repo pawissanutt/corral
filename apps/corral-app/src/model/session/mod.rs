@@ -701,7 +701,7 @@ pub enum Body {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chat {
-    pub transcript: Transcript,
+    pub transcript: transcript::Shared<Transcript>,
     /// Before the first row: who receives the message (§3.5).
     pub empty: Option<EmptyChat>,
 }
@@ -794,7 +794,9 @@ fn empty_chat(cx: &Cx<'_>) -> EmptyChat {
 }
 
 fn chat(cx: &Cx<'_>) -> Chat {
-    let transcript = transcript::transcript(cx.id, cx.ui, cx.cache, cx.feed);
+    let transcript = transcript::Shared::from(transcript::shared_transcript(
+        cx.id, cx.ui, cx.cache, cx.feed,
+    ));
     let empty =
         (cx.page.is_some() && transcript.messages.is_empty() && transcript.echoes.is_empty())
             .then(|| empty_chat(cx));

@@ -179,6 +179,9 @@ fn fleet<'a>(cx: Cx<'a>) -> &'a [SessionChild] {
 /// `3m 12s` between two epoch-millisecond times, or to now.
 fn span(started: Option<u64>, ended: Option<u64>, feed: &Feed) -> Option<String> {
     let started = started?;
+    if ended.is_none() {
+        crate::model::horizon::next_second(feed.now);
+    }
     let end = ended.unwrap_or(feed.now.saturating_mul(1000));
     (end >= started).then(|| clock_span(end - started))
 }

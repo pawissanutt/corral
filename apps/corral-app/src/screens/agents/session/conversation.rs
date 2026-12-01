@@ -22,9 +22,7 @@ use nsh_core::prelude::*;
 use crate::model::Form;
 use crate::model::board::Mark;
 use crate::model::hue::Hue;
-use crate::model::session::{
-    Action, AgentsTab, Conversation, EndLine, FleetButton, Opened, Transcript,
-};
+use crate::model::session::{Action, AgentsTab, Conversation, EndLine, FleetButton, Opened};
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, button};
 use crate::ui::term;
@@ -174,8 +172,8 @@ pub(super) fn page(
             .flex_1()
             .min_h(px(0.0)),
         body.into_element(),
-        move || said.with(|t| t.as_ref().map(Transcript::following)),
-        move || said.with(|t| t.as_ref().map(transcript::Earlier::of)),
+        move || said.with(|t| t.as_ref().map(|t| t.following())),
+        move || said.with(|t| t.as_ref().map(|t| transcript::Earlier::of(t))),
         move |key| said.with(|t| t.as_ref()?.rows_below(key)),
         jump,
     );

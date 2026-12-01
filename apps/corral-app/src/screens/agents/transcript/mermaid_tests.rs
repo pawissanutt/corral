@@ -48,7 +48,7 @@ fn fixture_from(first: usize) -> impl IntoElement {
         page.fill = Fill::Ready;
         let (words, live) = reply(step.get());
         page.messages = vec![message_at("reply", live, &words)];
-        Some(page)
+        Some(crate::model::session::transcript::Shared::new(page))
     });
     view()
         .child(button_with(

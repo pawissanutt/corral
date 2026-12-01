@@ -54,11 +54,11 @@ fn rows(page: &Transcript) -> Vec<Row> {
 }
 
 fn bind<T: Clone + PartialEq + 'static, E: IntoElements>(
-    shown: Memo<Option<Transcript>>,
+    shown: Memo<Option<Shared<Transcript>>>,
     project: impl Fn(&Transcript) -> T + 'static,
     draw: impl Fn(T) -> Option<E> + 'static,
 ) -> AnyElement {
-    let value = computed(move || shown.with(|page| page.as_ref().map(&project)));
+    let value = computed(move || shown.with(|page| page.as_ref().map(|page| project(page))));
     dynamic(move || {
         value
             .get()
@@ -71,7 +71,7 @@ fn bind<T: Clone + PartialEq + 'static, E: IntoElements>(
 pub(super) fn render(
     app: AppState,
     reader: &Reader,
-    shown: Memo<Option<Transcript>>,
+    shown: Memo<Option<Shared<Transcript>>>,
 ) -> AnyElement {
     provide_styles(app);
     let terminal = app.form == Form::Terminal;
@@ -186,7 +186,7 @@ pub(super) fn render(
     });
     let cut = computed(move || shown.with(|p| p.as_ref().map_or_else(Vec::new, |p| p.cut.clone())));
     let geometry = reader.clone();
-    let listing = computed(move || shown.with(|p| p.as_ref().map_or_else(Vec::new, rows)));
+    let listing = computed(move || shown.with(|p| p.as_ref().map_or_else(Vec::new, |p| rows(p))));
     let messages = each(
         listing,
         |row| row.key.clone(),

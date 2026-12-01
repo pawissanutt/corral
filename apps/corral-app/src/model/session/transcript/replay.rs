@@ -778,14 +778,14 @@ pub fn transcript(
     cache: Option<&DetailCache>,
     feed: &daemon::Feed,
 ) -> Transcript {
-    replay(id, ui, cache, feed, false)
+    Transcript::clone(&super::memo::shared_transcript(id, ui, cache, feed))
 }
 
 pub fn reader_transcript(id: &Id, ui: &Ui, cache: &DetailCache, feed: &daemon::Feed) -> Transcript {
     replay(id, ui, Some(cache), feed, true)
 }
 
-fn replay(
+pub(super) fn replay(
     id: &Id,
     ui: &Ui,
     cache: Option<&DetailCache>,

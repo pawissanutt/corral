@@ -269,7 +269,7 @@ pub(super) fn chat(app: AppState, page: Memo<SessionPage>) -> AnyElement {
             .min_h(px(0.0)),
         content,
         move || said.with(|t| t.as_ref().map(|t| t.following())),
-        move || said.with(|t| t.as_ref().map(transcript::Earlier::of)),
+        move || said.with(|t| t.as_ref().map(|t| transcript::Earlier::of(t))),
         move |key| said.with(|t| t.as_ref()?.rows_below(key)),
         move || page.with(|p| p.jump),
     );

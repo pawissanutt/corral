@@ -76,7 +76,7 @@ fn StreamingFixture() -> impl IntoElement {
                 "stream settled\n\nstream updated"
             },
         ));
-        Some(page)
+        Some(crate::model::session::transcript::Shared::new(page))
     });
     view()
         .child(button_with(
@@ -149,12 +149,12 @@ fn ReplacementFixture() -> impl IntoElement {
                 false,
             );
         }
-        Some(replay(
+        Some(crate::model::session::transcript::Shared::new(replay(
             &Id::from("fixture"),
             &Ui::default(),
             Some(&cache),
             &Feed::default(),
-        ))
+        )))
     });
     view()
         .child(button_with(
@@ -308,7 +308,7 @@ fn HandoffFixture() -> impl IntoElement {
         );
         page.fill = Fill::Ready;
         page.messages = vec![message_at("handoff", false, HANDOFF)];
-        Some(page)
+        Some(crate::model::session::transcript::Shared::new(page))
     });
     view().child(transcript(app, &Reader::new(app), shown))
 }

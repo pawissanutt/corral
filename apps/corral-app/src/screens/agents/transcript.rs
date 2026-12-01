@@ -53,7 +53,8 @@ pub use watch::watch;
 use crate::model::Form;
 use crate::model::hue::Hue;
 use crate::model::session::transcript::{
-    Fill, Line, LineClass, Message, MessageItem, MessageKind, Note, QuestionCard, Transcript,
+    Fill, Line, LineClass, Message, MessageItem, MessageKind, Note, QuestionCard, Shared,
+    Transcript,
 };
 use crate::model::text::{Rich, Span, span};
 use crate::screens::markdown::provide_styles;
@@ -254,7 +255,7 @@ struct Spot<'a> {
 pub(crate) fn transcript(
     app: AppState,
     reader: &Reader,
-    shown: Memo<Option<Transcript>>,
+    shown: Memo<Option<Shared<Transcript>>>,
 ) -> AnyElement {
     // A task run's mentions open its own worktree as it is now; another session names none.
     let origin = computed(move || {

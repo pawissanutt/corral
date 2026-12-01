@@ -352,7 +352,7 @@ fn ThinkingFixture() -> impl IntoElement {
             live,
         ));
         page.messages = messages;
-        Some(page)
+        Some(crate::model::session::transcript::Shared::new(page))
     });
     view()
         .w(px(760.0))

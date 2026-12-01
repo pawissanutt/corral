@@ -40,7 +40,7 @@ pub struct Conversation {
     /// `slice · gpt-6` and `$0.21 · ctx 18%`: the facts before and after its running time,
     /// which is the clock's (`AgentsClock::time`); with no second part there is no time either.
     pub facts: (String, String),
-    pub transcript: Transcript,
+    pub transcript: transcript::Shared<Transcript>,
     /// How it stands after its last message.
     pub end: Option<EndLine>,
     /// `What you send goes to a2`, while it is the composer's receiver.
@@ -355,7 +355,8 @@ pub(super) fn conversation(
     let cache = cx.feed.detail(&DetailRef::Session {
         id: scope.to_string(),
     });
-    let transcript = transcript::transcript(&scope, ui, cache, cx.feed);
+    let transcript =
+        transcript::Shared::from(transcript::shared_transcript(&scope, ui, cache, cx.feed));
     let back = Action::Fleet(FleetAction::Leave(cx.id.clone()));
     let Some(row) = row else {
         let said = unlisted(cx, id, cache);

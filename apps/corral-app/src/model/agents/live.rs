@@ -59,11 +59,15 @@ pub(crate) fn clock(at: Option<&str>, feed: &daemon::Feed) -> Option<String> {
     let at = at?;
     let when = unix(at)?;
     if feed.now == 0 {
+        crate::model::horizon::note(1);
         return None;
     }
     if feed.now >= when + 20 * 3600 {
+        crate::model::horizon::age(when, feed.now);
         return Some(format!("{} ago", daemon::age(Some(when), feed.now)));
     }
+    // The day (`today` or a date) turns on a local midnight, which is on a minute.
+    crate::model::horizon::note((when + 20 * 3600).min((feed.now / 60 + 1) * 60));
     Some(crate::model::work::when(at, feed)).filter(|shown| !shown.is_empty())
 }
 

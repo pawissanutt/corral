@@ -10,7 +10,7 @@ use crate::model::Id;
 use crate::model::daemon::{Feed, ReaderIntent, ReaderPage, ReaderStep};
 use crate::model::session::{
     Action,
-    transcript::{self, Transcript},
+    transcript::{self, Shared, Transcript},
 };
 use crate::state::AppState;
 
@@ -169,7 +169,10 @@ impl Reader {
         }
     }
 
-    pub(crate) fn bind(&self, base: Memo<Option<Transcript>>) -> Memo<Option<Transcript>> {
+    pub(crate) fn bind(
+        &self,
+        base: Memo<Option<Shared<Transcript>>>,
+    ) -> Memo<Option<Shared<Transcript>>> {
         let reader = self.clone();
         let identity = computed(move || {
             let scope = base.with(|base| base.as_ref().map(|t| t.scope.clone()))?;
@@ -224,12 +227,12 @@ impl Reader {
                 reader.app.feed.with(|feed| {
                     let page = reader.page(feed, &id)?;
                     Some(reader.app.session.with(|state| {
-                        transcript::reader_transcript(
+                        Shared::new(transcript::reader_transcript(
                             &Id::from(id.scope.as_str()),
                             state.ui(&id.scope),
                             &page.cache,
                             feed,
-                        )
+                        ))
                     }))
                 })
             });

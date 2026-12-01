@@ -239,7 +239,10 @@ pub(super) fn rows_with(
 fn time(step: &LandStep, now: u64) -> Option<String> {
     let start = unix(step.started_at.as_deref()?)?;
     let end = match step.state {
-        LandStepState::Running => Some(now).filter(|now| *now > 0)?,
+        LandStepState::Running => {
+            crate::model::horizon::next_second(now);
+            Some(now).filter(|now| *now > 0)?
+        }
         LandStepState::Done | LandStepState::Failed => unix(step.ended_at.as_deref()?)?,
         LandStepState::Waiting | LandStepState::Other => return None,
     };

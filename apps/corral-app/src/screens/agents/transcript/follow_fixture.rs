@@ -51,7 +51,7 @@ fn FollowFixture() -> impl IntoElement {
             "A streaming paragraph wraps across the transcript. ".repeat(96 + step.get() * 32);
         page.messages
             .push(message_at("live", true, words.trim_end()));
-        Some(page)
+        Some(crate::model::session::transcript::Shared::new(page))
     });
     let reader = Reader::new(app);
     let content = transcript(app, &reader, shown);
@@ -69,7 +69,7 @@ fn FollowFixture() -> impl IntoElement {
             reader,
             scroll().test_id("transcript").flex_1().min_h(px(0.0)),
             content,
-            move || shown.with(|t| t.as_ref().map(Transcript::following)),
+            move || shown.with(|t| t.as_ref().map(|t| t.following())),
             || None,
             move |key| shown.with(|t| t.as_ref()?.rows_below(key)),
             || 0,

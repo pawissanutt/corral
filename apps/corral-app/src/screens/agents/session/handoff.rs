@@ -16,6 +16,7 @@ use nsh_core::prelude::*;
 use crate::model::Form;
 use crate::model::hue::Hue;
 use crate::model::session::handoff::{Handoff, Recovery, handoff, origin_for, recovery_for};
+use crate::model::session::transcript::Shared;
 use crate::model::session::{SessionPage, Transcript};
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
@@ -38,7 +39,7 @@ pub(super) type Shown = Signal<Option<Handoff>>;
 pub(super) fn opener(
     app: AppState,
     page: Memo<SessionPage>,
-    said: Memo<Option<Transcript>>,
+    said: Memo<Option<Shared<Transcript>>>,
     shown: Shown,
 ) -> Rc<dyn Fn()> {
     Rc::new(move || {
