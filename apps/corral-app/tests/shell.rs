@@ -16,6 +16,8 @@ use nsh_testing::{Headless, MemoryStorage};
 mod appearance;
 #[path = "shell/ask.rs"]
 mod ask;
+#[path = "shell/automations.rs"]
+mod automations;
 #[path = "shell/links.rs"]
 mod links;
 #[path = "shell/pane.rs"]

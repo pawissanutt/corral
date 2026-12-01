@@ -24,6 +24,8 @@ nsh-base = "0.7.2"
 env_logger = { version = "0.11", optional = true }
 corral-protocol = { path = "../../crates/corral-protocol" }
 corral-types = { path = "../../crates/corral-types" }
+# Automation timing: the scheduler's own cron and interval slots, for the schedule preview.
+corral-schedule = { path = "../../crates/corral-schedule" }
 # Settings › Help: Corral's guides, built into the app so they read with no connection.
 corral-guides = { path = "../../crates/corral-guides" }
 serde_json = "1"

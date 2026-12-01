@@ -1,0 +1,445 @@
+//! The automation schedule over the rules (`model::settings::schedule`): a week of predicted
+//! slots of the saved rules, or the same slots as a day-grouped agenda (the default when
+//! narrow), in local time or UTC; a selected slot's details; the rules with no clock time; and
+//! a rule card's preview of its draft's next slots. Nothing here edits or saves the config.
+use jiff::tz::TimeZone;
+use nsh_core::prelude::*;
+
+use crate::model::settings::document;
+use crate::model::settings::schedule::{
+    self, Action, DAY_SHOWN, Detail, Entry, Layout, NOTHING, OBSERVED, PREDICTION, Pick, Preview,
+    State, Week, Zone,
+};
+use crate::model::{Form, Id, Live as Record};
+use crate::state::AppState;
+use crate::ui::kit::button::{ButtonKind, button, seg_named};
+use crate::ui::kit::text::h3;
+use crate::ui::term;
+use crate::ui::tokens::Token;
+
+/// Below this width (points) the agenda is the default and the week's days wrap.
+const NARROW: f32 = 720.0;
+/// The same in a terminal's page Cells.
+const NARROW_CELLS: f32 = 100.0;
+
+fn cell(app: AppState, words: impl Into<SharedString>, ink: Token, strong: bool) -> AnyElement {
+    super::super::parts::cell(app, words, ink, strong).into_element()
+}
+
+/// A line of words a test can read by `id`.
+fn line(
+    app: AppState,
+    id: &str,
+    words: impl Into<SharedString>,
+    ink: Token,
+    strong: bool,
+) -> AnyElement {
+    super::super::parts::cell(app, words, ink, strong)
+        .test_id(id)
+        .into_element()
+}
+
+fn local(app: AppState) -> TimeZone {
+    app.feed
+        .with(|feed| feed.time_zone.clone())
+        .unwrap_or(TimeZone::UTC)
+}
+
+/// The saved rules as the schedule reads them, or why there are none to read.
+fn saved(app: AppState) -> Result<toml_edit::DocumentMut, &'static str> {
+    app.settings.with(|state| {
+        let text = state
+            .config
+            .saved_view()
+            .ok_or("The saved configuration is not loaded yet.")?;
+        document::parse(&text).map_err(|_| "The saved configuration is not valid TOML.")
+    })
+}
+
+pub fn timetable(app: AppState, state: Signal<State>) -> AnyElement {
+    let room = signal(None::<f32>);
+    let narrow = computed(move || match app.form {
+        Form::Terminal => term::page_columns(app) < NARROW_CELLS,
+        Form::Desktop => room.get().is_some_and(|width| width < NARROW),
+        Form::Phone => true,
+    });
+    let week = computed(move || {
+        let shown = state.with(|state| (state.week, state.zone));
+        let doc = saved(app)?;
+        let now = app.feed.with(|feed| feed.now);
+        let local = local(app);
+        let rules = schedule::rules(&doc);
+        let state = State {
+            week: shown.0,
+            zone: shown.1,
+            ..State::default()
+        };
+        Ok::<_, &'static str>(schedule::week(&rules, &state, &local, now))
+    });
+    let layout = computed(move || state.with(|state| state.layout(narrow.get())));
+    let body = dynamic(move || {
+        let week = week.get();
+        let layout = layout.get();
+        let narrow = narrow.get();
+        untracked(move || match week {
+            Err(why) => cell(app, why, Token::Ink3, false),
+            Ok(week) => match layout {
+                Layout::Week => columns(app, state, &week, narrow),
+                Layout::Agenda => agenda(app, state, &week),
+            },
+        })
+    });
+    let quiet = dynamic(move || {
+        let week = week.get();
+        untracked(move || {
+            let Ok(week) = week else {
+                return view().into_element();
+            };
+            if week.quiet.is_empty() {
+                return view().into_element();
+            }
+            view()
+                .test_id("schedule-quiet")
+                .gap(px(2.0))
+                .child(cell(app, "Not on the clock", Token::Ink2, true))
+                .children(week.quiet.into_iter().map(|quiet| {
+                    view()
+                        .test_id(&format!("schedule-quiet-{}", quiet.rule))
+                        .child(cell(
+                            app,
+                            format!("{}: {}", quiet.rule, quiet.words),
+                            Token::Ink2,
+                            false,
+                        ))
+                        .into_element()
+                }))
+                .into_element()
+        })
+    });
+    view()
+        .test_id("schedule")
+        .min_w(px(0.0))
+        .gap(px(8.0))
+        .on_layout(move |frame: &Bounds<Points>| {
+            let width = Some(frame.size.width.0);
+            if room.get_untracked() != width {
+                room.set(width);
+            }
+        })
+        .child(h3(app, "Schedule", None))
+        .child(cell(app, PREDICTION, Token::Ink3, false))
+        .child(controls(app, state, week))
+        .child(body)
+        .child(detail(app, state))
+        .child(quiet)
+        .into_element()
+}
+
+fn controls(
+    app: AppState,
+    state: Signal<State>,
+    week: Memo<Result<Week, &'static str>>,
+) -> AnyElement {
+    let act = move |action: Action| state.update(|state| state.act(action));
+    let step = [
+        ("Previous week", "btn-schedule-earlier", Action::Earlier),
+        ("Today", "btn-schedule-today", Action::Today),
+        ("Next week", "btn-schedule-later", Action::Later),
+    ]
+    .into_iter()
+    .map(|(label, id, action)| {
+        button(app, label, ButtonKind::Ghost, id, move || {
+            act(action.clone())
+        })
+    });
+    let range = dynamic(move || {
+        let words = week.with(|week| {
+            week.as_ref()
+                .map(|week| (week.range.clone(), week.zone.clone()))
+                .unwrap_or_default()
+        });
+        untracked(move || {
+            view()
+                .min_w(px(0.0))
+                .child(line(app, "schedule-range", words.0, Token::Ink, true))
+                .child(line(
+                    app,
+                    "schedule-zone",
+                    format!("Times in {}", words.1),
+                    Token::Ink2,
+                    false,
+                ))
+                .into_element()
+        })
+    });
+    view()
+        .min_w(px(0.0))
+        .gap(px(6.0))
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(6.0))
+                .items_center()
+                .children(step),
+        )
+        .child(range)
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(10.0))
+                .child(seg_named(
+                    app,
+                    "Time zone",
+                    &[(Zone::Local, "Local time"), (Zone::Utc, "UTC")],
+                    move || state.with(|state| state.zone),
+                    move |zone| act(Action::Zone(zone)),
+                    "seg-schedule-zone",
+                ))
+                .child(seg_named(
+                    app,
+                    "View",
+                    &[(Layout::Week, "Week"), (Layout::Agenda, "Agenda")],
+                    move || state.with(|state| state.layout.unwrap_or(Layout::Week)),
+                    move |layout| act(Action::Layout(layout)),
+                    "seg-schedule-view",
+                )),
+        )
+        .into_element()
+}
+
+fn slot(app: AppState, state: Signal<State>, entry: &Entry) -> AnyElement {
+    let first = entry.first();
+    let pick = Pick {
+        rule: first.rule.clone(),
+        minute: first.minute,
+    };
+    button(
+        app,
+        entry.label(),
+        ButtonKind::Ghost,
+        entry.id(),
+        move || state.update(|state| state.act(Action::Pick(pick.clone()))),
+    )
+}
+
+/// The week as seven day columns, side by side when there is room, wrapping when narrow.
+fn columns(app: AppState, state: Signal<State>, week: &Week, narrow: bool) -> AnyElement {
+    let days = week.days.iter().map(|day| {
+        let mut parts = vec![cell(
+            app,
+            if day.today {
+                format!("{} · Today", day.title)
+            } else {
+                day.title.clone()
+            },
+            if day.today { Token::Ink } else { Token::Ink2 },
+            true,
+        )];
+        parts.extend(
+            day.entries
+                .iter()
+                .take(DAY_SHOWN)
+                .map(|entry| slot(app, state, entry)),
+        );
+        let rest = day.entries.len().saturating_sub(DAY_SHOWN);
+        if rest > 0 {
+            parts.push(cell(
+                app,
+                format!("+{rest} more in Agenda"),
+                Token::Ink3,
+                false,
+            ));
+        }
+        view()
+            .test_id(&format!("schedule-day-{}", day.date))
+            .min_w(px(if narrow { 140.0 } else { 0.0 }))
+            .flex_1()
+            .gap(px(4.0))
+            .children(parts)
+            .into_element()
+    });
+    view()
+        .test_id("schedule-week")
+        .min_w(px(0.0))
+        .flex_row()
+        .when(narrow, |v| v.flex_wrap())
+        .gap(px(6.0))
+        .items_start()
+        .children(days)
+        .into_element()
+}
+
+/// The same days as a chronological list, only the days with slots.
+fn agenda(app: AppState, state: Signal<State>, week: &Week) -> AnyElement {
+    let mut parts = Vec::new();
+    if week.is_empty() {
+        parts.push(cell(app, NOTHING, Token::Ink3, false));
+    }
+    for day in week.days.iter().filter(|day| !day.entries.is_empty()) {
+        let title = if day.today {
+            format!("{} · Today", day.title)
+        } else {
+            day.title.clone()
+        };
+        parts.push(
+            view()
+                .test_id(&format!("schedule-agenda-{}", day.date))
+                .gap(px(4.0))
+                .child(cell(app, title, Token::Ink, true))
+                .children(day.entries.iter().map(|entry| slot(app, state, entry)))
+                .into_element(),
+        );
+    }
+    view()
+        .test_id("schedule-agenda")
+        .min_w(px(0.0))
+        .gap(px(8.0))
+        .children(parts)
+        .into_element()
+}
+
+fn detail(app: AppState, state: Signal<State>) -> AnyElement {
+    let shown = computed(move || {
+        let (pick, zone) = state.with(|state| (state.picked.clone(), state.clone()));
+        let pick = pick?;
+        let doc = saved(app).ok()?;
+        let rules = schedule::rules(&doc);
+        let zone = zone.zone(&local(app));
+        app.feed.with(|feed| {
+            let health = feed.settings.as_ref().and_then(|settings| {
+                settings
+                    .automations
+                    .iter()
+                    .find(|health| health.rule == pick.rule)
+            });
+            schedule::detail(&doc, &rules, &pick, &zone, feed.now, health)
+        })
+    });
+    dynamic(move || {
+        let shown = shown.get();
+        untracked(move || match shown {
+            Some(detail) => panel(app, state, detail),
+            None => view().into_element(),
+        })
+    })
+    .into_element()
+}
+
+fn panel(app: AppState, state: Signal<State>, detail: Detail) -> AnyElement {
+    const LINE: &str = "schedule-detail-line";
+    let fact = |label: &str, words: String| {
+        line(app, LINE, format!("{label}: {words}"), Token::Ink2, false)
+    };
+    let mut parts = vec![
+        h3(app, detail.rule.clone(), None),
+        line(app, LINE, detail.at, Token::Ink, true),
+        line(
+            app,
+            LINE,
+            "Scheduled: a prediction, not a delivery or completion record.",
+            Token::Ink3,
+            false,
+        ),
+        fact("Agent", detail.agent),
+        fact("Instructions", detail.instructions),
+        fact("Recurrence", detail.recurrence),
+        line(app, LINE, "Next scheduled slots:", Token::Ink2, false),
+    ];
+    parts.extend(
+        detail
+            .next
+            .into_iter()
+            .map(|next| line(app, LINE, format!("• {next}"), Token::Ink2, false)),
+    );
+    parts.extend(
+        detail
+            .observed
+            .into_iter()
+            .map(|words| line(app, LINE, words, Token::Ink2, false)),
+    );
+    parts.push(cell(app, OBSERVED, Token::Ink3, false));
+    if let Some(error) = detail.error {
+        parts.push(cell(app, error, Token::Fail, false));
+    }
+    let mut buttons = Vec::new();
+    if let Some(chat) = detail.chat {
+        let session = Id::new(&chat);
+        buttons.push(button(
+            app,
+            format!("Open session {chat}"),
+            ButtonKind::Ghost,
+            "btn-schedule-session",
+            move || app.open_live(Record::Session(session.clone())),
+        ));
+    }
+    buttons.push(button(
+        app,
+        "Close",
+        ButtonKind::Ghost,
+        "btn-schedule-close",
+        move || state.update(|state| state.act(Action::Close)),
+    ));
+    parts.push(
+        view()
+            .flex_row()
+            .flex_wrap()
+            .gap(px(6.0))
+            .children(buttons)
+            .into_element(),
+    );
+    view()
+        .test_id("schedule-detail")
+        .min_w(px(0.0))
+        .gap(px(4.0))
+        .children(parts)
+        .into_element()
+}
+
+/// A time rule's next slots as its draft stands, labelled as a draft until it is saved.
+pub fn preview(app: AppState, state: Signal<State>, id: String) -> AnyElement {
+    let test_id = format!("config-automation-preview-{id}");
+    let line_id = format!("{test_id}-line");
+    let shown = computed(move || {
+        let zone = state.with(|state| state.zone(&local(app)));
+        let now = app.feed.with(|feed| feed.now);
+        app.settings.with(|settings| {
+            let draft = document::parse(&settings.config.view()).ok()?;
+            let saved = settings
+                .config
+                .saved_view()
+                .and_then(|text| document::parse(&text).ok());
+            Some(schedule::preview(saved.as_ref(), &draft, &id, &zone, now))
+        })
+    });
+    dynamic(move || {
+        let shown = shown.get();
+        untracked(|| {
+            let mut lines = Vec::new();
+            match &shown {
+                None | Some(Preview::None) => {}
+                Some(Preview::Unsupported(why)) => {
+                    lines.push(line(
+                        app,
+                        &line_id,
+                        format!("No preview: {why}"),
+                        Token::Fail,
+                        false,
+                    ));
+                }
+                Some(preview @ Preview::Dates { dates, draft, .. }) => {
+                    let ink = if *draft { Token::Ink } else { Token::Ink2 };
+                    lines.push(line(app, &line_id, preview.title(), ink, *draft));
+                    lines.extend(
+                        dates.iter().map(|date| {
+                            line(app, &line_id, format!("• {date}"), Token::Ink2, false)
+                        }),
+                    );
+                }
+            }
+            view().test_id(&test_id).children(lines).into_element()
+        })
+    })
+    .into_element()
+}

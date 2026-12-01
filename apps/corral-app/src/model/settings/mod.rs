@@ -22,6 +22,7 @@ pub mod profiles;
 pub mod push;
 pub mod qr;
 pub mod routing;
+pub mod schedule;
 pub mod skills;
 
 pub use edits::{Edits, Pending, device_slot};

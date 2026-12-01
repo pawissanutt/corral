@@ -113,7 +113,7 @@ fn interval(
     }
 }
 
-fn read_interval(item: &Item) -> Result<Interval, &'static str> {
+pub(super) fn read_interval(item: &Item) -> Result<Interval, &'static str> {
     let Some(table) = item.as_table_like() else {
         return Err("An interval is a table with every_hours and anchor");
     };

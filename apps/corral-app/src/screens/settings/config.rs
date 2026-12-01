@@ -17,6 +17,7 @@ use super::{config_profiles, config_routing};
 
 pub(super) mod acp;
 mod automations;
+mod schedule;
 mod configs;
 mod extensions;
 mod harnesses;

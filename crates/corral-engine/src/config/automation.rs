@@ -5,10 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Config, HarnessKind, Job, problem};
 
-mod cron;
-mod interval;
-pub use cron::matches_minute;
-pub use interval::{Interval, IntervalSchedule};
+pub use corral_schedule::{Interval, IntervalSchedule, matches_minute};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

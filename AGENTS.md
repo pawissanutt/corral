@@ -9,6 +9,7 @@ herdr CLI shapes (captured from herdr 0.9.3): docs/herdr-cli.md.
 | Crate | Owns |
 |---|---|
 | crates/corral-types | data shared unchanged by the engine, the CLI and the wire protocol |
+| crates/corral-schedule | automation timing (UTC cron and anchored intervals): the slots the engine fires in and the app previews |
 | crates/corral-git | git subprocess helpers (argv only): worktrees, diffs, merges |
 | crates/corral-herdr | typed wrapper over the `herdr` CLI (JSON output) |
 | crates/corral-facts | built-in system map facts read from committed Git objects |
@@ -17,7 +18,7 @@ herdr CLI shapes (captured from herdr 0.9.3): docs/herdr-cli.md.
 | crates/corral-daemon | local owner RPC server over the engine (the `corrald-next` binary) |
 | crates/corral-next | the `corral-next` binary: clap CLI over the engine |
 
-Dependencies flow corral-next -> {engine, protocol}; daemon -> {engine, facts, herdr, protocol, types}; engine -> {facts, git, herdr, types}; protocol and facts -> types. `corral-types`, `corral-git` and `corral-herdr` depend on no other crate here.
+Dependencies flow corral-next -> {engine, protocol}; daemon -> {engine, facts, herdr, protocol, types}; engine -> {facts, git, herdr, schedule, types}; protocol and facts -> types. `corral-types`, `corral-git`, `corral-herdr` and `corral-schedule` depend on no other crate here; the app also depends on `corral-schedule` by path.
 
 Classic is retired. Use the v0.4.0 tag for its source and guides. `.corral/lenses/` is live input to the current engine and app.
 

@@ -551,8 +551,8 @@ dependencies = [
  "corral-facts",
  "corral-git",
  "corral-herdr",
+ "corral-schedule",
  "corral-types",
- "croner",
  "getrandom 0.4.3",
  "glob",
  "jiff 0.2.46",
@@ -651,6 +651,17 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "corral-schedule"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "croner",
+ "jiff 0.2.46",
+ "serde",
 ]
 
 [[package]]

@@ -7,6 +7,7 @@ use crate::model::settings::automation::{self, Change};
 use crate::model::settings::document::{self, Path};
 use crate::model::settings::editor::Edit;
 use crate::model::settings::form::{Kind, Live};
+use crate::model::settings::schedule::State as ScheduleState;
 use crate::model::{Id, Live as Record};
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
@@ -54,6 +55,7 @@ pub fn part(app: AppState, live: Memo<Live>) -> AnyElement {
     });
     let agent_name = signal(String::new());
     let rule_name = signal(String::new());
+    let schedule = signal(ScheduleState::default());
     dynamic(move || {
         let layout = shape.get();
         let editable = app.automations_available();
@@ -75,6 +77,7 @@ pub fn part(app: AppState, live: Memo<Live>) -> AnyElement {
                 parts.push(cell(app, automation::UNAVAILABLE, Token::Ink2, false));
             }
             parts.push(cell(app, automation::AUTHORITY, Token::Ink2, false));
+            parts.push(super::schedule::timetable(app, schedule));
             parts.push(h3(app, "Agents", None));
             if agents.is_empty() {
                 parts.push(cell(
@@ -123,7 +126,7 @@ pub fn part(app: AppState, live: Memo<Live>) -> AnyElement {
                 ));
             }
             for (id, trigger) in rules {
-                parts.push(rule(app, id, trigger, &agents, editable, live));
+                parts.push(rule(app, id, trigger, &agents, editable, live, schedule));
             }
             view()
                 .test_id("config-automations")
@@ -249,6 +252,7 @@ fn rule(
     agents: &[String],
     editable: bool,
     live: Memo<Live>,
+    schedule: Signal<ScheduleState>,
 ) -> AnyElement {
     let cron = trigger == Trigger::Cron;
     let summary_id = id.clone();
@@ -267,6 +271,7 @@ fn rule(
         })
         .into_element(),
         health(app, id.clone()),
+        super::schedule::preview(app, schedule, id.clone()),
     ];
     if trigger == Trigger::Interval {
         parts.push(interval(app, id.clone()));

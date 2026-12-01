@@ -761,6 +761,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "corral-schedule"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "croner",
+ "jiff 0.2.46",
+ "serde",
+]
+
+[[package]]
 name = "corral-types"
 version = "0.6.0"
 dependencies = [
@@ -809,6 +820,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b929dd2a135771f40afabd1073f85eed59c800b7c61901e5c254270497dad64"
 dependencies = [
  "cfg-if",
+]
+
+[[package]]
+name = "croner"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ecc2cf2521b1ad228da5c87b135855eb146b4aed7a2da389afc682c540e5d515"
+dependencies = [
+ "chrono",
+ "jiff 1.0.2",
+ "serde",
 ]
 
 [[package]]
@@ -2906,6 +2928,7 @@ dependencies = [
  "base64 0.22.1",
  "corral-guides",
  "corral-protocol",
+ "corral-schedule",
  "corral-types",
  "env_logger",
  "futures-channel",

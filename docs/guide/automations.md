@@ -6,6 +6,12 @@ Use workspace rules to start an automation agent on a task block or a UTC schedu
 
 In **Settings → Configuration → Automations**, create an agent with a Pi profile and instructions, then add a rule that names it. Choose **Task blocked** to react to a new block, or **Cron (UTC)** to run on a calendar schedule. For a fixed interval use the **File** tab to set the trigger; Automations shows the interval and the next scheduled UTC slot for a saved, enabled rule. Enable the rule and save the draft. Rules are workspace-wide and off by default. Preview edits a sample file; it never starts an agent.
 
+## Seeing the schedule
+
+Automations opens with **Schedule**: one week of the saved, enabled time rules' upcoming slots, in your device's local time or in UTC. Use **Previous week**, **Today** and **Next week** to move. **Week** shows a column per day; **Agenda** lists the same slots by day and is the default on a narrow screen. A rule that fires more than four times in a day shows as one entry with its count. Select a slot to see its rule, agent, instructions, recurrence, next slots and the last outcome the daemon observed, with its chat. Task blocked, paused and unschedulable rules are listed under **Not on the clock**.
+
+While you edit a rule's cron (or its interval in **File**), its card lists the next three slots of the unsaved draft, labelled as a draft. Discarding the draft or leaving it unsaved never changes the Schedule, starts an agent or changes past results. A trigger that cannot be scheduled gets the reason instead of dates. The slots come from the same code the daemon fires by, but they are predictions: the daemon does not catch up a missed minute, and an interval's first slot after Save is the first one after the save.
+
 ACP task workers are not automation agents. An ACP profile can negotiate a session and still lack the isolated role policy, verified activation receipts, retirement, or budget controls a rule needs. Corral refuses that profile rather than starting a worker or a Pi chat in its place. Selecting an agent's native `auto` mode does not change this restriction.
 
 For example, use one agent to triage blockers as they happen and review the board each weekday. The two rules use separate named chats and do not consume coding slots. Their saved entries in the merged config set look like this:

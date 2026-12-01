@@ -42,12 +42,16 @@ impl IntervalSchedule {
 
     /// First representable scheduled slot strictly after the supplied UTC minute.
     pub fn next_after(self, utc_minute: i64) -> Option<Timestamp> {
-        let minute = if utc_minute < self.anchor_minute {
-            self.anchor_minute
+        Timestamp::from_second(self.next_minute_after(utc_minute)?.checked_mul(60)?).ok()
+    }
+
+    /// First scheduled Unix minute strictly after the supplied one.
+    pub fn next_minute_after(self, utc_minute: i64) -> Option<i64> {
+        if utc_minute < self.anchor_minute {
+            Some(self.anchor_minute)
         } else {
             self.slot_at_or_before(utc_minute)?
-                .checked_add(self.every_minutes)?
-        };
-        Timestamp::from_second(minute.checked_mul(60)?).ok()
+                .checked_add(self.every_minutes)
+        }
     }
 }

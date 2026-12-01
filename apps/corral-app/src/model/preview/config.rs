@@ -94,6 +94,31 @@ strategy = "prefer_child"
 [configs.scout]
 extends = "coding"
 mcp = []                     # no MCP server
+
+# Sample automation: the preview never starts an agent.
+[automation.agents.triage]
+profile = "pi"
+instructions = "Read each blocked task's history and comment with the next concrete action."
+
+[automation.rules.on-block]
+agent = "triage"
+event = "blocked"
+enabled = true
+
+[automation.rules.weekday-review]
+agent = "triage"
+cron = "0 9 * * 1-5"
+enabled = true
+
+[automation.rules.monday-plan]
+agent = "triage"
+cron = "0 9 * * 1"
+enabled = true
+
+[automation.rules.board-sweep]
+agent = "triage"
+cron = "*/30 * * * *"
+enabled = true
 "#;
 
 const PROJECTS: &str = r#"
