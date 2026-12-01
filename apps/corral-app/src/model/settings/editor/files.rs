@@ -152,7 +152,7 @@ impl Editor {
             Edit::RemoveEntry(part, name) => key(&[part.root().unwrap_or_default(), name]),
             Edit::Rules(_) => key(&["routing"]),
             Edit::Route(name, _) => key(&["configs", name, "delegation"]),
-            Edit::Automation(_) => key(&["automation"]),
+            Edit::Automation(change) => change.scope().0,
         };
         self.holder(&path)
     }
@@ -212,5 +212,73 @@ impl State {
     pub fn show_file(&mut self, name: String) -> Vec<Effect> {
         self.config.file = (name != MAIN).then_some(name);
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::settings::automation::{self, Change};
+
+    const RULE: &str = "[automation.agents.ops]\nprofile = 'pi'\ninstructions = 'Look'\n[automation.rules.sweep]\nagent = 'ops'\nenabled = true\ninterval = { every_hours = 48, anchor = \"2026-02-27T09:00:00Z\" }\n";
+    const INTERVAL: &str = "interval = { every_hours = 48, anchor = \"2026-02-27T09:00:00Z\" }";
+
+    fn editor(main: &str, fragment: Option<&str>) -> Editor {
+        Editor {
+            saved: Some(main.to_owned()),
+            draft: main.to_owned(),
+            files: fragment
+                .map(|text| SetFile {
+                    name: "automation.toml".into(),
+                    saved: text.to_owned(),
+                    draft: text.to_owned(),
+                })
+                .into_iter()
+                .collect(),
+            ..Editor::default()
+        }
+    }
+
+    #[test]
+    fn a_rule_edit_preserves_its_interval_and_a_trigger_rewrite_is_ignored() {
+        let mut editor = editor(RULE, None);
+        editor
+            .apply(&Edit::Automation(Change::Trigger("sweep".into(), true)))
+            .unwrap();
+        assert_eq!(editor.draft, RULE);
+        let enabled = automation::path("rules", "sweep", "enabled");
+        editor.apply(&Edit::Switch(enabled, Some(false))).unwrap();
+        assert!(editor.draft.contains(INTERVAL), "{}", editor.draft);
+        assert!(editor.draft.contains("enabled = false"));
+    }
+
+    #[test]
+    fn a_fragments_interval_is_kept_and_guarded_beside_the_main_files_cron() {
+        let main = "[automation.agents.ops]\nprofile = 'pi'\ninstructions = 'Look'\n[automation.rules.sweep]\nagent = 'ops'\ncron = '0 9 * * 1-5'\n";
+        let fragment = format!("[automation.rules.sweep]\n{INTERVAL}\n");
+        let mut editor = editor(main, Some(&fragment));
+        editor
+            .apply(&Edit::Automation(Change::Trigger("sweep".into(), false)))
+            .unwrap();
+        assert_eq!(
+            (editor.draft.as_str(), editor.files[0].draft.as_str()),
+            (main, fragment.as_str())
+        );
+        let enabled = automation::path("rules", "sweep", "enabled");
+        editor.apply(&Edit::Switch(enabled, Some(true))).unwrap();
+        assert!(editor.files[0].draft.contains(INTERVAL));
+        let doc = document::parse(&editor.view()).unwrap();
+        assert!(automation::has_interval(&doc, "sweep"));
+        assert!(automation::interval_problem(&doc, "sweep").is_some());
+    }
+
+    #[test]
+    fn an_automation_change_goes_to_the_file_holding_the_rule() {
+        let main = "[workspace]\nname = 'x'\n";
+        let fragment = "[automation.rules.sweep]\nagent = 'ops'\n";
+        let editor = editor(main, Some(fragment));
+        let at = |change| editor.target(&Edit::Automation(change));
+        assert_eq!(at(Change::Trigger("sweep".into(), true)), Some(0));
+        assert_eq!(at(Change::Remove("rules", "sweep".into())), Some(0));
     }
 }

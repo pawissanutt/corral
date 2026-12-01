@@ -11,11 +11,13 @@ fn owner_device_decides_one_exact_revision_without_leaking_the_review_to_the_cli
     fs::write(&path, original).unwrap();
     let socket = fixture.unix_server();
     let mut cli = Client::connect(&socket);
+    // A far-future anchor keeps the promised first slot independent of test wall-clock timing.
+    let anchor = "2090-02-27T09:00:00Z";
     let request = json!({"submission":"fixture-1", "change_set":{"version":1, "edits":[
         {"field":"limits.running", "value":5},
         {"field":"automation.agents", "id":"scout", "profile":"pi", "instructions":"Review only the approved checkout."},
         {"field":"automation.rules", "id":"scout", "agent":"scout", "enabled":true,
-         "trigger":{"kind":"utc_cron", "expression":"0 9 * * *"}}
+         "trigger":{"kind":"utc_interval", "every_hours":48, "anchor":anchor}}
     ]}});
     let status_json = cli.call(cfg::CONFIG_CHANGE_PREPARE, &request).unwrap();
     let status_text = status_json.to_string();
@@ -23,6 +25,7 @@ fn owner_device_decides_one_exact_revision_without_leaking_the_review_to_the_cli
     assert_eq!(pending.state, ProposalState::Pending);
     assert!(!status_text.contains("approved checkout"));
     assert!(!status_text.contains("unrelated private text"));
+    assert!(!status_text.contains(anchor));
     assert_eq!(
         cli.ok::<ProposalStatus>(cfg::CONFIG_CHANGE_PREPARE, &request),
         pending
@@ -48,6 +51,13 @@ fn owner_device_decides_one_exact_revision_without_leaking_the_review_to_the_cli
     );
     let review: ProposalReview = owner.ok(cfg::CONFIG_CHANGE_REVIEW, &target);
     assert_eq!(review.status, pending);
+    let first_slot = |review: &ProposalReview| {
+        review.preview.diff.iter().find_map(|change| match change {
+            cfg::ChangeDiff::CreateRule { next_run_utc, .. } => next_run_utc.clone(),
+            _ => None,
+        })
+    };
+    assert_eq!(first_slot(&review).as_deref(), Some(anchor));
     let review_text = serde_json::to_string(&review).unwrap();
     assert!(review_text.contains("Review only the approved checkout."));
     assert!(!review_text.contains("unrelated private text"));
@@ -67,6 +77,9 @@ fn owner_device_decides_one_exact_revision_without_leaking_the_review_to_the_cli
         saved.saved_revision.as_deref(),
         Some(review.candidate_revision.as_str())
     );
+    let saved_review: ProposalReview = owner.ok(cfg::CONFIG_CHANGE_REVIEW, &target);
+    assert_eq!(saved_review.status, saved);
+    assert_eq!(first_slot(&saved_review).as_deref(), Some(anchor));
     let changed = fs::read_to_string(&path).unwrap();
     assert!(changed.starts_with(&original.replace("running = 4", "running = 5")));
     let manifest = state.join("automation/.activation-pending");

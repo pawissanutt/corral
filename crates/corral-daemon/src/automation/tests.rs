@@ -1,6 +1,6 @@
 use super::*;
 use corral_engine::{
-    config::automation::{AgentSpec, Rule},
+    config::automation::{AgentSpec, Interval, Rule},
     events::NewEvent,
 };
 use corral_types::Actor;
@@ -30,6 +30,7 @@ impl Fixture {
                 agent: "agent".into(),
                 event: cron.is_none().then(|| "blocked".into()),
                 cron: cron.map(str::to_owned),
+                interval: None,
             },
         );
         Self { dir, store, config }
@@ -190,7 +191,7 @@ fn unchecked_acp_override_cannot_stage_or_fire_and_does_not_replace_an_unknown_c
     // A would-be delivery (including any prompt or admission grant) is unreachable.
     let error = pass(&lock, &f.store, &config, None, || now, &mut forbidden).unwrap_err();
     assert_eq!(error.to_string(), reason);
-    let status = &health(f.dir.path(), &config).unwrap()["rule"];
+    let status = &health(f.dir.path(), &config, None, now).unwrap()["rule"];
     assert_eq!(status.outcome.as_deref(), Some("blocked"));
     assert_eq!(status.error.as_deref(), Some(reason.as_str()));
     assert!(status.last_at.is_none() && status.chat.is_none());
@@ -204,7 +205,7 @@ fn unchecked_acp_override_cannot_stage_or_fire_and_does_not_replace_an_unknown_c
         ..f
     };
     assert_eq!(
-        health(f.dir.path(), &f.config).unwrap()["rule"]
+        health(f.dir.path(), &f.config, None, now).unwrap()["rule"]
             .outcome
             .as_deref(),
         Some("delivery unknown")
@@ -252,7 +253,7 @@ fn claim_precedes_delivery_and_restart_never_retries() {
     assert_eq!(result.unwrap_err().downcast_ref::<u8>(), Some(&42));
     assert!(!f.tick(2, forbidden));
     assert_eq!(
-        health(f.dir.path(), &f.config).unwrap()["rule"]
+        health(f.dir.path(), &f.config, None, Timestamp::UNIX_EPOCH).unwrap()["rule"]
             .outcome
             .as_deref(),
         Some("delivery unknown")
@@ -277,12 +278,13 @@ fn failed_attempt_and_skips_survive_rollback() {
     assert_eq!(r.last_skip, Some(format!("event:{second}")));
     f.event(EventKind::Blocked);
     assert!(f.tick(4, forbidden));
-    let status = health(f.dir.path(), &f.config).unwrap();
+    let statuses = health(f.dir.path(), &f.config, None, Timestamp::UNIX_EPOCH).unwrap();
+    let status = &statuses["rule"];
     assert_eq!(
-        status["rule"].outcome.as_deref(),
+        status.outcome.as_deref(),
         Some("failed · 2 rate-limited matches")
     );
-    assert_eq!(status["rule"].error.as_deref(), Some("offline"));
+    assert_eq!(status.error.as_deref(), Some("offline"));
     let r = f.record();
     assert_eq!(r.skipped, 2);
     assert_eq!(r.health.error.as_deref(), Some("offline"));
@@ -325,6 +327,115 @@ fn cron_misses_downtime_and_rebaselines_on_changes() {
     f.config.automation.rules.clear();
     assert!(f.tick(11, forbidden));
     assert!(!f.dir.path().join("automation/rule.json").exists());
+}
+
+#[test]
+fn anchored_interval_matches_the_preview_without_daily_wakes_or_catch_up() {
+    let mut f = Fixture::new(Some("0 9 * * *"));
+    let rule = f.config.automation.rules.get_mut("rule").unwrap();
+    rule.cron = None;
+    rule.interval = Some(Interval {
+        every_hours: 48,
+        anchor: "2026-02-25T09:00:00Z".into(),
+    });
+    let at = |utc: &str| utc.parse::<Timestamp>().unwrap();
+    let minute = |utc| at(utc).as_second().div_euclid(60);
+    let next = |f: &Fixture, utc, digest| {
+        health(f.dir.path(), &f.config, digest, at(utc)).unwrap()["rule"]
+            .next_run_utc
+            .clone()
+    };
+    assert!(!f.tick(minute("2026-02-23T08:59:00Z"), forbidden));
+    assert!(!f.tick(minute("2026-02-23T09:00:00Z"), forbidden)); // not before anchor
+    for (before, slot, outcome) in [
+        ("2026-02-24T09:00:00Z", "2026-02-25T09:00:00Z", "sent"),
+        ("2026-02-26T09:00:00Z", "2026-02-27T09:00:00Z", "skipped"),
+        ("2026-02-28T09:00:00Z", "2026-03-01T09:00:00Z", "sent"),
+    ] {
+        assert!(!f.tick(minute(before), forbidden));
+        assert_eq!(next(&f, before, None).as_deref(), Some(slot));
+        assert!(f.tick(minute(slot), |_, _, _, _, text| {
+            let data: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_eq!(data["trigger"], "interval");
+            assert_eq!(data["utc_minute"], minute(slot));
+            assert_eq!(
+                f.record().claim.as_deref(),
+                Some(format!("interval:{}", minute(slot)).as_str())
+            );
+            Delivery {
+                outcome: outcome.into(),
+                error: (outcome == "skipped").then(|| "waiting for owner".into()),
+                chat: None,
+            }
+        }));
+        f.store = Store::open(&f.dir.path().join("test.db")).unwrap();
+        assert!(!f.tick(minute(slot), forbidden));
+    }
+    // No daemon pass during the March 3 slot; restarting just after it does not replay it.
+    assert!(!f.tick(minute("2026-03-03T09:01:00Z"), forbidden));
+    // Once observed as elapsed, the slot stays spent even on clock rollback.
+    assert!(!f.tick(minute("2026-03-03T09:00:00Z"), forbidden));
+    assert_eq!(
+        next(&f, "2026-03-03T08:59:00Z", None).as_deref(),
+        Some("2026-03-05T09:00:00Z")
+    );
+
+    let lock = fence(f.dir.path()).unwrap();
+    let now = at("2026-03-05T09:00:00Z");
+    let before = at("2026-03-05T08:59:00Z");
+    f.config.automation.rules.get_mut("rule").unwrap().enabled = false;
+    stage(&lock, [0; 32], [1; 32], &f.config, 0, before).unwrap();
+    let paused = activation::load(&lock, [1; 32]).unwrap().unwrap();
+    assert!(next(&f, "2026-03-05T09:00:00Z", Some([1; 32])).is_none());
+    assert!(
+        !pass(
+            &lock,
+            &f.store,
+            &f.config,
+            Some(&paused),
+            || now,
+            &mut forbidden
+        )
+        .unwrap()
+    );
+    // Re-enable after a rollback; observing the disabled slot consumed it.
+    f.config.automation.rules.get_mut("rule").unwrap().enabled = true;
+    stage(&lock, [1; 32], [2; 32], &f.config, 0, before).unwrap();
+    assert_eq!(
+        saved_activation_minutes(f.dir.path(), [2; 32]).unwrap()["rule"],
+        now.as_second().div_euclid(60)
+    );
+    assert_eq!(
+        next(&f, "2026-03-05T08:59:00Z", Some([2; 32])).as_deref(),
+        Some("2026-03-07T09:00:00Z")
+    );
+    let manifest = activation::load(&lock, [2; 32]).unwrap().unwrap();
+    assert!(
+        !pass(
+            &lock,
+            &f.store,
+            &f.config,
+            Some(&manifest),
+            || now,
+            &mut forbidden
+        )
+        .unwrap()
+    );
+    assert!(
+        pass(
+            &lock,
+            &f.store,
+            &f.config,
+            Some(&manifest),
+            || at("2026-03-07T09:00:00Z"),
+            &mut |_, _, _, _, _| Delivery {
+                outcome: "sent".into(),
+                error: None,
+                chat: None,
+            }
+        )
+        .unwrap()
+    );
 }
 
 #[test]

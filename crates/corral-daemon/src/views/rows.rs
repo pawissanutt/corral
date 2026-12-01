@@ -18,6 +18,7 @@ use corral_protocol::{
     subscription::{BoardCursor, Topic},
 };
 use corral_types::{GateAttempt, GateAttemptState, SystemRow, WorkerRoutePreview};
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::state::Shared;
@@ -299,7 +300,11 @@ fn settings(shared: &Shared) -> Result<Rows> {
                 object(&parsed)?,
                 None,
                 extensions(shared, &parsed),
-                automations(shared, &parsed),
+                automations(
+                    shared,
+                    &parsed,
+                    crate::config::document_fingerprint(&document)?,
+                ),
                 crate::assistant::configured_in(&parsed, &files)
                     .unwrap_or(false)
                     .then(|| crate::assistant::default_profile(shared, &parsed).to_owned()),
@@ -352,9 +357,9 @@ fn settings(shared: &Shared) -> Result<Rows> {
     Ok(Rows::Settings(vec![row]))
 }
 
-fn automations(shared: &Shared, config: &Config) -> Vec<AutomationHealth> {
+fn automations(shared: &Shared, config: &Config, digest: [u8; 32]) -> Vec<AutomationHealth> {
     let state_dir = shared.root().join(crate::STATE_DIR);
-    match crate::automation::health(&state_dir, config) {
+    match crate::automation::health(&state_dir, config, Some(digest), Timestamp::now()) {
         Ok(health) => health
             .into_iter()
             .map(|(rule, health)| AutomationHealth {
@@ -363,6 +368,7 @@ fn automations(shared: &Shared, config: &Config) -> Vec<AutomationHealth> {
                 outcome: health.outcome,
                 error: health.error,
                 chat: health.chat,
+                next_run_utc: health.next_run_utc,
             })
             .collect(),
         // A read failure must not expose paths or state-file contents, or fail Settings.
@@ -376,6 +382,7 @@ fn automations(shared: &Shared, config: &Config) -> Vec<AutomationHealth> {
                 outcome: None,
                 error: Some("automation health unavailable".into()),
                 chat: None,
+                next_run_utc: None,
             })
             .collect(),
     }

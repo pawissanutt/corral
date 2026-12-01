@@ -1020,6 +1020,13 @@
               "null"
             ]
           },
+          "next_run_utc": {
+            "description": "Next scheduled UTC slot for an enabled interval rule, not a delivery promise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "outcome": {
             "type": [
               "string",
@@ -1065,6 +1072,33 @@
             "required": [
               "kind",
               "expression"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A fixed interval in hours, starting at a UTC minute, with no historical catch-up.",
+            "properties": {
+              "anchor": {
+                "description": "UTC minute in the exact form YYYY-MM-DDTHH:MM:00Z.",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:00Z$",
+                "type": "string"
+              },
+              "every_hours": {
+                "format": "uint32",
+                "maximum": 4294967295,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "utc_interval",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "every_hours",
+              "anchor"
             ],
             "type": "object"
           }
@@ -2261,7 +2295,7 @@
         "type": "object"
       },
       "ChangeDiff": {
-        "description": "The exact authored changes; an automation create has no previous entry.",
+        "description": "The authored changes and any owner review estimate; an automation create has no previous entry.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -2335,6 +2369,13 @@
               "kind": {
                 "const": "create_rule",
                 "type": "string"
+              },
+              "next_run_utc": {
+                "description": "For an enabled interval rule: while pending, the first nominal slot after\nthe review minute if saved now; once saved, the first nominal slot after\nthe recorded activation baseline, which may be in the past. Not a launch guarantee.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "trigger": {
                 "$ref": "#/components/schemas/AutomationTrigger"

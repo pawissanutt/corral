@@ -7,7 +7,7 @@ A change set is a reviewable proposal, not permission to write `.corral-next/`. 
 - `config.change_catalog` (`{}`) lists the supported fields, operations, and limits. Version 1 accepts 1–16 edits, up to 24 KiB of compact JSON in the edit array.
 - `config.change_prepare` accepts `{ "submission": "<client token>", "change_set": { "version": 1, "edits": [...] } }`. Keep the same token (1–80 ASCII letters, digits, hyphens or underscores) when retrying the same typed submission. Use a new token for a new preview. The returned ID, state, expiry, and optional saved revision contain no config contents.
 - `config.change_status` accepts `{ "id": "<proposal ID>" }` and returns the same status shape. IDs and submission tokens are scoped to the daemon's workspace. Pending proposals expire after one hour. A workspace can retain up to 16 active and 128 total proposals; completed outcomes and submission tokens are retained for seven days past the original expiry.
-- `config.change_review` takes the ID and returns the immutable, sanitized diff, base and candidate revisions, and effects to an authenticated owner device. It includes the full proposed automation instructions. Render them as text, not commands or enforced permissions. Do not feed the review into an assistant transcript.
+- `config.change_review` takes the ID and returns the sanitized diff, base and candidate revisions, and effects to an authenticated owner device. It includes the full proposed automation instructions. Render them as text, not commands or enforced permissions. Do not feed the review into an assistant transcript. An enabled interval rule can include `next_run_utc`: on a pending review this is the first scheduled slot if activated in the current UTC minute; on a saved review it is the first slot after the recorded activation boundary. Neither is a delivery promise, and only the owner review carries it.
 
 Example edit array (illustrative only; it does not install or enable a rule):
 
@@ -15,11 +15,11 @@ Example edit array (illustrative only; it does not install or enable a rule):
 [
   {"field":"limits.running","value":5},
   {"field":"automation.agents","id":"scout","profile":"pi","instructions":"Report dependency changes for the specified checkout."},
-  {"field":"automation.rules","id":"scout","agent":"scout","enabled":false,"trigger":{"kind":"utc_cron","expression":"0 9 * * 1"}}
+  {"field":"automation.rules","id":"scout","agent":"scout","enabled":false,"trigger":{"kind":"utc_interval","every_hours":48,"anchor":"2026-02-27T09:00:00Z"}}
 ]
 ```
 
-An explicit `null` removes the saved `limits.running` override (the inherited default is 4). A new rule can use `{"kind":"blocked"}` instead of cron and must name an agent created in the same proposal. Agent and rule IDs are create-only, not upserts. A mixed edit goes into one TOML file so publication is atomic: use the file that owns an existing `limits.running` override, or the main file otherwise. Unsupported layouts, invalid workspace configuration, and edits outside the catalog require separate owner action. Preparation runs validation only; it does not save configuration, start a rule, or nudge sync.
+An explicit `null` removes the saved `limits.running` override (the inherited default is 4). A new rule must name an agent created in the same proposal and use exactly one trigger: `utc_interval` as above, `{"kind":"utc_cron","expression":"0 9 * * 1"}`, or `{"kind":"blocked"}`. See [Automating board work](automations.md) for timing and validation. Agent and rule IDs are create-only, not upserts. A mixed edit goes into one TOML file so publication is atomic: use the file that owns an existing `limits.running` override, or the main file otherwise. Unsupported layouts, invalid workspace configuration, and edits outside the catalog require separate owner action. Preparation runs validation only; it does not save configuration, start a rule, or nudge sync.
 
 ## Owner decision and recovery
 

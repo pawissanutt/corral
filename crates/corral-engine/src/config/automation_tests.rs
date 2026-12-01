@@ -15,6 +15,10 @@ enabled = true
 [automation.rules.daily_digest]
 agent = "triage"
 cron = "30 9 * * 1-5"
+
+[automation.rules.forty-eight-hours]
+agent = "triage"
+interval = { every_hours = 48, anchor = "2026-02-27T09:00:00Z" }
 "#;
 
 #[test]
@@ -27,11 +31,48 @@ fn defaults_and_example_round_trip() {
     let config = Config::check(root, EXAMPLE).unwrap();
     assert!(config.automation.rules["on-blocked"].enabled);
     assert!(!config.automation.rules["daily_digest"].enabled);
+    assert_eq!(
+        config.automation.rules["forty-eight-hours"]
+            .interval
+            .as_ref()
+            .unwrap()
+            .every_hours,
+        48
+    );
+    // The daemon hashes these bytes for the durable activation fence. New
+    // trigger support must not rebaseline unchanged, already-saved rules.
+    assert_eq!(
+        serde_json::to_string(&config.automation.rules["on-blocked"]).unwrap(),
+        r#"{"agent":"triage","enabled":true,"event":"blocked","cron":null}"#,
+    );
     let encoded = toml::to_string(&config).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("corral.toml");
     std::fs::write(&path, encoded).unwrap();
     assert_eq!(Config::load(&path).unwrap().automation, config.automation);
+}
+
+#[test]
+fn interval_rejects_ambiguous_or_unsupported_schedules() {
+    let original = r#"interval = { every_hours = 48, anchor = "2026-02-27T09:00:00Z" }"#;
+    for replacement in [
+        original.replace("48", "0"),
+        original.replace("48", "-1"),
+        original.replace("48", "1.5"),
+        original.replace("every_hours", "every_days"),
+        original.replace("2026-02-27", "2026-02-29"),
+        original.replace("00Z", "01Z"),
+        original.replace("00Z", "00+00:00"),
+        original.replace("T09", " 09"),
+        original.replace("Z\"", "Z \""),
+        format!("{original}\ncron = '0 9 * * *'"),
+        format!("{original}\nevent = 'blocked'"),
+    ] {
+        assert!(
+            Config::check(Path::new("."), &EXAMPLE.replace(original, &replacement)).is_err(),
+            "accepted {replacement}",
+        );
+    }
 }
 
 const ACP_PROFILE: &str = r#"

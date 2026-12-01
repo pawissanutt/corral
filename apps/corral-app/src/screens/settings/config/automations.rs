@@ -17,6 +17,14 @@ fn cell(app: AppState, words: impl Into<SharedString>, ink: Token, strong: bool)
     super::super::parts::cell(app, words, ink, strong).into_element()
 }
 
+/// Which trigger the form can edit; an interval is shown but only File changes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trigger {
+    Event,
+    Cron,
+    Interval,
+}
+
 pub fn part(app: AppState, live: Memo<Live>) -> AnyElement {
     let shape = computed(move || {
         app.settings.with(|state| {
@@ -26,11 +34,18 @@ pub fn part(app: AppState, live: Memo<Live>) -> AnyElement {
                 let rules = automation::names(&doc, "rules")
                     .into_iter()
                     .map(|id| {
-                        let cron = document::get(&doc, &automation::path("rules", &id, "cron"))
+                        let trigger = if automation::has_interval(&doc, &id) {
+                            Trigger::Interval
+                        } else if document::get(&doc, &automation::path("rules", &id, "cron"))
                             .is_some()
                             || document::get(&doc, &automation::path("rules", &id, "event"))
-                                .is_none();
-                        (id, cron)
+                                .is_none()
+                        {
+                            Trigger::Cron
+                        } else {
+                            Trigger::Event
+                        };
+                        (id, trigger)
                     })
                     .collect::<Vec<_>>();
                 (agents, profiles, rules)
@@ -107,8 +122,8 @@ pub fn part(app: AppState, live: Memo<Live>) -> AnyElement {
                     Some(agent.clone()),
                 ));
             }
-            for (id, cron) in rules {
-                parts.push(rule(app, id, cron, &agents, editable, live));
+            for (id, trigger) in rules {
+                parts.push(rule(app, id, trigger, &agents, editable, live));
             }
             view()
                 .test_id("config-automations")
@@ -230,11 +245,12 @@ fn picker(
 fn rule(
     app: AppState,
     id: String,
-    cron: bool,
+    trigger: Trigger,
     agents: &[String],
     editable: bool,
     live: Memo<Live>,
 ) -> AnyElement {
+    let cron = trigger == Trigger::Cron;
     let summary_id = id.clone();
     let summary = computed(move || {
         app.settings.with(|state| {
@@ -252,8 +268,11 @@ fn rule(
         .into_element(),
         health(app, id.clone()),
     ];
+    if trigger == Trigger::Interval {
+        parts.push(interval(app, id.clone()));
+    }
     if editable {
-        let trigger = [
+        let buttons = [
             (false, "Task blocked", "blocked"),
             (true, "Cron (UTC)", "cron"),
         ]
@@ -277,16 +296,18 @@ fn rule(
                 },
             )
         });
-        parts.push(row(
-            app,
-            "Trigger",
-            view()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(6.0))
-                .children(trigger)
-                .into_element(),
-        ));
+        if trigger != Trigger::Interval {
+            parts.push(row(
+                app,
+                "Trigger",
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(6.0))
+                    .children(buttons)
+                    .into_element(),
+            ));
+        }
         if cron {
             parts.push(field(
                 app,
@@ -330,26 +351,60 @@ fn rule(
         .into_element()
 }
 
+/// An interval trigger, read only: what the file says, what is wrong with it, and where to change
+/// it. The form offers no rewrite of it.
+fn interval(app: AppState, id: String) -> AnyElement {
+    let test_id = format!("config-automation-interval-{id}");
+    let problem = computed(move || {
+        app.settings.with(|state| {
+            document::parse(&state.config.view())
+                .ok()
+                .and_then(|doc| automation::interval_problem(&doc, &id))
+        })
+    });
+    dynamic(move || {
+        let problem = problem.get();
+        untracked(|| {
+            let mut lines = vec![cell(app, automation::INTERVAL_HELP, Token::Ink3, false)];
+            if let Some(problem) = problem {
+                lines.push(cell(app, problem, Token::Fail, false));
+            }
+            view().test_id(&test_id).children(lines).into_element()
+        })
+    })
+    .into_element()
+}
+
 fn health(app: AppState, id: String) -> AnyElement {
+    let rule = id.clone();
     let observed = computed(move || {
         app.feed.with(|feed| {
             feed.settings
                 .as_ref()?
                 .automations
                 .iter()
-                .find(|health| health.rule == id)
+                .find(|health| health.rule == rule)
                 .cloned()
+        })
+    });
+    // Only the saved rule has a next slot: the editor says whether the draft still matches it.
+    let next = computed(move || {
+        app.settings.with(|state| {
+            app.feed
+                .with(|feed| automation::next_run(&state.config, feed, &id))
         })
     });
     dynamic(move || {
         let report = observed.get();
+        let next = next.get();
         untracked(move || {
             let Some(report) = report else {
                 return cell(app, "Not observed yet", Token::Ink3, false);
             };
-            let mut lines = report
-                .last_at
+            let mut lines = next
+                .map(|at| format!("Next run {at}"))
                 .into_iter()
+                .chain(report.last_at)
                 .chain(report.outcome)
                 .map(|line| cell(app, line, Token::Ink2, false))
                 .collect::<Vec<_>>();

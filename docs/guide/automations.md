@@ -1,6 +1,6 @@
 # Automating board work
 
-In **Settings → Configuration → Automations**, create an agent with a Pi profile and instructions, then add a rule that names it. Choose **Task blocked** to react to a new block, or **Cron (UTC)** to run on a schedule. Enable the rule and save the draft. Rules are workspace-wide and off by default. Preview edits a sample file; it never starts an agent.
+In **Settings → Configuration → Automations**, create an agent with a Pi profile and instructions, then add a rule that names it. Choose **Task blocked** to react to a new block, or **Cron (UTC)** to run on a calendar schedule. For a fixed interval use the **File** tab to set the trigger; Automations shows the interval and the next scheduled UTC slot for a saved, enabled rule. Enable the rule and save the draft. Rules are workspace-wide and off by default. Preview edits a sample file; it never starts an agent.
 
 ACP task workers are not automation agents. An ACP profile can negotiate a session and still lack the isolated role policy, verified activation receipts, retirement, or budget controls a rule needs. Corral refuses that profile rather than starting a worker or a Pi chat in its place. Selecting an agent's native `auto` mode does not change this restriction.
 
@@ -26,8 +26,21 @@ The agent uses the named profile and its config, not workspace-wide Pi settings.
 
 **Authority.** Saving an enabled rule authorizes its agent to act on the board under the interactive assistant's usual permissions. Be specific about what it should do. The host binds the saved instructions to automated turns for that rule; a block reason is data, not a new instruction or approval. Normal refusals, owner questions and approval checks still apply.
 
-**Timing.** Cron has five numeric fields: minute, hour, day of month, month, weekday. Use `*`, comma lists, ranges or steps; Sunday is `0` or `7`. If both day fields are restricted, either can match. The example fires at 09:00 UTC Monday through Friday. Missed cron minutes are not replayed. A blocked rule uses committed block events, not the current list of blocked tasks. Creating, enabling or editing a rule starts it from the current board and minute, not from history. Use the app's Save to make this boundary precise. For hand edits, the daemon uses the board head when it observes the changed file; it cannot detect a pause and re-enable made entirely between observations.
+**Timing.** Set exactly one of `event`, `cron` or `interval` per rule. Cron has five numeric fields: minute, hour, day of month, month, weekday. Use `*`, comma lists, ranges or steps; Sunday is `0` or `7`. If both day fields are restricted, either can match. The example fires at 09:00 UTC Monday through Friday. A blocked rule uses committed block events, not the current list of blocked tasks.
 
-**Delivery.** Open the rule's chat from its last result in Settings. `sent` means the host accepted the input, not that the agent completed the work. Busy, paused or waiting chats skip inputs instead of queuing them. Each rule can try once per UTC minute; additional matches are skipped. If a submission was interrupted and the daemon cannot tell whether it arrived, it reports `delivery unknown` and does not retry. Inspect the chat and board before taking action yourself.
+**Fixed intervals.** This example is disabled and does not run anything:
+
+```toml
+[automation.rules.two-day-review]
+agent = "triage"
+interval = { every_hours = 48, anchor = "2026-02-27T09:00:00Z" }
+enabled = false
+```
+
+`every_hours` is a positive whole number (at most 4,294,967,295). `anchor` is a quoted UTC time in `YYYY-MM-DDTHH:MM:00Z` form; offsets, local times and seconds other than `00` are not supported. The anchor is the earliest possible slot. From it, 48-hour slots fall on February 27, March 1, March 3 and so on, at 09:00 UTC. They do not reset at month boundaries or shift with local daylight saving time.
+
+On Save, creating, editing or re-enabling a rule sets an activation boundary at the board head and UTC minute recorded just before config publication. An interval's first eligible slot is strictly after that boundary (the anchor itself if still in the future), and it can run only once the save succeeds. Disabling skips slots; re-enabling does not move the anchor. For hand edits, the daemon uses the board head and minute when it observes the file; it cannot detect a pause and re-enable made entirely between observations. Cron and interval rules are eligible only during their scheduled UTC minute: if the daemon misses the minute, including during downtime, it does not catch up. Interval slots the daemon has observed as disabled or elapsed are not replayed if the clock moves backward.
+
+**Delivery.** Open the rule's chat from its last result in Settings. `sent` means the host accepted the input, not that the agent completed the work. Busy, paused or waiting chats skip inputs instead of queuing them. That slot is spent; the next scheduled slot keeps its original time. Each rule can try once per UTC minute, including across restarts; additional matches are skipped. A next-run time is a scheduled slot, not a guarantee of delivery. If a submission was interrupted and the daemon cannot tell whether it arrived, it reports `delivery unknown` and does not retry. Inspect the chat and board before taking action yourself.
 
 **Stopping.** Disable the rule and save to stop future firings; this does not cancel work already underway. Terminating a chat keeps it stopped until owner intervention. End a chat to let the next firing start a replacement; if its policy changed while manually stopped, end the old chat rather than relaunching it with stale instructions. Remove or reassign a rule before deleting its agent.

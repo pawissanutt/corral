@@ -82,13 +82,30 @@ pub(super) fn validate(change_set: &ChangeSet) -> Result<()> {
                     rules.insert(id.as_str()),
                     "invalid: edit {n} repeats a proposed rule ID"
                 );
-                if let AutomationTrigger::UtcCron { expression } = trigger {
-                    ensure!(
-                        expression.len() <= MAX_CRON_BYTES
-                            && expression.bytes().all(|byte| matches!(byte, b' '..=b'~'))
-                            && automation::matches_minute(expression, 0).is_ok(),
-                        "invalid: edit {n} cron needs five numeric UTC fields and at most {MAX_CRON_BYTES} bytes"
-                    );
+                match trigger {
+                    AutomationTrigger::Blocked {} => {}
+                    AutomationTrigger::UtcCron { expression } => {
+                        ensure!(
+                            expression.len() <= MAX_CRON_BYTES
+                                && expression.bytes().all(|byte| matches!(byte, b' '..=b'~'))
+                                && automation::matches_minute(expression, 0).is_ok(),
+                            "invalid: edit {n} cron needs five numeric UTC fields and at most {MAX_CRON_BYTES} bytes"
+                        );
+                    }
+                    AutomationTrigger::UtcInterval {
+                        every_hours,
+                        anchor,
+                    } => {
+                        ensure!(
+                            (automation::Interval {
+                                every_hours: *every_hours,
+                                anchor: anchor.clone(),
+                            })
+                            .schedule()
+                            .is_ok(),
+                            "invalid: edit {n} needs positive every_hours and a UTC anchor as YYYY-MM-DDTHH:MM:00Z"
+                        );
+                    }
                 }
             }
         }
@@ -220,17 +237,27 @@ pub(super) fn build(
                     "invalid: edit {n} rule ID already exists; choose a new ID"
                 );
                 check_automation_layout(&doc, "rules")?;
-                let (key, value) = match trigger {
-                    AutomationTrigger::Blocked {} => ("event", "blocked"),
-                    AutomationTrigger::UtcCron { expression } => ("cron", expression.as_str()),
+                let trigger_assignment = match trigger {
+                    AutomationTrigger::Blocked {} => {
+                        format!("event = {}", Value::from("blocked"))
+                    }
+                    AutomationTrigger::UtcCron { expression } => {
+                        format!("cron = {}", Value::from(expression.as_str()))
+                    }
+                    AutomationTrigger::UtcInterval {
+                        every_hours,
+                        anchor,
+                    } => format!(
+                        "interval = {{ every_hours = {every_hours}, anchor = {} }}",
+                        Value::from(anchor)
+                    ),
                 };
                 append_section(
                     &mut text,
                     newline,
                     &format!(
-                        "[automation.rules.{id}]{newline}agent = {}{newline}enabled = {enabled}{newline}{key} = {}{newline}",
-                        Value::from(agent),
-                        Value::from(value)
+                        "[automation.rules.{id}]{newline}agent = {}{newline}enabled = {enabled}{newline}{trigger_assignment}{newline}",
+                        Value::from(agent)
                     ),
                 );
                 rule_enabled |= enabled;
@@ -240,6 +267,7 @@ pub(super) fn build(
                     agent: agent.clone(),
                     enabled: *enabled,
                     trigger: trigger.clone(),
+                    next_run_utc: None,
                 });
             }
         }
@@ -271,6 +299,41 @@ pub(super) fn build(
         },
     };
     Ok((change, preview))
+}
+
+/// Enrich a copy for owner review without touching the persisted or approval-bound diff.
+pub(super) fn preview_for_review(
+    preview: &ChangePreview,
+    after_minute: impl Fn(&str) -> Option<i64>,
+) -> ChangePreview {
+    let mut preview = preview.clone();
+    for diff in &mut preview.diff {
+        let ChangeDiff::CreateRule {
+            id,
+            enabled: true,
+            trigger:
+                AutomationTrigger::UtcInterval {
+                    every_hours,
+                    anchor,
+                },
+            next_run_utc,
+            ..
+        } = diff
+        else {
+            continue;
+        };
+        *next_run_utc = after_minute(id).and_then(|minute| {
+            automation::Interval {
+                every_hours: *every_hours,
+                anchor: anchor.clone(),
+            }
+            .schedule()
+            .ok()?
+            .next_after(minute)
+            .map(|slot| slot.to_string())
+        });
+    }
+    preview
 }
 
 fn running_value(authored: Option<usize>) -> RunningValue {

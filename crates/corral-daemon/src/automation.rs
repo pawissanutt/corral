@@ -28,6 +28,9 @@ pub(crate) struct Health {
     pub(crate) last_at: Option<String>,
     pub(crate) error: Option<String>,
     pub(crate) chat: Option<String>,
+    // Derived for Settings, not persisted as a delivery outcome.
+    #[serde(skip)]
+    pub(crate) next_run_utc: Option<String>,
 }
 
 pub(super) struct Delivery {
@@ -44,7 +47,7 @@ struct Record {
     #[serde(default)]
     attempt_minute: Option<i64>,
     cursor: u64,
-    // Baseline/attempt high water; never rewind on clock rollback.
+    // Activation, attempt or elapsed interval high water; never rewind on clock rollback.
     minute: i64,
     claim: Option<String>,
     last_skip: Option<String>,
@@ -143,8 +146,26 @@ pub(crate) fn effective(config: &Config, id: &str) -> Result<String> {
 }
 
 /// Load only configured rule records, with atomic reads during a pass.
-pub(crate) fn health(state_dir: &Path, config: &Config) -> Result<BTreeMap<String, Health>> {
+pub(crate) fn health(
+    state_dir: &Path,
+    config: &Config,
+    digest: Option<[u8; 32]>,
+    now: Timestamp,
+) -> Result<BTreeMap<String, Health>> {
     let dir = state_dir.join("automation");
+    let manifest = match digest {
+        Some(digest)
+            if config
+                .automation
+                .rules
+                .values()
+                .any(|r| r.enabled && r.interval.is_some()) =>
+        {
+            activation::observe(&dir, digest)?
+        }
+        _ => None,
+    };
+    let minute = now.as_second().div_euclid(60);
     config
         .automation
         .rules
@@ -163,7 +184,22 @@ pub(crate) fn health(state_dir: &Path, config: &Config) -> Result<BTreeMap<Strin
                     },
                 ));
             }
-            let status = record(&dir.join(format!("{id}.json")))?
+            let record = record(&dir.join(format!("{id}.json")))?;
+            let next_run = if rule.enabled && rule.event.is_none() && rule.cron.is_none() {
+                rule.interval.as_ref().and_then(|interval| {
+                    let baseline = record
+                        .as_ref()
+                        .map_or(minute, |record| record.minute.max(minute));
+                    let baseline = manifest
+                        .as_ref()
+                        .and_then(|m| m.rules.get(id))
+                        .map_or(baseline, |activation| activation.minute.max(baseline));
+                    interval.schedule().ok()?.next_after(baseline)
+                })
+            } else {
+                None
+            };
+            let mut status = record
                 .map(|r| {
                     let mut health = r.health;
                     if r.skipped != 0 {
@@ -176,6 +212,7 @@ pub(crate) fn health(state_dir: &Path, config: &Config) -> Result<BTreeMap<Strin
                     health
                 })
                 .unwrap_or_default();
+            status.next_run_utc = next_run.map(|slot| slot.to_string());
             Ok((id.clone(), status))
         })
         .collect()
@@ -202,7 +239,7 @@ fn event_input(id: &str, event: &Event) -> String {
 }
 
 mod activation;
-pub(crate) use activation::{saved_generation, stage};
+pub(crate) use activation::{saved_activation_minutes, saved_generation, stage};
 
 pub(crate) struct Fence {
     dir: std::path::PathBuf,
@@ -325,7 +362,7 @@ fn pass(
                 continue;
             }
         }
-        if !rule.enabled {
+        if !rule.enabled && rule.interval.is_none() {
             continue;
         }
         let before = record.health.clone();
@@ -358,7 +395,12 @@ fn pass(
                 }
                 save(dir, &path, record)
             };
-        if rule.event.as_deref() == Some("blocked") && record.cursor < head {
+        if rule.enabled
+            && rule.event.as_deref() == Some("blocked")
+            && rule.cron.is_none()
+            && rule.interval.is_none()
+            && record.cursor < head
+        {
             for event in store.event_page(
                 None,
                 Some(record.cursor),
@@ -385,14 +427,33 @@ fn pass(
                 }
             }
             save(dir, &path, &record)?;
-        } else if let Some(expression) = &rule.cron {
+        } else if rule.event.is_none() && (rule.cron.is_some() || rule.interval.is_some()) {
             // Earlier admissions can block long enough to cross a UTC minute.
             let now = clock();
             let minute = now.as_second().div_euclid(60);
-            if minute > record.minute && matches_minute(expression, minute)? {
-                fire(&mut record, format!("cron:{minute}"), json!({
-                    "type": "automation_trigger_data", "rule": id, "trigger": "cron", "utc_minute": minute,
-                }).to_string(), now)?;
+            if minute > record.minute {
+                let trigger = match (&rule.cron, &rule.interval) {
+                    (Some(expression), None) if matches_minute(expression, minute)? => Some("cron"),
+                    (None, Some(interval)) => {
+                        match interval.schedule()?.slot_at_or_before(minute) {
+                            Some(slot) if rule.enabled && slot == minute => Some("interval"),
+                            Some(slot) if slot > record.minute => {
+                                // Remember elapsed or disabled slots so a wall-clock rollback
+                                // cannot replay them. Write once per skipped slot, not per poll.
+                                record.minute = slot;
+                                save(dir, &path, &record)?;
+                                None
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(trigger) = trigger {
+                    fire(&mut record, format!("{trigger}:{minute}"), json!({
+                        "type": "automation_trigger_data", "rule": id, "trigger": trigger, "utc_minute": minute,
+                    }).to_string(), now)?;
+                }
             }
         }
         changed |= record.health != before || record.skipped != skipped_before;

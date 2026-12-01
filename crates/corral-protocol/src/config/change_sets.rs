@@ -52,7 +52,7 @@ impl ChangeCatalog {
                 ChangeCatalogField {
                     field: AutomationRules,
                     operations: vec![Create],
-                    description: "Create a rule with a new ID, an agent created in this change set, an enabled flag, and a blocked-event or five-field numeric UTC cron trigger.".into(),
+                    description: "Create a rule with a new ID, an agent created in this change set, an enabled flag, and a blocked-event, five-field numeric UTC cron, or anchored UTC hourly interval trigger.".into(),
                 },
             ],
         }
@@ -161,6 +161,14 @@ pub enum AutomationTrigger {
     UtcCron {
         expression: String,
     },
+    /// A fixed interval in hours, starting at a UTC minute, with no historical catch-up.
+    UtcInterval {
+        #[schemars(range(min = 1, max = u32::MAX))]
+        every_hours: u32,
+        /// UTC minute in the exact form YYYY-MM-DDTHH:MM:00Z.
+        #[schemars(regex(pattern = "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:00Z$"))]
+        anchor: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -221,7 +229,7 @@ pub struct ChangePreview {
     pub effects: ChangeEffects,
 }
 
-/// The exact authored changes; an automation create has no previous entry.
+/// The authored changes and any owner review estimate; an automation create has no previous entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChangeDiff {
@@ -242,6 +250,11 @@ pub enum ChangeDiff {
         agent: String,
         enabled: bool,
         trigger: AutomationTrigger,
+        /// For an enabled interval rule: while pending, the first nominal slot after
+        /// the review minute if saved now; once saved, the first nominal slot after
+        /// the recorded activation baseline, which may be in the past. Not a launch guarantee.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next_run_utc: Option<String>,
     },
 }
 
@@ -288,6 +301,7 @@ mod tests {
             json!({"field":"projects.demo.path", "value":"/tmp"}),
             json!({"field":"automation.agents", "id":"a", "profile":"pi", "instructions":"x", "tools":[]}),
             json!({"field":"automation.rules", "id":"r", "agent":"a", "enabled":true, "trigger":{"kind":"blocked", "cron":"0 0 * * *"}}),
+            json!({"field":"automation.rules", "id":"r", "agent":"a", "enabled":true, "trigger":{"kind":"utc_interval", "every_hours":48, "anchor":"2026-02-27T09:00:00Z", "cron":"0 0 * * *"}}),
         ] {
             assert!(serde_json::from_value::<ChangeSet>(set(edit)).is_err());
         }
@@ -298,6 +312,21 @@ mod tests {
         assert!(serde_json::from_value::<DecideChangeSet>(json!({
             "id":"p", "decision":"apply", "change_set":set(json!({"field":"limits.running","value":3}))
         })).is_err());
+    }
+
+    #[test]
+    fn v1_old_rule_diffs_round_trip_without_a_next_run() {
+        for trigger in [
+            json!({"kind":"blocked"}),
+            json!({"kind":"utc_cron", "expression":"0 0 * * *"}),
+        ] {
+            let old = json!({
+                "kind": "create_rule", "field": "automation.rules", "id": "r", "agent": "a",
+                "enabled": true, "trigger": trigger,
+            });
+            let diff: ChangeDiff = serde_json::from_value(old.clone()).unwrap();
+            assert_eq!(serde_json::to_value(diff).unwrap(), old);
+        }
     }
 
     #[test]

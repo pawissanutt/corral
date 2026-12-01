@@ -285,6 +285,9 @@ pub struct AutomationHealth {
     pub outcome: Option<String>,
     pub error: Option<String>,
     pub chat: Option<String>,
+    /// Next scheduled UTC slot for an enabled interval rule, not a delivery promise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run_utc: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -225,6 +225,14 @@ impl Editor {
             self.open_rule = None;
             return Ok(());
         }
+        // The form offers no trigger switch for an interval rule; this keeps a stale or scripted
+        // one from rewriting a trigger it cannot show, whichever file of the set holds the key.
+        if let Edit::Automation(super::automation::Change::Trigger(id, _)) = edit
+            && document::parse(&self.view())
+                .is_ok_and(|doc| super::automation::has_interval(&doc, id))
+        {
+            return Ok(());
+        }
         let mut doc = document::parse(self.text(target))?;
         self.added = None;
         match edit {

@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use super::{Config, HarnessKind, Job, problem};
 
 mod cron;
+mod interval;
 pub use cron::matches_minute;
+pub use interval::{Interval, IntervalSchedule};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -36,6 +38,10 @@ pub struct Rule {
     pub enabled: bool,
     pub event: Option<String>,
     pub cron: Option<String>,
+    // The serialized rule is part of the durable activation hash. Keep the
+    // legacy event/cron encoding byte-identical when there is no interval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interval: Option<Interval>,
 }
 
 /// An automation role needs more than a usable interactive or worker host.
@@ -82,17 +88,22 @@ pub(super) fn validate(config: &Config, problems: &mut Vec<ConfigProblem>) {
                 format!("unknown agent {:?}", rule.agent),
             ));
         }
-        match (rule.event.as_deref(), rule.cron.as_deref()) {
-            (Some("blocked"), None) => {}
-            (Some(_), None) => {
+        match (rule.event.as_deref(), rule.cron.as_deref(), &rule.interval) {
+            (Some("blocked"), None, None) => {}
+            (Some(_), None, None) => {
                 problems.push(problem(format!("{key}.event"), "must be \"blocked\""))
             }
-            (None, Some(expression)) => {
+            (None, Some(expression), None) => {
                 if let Err(error) = matches_minute(expression, 0) {
                     problems.push(problem(format!("{key}.cron"), error.to_string()));
                 }
             }
-            _ => problems.push(problem(key, "set exactly one of event or cron")),
+            (None, None, Some(interval)) => {
+                if let Err(error) = interval.schedule() {
+                    problems.push(problem(format!("{key}.interval"), error.to_string()));
+                }
+            }
+            _ => problems.push(problem(key, "set exactly one of event, cron or interval")),
         }
     }
 }

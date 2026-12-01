@@ -1,11 +1,14 @@
 //! Immutable workspace config proposals. Only the attached owner RPC dispatch can decide.
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use corral_engine::{Refusal, config::set, refuse};
 use corral_protocol::config::{
-    ChangePreview, ChangeSet, DecideChangeSet, OwnerDecision, PrepareChangeSet, ProposalReview,
-    ProposalState, ProposalStatus, ProposalTarget,
+    AutomationTrigger, ChangeDiff, ChangePreview, ChangeSet, DecideChangeSet, OwnerDecision,
+    PrepareChangeSet, ProposalReview, ProposalState, ProposalStatus, ProposalTarget,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -32,6 +35,9 @@ struct Record {
     candidate_revision: String,
     // This is an allowed-field diff, not a copy of the config file.
     preview: ChangePreview,
+    // Captured with the armed witness; only meaningful after confirmed publication.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    activation_minutes: BTreeMap<String, i64>,
     expires: i64,
     phase: Phase,
 }
@@ -110,6 +116,9 @@ impl Record {
     }
 
     fn finish(&mut self, state: ProposalState, owner: Option<OwnerReceipt>) {
+        if state != ProposalState::Saved {
+            self.activation_minutes.clear();
+        }
         self.phase = Phase::Finished { state, owner };
     }
 
@@ -208,6 +217,7 @@ pub(crate) fn prepare(shared: &Shared, request: PrepareChangeSet) -> Result<Prop
         base_generation,
         candidate_revision,
         preview,
+        activation_minutes: BTreeMap::new(),
         expires: now + LIFETIME_SECS,
         phase: Phase::Pending,
     };
@@ -223,11 +233,19 @@ pub(crate) fn status(shared: &Shared, request: ProposalTarget) -> Result<Proposa
 
 pub(crate) fn review(shared: &Shared, request: ProposalTarget) -> Result<ProposalReview> {
     with_record(shared, &request.id, |record| {
+        let status = record.status()?;
+        let review_minute = Timestamp::now().as_second().div_euclid(60);
+        let preview =
+            proposal_candidate::preview_for_review(&record.preview, |id| match status.state {
+                ProposalState::Pending => Some(review_minute),
+                ProposalState::Saved => record.activation_minutes.get(id).copied(),
+                _ => None,
+            });
         Ok(ProposalReview {
-            status: record.status()?,
+            status,
             base_revision: record.base_revision.clone(),
             candidate_revision: record.candidate_revision.clone(),
-            preview: record.preview.clone(),
+            preview,
         })
     })
 }
@@ -322,6 +340,19 @@ fn apply(
     if preview != record.preview {
         return Err(StaleRevision.into());
     }
+    let interval_ids: Vec<_> = preview
+        .diff
+        .iter()
+        .filter_map(|diff| match diff {
+            ChangeDiff::CreateRule {
+                id,
+                enabled: true,
+                trigger: AutomationTrigger::UtcInterval { .. },
+                ..
+            } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
     let id = record.id.clone();
     let base = record.base_revision.clone();
     let candidate = record.candidate_revision.clone();
@@ -345,8 +376,23 @@ fn apply(
                 &changes[0],
                 &id,
                 |witness| {
+                    // The automation fence is held and publish() has staged this exact
+                    // candidate's activation baseline. Do not substitute the click time.
+                    let mut minutes = if interval_ids.is_empty() {
+                        BTreeMap::new()
+                    } else {
+                        crate::automation::saved_activation_minutes(
+                            dir,
+                            super::revision_digest(&candidate)?,
+                        )
+                        // A missing estimate must not prevent an otherwise valid save.
+                        .unwrap_or_default()
+                    };
+                    minutes.retain(|id, _| interval_ids.contains(&id.as_str()));
                     check_deadline()?;
-                    journal.records[index].phase = Phase::Armed { witness, owner };
+                    let record = &mut journal.records[index];
+                    record.activation_minutes = minutes;
+                    record.phase = Phase::Armed { witness, owner };
                     journal.save()
                 },
                 check_deadline,

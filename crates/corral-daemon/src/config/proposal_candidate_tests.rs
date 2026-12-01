@@ -44,6 +44,13 @@ fn rule(agent: &str, trigger: AutomationTrigger) -> ChangeEdit {
     }
 }
 
+fn interval(every_hours: u32, anchor: &str) -> AutomationTrigger {
+    AutomationTrigger::UtcInterval {
+        every_hours,
+        anchor: anchor.into(),
+    }
+}
+
 fn root() -> &'static Path {
     Path::new(".")
 }
@@ -101,6 +108,7 @@ fn mixed_proposal_changes_only_the_running_fragment_and_reviews_the_full_new_pay
                 agent: "new-agent".into(),
                 enabled: true,
                 trigger: cron,
+                next_run_utc: None,
             },
             ChangeDiff::LimitsRunning {
                 field: ChangeField::LimitsRunning,
@@ -129,6 +137,89 @@ fn mixed_proposal_changes_only_the_running_fragment_and_reviews_the_full_new_pay
     );
     let wire = serde_json::to_string(&preview).unwrap();
     assert!(!wire.contains("private-provider-command"));
+}
+
+#[test]
+fn interval_candidate_preserves_bytes_and_estimates_only_enabled_rules_for_owner_review() {
+    let scratch = tempfile::tempdir().unwrap();
+    let original = "# preserve existing bytes\r\n[limits]\r\nrunning = 2 # EOF";
+    let trigger = interval(48, "2026-02-27T09:00:00Z");
+    let (change, preview) = build(
+        scratch.path(),
+        &[main(original)],
+        &set(vec![
+            agent("a", "pi", "inspect"),
+            rule("a", trigger.clone()),
+            ChangeEdit::CreateRule {
+                id: "disabled".into(),
+                agent: "a".into(),
+                enabled: false,
+                trigger,
+            },
+        ]),
+    )
+    .unwrap();
+    let text = change.text.unwrap();
+    assert!(text.starts_with(original));
+    assert!(text.contains(
+        "enabled = true\r\ninterval = { every_hours = 48, anchor = \"2026-02-27T09:00:00Z\" }\r\n"
+    ));
+    assert!(preview.effects.automation_may_schedule_after_save);
+    assert!(!preview.effects.automation_historical_catch_up);
+
+    let review = |after| {
+        serde_json::to_value(preview_for_review(&preview, |id| {
+            assert_eq!(id, "new-rule");
+            after
+        }))
+        .unwrap()
+    };
+    let minute = |time: &str| {
+        time.parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_second()
+            .div_euclid(60)
+    };
+    let before_anchor = review(Some(minute("2026-02-27T08:59:59Z")));
+    assert_eq!(
+        before_anchor["diff"][1]["trigger"],
+        serde_json::json!({
+            "kind": "utc_interval", "every_hours": 48, "anchor": "2026-02-27T09:00:00Z"
+        })
+    );
+    assert_eq!(
+        before_anchor["diff"][1]["next_run_utc"],
+        "2026-02-27T09:00:00Z"
+    );
+    assert!(before_anchor["diff"][2].get("next_run_utc").is_none());
+    // An estimate uses the review (or confirmed activation) minute, not the
+    // preparation time, and never points at the baseline minute itself.
+    let at_anchor = review(Some(minute("2026-02-27T09:00:00Z")));
+    assert_eq!(at_anchor["diff"][1]["next_run_utc"], "2026-03-01T09:00:00Z");
+    let persisted = serde_json::to_value(&preview).unwrap();
+    assert!(persisted["diff"][1].get("next_run_utc").is_none());
+    assert_eq!(review(None), persisted);
+}
+
+#[test]
+fn rejects_invalid_interval_parameters_without_echoing_anchor() {
+    for (hours, anchor) in [
+        (0, "2026-02-27T09:00:00Z"),
+        (48, "2026-02-27T09:00:01Z"),
+        (48, "2026-02-27T09:00:00.000Z"),
+        (48, "2026-02-27T09:00:00+00:00"),
+        (48, "2026-02-30T09:00:00Z"),
+        (48, "2026-02-27T09:00:00Z\n"),
+    ] {
+        let error = validate(&set(vec![
+            agent("a", "pi", "inspect"),
+            rule("a", interval(hours, anchor)),
+        ]))
+        .unwrap_err()
+        .to_string();
+        assert!(error.starts_with("invalid: edit 2"));
+        assert!(!error.contains(anchor.trim()));
+    }
 }
 
 #[test]

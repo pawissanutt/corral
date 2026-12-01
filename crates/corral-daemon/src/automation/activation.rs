@@ -18,6 +18,34 @@ pub(super) struct Manifest {
     pub(super) rules: BTreeMap<String, Activation>,
 }
 
+/// The staged baselines associated with the pending publication, not an older save
+/// of identical bytes. Call under the publication fence before exchanging the file.
+pub(crate) fn saved_activation_minutes(
+    state_dir: &Path,
+    digest: [u8; 32],
+) -> Result<BTreeMap<String, i64>> {
+    Ok(pending_for(&state_dir.join("automation"), digest)?
+        .into_iter()
+        .flat_map(|manifest| manifest.rules.into_iter().map(|(id, a)| (id, a.minute)))
+        .collect())
+}
+
+fn pending_for(dir: &Path, digest: [u8; 32]) -> Result<Option<Manifest>> {
+    Ok(read::<Manifest>(&dir.join(".activation-pending"), LIMIT)?
+        .filter(|manifest| manifest.digest == Some(digest)))
+}
+
+/// Observe the activation for the saved config without taking the fence or recovering it.
+pub(super) fn observe(dir: &Path, digest: [u8; 32]) -> Result<Option<Manifest>> {
+    let pending = pending_for(dir, digest)?;
+    // Read pending first: promotion cannot make both reads miss a publication.
+    if pending.is_some() {
+        return Ok(pending);
+    }
+    Ok(read::<Manifest>(&dir.join(".activation"), LIMIT)?
+        .filter(|manifest| manifest.digest == Some(digest)))
+}
+
 /// The save generation for a live revision, without recovering or modifying activation.
 /// Read pending first so a concurrent promotion cannot make both reads miss it.
 pub(crate) fn saved_generation(state_dir: &Path, digest: [u8; 32]) -> Result<u64> {
@@ -86,7 +114,7 @@ pub(crate) fn stage(
     let mut rules = BTreeMap::new();
     let mut changed = Vec::new();
     let minute = now.as_second().div_euclid(60);
-    for id in config.automation.rules.keys() {
+    for (id, rule) in &config.automation.rules {
         ensure!(safe_id(id), "invalid automation rule ID: {id:?}");
         let spec = effective(config, id)?;
         let old = live.and_then(|m| m.rules.get(id));
@@ -96,7 +124,13 @@ pub(crate) fn stage(
         }
 
         let worker = record(&fence.dir.join(format!("{id}.json")))?;
+        let mut baseline = old.map_or(minute, |a| a.minute.max(minute));
         if let Some(worker) = worker {
+            // Keep the scheduler's high-water mark in the staged interval
+            // baseline itself so the saved owner receipt can report it exactly.
+            if rule.interval.is_some() {
+                baseline = baseline.max(worker.minute);
+            }
             high_generation = high_generation.max(worker.generation);
             // A hand-configured rule may already have a durable cursor, even
             // without a manifest baseline. Compare against the live config too:
@@ -127,7 +161,7 @@ pub(crate) fn stage(
                 }
             }
         }
-        changed.push((id, spec, old.map_or(minute, |a| a.minute.max(minute))));
+        changed.push((id, spec, baseline));
     }
     let generation = high_generation
         .checked_add(1)
