@@ -128,6 +128,7 @@ pub(crate) fn session_action_capability(action: &SessionAction) -> (&'static str
             "plan_mode",
             "ACP does not support Pi plan mode; ask for a plan in a message",
         ),
+        SessionAction::Goal { .. } => ("goal", "ACP hosts hold no session goal"),
         SessionAction::Other => ("other", "this action is not supported by the ACP host"),
     }
 }

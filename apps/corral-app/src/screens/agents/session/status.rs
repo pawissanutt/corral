@@ -74,6 +74,21 @@ fn face(app: AppState, status: &StatusBar, measured: bool) -> AnyElement {
             .plan
             .map(|plan| words(plan.into(), color(Token::Ink), false)),
     );
+    parts.extend(status.goal.as_ref().map(|goal| {
+        let ink = if goal.hue == Hue::Neutral {
+            color(Token::Ink)
+        } else {
+            hue_ink(goal.hue)
+        };
+        crate::ui::kit::hint::hint_on(
+            app,
+            view()
+                .test_id("session-goal")
+                .child(words(goal.text.clone(), ink, false)),
+            format!("Goal: {}", goal.objective),
+        )
+        .into_element()
+    }));
     parts.extend([
         words(status.cost.text.clone(), quiet, true),
         words(

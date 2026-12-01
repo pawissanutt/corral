@@ -59,6 +59,9 @@ pub struct SessionState {
     /// Absent while plan mode is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_mode: Option<PlanModeBrief>,
+    /// The owner's session goal; absent while there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<GoalBrief>,
     /// At most four notices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<HostNotice>,
@@ -440,6 +443,43 @@ pub struct PlanApprovalFailure {
 pub enum PlanModePhase {
     Planning,
     Review,
+    #[serde(other)]
+    Other,
+}
+
+/// The owner's goal as its host reports it; the app shows it and never judges it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GoalBrief {
+    pub state: GoalState,
+    /// The owner's words, at most 512 bytes.
+    pub objective: String,
+    /// Why it waits, paused or stands as it does; at most 256 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Met only: verified by matching evidence, or accepted by the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion: Option<GoalCompletion>,
+    /// Automatic turns started under the current allowance.
+    pub attempts: u32,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalState {
+    Active,
+    Waiting,
+    Paused,
+    Met,
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalCompletion {
+    Verified,
+    OwnerAccepted,
     #[serde(other)]
     Other,
 }

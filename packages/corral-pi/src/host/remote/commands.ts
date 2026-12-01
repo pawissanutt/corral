@@ -1,5 +1,7 @@
 import { BridgeRefusal, SESSION_PART_MAX } from "../../bridge/protocol.ts";
+import { GOAL_ARGS_HINT, GOAL_COMMAND, GOAL_DESCRIPTION, parseGoalCommand } from "../../ui/goal.ts";
 import { EXPORT_COMMAND } from "../export.ts";
+import type { GoalCommand, GoalCommandResult } from "../goal.ts";
 import { WORKTREE_ACCESS_COMMAND } from "../worktree-access.ts";
 import type { RemoteRegistry } from "./registry.ts";
 import { clipText, fitRows } from "./state.ts";
@@ -33,6 +35,7 @@ export function commandsPart(registry: RemoteRegistry, input: {
   if (input.rewind) commands.push({ name: "rewind", description: "Restore a recorded turn", source: "host", args_hint: "[--list]" });
   if (registry.get("plan")) commands.push({ name: "todo", description: "Show the session plan", source: "host" });
   if (registry.get("plan_mode")) commands.push({ name: "plan", description: "Toggle plan mode", source: "host", args_hint: "[request | off]" });
+  if (registry.get("goal")) commands.push({ name: GOAL_COMMAND, description: GOAL_DESCRIPTION, source: "host", args_hint: GOAL_ARGS_HINT });
   const seen = new Set(commands.map(command => command.name));
   function add(name: string, description: string | undefined, source: SlashCommand["source"]) {
     if (seen.has(name) || Object.hasOwn(HIDDEN, name) || !name || Buffer.byteLength(name) > 256) return;
@@ -65,6 +68,8 @@ export function registerCommands(registry: RemoteRegistry, source: {
   list(): object; ready(): boolean; compact(instructions?: string): Promise<{ tokensBefore: number }>;
   export?: () => Promise<{ text: string; committed: boolean }>;
   worktreeAccess?: (command: string) => { text: string };
+  /** Only for roles that may hold a goal; absent, the host has no `goal` action, command or capability. */
+  goal?: (command: GoalCommand) => GoalCommandResult | Promise<GoalCommandResult>;
 }): void {
   registry.register({ name: "commands", parse: () => undefined, run: () => source.list() });
   let compacting = false;
@@ -86,6 +91,14 @@ export function registerCommands(registry: RemoteRegistry, source: {
     if (typeof command !== "string" || command.length > 16) throw new BridgeRefusal("bad_input", "Use /worktree-access [status | revoke]");
     return command;
   }, run: worktreeAccess });
+  // A typed owner action, not chat text: status and pause answer mid-turn without a model call.
+  const goal = source.goal;
+  if (goal) registry.register({ name: "goal", parse: ({ command }) => parseGoalCommand(command as string),
+    run: async command => {
+      const result = await goal(command);
+      if (!result.ok) throw new BridgeRefusal("goal_refused", clipText(result.message, 256));
+      return { text: clipText(result.message, 4096) };
+    } });
   const exportSession = source.export;
   if (exportSession) registry.register({ name: "export", parse: () => undefined, run: async () => {
     if (!source.ready()) throw new BridgeRefusal("export_unavailable", "Wait for the current session action to finish");

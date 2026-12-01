@@ -258,6 +258,11 @@ pub enum SessionAction {
     PlanStatus {
         card: String,
     },
+    /// The owner's `/goal` command: the words after `/goal`, empty for status. The host parses them;
+    /// a host without a goal for this role does not declare the `goal` capability.
+    Goal {
+        command: String,
+    },
     #[serde(other)]
     Other,
 }
@@ -400,6 +405,50 @@ mod tests {
             "id": "B-one", "action": "plan_mode", "enabled": true
         }));
         assert_eq!(action.action, SessionAction::PlanMode { enabled: true });
+    }
+
+    #[test]
+    fn goal_action_and_state_are_typed() {
+        use crate::session_state::{GoalBrief, GoalCompletion, GoalState};
+        let action: SessionActionRequest = round_trip(json!({
+            "id": "B-one", "action": "goal", "command": "pause"
+        }));
+        assert_eq!(
+            action.action,
+            SessionAction::Goal {
+                command: "pause".into()
+            }
+        );
+        let state: SessionState = round_trip(json!({
+            "mode": "interactive", "turn": 1, "open": false, "paused": false,
+            "usage": {
+                "tokens": 0, "cost_partial": false, "context_tokens": 0, "context_window": 0
+            },
+            "queue_total": 0,
+            "children": {"live": 0, "waiting": 0, "total": 0},
+            "jobs": {"live": 0, "waiting": 0, "total": 0},
+            "goal": {"state": "met", "objective": "Fix export", "completion": "owner_accepted",
+                "attempts": 2, "limit": 8}
+        }));
+        assert_eq!(
+            state.goal,
+            Some(GoalBrief {
+                state: GoalState::Met,
+                objective: "Fix export".into(),
+                reason: None,
+                completion: Some(GoalCompletion::OwnerAccepted),
+                attempts: 2,
+                limit: 8,
+            })
+        );
+        let future: GoalBrief = serde_json::from_value(json!({
+            "state": "dreaming", "objective": "x", "completion": "judged", "attempts": 0, "limit": 8
+        }))
+        .unwrap();
+        assert_eq!(
+            (future.state, future.completion),
+            (GoalState::Other, Some(GoalCompletion::Other))
+        );
     }
 
     #[test]

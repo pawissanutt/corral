@@ -634,6 +634,36 @@ impl State {
                 feed,
             );
         }
+        // `/goal …` is the owner's typed goal action, never chat text, on a host that holds goals.
+        if attachments.is_empty()
+            && !harness
+            && self.ui(&session).to.is_none()
+            && let Some(command) = text.strip_prefix("/goal")
+            && (command.is_empty() || command.starts_with(char::is_whitespace))
+            && let Some(capability) = feed
+                .live
+                .get(&session)
+                .and_then(|live| live.state.as_ref())
+                .and_then(|state| state.can.iter().find(|capability| capability.id == "goal"))
+        {
+            let ui = self.ui_mut(&session);
+            if let Some(why) = &capability.unavailable {
+                ui.notices.push(Hue::Held, why.clone(), feed.now);
+                return Vec::new();
+            }
+            ui.draft.clear();
+            ui.recall = None;
+            return self.act(
+                Action::Command(super::CommandAction::Host {
+                    session,
+                    action: SessionAction::Goal {
+                        command: command.trim().to_owned(),
+                    },
+                    what: "Goal",
+                }),
+                feed,
+            );
+        }
         let key = self.ids.next_id();
         let typed_at = stamp(feed.now);
         let ui = self.ui_mut(&session);

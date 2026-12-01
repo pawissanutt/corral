@@ -6967,6 +6967,72 @@
           }
         ]
       },
+      "GoalBrief": {
+        "description": "The owner's goal as its host reports it; the app shows it and never judges it.",
+        "properties": {
+          "attempts": {
+            "description": "Automatic turns started under the current allowance.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "completion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoalCompletion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Met only: verified by matching evidence, or accepted by the owner."
+          },
+          "limit": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "objective": {
+            "description": "The owner's words, at most 512 bytes.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it waits, paused or stands as it does; at most 256 bytes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/GoalState"
+          }
+        },
+        "required": [
+          "state",
+          "objective",
+          "attempts",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "GoalCompletion": {
+        "enum": [
+          "verified",
+          "owner_accepted",
+          "other"
+        ],
+        "type": "string"
+      },
+      "GoalState": {
+        "enum": [
+          "active",
+          "waiting",
+          "paused",
+          "met",
+          "other"
+        ],
+        "type": "string"
+      },
       "HarnessAcpProbe": {
         "additionalProperties": false,
         "description": "Explicit owner probe of a configured ACP profile. No prompt is sent.",
@@ -10691,6 +10757,23 @@
             "type": "object"
           },
           {
+            "description": "The owner's `/goal` command: the words after `/goal`, empty for status. The host parses them;\na host without a goal for this role does not declare the `goal` capability.",
+            "properties": {
+              "action": {
+                "const": "goal",
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "command"
+            ],
+            "type": "object"
+          },
+          {
             "properties": {
               "action": {
                 "const": "other",
@@ -13323,6 +13406,17 @@
               }
             ],
             "description": "Build only."
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoalBrief"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's session goal; absent while there is none."
           },
           "jobs": {
             "$ref": "#/components/schemas/Counts"
@@ -20522,6 +20616,10 @@
                 "type": "string"
               },
               {
+                "const": "goal",
+                "type": "string"
+              },
+              {
                 "const": "other",
                 "type": "string"
               }
@@ -20545,7 +20643,8 @@
             "type": "string"
           },
           "x-required-in": [
-            4
+            4,
+            8
           ]
         },
         {

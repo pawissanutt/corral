@@ -4,7 +4,9 @@
 //! unpriced member carries `+`; a context window the host did not report is `ctx –`; a quiet
 //! time or a queue the host did not report is not shown.
 
-use corral_protocol::session_state::{PlanModePhase, SessionState, UsageBrief};
+use corral_protocol::session_state::{
+    GoalCompletion, GoalState, PlanModePhase, SessionState, UsageBrief,
+};
 
 use crate::model::hue::Hue;
 
@@ -28,6 +30,8 @@ pub struct StatusBar {
     pub role: RolePill,
     /// `PLAN`, `PLAN · review`: the session is in plan mode.
     pub plan: Option<&'static str>,
+    /// `Goal active · 2/8 turns`, `Goal paused · <reason>`: the owner's goal as the host reports it.
+    pub goal: Option<Goal>,
     pub cost: Cost,
     pub meter: ContextMeter,
     /// `<provider>/<model> · effort high`.
@@ -85,6 +89,48 @@ pub fn plan_tag(state: &SessionState) -> Option<&'static str> {
     state.plan_mode.as_ref().map(|plan| match plan.phase {
         PlanModePhase::Review => "PLAN · review",
         PlanModePhase::Planning | PlanModePhase::Other => "PLAN",
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goal {
+    /// `Goal paused · no new evidence twice · 2/8 turns`.
+    pub text: String,
+    /// The owner's words, for a hover or a phone's sheet.
+    pub objective: String,
+    /// Held while it waits on the owner or is paused, done once met.
+    pub hue: Hue,
+}
+
+/// The goal's one status line, from the host's brief only: none without a goal.
+pub fn goal_tag(state: &SessionState) -> Option<Goal> {
+    let goal = state.goal.as_ref()?;
+    let (word, hue) = match goal.state {
+        GoalState::Active => ("active", Hue::Neutral),
+        GoalState::Waiting => ("waiting", Hue::Held),
+        GoalState::Paused => ("paused", Hue::Held),
+        GoalState::Met => ("met", Hue::Ok),
+        GoalState::Other => ("reported", Hue::Neutral),
+    };
+    let mut parts = vec![format!("Goal {word}")];
+    match (goal.state, goal.completion) {
+        (GoalState::Met, Some(GoalCompletion::Verified)) => parts.push("verified".into()),
+        (GoalState::Met, Some(GoalCompletion::OwnerAccepted)) => {
+            parts.push("owner accepted".into())
+        }
+        _ => parts.extend(
+            goal.reason
+                .clone()
+                .filter(|reason| !reason.trim().is_empty()),
+        ),
+    }
+    if matches!(goal.state, GoalState::Active | GoalState::Paused) {
+        parts.push(format!("{}/{} turns", goal.attempts, goal.limit));
+    }
+    Some(Goal {
+        text: parts.join(" · "),
+        objective: goal.objective.clone(),
+        hue,
     })
 }
 
@@ -261,6 +307,7 @@ pub fn status(cx: &Cx<'_>) -> StatusBar {
     StatusBar {
         role,
         plan: cx.state.and_then(plan_tag),
+        goal: cx.state.and_then(goal_tag),
         cost: Cost {
             text: cost_text(cost, partial),
             partial,

@@ -79,6 +79,8 @@ mod actions_tests;
 #[cfg(test)]
 mod board_tests;
 #[cfg(test)]
+mod goal_tests;
+#[cfg(test)]
 mod changes_tests;
 #[cfg(test)]
 mod echo_tests;
@@ -178,7 +180,9 @@ pub use sidebar::{
     Section as DetailKind, SectionContent, SideAgent, SideFile, SideJob, SidebarAction, SidebarUi,
     brief as details_brief, details,
 };
-pub use status::{Alert, ContextMeter, Cost, RolePill, StatusBar, cost_text, quiet, spent, status};
+pub use status::{
+    Alert, ContextMeter, Cost, Goal, RolePill, StatusBar, cost_text, quiet, spent, status,
+};
 pub use tabs::{PartBody, TabItem, tabs_for};
 pub use task::{Attempt, TaskAction, TaskLink, TaskTab, TaskUi, task_tab};
 pub use transcript::{Fill, Transcript};

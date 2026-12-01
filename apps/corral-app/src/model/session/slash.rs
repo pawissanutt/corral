@@ -309,6 +309,21 @@ pub fn slash(cx: &Cx<'_>, catalog: &SessionActions) -> Option<SlashMenu> {
                 },
                 what,
             }),
+            // `/goal <words>`: the words go to the host's goal action as typed, never as chat.
+            (
+                Action::Command(CommandAction::Host {
+                    session,
+                    action: SessionAction::Goal { .. },
+                    what,
+                }),
+                Some(command),
+            ) => Action::Command(CommandAction::Host {
+                session: session.clone(),
+                action: SessionAction::Goal {
+                    command: command.to_owned(),
+                },
+                what,
+            }),
             // Read as the send reads it, so Enter here and Enter on the closed menu agree; a
             // prefix without arguments (`/`, `/rew`) lists the turns, and arguments that are no
             // rewind are not this row's and go to the host as typed.
@@ -343,6 +358,9 @@ pub fn slash(cx: &Cx<'_>, catalog: &SessionActions) -> Option<SlashMenu> {
                 command: found.command.map(str::to_owned).unwrap_or_default(),
                 args: match found.id.as_str() {
                     "act-compact" => Some("[instructions]".to_owned()),
+                    "act-goal" => {
+                        Some("[<objective> | pause | resume | clear | accept]".to_owned())
+                    }
                     "act-rewind" => Some("[turn]".to_owned()),
                     _ => None,
                 },

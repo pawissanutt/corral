@@ -524,6 +524,9 @@ pub(super) fn action(feed: &mut Feed, request: &SessionActionRequest) -> Result<
         SessionAction::Shell { .. } => {
             return Err("this session's host runs no owner shell commands".into());
         }
+        SessionAction::Goal { .. } => {
+            return Err("this sample session's host holds no session goal".into());
+        }
         SessionAction::Other => return Err("the host does not know that action".into()),
     }
     let at = stamp(feed.now);

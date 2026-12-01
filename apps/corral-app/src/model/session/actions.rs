@@ -318,6 +318,21 @@ fn message(cx: &Cx<'_>) -> Option<ActionGroup> {
             ),
             plan_mode(cx),
         ];
+        // Only the owner's own Build and chat sessions hold a goal; other roles get no row.
+        if matches!(cx.role, SessionRole::Build | SessionRole::Assistant) {
+            rows.push(host_row(
+                cx,
+                "goal",
+                "Goal status",
+                "/goal",
+                "goal",
+                "this session's host has no session goal",
+                SessionAction::Goal {
+                    command: String::new(),
+                },
+                "Goal",
+            ));
+        }
         if *cx.role == SessionRole::Build && is_acp(cx.feed, cx.id) {
             rows.push(host_row(
                 cx,
