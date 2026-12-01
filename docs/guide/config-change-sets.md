@@ -23,7 +23,7 @@ An explicit `null` removes the saved `limits.running` override (the inherited de
 
 ## Owner decision and recovery
 
-In the Corral app, a conversation whose `config propose` or `config status` output names a proposal ID shows it above the composer with its state; Review opens the daemon's review in one sheet with Reject and Apply while it is pending, and the saved receipt afterwards. The line comes back after a reload or reconnect, so the owner can decide after the assistant's turn has ended.
+In the Corral app, a conversation whose `config propose` or `config status` output names a proposal ID shows it above the composer with its state; Review opens the daemon's review in one sheet with Reject and Apply while it is pending, and the saved receipt afterwards. The line comes back after a reload or reconnect, so the owner can decide after the assistant's turn has ended. In a Pi assistant's terminal the pane notes the reported ID and state and points to that app review; Pi never reviews or decides a proposal.
 
 An attached owner app connection uses `config.change_decide` with `{ "id": "<proposal ID>", "decision": "apply" }` or `"reject"`. No replacement edits, revision override, or approval field is accepted. The trusted surfaces must show the daemon review before submitting a decision. The CLI's unattached Unix connection can prepare and check status but cannot review or decide. This uses existing local enrollment and authenticated Noise device sessions; it is **not** isolation from hostile same-UID processes, which already have access to local owner services and files. Existing shell and file permissions still apply.
 

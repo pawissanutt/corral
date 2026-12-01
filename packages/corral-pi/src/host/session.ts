@@ -24,6 +24,7 @@ import { CODE_CALL_ENTRY, CodeRuntime } from "../extensions/codemode/runtime.ts"
 import { HOOK_ENTRY, Hooks } from "../capabilities/hooks.ts";
 import { CHECKPOINT_ENTRY, Checkpoints } from "../capabilities/checkpoints.ts";
 import { jobControl, type JobControl } from "./job-controls.ts";
+import { installProposalNotices } from "./config-proposals.ts";
 import { type HostControls, installToolControls, parseControls } from "./tool-controls.ts";
 import { ToolApprovals } from "./tool-approvals.ts";
 import { WORKTREE_ACCESS_COMMAND, WORKTREE_ACCESS_ENTRY, WORKTREE_REQUEST_TOOL, WorktreeAccess } from "./worktree-access.ts";
@@ -1626,6 +1627,9 @@ export class HostSession {
       ...(this.toolApprovals ? { approvals: this.toolApprovals } : {}),
       events: this.options.events, corral, currentTurn: () => this.currentTurn(),
     });
+    if (identity.role === "assistant") {
+      installProposalNotices(pi, text => { this.addMark({ kind: "note", tone: "text", at: Date.now(), text }); });
+    }
     if (!this.loadout.includes("bash")) {
       pi.on("user_bash", () => ({
         result: { output: "bash is not in this role's loadout", exitCode: 1, cancelled: false, truncated: false },
