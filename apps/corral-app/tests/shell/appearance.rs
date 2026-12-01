@@ -411,3 +411,29 @@ fn stored_colorful_markdown_draws_the_transcript_on_launch() {
     )
     .unwrap();
 }
+
+/// The Light palette's choices wrap inside the controls column instead of running under the
+/// Preview that sits beside it (the editor is just past its side-by-side width here).
+#[test]
+fn light_palette_choices_stay_clear_of_the_beside_preview() {
+    let storage = MemoryStorage::new([
+        ("corral.destination".to_owned(), "settings".to_owned()),
+        ("corral.settings".to_owned(), "general".to_owned()),
+    ]);
+    let mut config = desktop_sized(1140.0, 900.0);
+    config.storage = Some(storage);
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:seg-palette-light-0").unwrap();
+    settle(&mut app);
+    let nodes = app.screen().layout_nodes();
+    let find = |id: &str| nodes.iter().find(|n| n.test_id.as_deref() == Some(id));
+    let preview = find("appearance-preview").unwrap().bounds.origin.x.0;
+    let right = (0..4)
+        .filter_map(|at| find(&format!("seg-palette-light-{at}")))
+        .map(|n| n.bounds.origin.x.0 + n.bounds.size.width.0)
+        .fold(0.0_f32, f32::max);
+    assert!(
+        right + 8.0 <= preview,
+        "light choices end at {right}, Preview starts at {preview}"
+    );
+}
