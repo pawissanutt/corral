@@ -337,7 +337,7 @@ fn listed(editor: &Editor, doc: &DocumentMut, part: Part) -> Entries {
             Part::Projects => "project",
             Part::Profiles => "profile",
             Part::Extensions => "extension",
-            Part::Configs => "config",
+            Part::Configs => "capability set",
             _ => "harness",
         },
     }

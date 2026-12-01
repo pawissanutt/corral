@@ -512,12 +512,14 @@ fn settings_sections(app: AppState) -> AnyElement {
                         .text_color(color(Token::ShellInk2))
                         .into_element();
                     std::iter::once(heading).chain(group.sections().map(move |section| {
-                        atoms::nav_row(
+                        atoms::nav_row_icon(
                             app,
+                            None,
                             section.label(),
+                            super::section_spoken(app, section),
                             format!("settings-{}", section.slug()),
                             move || app.nav.with(|nav| nav.settings == section),
-                            None,
+                            super::section_badge(app, section),
                             move || app.go_settings(section),
                         )
                     }))

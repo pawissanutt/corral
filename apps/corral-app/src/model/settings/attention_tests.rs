@@ -1,6 +1,38 @@
 use super::*;
 use corral_protocol::rows::{ExtensionHealth, SettingsSnapshot};
 
+fn item(severity: Severity) -> Item {
+    Item {
+        severity,
+        text: String::new(),
+        key: None,
+        home: Home::Overview,
+        action: "Open",
+    }
+}
+
+/// A setup note never raises the Overview badge, and a problem alone turns it to the fail tone.
+#[test]
+fn the_overview_badge_counts_only_what_needs_attention() {
+    assert_eq!(Badge::of(&[item(Severity::Info)]), None);
+    let warned = Badge::of(&[item(Severity::Info), item(Severity::Warning)]);
+    assert_eq!(
+        warned,
+        Some(Badge {
+            count: 1,
+            problem: false
+        })
+    );
+    let failed = Badge::of(&[item(Severity::Warning), item(Severity::Problem)]);
+    assert_eq!(
+        failed,
+        Some(Badge {
+            count: 2,
+            problem: true
+        })
+    );
+}
+
 #[test]
 fn an_unreachable_rule_warns_without_treating_its_pi_profile_as_a_worker() {
     let view = r#"

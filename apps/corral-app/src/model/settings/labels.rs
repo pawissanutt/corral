@@ -359,7 +359,7 @@ fn config_label(keys: &[Option<&str>]) -> Option<Words> {
         ),
         [Some("web")] => ("Web access", Some("Settings for the Pi web tool.")),
         [Some("delegation"), Some("children")] => (
-            "Children",
+            "Child profiles",
             Some("Pi profiles the session is allowed to start as child agents."),
         ),
         [Some("delegation"), Some("default_child")] => (
@@ -367,12 +367,12 @@ fn config_label(keys: &[Option<&str>]) -> Option<Words> {
             Some("Which allowed child to use when no other is chosen."),
         ),
         [Some("delegation"), Some("review_child")] => (
-            "Build review child",
+            "Reviewer child",
             Some("One of the allowed children; unset, uses the parent's launch model."),
         ),
         [Some("delegation"), Some("mode")] => (
-            "Delegation mode",
-            Some("Proactive encourages earlier delegation of bounded work."),
+            "Delegation style",
+            Some("standard, or proactive to delegate bounded work earlier"),
         ),
         [Some("delegation"), Some("routes")] => (
             "Delegation hints",
@@ -380,16 +380,16 @@ fn config_label(keys: &[Option<&str>]) -> Option<Words> {
         ),
         [Some("delegation"), Some("routes"), None, Some(field)] => match *field {
             "match" => (
-                "When to delegate",
+                "Hint: when",
                 Some("Describe the work in words the parent agent can judge."),
             ),
             "kind" => (
-                "Child job",
+                "Hint kind",
                 Some("Explore for read-only research, or slice for implementation."),
             ),
-            "profile" => ("Child profile", Some("An allowed child or default.")),
+            "profile" => ("Hint profile", Some("An allowed child or default.")),
             "strategy" => (
-                "When to prefer the child",
+                "Hint strategy",
                 Some("Prefer this child early or use it only once the parent decides to delegate."),
             ),
             _ => return None,

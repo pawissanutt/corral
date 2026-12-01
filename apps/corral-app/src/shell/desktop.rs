@@ -484,7 +484,7 @@ fn rail_section(app: AppState, section: SettingsSection) -> AnyElement {
     rail_button(
         app,
         Hint { name, key: None },
-        move || SharedString::from(name),
+        super::section_spoken(app, section),
         format!("settings-{}", section.slug()),
         selected,
         move || app.go_settings(section),
@@ -501,6 +501,7 @@ fn rail_section(app: AppState, section: SettingsSection) -> AnyElement {
                 }
             }),
     )
+    .children(super::section_badge(app, section))
     .into_element()
 }
 
@@ -755,9 +756,11 @@ fn settings_sections(app: AppState) -> AnyElement {
                             .px(px(8.0)),
                     )
                     .children(group.sections().map(|section| {
-                        nav_row(
+                        nav_row_icon(
                             app,
+                            None,
                             section.label(),
+                            super::section_spoken(app, section),
                             format!("settings-{}", section.slug()),
                             move || {
                                 app.nav.with(|nav| {
@@ -765,7 +768,7 @@ fn settings_sections(app: AppState) -> AnyElement {
                                         && nav.settings == section
                                 })
                             },
-                            None,
+                            super::section_badge(app, section),
                             move || app.go_settings(section),
                         )
                     }))

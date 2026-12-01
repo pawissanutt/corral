@@ -23,13 +23,15 @@ use crate::model::commands::{
     act_confirm_label, act_confirm_word,
 };
 use crate::model::nav;
+use crate::model::settings::attention::{self, Badge};
+use crate::model::settings::document;
 use crate::model::{Area, DataState, Destination, Form, SettingsSection};
 use crate::state::AppState;
 use crate::ui::icons::Icon;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with};
 use crate::ui::kit::overlay::{self, Confirm, Modal};
 use crate::ui::kit::text::{h3, label_value, mono, plain};
-use crate::ui::tokens::{Token, color};
+use crate::ui::tokens::{FONT_MONO, Token, color};
 
 /// Whether the board shows as stale: corrald down or this device offline, where what shows is
 /// the last known state (the mock's `.is-stale`). Disconnected shows no earlier state to fade.
@@ -103,6 +105,66 @@ pub fn sidebar_collapsed(app: AppState) -> bool {
 /// A Settings section's short name in the folded sidebar.
 pub const fn section_short(section: SettingsSection) -> &'static str {
     section.short()
+}
+
+/// Tracked: the Overview badge, memoized over the draft and the feed; none while corral.toml is
+/// not read yet, and one problem while the draft is not TOML.
+fn overview_badge_memo(app: AppState) -> impl Fn() -> Option<Badge> + Copy {
+    let memo = computed(move || -> Option<Badge> {
+        app.settings.with(|state| {
+            state.config.saved.as_ref()?;
+            match document::parse(&state.config.view()) {
+                Ok(doc) => app.feed.with(|feed| Badge::of(&attention::items(&doc, feed))),
+                Err(_) => Some(Badge {
+                    count: 1,
+                    problem: true,
+                }),
+            }
+        })
+    });
+    move || memo.get()
+}
+
+/// What a Settings section's row says to assistive technology: its name, Overview's with how
+/// many things need attention.
+pub fn section_spoken(app: AppState, section: SettingsSection) -> impl Fn() -> SharedString {
+    let badge = (section == SettingsSection::Overview).then(|| overview_badge_memo(app));
+    move || match badge.and_then(|badge| badge()) {
+        Some(badge) => badge.spoken().into(),
+        None => section.label().into(),
+    }
+}
+
+/// The count beside Overview in the sidebar's section list and the rail, a bare figure like the
+/// places' counts, in the fail tone while any item is a problem, else the warning tone; nothing
+/// for another section or while nothing needs attention. test_id "settings-overview-badge".
+pub fn section_badge(app: AppState, section: SettingsSection) -> Option<AnyElement> {
+    (section == SettingsSection::Overview).then(|| {
+        let badge = overview_badge_memo(app);
+        let form = app.form;
+        dynamic(move || {
+            badge().map(|badge| {
+                let words = badge.spoken();
+                let tone = match (form, badge.problem) {
+                    (Form::Desktop, true) => Token::ShellFail,
+                    (Form::Desktop, false) => Token::ShellHeld,
+                    (_, true) => Token::Fail,
+                    (_, false) => Token::Held,
+                };
+                let figure = text(badge.count.to_string())
+                    .test_id("settings-overview-badge")
+                    .label(words)
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(color(tone));
+                match form {
+                    Form::Desktop => figure.font_family(FONT_MONO).tabular_nums().text_size(px(11.0)),
+                    _ => figure,
+                }
+            })
+        })
+        .into_element()
+    })
 }
 
 /// The toast over `app.toast`, leaving after 3.4 s or when the next one replaces it.

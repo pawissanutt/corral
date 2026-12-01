@@ -276,6 +276,30 @@ pub fn count(items: &[Item]) -> usize {
         .count()
 }
 
+/// The Overview badge in the sidebar: how many items need attention and whether any is a
+/// problem (the badge then takes the fail tone, else the warning one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Badge {
+    pub count: usize,
+    pub problem: bool,
+}
+
+impl Badge {
+    /// The badge for `items`; none when only setup notes (or nothing) are there.
+    pub fn of(items: &[Item]) -> Option<Self> {
+        let count = count(items);
+        (count > 0).then(|| Self {
+            count,
+            problem: items.iter().any(|item| item.severity == Severity::Problem),
+        })
+    }
+
+    /// What assistive technology reads for the Overview row.
+    pub fn spoken(self) -> String {
+        format!("Overview, {} need attention", self.count)
+    }
+}
+
 #[cfg(test)]
 #[path = "attention_tests.rs"]
 mod tests;
