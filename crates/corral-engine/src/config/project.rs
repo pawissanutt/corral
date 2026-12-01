@@ -20,6 +20,9 @@ pub struct Project {
     pub auto_land: Option<bool>,
     pub max_rounds: Option<u32>,
     pub branch_prefix: Option<String>,
+    /// Repository-relative documents whose edits do not invalidate a Build review.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub review_neutral_docs: Vec<String>,
     /// Rust enum names whose variants are system-map operations.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub operation_enums: Vec<String>,

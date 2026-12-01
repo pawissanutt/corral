@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use corral_types::ConfigProblem;
 use serde::{Deserialize, Serialize};
 
-use super::{Harness, HarnessKind, problem};
+use super::{Config, Harness, HarnessKind, problem};
 use crate::error::refuse;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -58,21 +58,7 @@ pub(super) fn apply_extends(profiles: &mut BTreeMap<String, Profile>) {
 pub(super) fn extends_problems(profiles: &BTreeMap<String, Profile>) -> Vec<ConfigProblem> {
     profiles
         .iter()
-        .filter_map(|(name, profile)| {
-            let parent = profile.extends.as_deref()?;
-            let message = if name == parent {
-                "cannot extend itself".into()
-            } else {
-                match profiles.get(parent) {
-                    None => format!("unknown profile {parent:?}"),
-                    Some(profile) if profile.extends.is_some() => {
-                        format!("cannot extend {parent:?}, which itself extends another profile")
-                    }
-                    Some(_) => return None,
-                }
-            };
-            Some(problem(format!("profiles.{name}.extends"), message))
-        })
+        .filter_map(|(name, profile)| profile.extends_problem(name, profiles))
         .collect()
 }
 
@@ -103,6 +89,47 @@ impl TryFrom<String> for ModelSelector {
 }
 
 impl Profile {
+    pub(super) fn extends_problem(
+        &self,
+        name: &str,
+        profiles: &BTreeMap<String, Profile>,
+    ) -> Option<ConfigProblem> {
+        let parent = self.extends.as_deref()?;
+        let message = if name == parent {
+            "cannot extend itself".into()
+        } else {
+            match profiles.get(parent) {
+                None => format!("unknown profile {parent:?}"),
+                Some(profile) if profile.extends.is_some() => {
+                    format!("cannot extend {parent:?}, which itself extends another profile")
+                }
+                Some(_) => return None,
+            }
+        };
+        Some(problem(format!("profiles.{name}.extends"), message))
+    }
+
+    pub(super) fn validate_config(
+        &self,
+        name: &str,
+        config: &Config,
+        problems: &mut Vec<ConfigProblem>,
+    ) {
+        let Some(config_name) = &self.config else {
+            return;
+        };
+        let key = format!("profiles.{name}.config");
+        if self.kind(config.harnesses.get(&self.harness)) != HarnessKind::Pi {
+            problems.push(problem(
+                &key,
+                "config is only supported by Pi harness profiles",
+            ));
+        }
+        if !config.configs.contains_key(config_name) {
+            problems.push(problem(key, format!("unknown config {config_name:?}")));
+        }
+    }
+
     pub(crate) fn fallback_args(&self) -> Vec<&str> {
         match &self.fallback {
             Some(list) if list.is_empty() => vec!["--no-fallback"],

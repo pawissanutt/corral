@@ -15,6 +15,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::error::refuse;
 use crate::model::Task;
 
+mod agent_config;
 pub mod automation;
 mod extension;
 mod harness;
@@ -22,13 +23,21 @@ mod kind;
 mod profile;
 mod project;
 pub mod registration;
+mod resolve;
 mod routing;
 pub mod set;
+pub use agent_config::{
+    AgentConfig, Delegation, DelegationMode, DelegationRoute, Mcp, RouteKind, RouteStrategy,
+    Startup,
+};
 pub use extension::{Extension, ExtensionTool, Slot};
 pub use harness::Harness;
 pub use kind::{HarnessKind, Job, Resolved};
 pub use profile::{ModelSelector, Profile};
 pub use project::{EffectiveProject, Project};
+pub use resolve::{
+    ResolvedAgentConfig, ResolvedChild, ResolvedDelegation, ResolvedMcp, ResolvedProfile,
+};
 pub use routing::{RouteReason, RoutingLabel, RoutingRule, WorkerRoute};
 pub use set::ConfigFile;
 
@@ -47,6 +56,15 @@ pub struct Config {
     pub harnesses: BTreeMap<String, Harness>,
     #[serde(deserialize_with = "deserialize_profiles")]
     pub profiles: BTreeMap<String, Profile>,
+    #[serde(
+        deserialize_with = "agent_config::deserialize_configs",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub configs: BTreeMap<String, AgentConfig>,
+    #[serde(skip_serializing_if = "Mcp::is_empty")]
+    pub mcp: Mcp,
+    #[serde(skip_serializing_if = "Startup::is_empty")]
+    pub startup: Startup,
     pub projects: BTreeMap<String, Project>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions: BTreeMap<String, Extension>,
@@ -71,6 +89,9 @@ impl Default for Config {
             artifacts: ArtifactConfig::default(),
             harnesses: builtin_harnesses(),
             profiles: builtin_profiles(),
+            configs: BTreeMap::new(),
+            mcp: Mcp::default(),
+            startup: Startup::default(),
             projects: BTreeMap::new(),
             extensions: BTreeMap::new(),
             routing: Vec::new(),
@@ -189,6 +210,7 @@ impl Config {
         for (name, profile) in &self.profiles {
             profile.validate_on_load(name, self.harnesses.get(&profile.harness), &mut problems);
         }
+        agent_config::validate(self, &mut problems);
         automation::validate(self, &mut problems);
         routing::validate_labels(self, &mut problems);
         problems
@@ -358,6 +380,7 @@ impl Config {
             }
         }
         extension::validate(self, &mut problems);
+        agent_config::validate(self, &mut problems);
         automation::validate(self, &mut problems);
         routing::validate_labels(self, &mut problems);
         for (index, rule) in self.routing.iter().enumerate() {

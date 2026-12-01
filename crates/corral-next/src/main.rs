@@ -15,6 +15,7 @@ mod lens;
 mod output;
 #[cfg(unix)]
 mod pi_startup_cmd;
+mod profiles_cmd;
 mod project;
 mod routing;
 
@@ -92,6 +93,9 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
     if let Command::PiStartup(command) = command {
         pi_startup_cmd::run(command, out)?;
         return Ok(0);
+    }
+    if let Command::Profiles(command) = command {
+        return profiles_cmd::run(command, out);
     }
     if let Command::Project(command) = command {
         return project::run(command, out);
@@ -459,6 +463,7 @@ fn run(command: Command, out: &mut Output<'_>) -> Result<u8> {
         | Command::BoardPlan(_)
         | Command::BoardStatus(_)
         | Command::Config(_)
+        | Command::Profiles(_)
         | Command::Routing(_)
         | Command::Ext(_)
         | Command::Tool { .. }
