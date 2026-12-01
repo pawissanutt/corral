@@ -156,7 +156,7 @@ fn subscribers_do_not_split_one_host_cursor() {
     );
     assert_eq!(calls, 1, "closed scope kept polling its host");
     assert!(sources.readers.is_empty());
-    assert!(lock(&service.entries).is_empty());
+    assert!(lock(&service.registry).entries.is_empty());
 }
 
 #[test]
@@ -334,7 +334,7 @@ fn fleet_is_connection_scoped_bounded_and_can_be_renegotiated_off() {
     }))
     .unwrap();
     source.fleet = Some(bound_fleet(fleet).unwrap());
-    lock(&lock(&shared.session_live.watches.entries)["pm"]).publish(source);
+    lock(&lock(&shared.session_live.watches.registry).entries["pm"]).publish(source);
     let (mut current_server, mut current_client) = UnixStream::pair().unwrap();
     let (mut legacy_server, mut legacy_client) = UnixStream::pair().unwrap();
     let receive = |client: &mut UnixStream| {

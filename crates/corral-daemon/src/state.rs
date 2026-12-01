@@ -291,6 +291,8 @@ impl Shared {
         state.closed = true;
         state.stop = true;
         self.changed.notify_all();
+        drop(state);
+        self.session_live.close();
     }
 
     pub(crate) fn wait(&self, duration: Duration) {

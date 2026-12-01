@@ -4,10 +4,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{page, service};
+use super::{lock, page, service};
 use crate::{
     topics::app::session::{
         SESSION_POLL, SESSION_STREAM_BURST, SESSION_STREAM_LINGER, SESSION_STREAM_POLL,
+        buffer::WaitMode,
         reader::{LivePage, Sources, pass, poll},
         subscriber::subscribe,
     },
@@ -56,6 +57,45 @@ fn a_published_page_ends_its_watchers_wait() {
         !waker.take(),
         "a closed subscription kept waking its connection"
     );
+}
+
+#[test]
+fn registration_after_empty_scan_prevents_parking() {
+    let service = service();
+    let mut sources = Sources::default();
+    let wait_mode = || lock(&service.registry).wait_mode();
+    let scan_empty = |sources: &mut Sources| {
+        poll(
+            &service,
+            sources,
+            |_, _| panic!("no scopes to read"),
+            || false,
+        );
+        assert!(sources.readers.is_empty());
+        assert_eq!(wait_mode(), WaitMode::Park);
+    };
+    scan_empty(&mut sources);
+
+    // Force registration after the reader's empty scan but before it starts waiting.
+    // The notification itself is already gone; the wait must see the pending rescan.
+    let first = subscribe(Arc::clone(&service), "pm".into(), 7, None).unwrap();
+    assert_eq!(wait_mode(), WaitMode::Continue);
+    poll(&service, &mut sources, |_, _| Ok(quiet(0)), || false);
+    assert!(lock(&first.watch.entry).ready);
+    assert_eq!(wait_mode(), WaitMode::Poll);
+
+    let second = subscribe(Arc::clone(&service), "pm".into(), 7, None).unwrap();
+    drop(first);
+    assert_eq!(wait_mode(), WaitMode::Poll, "same scope is still watched");
+    drop(second);
+    assert_eq!(
+        wait_mode(),
+        WaitMode::Continue,
+        "last close needs a cleanup scan"
+    );
+    scan_empty(&mut sources);
+    service.close();
+    assert_eq!(wait_mode(), WaitMode::Continue, "shutdown must not park");
 }
 
 /// A host writing a reply was read ten times a second like a quiet one, and a full page

@@ -752,14 +752,17 @@ pub(super) fn pass(
     mut read: impl FnMut(&str, &mut LiveReader) -> Result<LivePage>,
     mut closed: impl FnMut() -> bool,
 ) -> Duration {
-    let registered = lock(&service.entries);
+    let mut registered = lock(&service.registry);
+    registered.rescan = false;
     sources.readers.retain(|scope, source| {
         registered
+            .entries
             .get(scope)
             .is_some_and(|entry| Weak::ptr_eq(&source.entry, &Arc::downgrade(entry)))
     });
     sources.pending.extend(
         registered
+            .entries
             .iter()
             .map(|(scope, entry)| (Arc::clone(scope), Arc::clone(entry))),
     );

@@ -59,17 +59,17 @@ pub(crate) fn start_session_live(shared: &Arc<Shared>) -> Result<()> {
     let thread = std::thread::Builder::new()
         .name("corrald-session-live".into())
         .spawn(move || {
+            let watches = &shared_worker.session_live.watches;
             let mut sources = Sources::default();
             while !shared_worker.lock().closed {
                 let wait = pass(
-                    &shared_worker.session_live.watches,
+                    watches,
                     &mut sources,
                     || Some(Instant::now()),
                     |scope, reader| reader.read(&shared_worker, scope),
                     || shared_worker.lock().closed,
                 );
-                // Until the next scope is due: a quiet one is read at 10 Hz, never faster.
-                std::thread::sleep(wait);
+                watches.wait(wait);
             }
         })
         .context("starting session live worker")?;
@@ -78,6 +78,10 @@ pub(crate) fn start_session_live(shared: &Arc<Shared>) -> Result<()> {
 }
 
 impl SessionLive {
+    pub(crate) fn close(&self) {
+        self.watches.close();
+    }
+
     pub(crate) fn take_thread(&self) -> Option<JoinHandle<()>> {
         lock(&self.thread).take()
     }

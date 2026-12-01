@@ -37,7 +37,7 @@ impl Watch {
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        let mut entries = lock(&self.service.entries);
+        let mut registry = lock(&self.service.registry);
         let mut buffer = lock(&self.entry);
         if let Some(waker) = &self.waker
             && let Some(at) = buffer
@@ -49,7 +49,10 @@ impl Drop for Watch {
         }
         buffer.users -= 1;
         if buffer.users == 0 {
-            entries.remove(&self.scope);
+            registry.entries.remove(&self.scope);
+            if registry.entries.is_empty() {
+                self.service.rescan(&mut registry);
+            }
         }
     }
 }
@@ -133,16 +136,23 @@ pub(super) fn subscribe(
     since: Option<wire::subscription::SubSince>,
 ) -> Result<Subscriber> {
     let entry = {
-        let mut entries = lock(&service.entries);
+        let mut registry = lock(&service.registry);
         ensure!(
-            entries.contains_key(&scope) || entries.len() < SESSION_SCOPES,
+            registry.entries.contains_key(&scope) || registry.entries.len() < SESSION_SCOPES,
             "too many watched sessions"
         );
-        let entry = entries
+        let entry = registry
+            .entries
             .entry(Arc::clone(&scope))
             .or_insert_with(|| Arc::new(Mutex::new(Buffer::new(Arc::clone(&service.revisions)))));
-        lock(entry).users += 1;
-        Arc::clone(entry)
+        let entry = Arc::clone(entry);
+        let mut buffer = lock(&entry);
+        buffer.users += 1;
+        if buffer.users == 1 {
+            service.rescan(&mut registry);
+        }
+        drop(buffer);
+        entry
     };
     let version = since
         .as_ref()

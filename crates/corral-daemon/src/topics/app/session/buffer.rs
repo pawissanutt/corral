@@ -1,9 +1,10 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicU64, Ordering},
     },
+    time::Duration,
 };
 
 use corral_protocol::{
@@ -12,7 +13,7 @@ use corral_protocol::{
 };
 
 use super::{
-    SESSION_BUFFER_BYTES, SESSION_BUFFER_EVENTS,
+    SESSION_BUFFER_BYTES, SESSION_BUFFER_EVENTS, lock,
     reader::{LivePage, nonempty_fleet},
 };
 use crate::wake::Waker;
@@ -20,9 +21,71 @@ use crate::wake::Waker;
 pub(super) type Entry = Arc<Mutex<Buffer>>;
 
 #[derive(Default)]
+pub(super) struct Registry {
+    pub(super) entries: BTreeMap<Arc<str>, Entry>,
+    pub(super) rescan: bool,
+    closed: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WaitMode {
+    Continue,
+    Park,
+    Poll,
+}
+
+impl Registry {
+    fn unchanged(&self) -> bool {
+        !self.rescan && !self.closed
+    }
+
+    pub(super) fn wait_mode(&self) -> WaitMode {
+        if !self.unchanged() {
+            WaitMode::Continue
+        } else if self.entries.is_empty() {
+            WaitMode::Park
+        } else {
+            WaitMode::Poll
+        }
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Watches {
-    pub(super) entries: Mutex<BTreeMap<Arc<str>, Entry>>,
+    pub(super) registry: Mutex<Registry>,
     pub(super) revisions: Arc<AtomicU64>,
+    changed: Condvar,
+}
+
+impl Watches {
+    pub(super) fn rescan(&self, registry: &mut Registry) {
+        // Kept under the registry lock so a change during a pass survives until the next scan,
+        // even if the reader has not entered the condition variable wait yet.
+        registry.rescan = true;
+        self.changed.notify_one();
+    }
+
+    pub(super) fn wait(&self, duration: Duration) {
+        let registry = lock(&self.registry);
+        match registry.wait_mode() {
+            WaitMode::Continue => (),
+            WaitMode::Park => drop(
+                self.changed
+                    .wait_while(registry, |registry| registry.unchanged())
+                    .unwrap_or_else(|error| error.into_inner()),
+            ),
+            WaitMode::Poll => drop(
+                self.changed
+                    .wait_timeout_while(registry, duration, |registry| registry.unchanged())
+                    .unwrap_or_else(|error| error.into_inner()),
+            ),
+        }
+    }
+
+    pub(super) fn close(&self) {
+        lock(&self.registry).closed = true;
+        self.changed.notify_one();
+    }
 }
 
 pub(super) struct Buffer {
