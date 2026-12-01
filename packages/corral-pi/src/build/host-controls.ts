@@ -29,6 +29,7 @@ export interface BuildControlsOptions extends Omit<FleetOptions, "models" | "app
   /** The parent must be idle for either source; only automatic offers wait for detached work. */
   readonly finishReady?: (source: FinishSource) => boolean;
   readonly goalReady?: Parameters<typeof createExit>[0]["goalReady"];
+  readonly watchesGoal?: () => boolean;
 }
 
 export interface BuildControls {
@@ -83,7 +84,7 @@ export function createBuildControls(options: BuildControlsOptions): BuildControl
   const evidenceBusy = (): boolean => evidence.busy();
   const requestFinish = async (): Promise<void> => { await evidence.finish(`owner-finish-${randomUUID()}`); };
   const exit = createExit({ context, git, fleet: () => fleet.snapshot(), journal: buildJournal,
-    changed: options.changed, now: options.now, evidenceBusy, requestFinish, goalReady: options.goalReady,
+    changed: options.changed, now: options.now, evidenceBusy, requestFinish, goalReady: options.goalReady, watchesGoal: options.watchesGoal,
     save(record) {
       // The entry records the transcript after binding, later than this composition is created.
       const saved = loadSession(dataRoot, session.id);

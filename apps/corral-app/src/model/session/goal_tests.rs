@@ -132,6 +132,16 @@ fn the_slash_menu_goal_row_sends_its_words() {
     assert!(row.run.iter().any(|action| matches!(action,
         Action::Command(CommandAction::Host { action: SessionAction::Goal { command }, .. })
             if command == "set pause the export")));
+
+    let child = Ui {
+        to: Some("reader".into()),
+        ..ui
+    };
+    let cx = Cx::new(&feed, &child, &id, daemon_env(&feed, Form::Desktop), &facts);
+    assert!(
+        !slash(&cx, &actions(&cx))
+            .is_some_and(|menu| menu.rows.iter().any(|row| row.command == "/goal"))
+    );
 }
 
 /// A worker's, reviewer's or Code run never offers a goal, whatever its host declares.

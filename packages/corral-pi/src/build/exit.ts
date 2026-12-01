@@ -44,7 +44,7 @@ export interface BuildExitControl extends ExitControl {
   /** A finish coordinator cannot open over a choice accepted while its evidence was pending. */
   choiceRevision(): number;
   /** Inspect an already-open eligible offer, without presenting or accepting a choice. */
-  goalObservation?(): { identity: string; evidence: string } | undefined;
+  refreshGoalOffer?(): Promise<void>;
   summarySnapshot(): BuildSummary | undefined;
 }
 
@@ -70,6 +70,7 @@ export function createExit(options: {
   requestFinish?: () => Promise<void>;
   /** Observation only: no authorization token, model turn, or owner choice. */
   goalReady?: (offer?: { identity: string; evidence: string }) => void;
+  watchesGoal?: () => boolean;
 }): BuildExitControl {
   const { context, git, journal } = options;
   const { session } = context;
@@ -101,9 +102,8 @@ export function createExit(options: {
 
   function changed() {
     if (closed) return;
-    if (options.goalReady) {
-      try { options.goalReady(goalObservation()); } catch { /* A goal observer cannot block Finish. */ }
-    }
+    // Withdrawals and loss of eligibility invalidate immediately. Only a live pin check can certify.
+    if (options.goalReady && !goalObservation()) notifyGoal(undefined);
     try { options.changed(); } catch { /* Observers do not own exit execution. */ }
     for (const listener of [...listeners]) { try { listener(); } catch { /* Observers do not own exit execution. */ } }
   }
@@ -121,7 +121,11 @@ export function createExit(options: {
     const epoch = summaryEpoch, read = ++summaryRead;
     const result = await readSummary(offered?.pin.candidate.base);
     // A passive read started before preparation must not overwrite its final snapshot.
-    if (epoch === summaryEpoch && read === summaryRead && !preparing && !inFlight) { summary = result; changed(); }
+    if (epoch === summaryEpoch && read === summaryRead && !preparing && !inFlight) {
+      summary = result;
+      if (offered && options.goalReady && (options.watchesGoal?.() ?? true)) await refreshGoalOffer();
+      changed();
+    }
     return result;
   }
   const hasLiveChildren = () => options.fleet().children.some(child => LIVE_CHILD_STATES.includes(child.state));
@@ -194,6 +198,18 @@ export function createExit(options: {
       evidence: `Live Finish offer: ${candidate.head} is ready to land on ${target.name} at ${candidate.base}`
         + (status.gateAttempt ? ` (${status.gateAttempt} passed).` : "."),
     };
+  }
+  function notifyGoal(observation: ReturnType<typeof goalObservation>) {
+    try { options.goalReady?.(observation); } catch { /* Observation cannot own or block an exit choice. */ }
+  }
+  async function refreshGoalOffer() {
+    const offer = offered;
+    if (!offer || !goalObservation()) { notifyGoal(undefined); return; }
+    // Receipts do not prove Git and configuration still describe this pin. Use Land's own
+    // read-only validation, and never publish a result for a superseded offer.
+    try { await checkPin(offer.pin); }
+    catch { if (offered === offer) notifyGoal(undefined); return; }
+    if (offered === offer) notifyGoal(goalObservation());
   }
   function choices(): readonly ExitOption[] {
     const offer = offered;
@@ -508,7 +524,7 @@ export function createExit(options: {
   }
 
   const control: BuildExitControl = {
-    options: choices, summary: getSummary, state: view, goalObservation,
+    options: choices, summary: getSummary, state: view, refreshGoalOffer,
     requestFinish: options.requestFinish ?? (async () => { control.open(); }),
     busy: () => !!(preparing || inFlight || gateFlight), choiceBusy: () => !!inFlight, choiceRevision: () => choiceRevision, summarySnapshot: () => summary, gateProgress,
     prepare() {
@@ -584,7 +600,8 @@ export function createExit(options: {
       const previouslyTracked = !pin && trackedPin && candidateStatus?.head === trackedPin.candidate.head && candidateStatus.baseTip === trackedPin.candidate.base;
       if (!(pin && trackedPin === pin) && !previouslyTracked && !(candidateStatus?.state === "conflicts")) { steps = undefined; trackedPin = undefined; }
       update("pending", detail ?? "Choose Keep, Land or Iterate.");
-      void getSummary().catch(() => { /* A summary failure cannot prevent Keep or Iterate. */ });
+      const opening = offered;
+      void getSummary().catch(() => { if (offered === opening) notifyGoal(undefined); });
     },
     withdraw() {
       if (closed || inFlight) return;

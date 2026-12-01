@@ -1,7 +1,7 @@
 import { BridgeRefusal, SESSION_PART_MAX } from "../../bridge/protocol.ts";
 import { GOAL_ARGS_HINT, GOAL_COMMAND, GOAL_DESCRIPTION, parseGoalCommand } from "../../ui/goal.ts";
 import { EXPORT_COMMAND } from "../export.ts";
-import type { GoalCommand, GoalCommandResult } from "../goal.ts";
+import { formatGoalStatus, type GoalCommand, type GoalCommandResult } from "../goal.ts";
 import { WORKTREE_ACCESS_COMMAND } from "../worktree-access.ts";
 import type { RemoteRegistry } from "./registry.ts";
 import { clipText, fitRows } from "./state.ts";
@@ -97,7 +97,13 @@ export function registerCommands(registry: RemoteRegistry, source: {
     run: async command => {
       const result = await goal(command);
       if (!result.ok) throw new BridgeRefusal("goal_refused", clipText(result.message, 256));
-      return { text: clipText(result.message, 4096) };
+      // Only the objective may need elision (JSON escaping counts toward the wire bound).
+      // Keep the evidence and condition intact when asking the owner to accept a claim.
+      const { status } = result;
+      const fixed = formatGoalStatus({ ...status, objective: undefined });
+      const budget = SESSION_PART_MAX - Buffer.byteLength(JSON.stringify({ text: fixed })) - 64;
+      const objective = status.objective && clipText(status.objective, budget);
+      return { text: formatGoalStatus({ ...status, objective: objective === status.objective ? objective : `${objective}…` }) };
     } });
   const exportSession = source.export;
   if (exportSession) registry.register({ name: "export", parse: () => undefined, run: async () => {

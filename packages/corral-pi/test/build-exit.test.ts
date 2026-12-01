@@ -199,7 +199,7 @@ exec ${JSON.stringify(f.configEngine)} "$@"
       expect(f.repo.tip).toBe(base);
     } finally { f.close(); }
   });
-  test("goal readiness observes the live offer, not preparation, and disappears on withdrawal", async () => {
+  test("goal readiness needs a live pin even if stale Finish remains open",  async () => {
     let observed: { identity: string; evidence: string } | undefined;
     const f = fixture({ goalReady: offer => { observed = offer; } });
     try {
@@ -207,11 +207,14 @@ exec ${JSON.stringify(f.configEngine)} "$@"
       await verifyBuild(f.ctx, f.run, f.journal);
       expect(observed).toBeUndefined();
       f.control.open(candidate ?? null);
+      await f.control.summary();
       expect(observed?.evidence).toContain(head);
+      f.repo.tip = "c".repeat(40); // Another checkout fast-forwards the integration branch.
+      await f.control.summary();
       expect(f.control.state().phase).toBe("pending");
-      f.control.withdraw();
       expect(observed).toBeUndefined();
-      expect(f.repo.tip).toBe(base);
+      await f.control.refreshGoalOffer?.(); // Asking /goal ready again must not certify the old pin.
+      expect(observed).toBeUndefined();
     } finally { f.close(); }
   });
   test("a failed gate cannot authorize or repair a candidate, even with a review override", async () => {

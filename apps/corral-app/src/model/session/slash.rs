@@ -281,6 +281,9 @@ pub fn slash(cx: &Cx<'_>, catalog: &SessionActions) -> Option<SlashMenu> {
     };
     let mut ranked: Vec<(u8, SlashRow)> = Vec::new();
     for found in catalog.rows() {
+        if found.command == Some("/goal") && cx.ui.to.is_some() {
+            continue; // Goal commands address the parent, not the child's composer.
+        }
         if found.command.is_some_and(|command| {
             harnessed.contains(&command.trim_start_matches('/').to_lowercase())
         }) {

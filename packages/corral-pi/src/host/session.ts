@@ -705,7 +705,7 @@ export class HostSession {
       shellRefusal: options.modules.role.shellRefusal, bashRules: this.controls.bashRules, changed: () => this.fleetChanged(), retained,
       finishReady: source => this.remoteActionsReady && !this.open && this.session.isIdle && !this.admissions.size
         && !this.session.agent.getQueuedMessages().length && (source === "owner" || !this.currentWaits().some(wait => wait.kind !== "owner")),
-      ...(this.goal ? { goalReady: observation => {
+      ...(this.goal ? { watchesGoal: () => this.goal?.status().mode === "build-ready", goalReady: observation => {
         this.goal?.observeBuildReady(observation);
         this.goalChanged();
       } } : {}),
@@ -2743,7 +2743,7 @@ export class HostSession {
 
   get goalPromptPending(): boolean { return !this.open && this.goalAdmission !== undefined; }
 
-  private goalCommand(command: GoalCommand): GoalCommandResult {
+  private async goalCommand(command: GoalCommand): Promise<GoalCommandResult> {
     const { goal, goals, session } = this;
     if (!goal || !goals || !this.bound || this.closing || !this.transcriptBindingCurrent()) {
       throw new BridgeRefusal("goal_unavailable", "No live owner goal interface");
@@ -2756,12 +2756,12 @@ export class HostSession {
       || (!own && !session.isIdle) || this.remoteShellRunning || this.modelSelections > 0;
     // Owner-selected readiness can use an already-open, validated offer. This
     // neither withdraws the offer nor starts a model call to read it back.
-    const observation = command.action === "ready" ? this.buildControls?.exit.goalObservation?.() : undefined;
-    const result = goals.command(command, busy, observation ? undefined : this.goalBlocker(own)?.reason);
-    if (!result.ok || !observation) return result;
-    goal.observeBuildReady(observation);
-    this.goalChanged();
-    return goal.command({ action: "status" });
+    const result = goals.command(command, busy, this.goalBlocker(own)?.reason);
+    if (result.ok && (command.action === "ready" || command.action === "status") && result.status.mode === "build-ready") {
+      await this.buildControls?.exit.refreshGoalOffer?.();
+      return goal.command({ action: "status" });
+    }
+    return result;
   }
 
   private goalChanged(): void {
