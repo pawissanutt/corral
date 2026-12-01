@@ -17,11 +17,31 @@ For file-based setup, merge the desired tables from [the example profiles](../..
 
 ```toml
 [harnesses.agy]
+kind = "acp"
 acp_argv = ["agy", "acp", "--sandbox"]
 
 [profiles.agy]
 harness = "agy"
 ```
+
+A harness has a `kind`: `"pi"`, `"acp"` or `"command"`. If omitted, it is `"acp"`
+when `acp_argv` is present, otherwise `"pi"` when the harness is named `pi`, and
+`"command"` otherwise. An explicit `"acp"` kind requires `acp_argv`, and a harness
+with `acp_argv` must use `"acp"`. A profile with `acp_mode` uses ACP regardless of
+its harness kind.
+
+| Job | pi | acp | command |
+|---|---|---|---|
+| Task worker | yes | yes | yes |
+| Task reviewer | yes | no | yes |
+| Chat and Ask | yes | no | no |
+| Automation agent | yes | no | no |
+| Build or Code session | yes | yes | no |
+| Child | yes | no | no |
+
+For a Pi-kind harness other than `pi`, workers and reviewers use its command template.
+Chat, automation, Build, Code and children start `corral-pi` directly, using only the
+harness's `model_flag` and `effort_flag`.
 
 A harness uses exactly one of `acp_argv` or a legacy `command`. The argv list is literal: the first entry is the executable, remaining entries are individual arguments. No shell expansion or runner templates; don't use `model_flag`, `effort_flag`, profile `args` or Pi `fallback` to configure it. ACP workers do not use the legacy `[runner].wrap` or project command wrapper. `acp_mode`, `model` and `effort` in `[profiles.<name>]` are the agent's opaque option IDs, not Corral permission presets or Pi model selectors.
 

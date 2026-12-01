@@ -11,6 +11,28 @@ workspace daemon. Saves use the current config revision; reload before retrying 
 See the [assistant runbook](project-registration.md) for preflight, optional settings, and
 owner approval and verification.
 
+## Workspace profiles
+
+Profiles in `.corral-next/corral.toml` can extend one other profile. The parent must
+exist and must not itself extend another profile. A profile cannot extend itself.
+
+```toml
+[profiles.standard]
+harness = "pi"
+model = "openai-codex/gpt-6.2-sol"
+effort = "medium"
+
+[profiles.deep]
+extends = "standard"
+effort = "high"
+description = "More deliberate implementation"
+```
+
+The child inherits `harness` and `args` when its own values are empty. It inherits
+`model`, `effort`, `acp_mode`, `fallback`, `service_tier` and `config` when those fields
+are absent. Its own values take precedence. `extends` and `description` are never
+inherited. Use `description` to say what a profile is for.
+
 ## External harness profiles (ACP)
 
 Opt in under **Settings → Configuration → Harnesses** and use **Profiles** to inspect,
