@@ -5,12 +5,14 @@
 //! Extensions show their one part. A save bar is pinned under every Workspace section
 //! (`config/save_bar.rs`): what is unsaved, Review, Discard, Save and Read again; Review shows
 //! the draft's diff per file (`config/review.rs`; the phone's page shows it in the part's
-//! place). A refused save leaves the draft and lists its reasons at the top, each naming a
-//! field a button to it (in its section and part; a syntax error's to File), and on the field
-//! itself; the live check's problems with the draft as it is now are listed apart
-//! (`config-check`), each also on its field. Over them the page says when the file changed
-//! elsewhere since it was read (with Read again) and when the file on disk does not parse
-//! (opening File). IDs: `tab-<agents|advanced>-<n>` for a section's parts,
+//! place; a refused save closes it). A refused save leaves the draft and lists its reasons at
+//! the top of every page with the save bar (`config/notices.rs`: each form part, Who runs
+//! what, Overview, the phone's list of parts), each naming a field a button to it (in its
+//! section and part; a syntax error's to File), and on the field itself; the live check's
+//! problems with the draft as it is now are listed apart (`config-check`), each also on its
+//! field. Over them the page says when the file changed elsewhere since it was read (with Read
+//! again) and when the file on disk does not parse (opening File). IDs:
+//! `tab-<agents|advanced>-<n>` for a section's parts,
 //! `settings-part-<sub>` for the phone's rows of them, `seg-config-<part>-<name>` for an entry,
 //! `btn-config-save`, `btn-config-discard`, `btn-config-reload`, `btn-config-review`,
 //! `btn-config-reread`, `btn-config-reason-<n>`, `btn-config-check-<n>`, `field-config-file`.
@@ -27,11 +29,12 @@ mod schedule;
 mod configs;
 mod extensions;
 mod harnesses;
+pub(super) mod notices;
 mod review;
 mod save_bar;
 mod skills;
 use crate::model::settings::document::Path;
-use crate::model::settings::editor::{self, Edit, Part};
+use crate::model::settings::editor::{Edit, Part};
 use crate::model::settings::form::{self, Entries, Group, Live, Shape};
 use crate::model::text::span;
 use crate::model::{Form, SettingsSection};
@@ -261,14 +264,20 @@ fn part_list(app: AppState, section: SettingsSection) -> AnyElement {
             )
         })
         .collect::<Vec<_>>();
+    // The draft's notices too: the save bar under the list saves the whole draft.
     pane(
         app,
         "settings-parts",
         view()
-            .mt(px(8.0))
-            .border_t_1()
-            .border_t_color(color(Token::Rule))
-            .children(rows)
+            .min_w(px(0.0))
+            .pt(px(8.0))
+            .child(notices::notices(app))
+            .child(
+                view()
+                    .border_t_1()
+                    .border_t_color(color(Token::Rule))
+                    .children(rows),
+            )
             .into_element(),
     )
 }
@@ -284,7 +293,7 @@ fn document(app: AppState, selected: Part) -> AnyElement {
     });
     view()
         .min_w(px(0.0))
-        .child(notices(app))
+        .child(notices::notices(app))
         .child(dynamic(move || {
             let shape = shape.get();
             untracked(|| match shape {
@@ -292,157 +301,6 @@ fn document(app: AppState, selected: Part) -> AnyElement {
                 None => view().into_element(),
             })
         }))
-        .into_element()
-}
-
-/// The file on disk not parsing, an edit made elsewhere, why the file is not read or the last
-/// save failed, and a refusal's reasons.
-fn notices(app: AppState) -> AnyElement {
-    let shown = computed(move || {
-        app.settings.with(|state| {
-            app.feed.with(|feed| {
-                (
-                    feed.settings
-                        .as_ref()
-                        .and_then(|s| s.problem.as_ref())
-                        .map(editor::on_disk),
-                    state
-                        .config
-                        .changed_elsewhere(feed)
-                        .then(|| editor::changed_elsewhere_notice(state.config.dirty())),
-                    state.config.problem.clone(),
-                    state.config.reasons.clone(),
-                    state.config.saved.is_some(),
-                )
-            })
-        })
-    });
-    dynamic(move || {
-        let (disk, elsewhere, problem, reasons, loaded) = shown.get();
-        untracked(move || {
-            let mut parts = Vec::new();
-            if let Some(disk) = disk {
-                parts.push(error(app, &vec![span(disk)], None));
-                parts.push(space(app, 10.0));
-            }
-            if let Some(notice) = elsewhere {
-                let again = button(
-                    app,
-                    "Read again",
-                    ButtonKind::Ghost,
-                    "btn-config-reread",
-                    move || {
-                        app.act(app.settings, |state, _| state.reread_config());
-                    },
-                );
-                parts.push(error(app, &vec![span(notice)], Some(again)));
-                parts.push(space(app, 10.0));
-            }
-            if let Some(problem) = problem {
-                let again = (!loaded).then(|| {
-                    button(
-                        app,
-                        "Read again",
-                        ButtonKind::Ghost,
-                        "btn-config-read",
-                        move || {
-                            app.act(app.settings, |state, _| state.reload_config());
-                        },
-                    )
-                });
-                parts.push(error(app, &vec![span(problem)], again));
-                parts.push(space(app, 10.0));
-            }
-            let (live, reasons): (Vec<_>, Vec<_>) =
-                reasons.into_iter().partition(|reason| reason.live);
-            if !live.is_empty() {
-                parts.push(checked(app, live));
-                parts.push(space(app, 10.0));
-            }
-            if !reasons.is_empty() {
-                let mut lines: Vec<AnyElement> =
-                    vec![cell(app, form::REFUSED, Token::Ink, true).into_element()];
-                for (at, reason) in reasons.into_iter().enumerate() {
-                    lines.push(match (reason.at, reason.position) {
-                        (Some(path), _) => reason_button(app, at, Some(path), reason.line),
-                        (None, Some(_)) => reason_button(app, at, None, reason.line),
-                        (None, None) => cell(app, reason.line, Token::Fail, false).into_element(),
-                    });
-                }
-                parts.push(
-                    view()
-                        .test_id("config-refused")
-                        .min_w(px(0.0))
-                        .gap(px(4.0))
-                        .children(lines)
-                        .into_element(),
-                );
-                parts.push(space(app, 10.0));
-            }
-            view().min_w(px(0.0)).children(parts).into_element()
-        })
-    })
-    .into_element()
-}
-
-/// The live check's problems with the draft as it is now (`config-check`): those on a field a
-/// press to it (`btn-config-check-<n>`), the rest in words.
-fn checked(app: AppState, live: Vec<editor::Reason>) -> AnyElement {
-    let count = live.len();
-    let mut lines: Vec<AnyElement> = vec![
-        cell(
-            app,
-            format!(
-                "The live check found {} in the draft. Save is off until they are fixed.",
-                crate::model::settings::save_review::plural(count, "problem")
-            ),
-            Token::Ink,
-            true,
-        )
-        .into_element(),
-    ];
-    for (at, reason) in live.into_iter().enumerate() {
-        let line = reason
-            .line
-            .strip_prefix(editor::LIVE)
-            .unwrap_or(&reason.line)
-            .to_owned();
-        lines.push(match reason.at {
-            Some(path) => reason_press(app, format!("btn-config-check-{at}"), Some(path), line),
-            None => cell(app, line, Token::Fail, false).into_element(),
-        });
-    }
-    view()
-        .test_id("config-check")
-        .min_w(px(0.0))
-        .gap(px(4.0))
-        .children(lines)
-        .into_element()
-}
-
-/// A reason with a place: on a key, where it is and what is wrong, pressing it shows that
-/// field; at a line and column, pressing it shows the File.
-fn reason_button(app: AppState, at: usize, path: Option<Path>, line: String) -> AnyElement {
-    reason_press(app, format!("btn-config-reason-{at}"), path, line)
-}
-
-fn reason_press(app: AppState, id: String, path: Option<Path>, line: String) -> AnyElement {
-    let label = match &path {
-        Some(path) => format!("{}: {line}", form::place(path)),
-        None => line,
-    };
-    view()
-        .flex_row()
-        .child(button(
-            app,
-            label,
-            ButtonKind::Quiet,
-            id,
-            move || match path.clone() {
-                Some(path) => app.act(app.settings, move |state, _| state.show_config(&path)),
-                None => app.show_part(Part::File),
-            },
-        ))
         .into_element()
 }
 

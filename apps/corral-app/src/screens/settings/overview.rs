@@ -22,6 +22,8 @@ pub fn page(app: AppState) -> AnyElement {
         "Overview",
         12.0,
         vec![
+            // The draft's notices, over the save bar's section as on every Workspace page.
+            super::config::notices::notices(app),
             first_heading(app, "Needs attention", None),
             attention::block(app),
             space(app, 16.0),

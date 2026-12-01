@@ -3,7 +3,8 @@
 //! of the engine's order. A request carries the draft as `config.put` would send it:
 //! corral.toml's draft and the set's changed files (`Editor::changed_files`). A new request
 //! replaces the one in flight, whose reply is then dropped; the last answer stays shown until
-//! the next lands. The sample preview answers from its mirror (`preview::config_route_preview`).
+//! the next lands, kept with the request it answers, and is stale (`Tester::stale`: its rule
+//! indices name no rule of the current draft) once the draft or inputs differ or a retest fails. The sample preview answers from its mirror (`preview::config_route_preview`).
 
 use corral_protocol::config::{
     CONFIG_ROUTE_PREVIEW_V1, ConfigRouteOutcome, ConfigRoutePreview, ConfigRoutePreviewRequest,
@@ -28,6 +29,9 @@ pub const TOO_OLD: &str = "This corrald is too old to test a task against the dr
 
 /// Said in the tester's place while no daemon is connected.
 pub const NOT_CONNECTED: &str = "Connect to corrald to test a task against the draft.";
+
+/// Said over an answer computed for an earlier draft or task, or whose retest failed.
+pub const STALE: &str = "Out of date: the draft or the task changed since this answer. It shows again once a new test answers.";
 
 /// What the tester's head says it does.
 pub const NOTE: &str = "Every step of the engine's order for this task, against your draft (unsaved changes included).";
@@ -198,8 +202,12 @@ pub fn names(view: &str, built_in: Option<&Map<String, Json>>) -> Names {
     }
 }
 
-/// The rule the last answer matched, for its row's mark.
-pub fn matched_rule(tester: &Tester) -> Option<usize> {
+/// The rule the last answer matched, for its row's mark: none while that answer is stale for
+/// `editor`'s draft and `inputs` (its indices name the rules of the draft it was computed for).
+pub fn matched_rule(tester: &Tester, editor: &Editor, inputs: &Inputs) -> Option<usize> {
+    if tester.stale(&request(editor, inputs)) {
+        return None;
+    }
     match verdict(tester.answer()?) {
         Verdict::Picks { rule, .. } => rule,
         Verdict::Refused { .. } => None,
@@ -217,13 +225,13 @@ enum Reply {
     Failed(String),
 }
 
-/// The tester's inputs, its request in flight and the last answer.
+/// The tester's inputs, its request in flight and the last answer with the request it answers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tester {
     pub inputs: Inputs,
     asked: Option<ConfigRoutePreviewRequest>,
     reply: Reply,
-    answer: Option<ConfigRoutePreview>,
+    answer: Option<(ConfigRoutePreviewRequest, ConfigRoutePreview)>,
 }
 
 /// Where the tester's asking stands, in the owner's words, and whether it is a problem.
@@ -271,12 +279,13 @@ impl Tester {
         if self.pending() != Some(key) {
             return;
         }
-        match reply.decode::<ConfigRoutePreview>() {
-            Some(answer) => {
-                self.answer = Some(answer);
+        match (reply.decode::<ConfigRoutePreview>(), self.asked.clone()) {
+            (Some(answer), Some(asked)) => {
+                self.answer = Some((asked, answer));
                 self.reply = Reply::Idle;
             }
-            None => {
+            (Some(_), None) => self.reply = Reply::Idle,
+            (None, _) => {
                 let why = reply
                     .error
                     .as_ref()
@@ -297,7 +306,19 @@ impl Tester {
     }
 
     pub fn answer(&self) -> Option<&ConfigRoutePreview> {
-        self.answer.as_ref()
+        self.answer.as_ref().map(|(_, answer)| answer)
+    }
+
+    /// Whether the last answer no longer speaks for `current` (the draft and inputs as they are
+    /// now): it was computed for another request, or the latest asking failed. Its steps' rule
+    /// indices may then name other rules, so no rule is shown as matched until a fresh one lands.
+    pub fn stale(&self, current: &ConfigRoutePreviewRequest) -> bool {
+        let failed = matches!(self.reply, Reply::Unsent | Reply::Failed(_));
+        failed
+            || self
+                .answer
+                .as_ref()
+                .is_none_or(|(answered, _)| answered != current)
     }
 
     pub fn status(&self) -> Status {
@@ -323,13 +344,14 @@ pub fn mark(outcome: ConfigRouteOutcome) -> (&'static str, &'static str) {
     }
 }
 
-/// A step's name; a rule's with the profile it names in the draft.
-pub fn step_name(step: ConfigRouteStepKind, routing: &Routing) -> String {
+/// A step's name; a rule's with the profile it names in the draft, when the answer is for the
+/// draft as it is (`routing`).
+pub fn step_name(step: ConfigRouteStepKind, routing: Option<&Routing>) -> String {
     match step {
         ConfigRouteStepKind::Dispatch => "Dispatch choice".into(),
         ConfigRouteStepKind::Task => "Task's saved profile".into(),
         ConfigRouteStepKind::Label => "Routing label".into(),
-        ConfigRouteStepKind::Rule { index } => match routing.rules.get(index) {
+        ConfigRouteStepKind::Rule { index } => match routing.and_then(|r| r.rules.get(index)) {
             Some(rule) => format!("Rule {} → {}", index + 1, rule.target.words()),
             None => format!("Rule {}", index + 1),
         },

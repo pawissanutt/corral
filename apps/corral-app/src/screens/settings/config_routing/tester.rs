@@ -4,7 +4,9 @@
 //! Every step of the engine's order shows ✓ matched, ✗ not matched, – skipped or never reached
 //! with corrald's reason, then the profile picked (opening in Profiles), the rule that matched
 //! (opening its row), the routing label, or why dispatch would be refused. It asks on Test and
-//! after a pause in typing or editing the draft; a reply to an older request is dropped. The
+//! after a pause in typing or editing the draft; a reply to an older request is dropped. An
+//! answer for an earlier draft or task, or after a failed retest, is marked out of date
+//! (`route-stale`): its rules are named by number alone and no rule is marked or opened. The
 //! inputs sit beside the steps on a wide desktop, above them when narrower and on the phone; a
 //! terminal gives each input and each step one line. A daemon without
 //! `config.route_preview.v1` gets a word in the tester's place and the rules stay as they are.
@@ -292,14 +294,17 @@ fn item(app: AppState, words: String, input: Input, at: usize, value: String) ->
 fn answer(app: AppState, read: Memo<Routing>, names: Memo<Names>) -> AnyElement {
     let shown = computed(move || {
         app.settings.with(|state| {
+            let tester = &state.route_tester;
+            let current = route_preview::request(&state.config, &tester.inputs);
             (
-                state.route_tester.answer().cloned(),
-                state.route_tester.status(),
+                tester.answer().cloned(),
+                tester.status(),
+                tester.stale(&current),
             )
         })
     });
     dynamic(move || {
-        let (answer, status) = shown.get();
+        let (answer, status, stale) = shown.get();
         untracked(move || {
             let status = match status {
                 Status::Idle => None,
@@ -309,25 +314,44 @@ fn answer(app: AppState, read: Memo<Routing>, names: Memo<Names>) -> AnyElement 
             let Some(answer) = answer else {
                 return view().min_w(px(0.0)).children(status).into_element();
             };
-            let routing = read.get();
+            // A stale answer's rule indices name the rules of the draft it was computed for: its
+            // steps say "Rule n" alone and nothing opens a rule until a fresh answer lands.
+            let routing = (!stale).then(|| read.get());
+            let note = stale.then(|| {
+                view()
+                    .test_id("route-stale")
+                    .min_w(px(0.0))
+                    .child(cell(app, route_preview::STALE, Token::Held, false))
+                    .into_element()
+            });
             let steps = answer
                 .steps
                 .iter()
                 .enumerate()
-                .map(|(at, step)| step_line(app, at, step, &routing));
+                .map(|(at, step)| step_line(app, at, step, routing.as_ref()));
+            let mut verdict = route_preview::verdict(&answer);
+            if stale && let Verdict::Picks { rule, .. } = &mut verdict {
+                *rule = None;
+            }
             view()
                 .min_w(px(0.0))
                 .gap(px(if app.form == Form::Terminal { 0.0 } else { 4.0 }))
                 .children(status)
+                .children(note)
                 .children(steps)
-                .child(result(app, &route_preview::verdict(&answer), names))
+                .child(result(app, &verdict, names))
                 .into_element()
         })
     })
     .into_element()
 }
 
-fn step_line(app: AppState, at: usize, step: &ConfigRouteStep, routing: &Routing) -> AnyElement {
+fn step_line(
+    app: AppState,
+    at: usize,
+    step: &ConfigRouteStep,
+    routing: Option<&Routing>,
+) -> AnyElement {
     let (mark, outcome) = route_preview::mark(step.outcome);
     let (mark_ink, name_ink) = match step.outcome {
         ConfigRouteOutcome::Matched => (Token::Ok, Token::Ink),

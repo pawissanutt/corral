@@ -74,6 +74,93 @@ fn the_live_check_holds_save_for_a_draft_corrald_would_refuse() {
         .unwrap();
 }
 
+/// On a manual clock the live check, a pause after the last edit, has not answered when Save
+/// moves only as the test says, so the draft saved right after a pick is not yet checked and
+/// the preview's refusal is what speaks.
+fn unchecked(config: EngineConfig) -> EngineConfig {
+    let mut config = config;
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    config
+}
+
+/// A rule naming a profile the set lacks, typed in Advanced › File and checked, then a pick
+/// in Agents › Who runs what (no row there holds the key the refusal names): the check's
+/// answer is for the draft before the pick, so Save is on.
+fn unknown_rule_then_pick(app: &mut Headless) {
+    app.press("id:tab-advanced-2").unwrap();
+    app.type_text(
+        "id:field-config-file",
+        "\n[[routing]]\nprofile = \"nobody\"\n",
+    )
+    .unwrap();
+    app.run_for(Duration::from_millis(1000)).unwrap();
+    app.press("id:settings-agents").unwrap();
+    app.press("id:tab-agents-0").unwrap();
+    app.wait_for("id:btn-who-build").unwrap();
+    app.press("id:btn-who-build").unwrap();
+    app.press("id:seg-who-build-none").unwrap();
+    assert!(app.screen().enabled("id:btn-config-save").unwrap());
+}
+
+/// Saving from Who runs what a draft corrald refuses: the reason shows on that page with its
+/// way to the field, not only the unsaved count.
+#[test]
+fn a_refused_save_from_who_runs_what_shows_its_reasons_there() {
+    let stored = [
+        ("corral.destination", "settings"),
+        ("corral.settings", "advanced"),
+    ];
+    for config in [desktop(), terminal_80()] {
+        let mut app = preview(unchecked(config), &stored);
+        unknown_rule_then_pick(&mut app);
+        app.press("id:btn-config-save").unwrap();
+        app.wait_for("id:config-refused").unwrap();
+        app.wait_for("id:btn-config-reason-0").unwrap();
+        assert!(app.screen().matches("id:who-build").unwrap());
+    }
+    // The phone: on the part's page, and on Agents' list of parts under the same save bar.
+    let mut app = preview(unchecked(phone()), &[]);
+    app.press("id:nav-settings").unwrap();
+    // Leaving Advanced would ask to drop the draft, so the profile the set lacks is named in
+    // Agents › Profiles instead.
+    app.press("id:settings-agents").unwrap();
+    app.press("id:settings-part-profiles").unwrap();
+    app.press("id:seg-config-profiles-pi-luna").unwrap();
+    app.press("id:btn-config-profile-advanced").unwrap();
+    app.type_text("id:field-config-profiles.pi-luna.extends", "nobody")
+        .unwrap();
+    app.run_for(Duration::from_millis(1000)).unwrap();
+    // Back from the profile to Profiles' list, then to Agents' list of parts.
+    app.press("id:page-back").unwrap();
+    app.press("id:page-back").unwrap();
+    app.press("id:settings-part-who").unwrap();
+    app.press("id:btn-who-build").unwrap();
+    app.press("id:seg-who-build-none").unwrap();
+    assert!(app.screen().enabled("id:btn-config-save").unwrap());
+    app.press("id:btn-config-save").unwrap();
+    app.wait_for("id:btn-config-reason-0").unwrap();
+    app.press("id:page-back").unwrap();
+    app.wait_for("id:settings-part-who").unwrap();
+    app.wait_for("id:config-refused").unwrap();
+}
+
+/// Saving from the Review sheet a draft corrald refuses: the sheet gives way to the reasons.
+#[test]
+fn a_refused_save_from_review_leaves_its_reasons_visible() {
+    let stored = [
+        ("corral.destination", "settings"),
+        ("corral.settings", "advanced"),
+    ];
+    let mut app = preview(unchecked(desktop()), &stored);
+    unknown_rule_then_pick(&mut app);
+    app.press("id:btn-config-review").unwrap();
+    app.wait_for("id:config-review").unwrap();
+    app.press("id:btn-config-review-save").unwrap();
+    app.wait_for_gone("id:config-review", Duration::from_secs(5))
+        .unwrap();
+    app.wait_for("id:btn-config-reason-0").unwrap();
+}
+
 /// A new set has no delegation table and says so; Add delegation gives it one in the draft.
 #[test]
 fn add_delegation_gives_a_set_its_table() {

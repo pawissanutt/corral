@@ -320,7 +320,12 @@ fn row(
 fn tested(app: AppState, index: usize) -> AnyElement {
     let matched = computed(move || {
         app.settings.with(|state| {
-            crate::model::settings::route_preview::matched_rule(&state.route_tester) == Some(index)
+            let tester = &state.route_tester;
+            crate::model::settings::route_preview::matched_rule(
+                tester,
+                &state.config,
+                &tester.inputs,
+            ) == Some(index)
         })
     });
     dynamic(move || {

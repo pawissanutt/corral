@@ -99,6 +99,9 @@ pub fn page(app: AppState) -> AnyElement {
         vec![
             cell(app, NOTE, Token::Ink3, false).into_element(),
             space(app, 10.0),
+            // The save bar under the page saves the whole draft: why it was refused, what the
+            // live check found, and an edit made elsewhere show here too.
+            super::config::notices::notices(app),
             body,
             space(app, 10.0),
             order::order(app, steps, open),

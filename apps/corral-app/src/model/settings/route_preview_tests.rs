@@ -1,4 +1,4 @@
-use corral_protocol::config::{ConfigRouteOutcome, ConfigRouteStepKind};
+use corral_protocol::config::{ConfigRouteOutcome, ConfigRouteStep, ConfigRouteStepKind};
 
 use super::*;
 use crate::model::daemon::Feed;
@@ -93,6 +93,57 @@ fn a_reply_to_an_older_request_is_dropped() {
     // The same request is not asked again unless Test asks for it.
     assert!(tester.want(request(&editor, &inputs), false).is_none());
     assert!(tester.want(request(&editor, &inputs), true).is_some());
+}
+
+/// An answer names rules by their index in the draft it was computed for: once the draft
+/// changes (a rule moved), or a retest fails, its matched rule must not mark a row.
+#[test]
+fn an_answer_for_an_older_draft_marks_no_rule() {
+    let rules = |first: &str, second: &str| {
+        format!(
+            "[[routing]]\nkind = [\"{first}\"]\nprofile = \"a\"\n\n[[routing]]\nkind = [\"{second}\"]\nprofile = \"b\"\n"
+        )
+    };
+    let mut editor = Editor {
+        saved: Some(rules("docs", "bug")),
+        draft: rules("docs", "bug"),
+        ..Editor::default()
+    };
+    let mut inputs = Inputs::default();
+    inputs.set(Input::Kind, "bug".into());
+    let mut tester = Tester::default();
+    assert!(tester.want(request(&editor, &inputs), false).is_some());
+    tester.sent(Id::from("one"), true);
+    let answer = ConfigRoutePreview {
+        steps: vec![ConfigRouteStep {
+            step: ConfigRouteStepKind::Rule { index: 1 },
+            outcome: ConfigRouteOutcome::Matched,
+            reason: "kind matches".into(),
+        }],
+        ..picks("b")
+    };
+    tester.settle(&Id::from("one"), &reply(&answer));
+    assert_eq!(matched_rule(&tester, &editor, &inputs), Some(1));
+
+    // The winning rule moves up: index 1 is now the other rule.
+    editor.draft = rules("bug", "docs");
+    assert_eq!(matched_rule(&tester, &editor, &inputs), None);
+    assert!(tester.stale(&request(&editor, &inputs)));
+
+    // Back at the draft it answered, a retest that fails leaves it stale too.
+    editor.draft = rules("docs", "bug");
+    assert!(tester.want(request(&editor, &inputs), true).is_some());
+    tester.sent(Id::from("two"), true);
+    let failed = Operation {
+        value: None,
+        error: Some(crate::model::daemon::ClientError {
+            code: "internal".into(),
+            message: "boom".into(),
+        }),
+        ..reply(&answer)
+    };
+    tester.settle(&Id::from("two"), &failed);
+    assert_eq!(matched_rule(&tester, &editor, &inputs), None);
 }
 
 /// The preview answers through the app's mirror of the engine's order: a catch-all rule

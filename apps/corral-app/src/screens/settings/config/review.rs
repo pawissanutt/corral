@@ -6,7 +6,8 @@
 //! the key it changes and Open field (`btn-config-review-open-<n>`: the field, or the file as
 //! text when the form has no field for it), as a unified line diff. Discard and Save
 //! (`btn-config-review-discard`, `btn-config-review-save`) act as the save bar's do; Save is off
-//! while the live check of the draft found problems. IDs: `config-review` (the sheet or page),
+//! while the live check of the draft found problems. A refused or failed save closes Review, so
+//! the reasons over the page (`config/notices.rs`) show with their ways to the fields. IDs: `config-review` (the sheet or page),
 //! `config-review-done` (Close), `btn-config-review-close` (the phone's Back to editing).
 
 use nsh_core::prelude::*;
@@ -65,10 +66,43 @@ fn close_when_clean(app: AppState) {
     });
 }
 
+/// Review closes when a save is refused or fails (a refusal's reasons or a problem newly said,
+/// the request settled), so the notices over the page show why, each with its way to the field.
+/// The live check's marks never close it: they are not a save's answer.
+fn close_when_refused(app: AppState) {
+    let answer = computed(move || {
+        app.settings.with(|state| {
+            let editor = &state.config;
+            let refused: Vec<String> = editor
+                .reasons
+                .iter()
+                .filter(|reason| !reason.live)
+                .map(|reason| reason.line.clone())
+                .collect();
+            (editor.waiting.is_some(), refused, editor.problem.clone())
+        })
+    });
+    let seen = stored(None::<(bool, Vec<String>, Option<String>)>);
+    effect(move || {
+        let now = answer.get();
+        let before = seen.replace(Some(now.clone()));
+        let (waiting, refused, problem) = now;
+        let said = !refused.is_empty() || problem.is_some();
+        if before.is_some()
+            && !waiting
+            && said
+            && untracked(|| app.settings.with(|state| state.config.reviewing()))
+        {
+            untracked(|| app.close_review());
+        }
+    });
+}
+
 /// The modal sheet, mounted under the save bar; nothing on the phone, whose page shows Review
 /// in its place (`page`). Closing hands the keyboard back to `opener`.
 pub(super) fn sheet(app: AppState, opener: ElementRef) -> AnyElement {
     close_when_clean(app);
+    close_when_refused(app);
     if app.form == Form::Phone {
         return view().into_element();
     }
