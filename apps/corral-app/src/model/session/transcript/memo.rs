@@ -202,7 +202,6 @@ fn kept(
     };
     KEPT_TRANSCRIPTS.with(|kept| {
         let mut kept = kept.borrow_mut();
-        kept.retain(|other| other.key.id != entry.key.id || other.key.cache != entry.key.cache);
         kept.insert(0, entry);
         kept.truncate(KEPT);
     });

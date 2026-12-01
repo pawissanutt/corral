@@ -22,12 +22,20 @@ pub fn note(until: u64) {
 /// `build`'s result and the first `now` at which it may differ (none when it read no clock).
 /// Recordings nest: an inner one's notes also bound the outer one.
 pub fn watch<R>(build: impl FnOnce() -> R) -> (R, Option<u64>) {
-    let outer = UNTIL.with(|cell| cell.replace(Some(None)));
-    let value = build();
-    let until = UNTIL.with(|cell| cell.replace(outer)).flatten();
-    if let Some(until) = until {
-        note(until);
+    /// Puts the outer recording back, with this one's notes, even when `build` unwinds.
+    struct Restore(Option<Option<u64>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let until = UNTIL.with(|cell| cell.replace(self.0)).flatten();
+            if let Some(until) = until {
+                note(until);
+            }
+        }
     }
+    let restore = Restore(UNTIL.with(|cell| cell.replace(Some(None))));
+    let value = build();
+    let until = UNTIL.with(Cell::get).flatten();
+    drop(restore);
     (value, until)
 }
 
