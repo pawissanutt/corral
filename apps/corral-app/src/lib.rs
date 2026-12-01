@@ -81,6 +81,11 @@ pub fn App() -> impl IntoElement {
 
 /// The shell of `form` over the app's state, inside the main window.
 fn frame(app: AppState, form: Form) -> impl IntoElement {
+    // The app's Markdown type for every text view, from the root: the core makes a text view
+    // where it mounts it, and the shell's first mount does not see the type a view under it
+    // provides, so a reply shown before any redraw (a reload) lost Colorful Markdown and the
+    // app's type. Views that provide their own still refine it once they are built again.
+    crate::screens::markdown::provide_styles(app);
     // The phone keeps its stack of pages across a palette's redraw itself.
     let frame = match form {
         Form::Desktop => redrawn(move || shell::desktop::shell(app)),

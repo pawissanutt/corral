@@ -13,6 +13,7 @@ use nsh_base::text_view::{
     Block, CodeBlock, CustomNode, Document, Inline, MarkdownOptions, MarkdownPlugins, Parser,
     Table, TextViewElement, TextViewLinkPressEvent, TextViewPart as Part, TextViewParts, text_view,
 };
+use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
 use crate::model::Form;
@@ -96,40 +97,45 @@ fn provide_styles_with(app: AppState, h1_add: f32, h2_add: f32, h3_add: f32) {
                 .pl(px(10.0))
                 .text_color(color(Token::MdQuote))
         })
-        .part(Part::ListMarker, |s| s.text_color(color(Token::MdBullet)));
-    // Quiet leaves inline code the ink around it (a link's, a quote's) and rules NSH's own
-    // hairline, as before reading themes; Colorful gives both their Markdown colours.
-    if colorful(app) {
-        provide_context(
-            parts
-                .part(Part::Code, |s| s.text_color(color(Token::MdCodeInk)))
-                .part(Part::Rule, |s| s.border_color(color(Token::MdRule))),
-        );
-    } else {
-        provide_context(parts);
-    }
+        .part(Part::ListMarker, |s| s.text_color(color(Token::MdBullet)))
+        // Quiet leaves inline code the ink around it (a link's, a quote's) and rules NSH's own
+        // hairline, as before reading themes; Colorful gives both their Markdown colours.
+        .part(Part::Code, move |s| md_ink(app, s, Token::MdCodeInk))
+        .part(Part::Rule, move |s| match colorful(app) {
+            true => s.border_color(color(Token::MdRule)),
+            false => s,
+        });
+    provide_context(parts);
 }
 
-/// Whether this device reads Markdown Colorful. Read once as the styles are built: switching
-/// replaces the palette's tokens, which builds the shells again (`ui::tokens::redrawn`).
+/// Whether this device reads Markdown Colorful, read as each part is styled: a text view may take
+/// the root's parts (`crate::frame`); a switch rebuilds the shells (`ui::tokens::redrawn`).
 fn colorful(app: AppState) -> bool {
     app.reading
         .with_untracked(|choice| choice.markdown == crate::model::reading::MarkdownStyle::Colorful)
 }
 
+fn md_ink(app: AppState, style: StyleRefinement, ink: Token) -> StyleRefinement {
+    if colorful(app) {
+        style.text_color(color(ink))
+    } else {
+        style
+    }
+}
+
 /// A terminal keeps its own type; under Colorful Markdown its headings, links, list markers and
 /// inline code take their Markdown inks (shown only under the original theme there).
 fn terminal_styles(app: AppState) {
-    if !colorful(app) {
-        return;
+    let mut parts = TextViewParts::new();
+    for (part, ink) in [
+        (Part::Heading, Token::MdHeading),
+        (Part::Code, Token::MdCodeInk),
+        (Part::Link, Token::MdLink),
+        (Part::ListMarker, Token::MdBullet),
+    ] {
+        parts = parts.part(part, move |s| md_ink(app, s, ink));
     }
-    provide_context(
-        TextViewParts::new()
-            .part(Part::Heading, |s| s.text_color(color(Token::MdHeading)))
-            .part(Part::Code, |s| s.text_color(color(Token::MdCodeInk)))
-            .part(Part::Link, |s| s.text_color(color(Token::MdLink)))
-            .part(Part::ListMarker, |s| s.text_color(color(Token::MdBullet))),
-    );
+    provide_context(parts);
 }
 
 /// Each table among `blocks` (and inside quotes and list items) as one paragraph per record:

@@ -374,3 +374,40 @@ fn open_general_on_the_phone(app: &mut Headless) {
     }
     settle(app);
 }
+
+/// Colorful Markdown stored on this device must colour a reply's inline code on the first
+/// launch's view, with no redraw: a reload drew the Ask transcript without the app's Markdown
+/// type until a Settings change built the shell again.
+#[test]
+fn stored_colorful_markdown_draws_a_reply_on_launch() {
+    let mut app = preview(
+        desktop(),
+        &[
+            ("corral.destination", "tasks"),
+            ("corral.theme", "dark"),
+            ("corral.palette.dark", "corral-dark"),
+            ("corral.reading.markdown", "colorful"),
+        ],
+    );
+    app.wait_for("id:list-tasks").unwrap();
+    app.press_key("/").unwrap();
+    app.wait_for("id:ask-transcript").unwrap();
+    app.type_text("id:ask-input", "check `zorkel` now").unwrap();
+    app.press("id:btn-send").unwrap();
+    app.wait_for("text:check zorkel now").unwrap();
+    let ink = |screen: &nsh_testing::Screen, span: &str| {
+        screen
+            .span_style(span)
+            .ok()
+            .map(|style| format!("{:?}", style.color))
+    };
+    app.wait_until(
+        "inline code in its own ink",
+        Duration::from_secs(5),
+        |screen| {
+            let code = ink(screen, "text:zorkel");
+            code.is_some() && code != ink(screen, "text:check")
+        },
+    )
+    .unwrap();
+}
