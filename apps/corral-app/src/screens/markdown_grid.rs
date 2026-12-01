@@ -191,19 +191,27 @@ pub(super) fn table(
     Some(match (reach, inset) {
         // Wider than the paragraphs' measure, the table reaches past their right edge.
         (Some(reach), Some(inset)) => {
-            let natural = natural(table).min(TABLE_MOST);
+            let (natural, least) = (natural(table), comfortable(table));
             view()
                 .flex_shrink_0()
-                .w(move || {
-                    let reach = reach.get();
-                    let room = (reach.room - inset).max(0.0);
-                    px(natural.max(reach.inner - inset).min(room))
-                })
+                .w(move || px(chat_width(natural, least, inset, reach.get())))
                 .child(grid)
                 .into_element()
         }
         _ => grid.into_element(),
     })
+}
+
+/// A chat table's width at `inset` within `reach`: at least the paragraphs' width and the
+/// grid's comfortable `least` (which chose the grid), growing to hold its `natural` lines up
+/// to [`TABLE_MOST`], and never past the room beside the message.
+fn chat_width(natural: f32, least: f32, inset: f32, reach: Reach) -> f32 {
+    let room = (reach.room - inset).max(0.0);
+    natural
+        .min(TABLE_MOST)
+        .max(least)
+        .max(reach.inner - inset)
+        .min(room)
 }
 
 /// The width in points that holds every column's widest line whole (a long one at most
@@ -338,6 +346,31 @@ mod tests {
             first.starts_with(&format!("minmax({one_line:.2}rem")),
             "{tracks}"
         );
+    }
+
+    /// T-2256 review: seven prose columns need 1402 pt; in a pane that holds them the grid is
+    /// chosen, so its width must not stop at the 1200 pt growth cap and scroll.
+    #[test]
+    fn a_chat_grid_is_never_narrower_than_the_minimum_that_chose_it() {
+        let row = |cell: &str| format!("|{}\n", format!(" {cell} |").repeat(7));
+        let long = "a column of prose that wraps over several lines";
+        let document = Parser::new().markdown(&format!(
+            "{}|{}\n{}",
+            row("Heading"),
+            " --- |".repeat(7),
+            row(long)
+        ));
+        let Some(Block::Table(table)) = document.blocks.first() else {
+            panic!("a table");
+        };
+        let least = comfortable(table);
+        assert!(least > TABLE_MOST, "{least}");
+        let reach = Reach {
+            inner: 700.0,
+            room: 1500.0,
+        };
+        let width = chat_width(natural(table), least, 0.0, reach);
+        assert!(width >= least && width <= reach.room, "{width} for {least}");
     }
 
     #[test]
