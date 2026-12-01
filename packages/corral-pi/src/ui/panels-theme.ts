@@ -80,7 +80,7 @@ export function panelTheme(ThemeCtor: ThemeClass, mode: ReturnType<Theme["getCol
   // Inline code whose ink alone is not readable everywhere reads as the catalog's inline-code pair (ink on its fill).
   const codeFill = inlineCodePair(p)?.fill;
   const codeOpen = codeFill ? ansi(codeFill, true) : "";
-  // A fill closed inside the user bubble (inline code) re-opens the bubble's own fill for the rest of the row.
+  // That fill's own reset inside the user bubble re-opens the bubble's fill for the rest of the row.
   const bubbleOpen = ansi(p.bubble, true);
   class PanelTheme extends ThemeCtor {
     override fg(color: ThemeColor, text: string): string {
@@ -91,7 +91,7 @@ export function panelTheme(ThemeCtor: ThemeClass, mode: ReturnType<Theme["getCol
       return super.fg(color, text);
     }
     override bg(color: ThemeBg, text: string): string {
-      return super.bg(color, color === "userMessageBg" ? text.replace(/\x1b\[(?:\d+;)*49m/g, match => match + bubbleOpen) : text);
+      return super.bg(color, codeOpen && color === "userMessageBg" ? text.replaceAll("\x1b[49m", `\x1b[49m${bubbleOpen}`) : text);
     }
   }
   return new PanelTheme({ ...fg, accent: p.accent, border: p.line, borderAccent: p.accent, borderMuted: p.line,
