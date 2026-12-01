@@ -39,16 +39,23 @@ impl Fixture {
     }
 
     fn refused(&self, checkout: &Path, branch: &str, head: &str) {
+        self.refusal_errors(checkout, branch, head);
+    }
+
+    fn refusal_errors(&self, checkout: &Path, branch: &str, head: &str) -> [anyhow::Error; 2] {
         let refs = git(&self.repo, &["show-ref"]).unwrap();
         let worktrees = git(&self.repo, &["worktree", "list", "--porcelain", "-z"]).unwrap();
-        assert!(check_target_checkout(&self.repo, checkout, branch, head).is_err());
-        assert!(ensure_target_checkout(&self.repo, checkout, branch, head).is_err());
+        let errors = [
+            check_target_checkout(&self.repo, checkout, branch, head).unwrap_err(),
+            ensure_target_checkout(&self.repo, checkout, branch, head).unwrap_err(),
+        ];
         assert_eq!(git(&self.repo, &["show-ref"]).unwrap(), refs);
         assert_eq!(
             git(&self.repo, &["worktree", "list", "--porcelain", "-z"]).unwrap(),
             worktrees
         );
         self.untouched_main();
+        errors
     }
 }
 
@@ -314,29 +321,7 @@ fn refuses_symlink_checkout_and_parent_aliases() {
 }
 
 #[test]
-fn refuses_git_operations_and_locked_stale_registration() {
-    for marker in [
-        "MERGE_HEAD",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "BISECT_LOG",
-        "rebase-apply",
-        "rebase-merge",
-        "sequencer",
-        "index.lock",
-        "HEAD.lock",
-    ] {
-        // Given a target with operation metadata, even if its files are clean.
-        let f = Fixture::new();
-        f.add();
-        let admin = git(&f.checkout, &["rev-parse", "--absolute-git-dir"]).unwrap();
-        let marker = Path::new(admin.trim()).join(marker);
-        fs::write(&marker, &f.head).unwrap();
-        // When checking or ensuring it.
-        f.refused(&f.checkout, "target", &f.head);
-        // Then operation metadata survives.
-        assert!(marker.exists());
-    }
+fn refuses_locked_stale_registration() {
     let f = Fixture::new();
     f.add();
     sh(&f.repo, &["worktree", "lock", f.checkout.to_str().unwrap()]);
@@ -460,12 +445,8 @@ fn classifies_fixed_lock_markers_without_changing_bytes_or_mtime() {
         })
         .collect();
         // When either normal preflight or reconstruction checks the target.
-        for result in [
-            check_target_checkout(&f.repo, &f.checkout, "target", &f.head),
-            ensure_target_checkout(&f.repo, &f.checkout, "target", &f.head),
-        ] {
+        for error in f.refusal_errors(&f.checkout, "target", &f.head) {
             // Then contention retains the precise marker, path and original timestamp.
-            let error = result.unwrap_err();
             let lock = error.downcast_ref::<GitLockContention>().unwrap();
             assert_eq!(lock.marker, marker);
             assert_eq!(lock.path, path);
@@ -490,23 +471,28 @@ fn classifies_fixed_operation_markers_in_linked_worktree_admin() {
         "rebase-merge",
         "sequencer",
     ] {
-        // Given an operation marker and a simultaneous transient lock in a linked worktree.
         let f = Fixture::new();
         f.add();
         let admin = git(&f.checkout, &["rev-parse", "--absolute-git-dir"]).unwrap();
         let admin = Path::new(admin.trim());
         let path = admin.join(marker);
-        let is_directory = matches!(marker, "rebase-apply" | "rebase-merge" | "sequencer");
-        let content = if is_directory {
+        // Refuse an operation on its own, even if a directory marker is a regular file.
+        fs::write(&path, &f.head).unwrap();
+        f.refused(&f.checkout, "target", &f.head);
+        assert_eq!(fs::read_to_string(&path).unwrap(), f.head);
+
+        // Reuse the checkout to test normal marker shapes with a simultaneous lock.
+        let content = if matches!(marker, "rebase-apply" | "rebase-merge" | "sequencer") {
+            fs::remove_file(&path).unwrap();
             fs::create_dir(&path).unwrap();
-            path.join("keep")
+            let content = path.join("keep");
+            fs::write(&content, &f.head).unwrap();
+            content
         } else {
             path.clone()
         };
-        fs::write(&content, &f.head).unwrap();
         fs::write(admin.join("index.lock"), "keep lock").unwrap();
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-        // When normal target checks encounter both markers.
         for result in [
             check_target_checkout(&f.repo, &f.checkout, "target", &f.head),
             ensure_target_checkout(&f.repo, &f.checkout, "target", &f.head),
