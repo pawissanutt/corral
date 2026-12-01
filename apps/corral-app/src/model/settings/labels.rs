@@ -324,6 +324,10 @@ pub fn label(key: &Path) -> Option<Label> {
                 "Schedule",
                 Some("A five-field cron expression matched against the UTC clock."),
             ),
+            ("rules", "interval") => (
+                "Fixed interval",
+                Some("Every N hours from a UTC anchor time, e.g. every_hours = 48."),
+            ),
             ("rules", "enabled") => ("Enabled", Some("Off pauses the rule without removing it.")),
             _ => return None,
         },
