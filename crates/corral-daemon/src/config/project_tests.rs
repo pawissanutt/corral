@@ -27,6 +27,7 @@ fn stale_project_registration_cannot_replace_a_newer_settings_save() {
         ConfigDocument {
             toml: "# concurrent owner edit\n[limits]\nrunning = 9\n".into(),
             revision: snapshot.revision,
+            files: vec![],
         },
     )
     .unwrap();
@@ -61,6 +62,7 @@ fn project_registration_cannot_reactivate_ready_tasks_on_an_orphaned_key() {
         ConfigDocument {
             toml: "[defaults]\nauto_dispatch = true\n".into(),
             revision: old.revision,
+            files: vec![],
         },
     )
     .unwrap();

@@ -285,7 +285,7 @@ fn read(shared: &Shared, topic: Topic, view: RowView) -> Result<Rows> {
 fn settings(shared: &Shared) -> Result<Rows> {
     let document = crate::config::get(shared)?;
     let (config, problem, extensions, automations, ask_chat_profile, acp_probes) =
-        match Config::parse(&document.toml) {
+        match crate::config::candidate(&document) {
             Ok(parsed) => (
                 object(&parsed)?,
                 None,

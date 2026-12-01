@@ -64,8 +64,8 @@ impl Observation {
     fn read(root: &Path) -> Self {
         let search = std::env::var_os("PATH");
         let harnesses = crate::config::get_at(root).ok().and_then(|doc| {
+            let config = crate::config::candidate(&doc).ok()?;
             let revision = doc.revision?;
-            let config = Config::parse(&doc.toml).ok()?;
             Some((revision, harness_facts(&config, search.as_deref())?))
         });
         let path = root.join(crate::STATE_DIR).join("pi.toml");

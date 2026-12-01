@@ -1,4 +1,4 @@
-//! The owner reads and replaces the TOML document; the daemon validates it before writing.
+//! The owner reads and edits the TOML file set; the daemon validates it before writing.
 mod skills;
 pub use skills::*;
 
@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const CONFIG_GET: &str = "config.get";
 pub const CONFIG_PUT: &str = "config.put";
+pub const CONFIG_FILES_V1: &str = "config.files.v1";
 pub const PROJECT_ADD: &str = "project.add";
 pub const PI_STARTUP_V1: &str = "config.pi_startup.v1";
 pub const PI_STARTUP: &str = "config.pi_startup";
@@ -24,11 +25,24 @@ pub struct ConfigGet {}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(extend("required" = ["revision", "toml"]))]
 pub struct ConfigDocument {
+    /// The primary corral.toml file.
     pub toml: String,
-    /// Saved content fingerprint from `config.get`; required as a precondition for `config.put`.
+    /// Additional files; a put does not change files it omits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ConfigFileDocument>,
+    /// Saved set revision from `config.get`; required as a precondition for `config.put`.
     #[schemars(required)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConfigFileDocument {
+    pub name: String,
+    pub toml: String,
+    /// Remove this file on put instead of replacing its contents.
+    #[serde(default)]
+    pub delete: bool,
 }
 
 /// Register one existing Git checkout on the workspace bound to the local owner socket.

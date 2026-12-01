@@ -35,6 +35,24 @@ pub fn read(state_dir: &Path) -> Result<Vec<ConfigFile>> {
     disk::read(state_dir, MAIN)
 }
 
+/// Parse and merge a snapshot without checking policy or looking at the filesystem.
+pub fn parse(files: &[ConfigFile]) -> Result<Config, ConfigProblem> {
+    if let [file] = files {
+        validate_files(files)?;
+        return Config::parse(&file.text).map_err(|mut problem| {
+            problem.file = Some(file.name.clone());
+            problem
+        });
+    }
+    let merged = Merged::parse(files).map_err(|problems| {
+        problems
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| set_problem(None, "could not merge configuration files".into()))
+    })?;
+    merged.config()
+}
+
 /// Hash the files in set order: corral.toml first, then fragments in name order.
 pub fn revision(files: &[ConfigFile]) -> String {
     if let [file] = files

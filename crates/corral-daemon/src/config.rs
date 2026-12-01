@@ -1,15 +1,14 @@
-//! Validate the candidate with the engine before atomically replacing corral.toml.
-use std::{
-    fs,
-    io::{ErrorKind, Write},
-    path::{Path, PathBuf},
-};
+//! Validate and publish a revision-checked edit to the configuration set.
+use std::path::Path;
 
-use anyhow::{Context, Result};
-use corral_engine::{Config, Refusal, Store, refuse};
-use corral_protocol::config::ConfigDocument;
+use anyhow::{Context, Result, ensure};
+use corral_engine::{
+    Config, Refusal, Store,
+    config::set::{self, ConfigFile, FileChange},
+    refuse,
+};
+use corral_protocol::config::{ConfigDocument, ConfigFileDocument};
 use corral_types::ConfigProblem;
-use sha2::{Digest, Sha256};
 
 use crate::state::Shared;
 
@@ -20,21 +19,50 @@ pub(crate) mod pi_skills;
 pub(crate) mod pi_startup;
 pub(crate) mod project;
 
-fn path(root: &Path) -> PathBuf {
-    root.join(crate::STATE_DIR).join("corral.toml")
-}
+pub(crate) use set::StaleRevision;
+
+const MAIN: &str = "corral.toml";
 
 pub(crate) fn fingerprint(root: &Path) -> Result<Option<[u8; 32]>> {
-    let path = path(root);
-    match fs::read(&path) {
-        Ok(bytes) => Ok(Some(Sha256::digest(bytes).into())),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
+    let state = root.join(crate::STATE_DIR);
+    let files = match set::read(&state) {
+        Ok(files) => files,
+        Err(error)
+            if error.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOENT) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    if files.first().is_none_or(|file| file.name != MAIN) {
+        return Ok(None);
     }
+    Ok(Some(revision_digest(&set::revision(&files))?))
 }
 
-fn revision(toml: &str) -> String {
-    format!("{:x}", Sha256::digest(toml.as_bytes()))
+// The rest of the daemon uses the binary set revision for caches and durable activation.
+fn revision_digest(revision: &str) -> Result<[u8; 32]> {
+    let mut digest = [0; 32];
+    ensure!(
+        revision.len() == digest.len() * 2,
+        "invalid config revision length"
+    );
+    for (index, byte) in digest.iter_mut().enumerate() {
+        let hex = revision
+            .get(index * 2..index * 2 + 2)
+            .context("invalid config revision encoding")?;
+        *byte = u8::from_str_radix(hex, 16).context("decode config revision")?;
+    }
+    Ok(digest)
+}
+
+pub(crate) fn document_fingerprint(document: &ConfigDocument) -> Result<[u8; 32]> {
+    revision_digest(
+        document
+            .revision
+            .as_deref()
+            .context("missing configuration revision")?,
+    )
 }
 
 pub(crate) fn get(shared: &Shared) -> Result<ConfigDocument> {
@@ -42,12 +70,52 @@ pub(crate) fn get(shared: &Shared) -> Result<ConfigDocument> {
 }
 
 pub(crate) fn get_at(root: &Path) -> Result<ConfigDocument> {
-    let path = path(root);
-    let toml = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    get_in(&root.join(crate::STATE_DIR))
+}
+
+pub(crate) fn get_in(state_dir: &Path) -> Result<ConfigDocument> {
+    let files = set::read(state_dir)?;
+    let revision = set::revision(&files);
+    into_document(files, revision)
+}
+
+fn into_document(files: Vec<ConfigFile>, revision: String) -> Result<ConfigDocument> {
+    let mut files = files.into_iter();
+    let main = files
+        .next()
+        .filter(|file| file.name == MAIN)
+        .context("missing corral.toml")?;
     Ok(ConfigDocument {
-        revision: Some(revision(&toml)),
-        toml,
+        toml: main.text,
+        revision: Some(revision),
+        files: files
+            .map(|file| ConfigFileDocument {
+                name: file.name,
+                toml: file.text,
+                delete: false,
+            })
+            .collect(),
     })
+}
+
+pub(crate) fn candidate(document: &ConfigDocument) -> Result<Config, ConfigProblem> {
+    let main = ConfigFile {
+        name: MAIN.into(),
+        text: document.toml.clone(),
+    };
+    let files: Vec<_> = std::iter::once(main)
+        .chain(
+            document
+                .files
+                .iter()
+                .filter(|file| !file.delete)
+                .map(|file| ConfigFile {
+                    name: file.name.clone(),
+                    text: file.toml.clone(),
+                }),
+        )
+        .collect();
+    set::parse(&files)
 }
 
 pub(crate) fn put(shared: &Shared, document: ConfigDocument) -> Result<ConfigDocument> {
@@ -56,40 +124,50 @@ pub(crate) fn put(shared: &Shared, document: ConfigDocument) -> Result<ConfigDoc
 
 fn save(
     shared: &Shared,
-    mut document: ConfigDocument,
+    document: ConfigDocument,
     new_project: Option<&str>,
 ) -> Result<ConfigDocument> {
-    let candidate = Config::check(shared.root(), &document.toml).map_err(config_problems)?;
+    let state = shared.root().join(crate::STATE_DIR);
+    let changes: Vec<_> = std::iter::once(FileChange {
+        name: MAIN.into(),
+        text: Some(document.toml),
+    })
+    .chain(document.files.into_iter().map(|file| FileChange {
+        name: file.name,
+        text: (!file.delete).then_some(file.toml),
+    }))
+    .collect();
+    // Invalid requests must not acquire the automation fence and revoke admissions.
+    let files = set::read(&state)?;
+    ensure!(
+        files.first().is_some_and(|file| file.name == MAIN),
+        "missing corral.toml"
+    );
+    let next = set::apply_changes(&files, &changes)
+        .map_err(|error| refuse(format!("{error:#}"), vec![]))?;
+    let candidate = Config::check_files(shared.root(), &next).map_err(config_problems)?;
     let expected = document.revision.as_deref().ok_or_else(|| {
         refuse(
             "Missing saved configuration revision. Reload it before saving.",
             vec![],
         )
     })?;
-    let state = shared.root().join(crate::STATE_DIR);
+    let current = set::revision(&files);
+    if expected != current {
+        return Err(StaleRevision.into());
+    }
+    let current = revision_digest(&current)?;
+    let digest = revision_digest(&set::revision(&next))?;
     let fence = crate::automation::fence(&state)?;
-    let path = path(shared.root());
-    let mut file =
-        tempfile::NamedTempFile::new_in(&state).context("create candidate configuration")?;
-    file.write_all(document.toml.as_bytes())
-        .context("write candidate configuration")?;
-    let permissions = fs::metadata(&path)
-        .context("read current configuration permissions")?
-        .permissions();
-    file.as_file()
-        .set_permissions(permissions)
-        .context("set candidate configuration permissions")?;
-    file.as_file().sync_all()?;
-    let digest = Sha256::digest(document.toml.as_bytes()).into();
     let store = Store::open(&state.join("corral.db"))?;
+    let mut saved = None;
     // Registration updates read models without waking task sync.
     shared.update_config_fingerprint(new_project.is_none(), || {
-        let current = fingerprint(shared.root())?.context("missing corral.toml")?;
-        if expected != format!("{:x}", sha2::digest::Output::<Sha256>::from(current)) {
+        if fingerprint(shared.root())? != Some(current) {
             return Err(StaleRevision.into());
         }
         // An immediate transaction excludes event writers through config publication.
-        store.transaction(|store| {
+        let revision = store.transaction(|store| {
             // Reusing an orphaned key could let periodic sync pick up old work even without a nudge.
             if let Some(key) = new_project
                 && store.open_project_counts()?.contains_key(key)
@@ -107,14 +185,12 @@ fn save(
                 store.latest_seq()?,
                 jiff::Timestamp::now(),
             )?;
-            file.persist(&path).context("replace corral.toml")?;
-            fs::File::open(&state)?.sync_all()?;
-            Ok(())
+            set::write(&state, expected, &changes)
         })?;
+        saved = Some(into_document(next, revision)?);
         Ok(Some(digest))
     })?;
-    document.revision = Some(revision(&document.toml));
-    Ok(document)
+    saved.context("configuration save returned no document")
 }
 
 fn config_problems(problems: Vec<ConfigProblem>) -> Refusal {
@@ -129,13 +205,53 @@ fn config_problems(problems: Vec<ConfigProblem>) -> Refusal {
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct StaleRevision;
+#[cfg(test)]
+mod tests {
+    use std::fs;
 
-impl std::fmt::Display for StaleRevision {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Saved configuration changed. Reload it before saving.")
+    use serde_json::{from_value, json};
+
+    use super::*;
+    use crate::tests::Fixture;
+
+    const MAIN_TOML: &str = "[defaults]\nprofile = 'split'\n";
+    const FRAGMENT: &str = "[profiles.split]\nharness = 'pi'\n";
+
+    #[test]
+    fn config_put_writes_main_and_listed_fragment() {
+        let fixture = Fixture::new();
+        let shared = fixture.shared();
+        let before = get(shared).unwrap();
+        let request = from_value(
+            json!({"revision": before.revision, "toml": MAIN_TOML, "files": [
+                {"name": "config/x.toml", "toml": FRAGMENT}
+            ]}),
+        )
+        .unwrap();
+        let saved = put(shared, request).unwrap();
+        let state = fixture.root().join(crate::STATE_DIR);
+        assert_eq!(fs::read_to_string(state.join(MAIN)).unwrap(), MAIN_TOML);
+        assert_eq!(
+            fs::read_to_string(state.join("config/x.toml")).unwrap(),
+            FRAGMENT
+        );
+        assert_ne!(saved.revision, before.revision);
+        assert_eq!(saved.files[0].toml, FRAGMENT);
+        assert_eq!(get(shared).unwrap(), saved);
+    }
+
+    #[test]
+    fn config_put_without_a_file_list_preserves_existing_fragment() {
+        let fixture = Fixture::new();
+        let shared = fixture.shared();
+        let state = fixture.root().join(crate::STATE_DIR);
+        fs::create_dir(state.join("config")).unwrap();
+        let path = state.join("config/x.toml");
+        fs::write(&path, FRAGMENT).unwrap();
+        let before = get(shared).unwrap();
+        let request = from_value(json!({"revision": before.revision, "toml": MAIN_TOML})).unwrap();
+        let saved = put(shared, request).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), FRAGMENT);
+        assert_eq!(saved.files, before.files);
     }
 }
-
-impl std::error::Error for StaleRevision {}

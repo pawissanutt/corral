@@ -76,6 +76,7 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                         | wire::TIMELINE_V1
                         | wire::USAGE_V1
                         | wire::SETTINGS_V1
+                        | settings::CONFIG_FILES_V1
                         | wire::AUTOMATION_V1
                         | settings::PI_STARTUP_V1
                         | settings::PI_APP_STARTUP_V1

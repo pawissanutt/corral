@@ -2,7 +2,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use corral_engine::{Config, config::registration, refuse};
+use corral_engine::{config::registration, refuse};
 use corral_protocol::config::{
     ConfigDocument, ProjectAdd, ProjectRegistration, ProjectRegistrationStatus,
 };
@@ -24,7 +24,7 @@ fn prepare(
     request: ProjectAdd,
 ) -> Result<(ProjectRegistration, Option<ConfigDocument>)> {
     let config =
-        Config::parse(&document.toml).map_err(|problem| super::config_problems(vec![problem]))?;
+        super::candidate(&document).map_err(|problem| super::config_problems(vec![problem]))?;
     let repo = registration::checkout(root, Path::new(&request.path))
         .map_err(|error| refuse(format!("{error:#}"), vec![]))?;
     let key = request.key;

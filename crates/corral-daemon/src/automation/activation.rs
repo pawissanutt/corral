@@ -88,12 +88,11 @@ pub(crate) fn stage(
             // the record might predate an unobserved disable or removal.
             if old.is_none() && worker.effective == spec {
                 let live_config = current_config.get_or_insert_with(|| {
-                    let text = fs::read_to_string(fence.dir.parent()?.join("corral.toml")).ok()?;
-                    let actual: [u8; 32] = Sha256::digest(text.as_bytes()).into();
-                    if actual != current {
+                    let document = crate::config::get_in(fence.dir.parent()?).ok()?;
+                    if crate::config::document_fingerprint(&document).ok()? != current {
                         return None;
                     }
-                    Config::parse(&text).ok()
+                    crate::config::candidate(&document).ok()
                 });
                 if live_config
                     .as_ref()

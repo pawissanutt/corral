@@ -579,6 +579,7 @@ fn config_put_checks_the_saved_revision_without_probing_acp() {
     let before: ConfigDocument = client.ok(wire::config::CONFIG_GET, wire::config::ConfigGet {});
     let updated: ConfigDocument = client.ok(wire::config::CONFIG_PUT, ConfigDocument {
         revision: before.revision.clone(),
+        files: vec![],
         toml: format!("{}\n[harnesses.probe_fixture]\nacp_argv = ['not-an-installed-provider']\n[profiles.probe_fixture]\nharness = 'probe_fixture'\n", before.toml),
     });
     assert!(

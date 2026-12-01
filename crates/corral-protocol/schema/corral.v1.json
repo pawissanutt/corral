@@ -2772,8 +2772,36 @@
       "ConfigDocument": {
         "description": "The `config.get` result and `config.put` parameters. Raw TOML preserves comments and formatting.",
         "properties": {
+          "files": {
+            "description": "Additional files; a put does not change files it omits.",
+            "items": {
+              "$ref": "#/components/schemas/ConfigFileDocument"
+            },
+            "type": "array"
+          },
           "revision": {
-            "description": "Saved content fingerprint from `config.get`; required as a precondition for `config.put`.",
+            "description": "Saved set revision from `config.get`; required as a precondition for `config.put`.",
+            "type": "string"
+          },
+          "toml": {
+            "description": "The primary corral.toml file.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "toml"
+        ],
+        "type": "object"
+      },
+      "ConfigFileDocument": {
+        "properties": {
+          "delete": {
+            "default": false,
+            "description": "Remove this file on put instead of replacing its contents.",
+            "type": "boolean"
+          },
+          "name": {
             "type": "string"
           },
           "toml": {
@@ -2781,7 +2809,7 @@
           }
         },
         "required": [
-          "revision",
+          "name",
           "toml"
         ],
         "type": "object"
@@ -15506,10 +15534,21 @@
       "name": "config.put",
       "params": [
         {
+          "name": "files",
+          "required": false,
+          "schema": {
+            "description": "Additional files; a put does not change files it omits.",
+            "items": {
+              "$ref": "#/components/schemas/ConfigFileDocument"
+            },
+            "type": "array"
+          }
+        },
+        {
           "name": "revision",
           "required": true,
           "schema": {
-            "description": "Saved content fingerprint from `config.get`; required as a precondition for `config.put`.",
+            "description": "Saved set revision from `config.get`; required as a precondition for `config.put`.",
             "type": "string"
           }
         },
@@ -15517,6 +15556,7 @@
           "name": "toml",
           "required": true,
           "schema": {
+            "description": "The primary corral.toml file.",
             "type": "string"
           }
         }

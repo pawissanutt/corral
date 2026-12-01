@@ -7,7 +7,6 @@ mod worker;
 
 use std::{
     collections::BTreeMap,
-    fs,
     path::Path,
     sync::{Arc, Condvar, Mutex, MutexGuard},
     time::Duration,
@@ -23,7 +22,6 @@ use corral_types::{
 use data::{DataEntry, DataKey};
 use lenses::{LensEntry, LensKey};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 use crate::{
     state::Shared,
@@ -201,16 +199,14 @@ impl System {
                     return Ok(());
                 }
             }
-            let path = shared.root().join(crate::STATE_DIR).join("corral.toml");
-            let text =
-                fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-            let fingerprint = Sha256::digest(text.as_bytes()).into();
+            let document = crate::config::get(shared)?;
+            let fingerprint = crate::config::document_fingerprint(&document)?;
             if Some(fingerprint) != expected {
                 shared.refresh_config()?;
                 continue;
             }
             let source =
-                Config::parse(&text).with_context(|| format!("parse {}", path.display()))?;
+                crate::config::candidate(&document).context("parse system configuration")?;
             let mut cache = self.queue.lock();
             if shared.config_fingerprint() != expected {
                 continue;
