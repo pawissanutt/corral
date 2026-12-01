@@ -1,7 +1,10 @@
 //! The owner reads and edits the TOML file set; the daemon validates it before writing.
 mod change_sets;
+#[path = "config_preview.rs"]
+mod preview;
 mod skills;
 pub use change_sets::*;
+pub use preview::*;
 pub use skills::*;
 
 use schemars::JsonSchema;

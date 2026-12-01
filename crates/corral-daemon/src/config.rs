@@ -17,6 +17,7 @@ pub(crate) mod pi_hosted_tool_models;
 pub(crate) mod pi_hosted_tools;
 pub(crate) mod pi_skills;
 pub(crate) mod pi_startup;
+pub(crate) mod preview;
 pub(crate) mod project;
 mod proposal_candidate;
 pub(crate) mod proposals;
@@ -124,20 +125,51 @@ pub(crate) fn put(shared: &Shared, document: ConfigDocument) -> Result<ConfigDoc
     save(shared, document, None)
 }
 
+fn file_changes(toml: String, files: Vec<ConfigFileDocument>) -> Vec<FileChange> {
+    std::iter::once(FileChange {
+        name: MAIN.into(),
+        text: Some(toml),
+    })
+    .chain(files.into_iter().map(|file| FileChange {
+        name: file.name,
+        text: (!file.delete).then_some(file.toml),
+    }))
+    .collect()
+}
+
+fn saved_files(state: &Path) -> Result<Vec<ConfigFile>> {
+    let files = set::read(state)?;
+    ensure!(
+        files.first().is_some_and(|file| file.name == MAIN),
+        "missing corral.toml"
+    );
+    Ok(files)
+}
+
+fn draft_files(files: &[ConfigFile], changes: &[FileChange]) -> Result<Vec<ConfigFile>, Refusal> {
+    set::apply_changes(files, changes).map_err(|error| Refusal {
+        reason: format!("{error:#}"),
+        next: Vec::new(),
+        problems: None,
+    })
+}
+
+fn validate_draft(
+    root: &Path,
+    files: &[ConfigFile],
+    changes: &[FileChange],
+) -> Result<(Vec<ConfigFile>, Config), Refusal> {
+    let next = draft_files(files, changes)?;
+    let config = Config::check_files(root, &next).map_err(config_problems)?;
+    Ok((next, config))
+}
+
 fn save(
     shared: &Shared,
     document: ConfigDocument,
     new_project: Option<&str>,
 ) -> Result<ConfigDocument> {
-    let changes: Vec<_> = std::iter::once(FileChange {
-        name: MAIN.into(),
-        text: Some(document.toml),
-    })
-    .chain(document.files.into_iter().map(|file| FileChange {
-        name: file.name,
-        text: (!file.delete).then_some(file.toml),
-    }))
-    .collect();
+    let changes = file_changes(document.toml, document.files);
     publish(
         shared,
         document.revision.as_deref(),
@@ -159,14 +191,8 @@ fn publish(
 ) -> Result<ConfigDocument> {
     let state = shared.root().join(crate::STATE_DIR);
     // Invalid requests must not acquire the automation fence and revoke admissions.
-    let files = set::read(&state)?;
-    ensure!(
-        files.first().is_some_and(|file| file.name == MAIN),
-        "missing corral.toml"
-    );
-    let next = set::apply_changes(&files, changes)
-        .map_err(|error| refuse(format!("{error:#}"), vec![]))?;
-    let candidate = Config::check_files(shared.root(), &next).map_err(config_problems)?;
+    let files = saved_files(&state)?;
+    let (next, candidate) = validate_draft(shared.root(), &files, changes)?;
     let expected = expected.ok_or_else(|| {
         refuse(
             "Missing saved configuration revision. Reload it before saving.",
@@ -234,6 +260,10 @@ fn config_problems(problems: Vec<ConfigProblem>) -> Refusal {
         problems: Some(problems),
     }
 }
+
+#[cfg(test)]
+#[path = "tests/config_preview.rs"]
+mod preview_tests;
 
 #[cfg(test)]
 mod tests {

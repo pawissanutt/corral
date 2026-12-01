@@ -3214,6 +3214,67 @@
         ],
         "type": "object"
       },
+      "ConfigCheck": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigCheckProblem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "problems"
+        ],
+        "type": "object"
+      },
+      "ConfigCheckProblem": {
+        "properties": {
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "Dotted engine notation, including zero-based array indices (e.g. `routing[0].profile`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "ConfigCheckRequest": {
+        "description": "Check the same proposed file changes as `config.put`, without a revision precondition.",
+        "properties": {
+          "files": {
+            "description": "Unlisted saved files are unchanged; `delete` removes a file from the draft.",
+            "items": {
+              "$ref": "#/components/schemas/ConfigFileDocument"
+            },
+            "type": "array"
+          },
+          "toml": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "toml"
+        ],
+        "type": "object"
+      },
       "ConfigDocument": {
         "description": "The `config.get` result and `config.put` parameters. Raw TOML preserves comments and formatting.",
         "properties": {
@@ -3265,6 +3326,235 @@
       "ConfigProblem": {
         "type": "object",
         "x-rust-type": "corral_types::ConfigProblem"
+      },
+      "ConfigRouteOutcome": {
+        "oneOf": [
+          {
+            "enum": [
+              "matched",
+              "not_matched",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "never_reached",
+            "description": "An earlier rule decided this task's route; this rule was not evaluated.",
+            "type": "string"
+          }
+        ]
+      },
+      "ConfigRoutePreview": {
+        "properties": {
+          "label": {
+            "description": "Canonical label selected from the tags, even when no worker rule matches it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refusal": {
+            "description": "A draft or routing problem. This does not check other dispatch prerequisites.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "steps": {
+            "description": "Decision order. Empty when the draft cannot be parsed.",
+            "items": {
+              "$ref": "#/components/schemas/ConfigRouteStep"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "type": "object"
+      },
+      "ConfigRoutePreviewRequest": {
+        "description": "Predict worker routing against the draft, not the saved config or a past run.",
+        "properties": {
+          "files": {
+            "description": "As in `config.put`, only listed files change.",
+            "items": {
+              "$ref": "#/components/schemas/ConfigFileDocument"
+            },
+            "type": "array"
+          },
+          "task": {
+            "$ref": "#/components/schemas/ConfigRouteTask"
+          },
+          "toml": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "toml",
+          "task"
+        ],
+        "type": "object"
+      },
+      "ConfigRouteStep": {
+        "oneOf": [
+          {
+            "properties": {
+              "step": {
+                "const": "dispatch",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "step": {
+                "const": "task",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "step": {
+                "const": "label",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "index": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "step": {
+                "const": "rule",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "index"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "step": {
+                "const": "project",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "step": {
+                "const": "default",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/ConfigRouteOutcome"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "ConfigRouteTask": {
+        "properties": {
+          "difficulty": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskDifficulty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dispatch_profile": {
+            "description": "The profile chosen for this particular dispatch, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "description": "The profile saved on the task, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
       },
       "ContextUse": {
         "properties": {
@@ -16557,6 +16847,115 @@
         {
           "code": "unavailable",
           "message": "unavailable"
+        },
+        {
+          "code": "internal",
+          "message": "internal"
+        }
+      ]
+    },
+    {
+      "name": "config.check",
+      "params": [
+        {
+          "name": "files",
+          "required": false,
+          "schema": {
+            "description": "Unlisted saved files are unchanged; `delete` removes a file from the draft.",
+            "items": {
+              "$ref": "#/components/schemas/ConfigFileDocument"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "toml",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ConfigCheck"
+        }
+      },
+      "x-notification": false,
+      "x-params-schema": {
+        "$ref": "#/components/schemas/ConfigCheckRequest"
+      },
+      "x-wire-errors": [
+        {
+          "code": "invalid_params",
+          "message": "invalid_params"
+        },
+        {
+          "code": "unauthenticated",
+          "message": "unauthenticated"
+        },
+        {
+          "code": "too_large",
+          "message": "too_large"
+        },
+        {
+          "code": "internal",
+          "message": "internal"
+        }
+      ]
+    },
+    {
+      "name": "config.route_preview",
+      "params": [
+        {
+          "name": "files",
+          "required": false,
+          "schema": {
+            "description": "As in `config.put`, only listed files change.",
+            "items": {
+              "$ref": "#/components/schemas/ConfigFileDocument"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "task",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ConfigRouteTask"
+          }
+        },
+        {
+          "name": "toml",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ConfigRoutePreview"
+        }
+      },
+      "x-notification": false,
+      "x-params-schema": {
+        "$ref": "#/components/schemas/ConfigRoutePreviewRequest"
+      },
+      "x-wire-errors": [
+        {
+          "code": "invalid_params",
+          "message": "invalid_params"
+        },
+        {
+          "code": "unauthenticated",
+          "message": "unauthenticated"
+        },
+        {
+          "code": "too_large",
+          "message": "too_large"
         },
         {
           "code": "internal",

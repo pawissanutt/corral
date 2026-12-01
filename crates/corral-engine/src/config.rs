@@ -25,6 +25,7 @@ mod project;
 pub mod registration;
 mod removed;
 mod resolve;
+mod route_explain;
 mod routing;
 pub mod set;
 pub use agent_config::{
@@ -39,6 +40,7 @@ pub use project::{EffectiveProject, Project};
 pub use resolve::{
     ResolvedAgentConfig, ResolvedChild, ResolvedDelegation, ResolvedMcp, ResolvedProfile,
 };
+pub use route_explain::{RouteExplanation, RouteOutcome, RouteStep, RouteStepKind};
 pub use routing::{RouteReason, RoutingLabel, RoutingRule, WorkerRoute};
 pub use set::ConfigFile;
 

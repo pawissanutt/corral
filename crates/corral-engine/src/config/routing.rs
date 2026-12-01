@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{Context, Result};
 use corral_types::{
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{Config, problem};
 use crate::{Next, Op, Task, TaskEdit, as_refusal, refuse};
 
-const GENERAL: &str = "general";
+pub(super) const GENERAL: &str = "general";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,66 +60,6 @@ pub enum RouteReason {
 }
 
 impl Config {
-    /// Resolve a fresh worker's profile, using the same decision for preview and dispatch.
-    /// This is not a check of dispatch prerequisites or a record of any previous run.
-    pub fn resolve_worker_route(&self, task: &Task, flag: Option<&str>) -> Result<WorkerRoute> {
-        let route = |name, label: Option<&str>, reason| {
-            Ok(WorkerRoute {
-                profile: self.require_profile(name)?,
-                label: label.map(str::to_owned),
-                reason,
-            })
-        };
-        if let Some(name) = flag {
-            return route(name, None, RouteReason::DispatchOverride);
-        }
-        if let Some(name) = task.profile.as_deref() {
-            return route(name, None, RouteReason::SavedOverride);
-        }
-        let label = self.selected_routing_label(task)?;
-        let specialist = label.filter(|&label| label != GENERAL);
-        for (index, rule) in self.routing.iter().enumerate() {
-            let in_category = match rule.label.as_deref() {
-                Some(required) => label == Some(required),
-                None => specialist.is_none(),
-            };
-            if in_category && rule.matches(task, index)? {
-                return route(&rule.profile, label, RouteReason::Rule { index });
-            }
-        }
-        if let Some(label) = specialist {
-            return Err(refuse(
-                format!(
-                    "no worker rule matches routing label {label:?} and this task's metadata; \
-                     add a matching [[routing]] rule in .corral-next/corral.toml or set a worker profile override"
-                ),
-                self.dispatch_profile_choices(task),
-            ));
-        }
-        if let Some(project) = task.project.as_deref()
-            && let Some(name) = self
-                .projects
-                .get(project)
-                .ok_or_else(|| {
-                    refuse(
-                        format!("unknown project {project:?}; update .corral-next/corral.toml"),
-                        vec![],
-                    )
-                })?
-                .profile
-                .as_deref()
-        {
-            return route(name, label, RouteReason::ProjectDefault);
-        }
-        if let Some(name) = self.defaults.profile.as_deref() {
-            return route(name, label, RouteReason::WorkspaceDefault);
-        }
-        Err(refuse(
-            "no worker profile resolves for this task; set a worker profile override",
-            self.dispatch_profile_choices(task),
-        ))
-    }
-
     /// Predict the route for a new worker, not the profile of a current or past run.
     pub fn worker_route_preview(&self, task: &Task) -> WorkerRoutePreview {
         match self.resolve_worker_route(task, None) {
@@ -188,13 +128,24 @@ impl Config {
             .map(|route| route.profile)
     }
 
-    fn selected_routing_label(&self, task: &Task) -> Result<Option<&str>> {
+    pub(super) fn selected_routing_label(
+        &self,
+        task: &Task,
+        with_actions: bool,
+    ) -> Result<Option<&str>> {
         let Some(menu) = &self.routing_labels else {
             return Ok(None);
         };
+        let tags: HashSet<_> = task.tags.iter().map(String::as_str).collect();
         let selected = menu
             .iter()
-            .filter(|(label, entry)| task.tags.iter().any(|tag| entry.matches(label, tag)))
+            .filter(|(label, entry)| {
+                tags.contains(label.as_str())
+                    || entry
+                        .aliases
+                        .iter()
+                        .any(|alias| tags.contains(alias.as_str()))
+            })
             .map(|(label, _)| label.as_str())
             .collect::<Vec<_>>();
         let reason = match selected.as_slice() {
@@ -203,12 +154,16 @@ impl Config {
             _ => format!("conflicting routing labels ({})", selected.join(", ")),
         };
         let choices = menu.keys().cloned().collect::<Vec<_>>().join(", ");
+        let reason = format!("{reason}; choose exactly one routing label from: {choices}");
+        if !with_actions {
+            return Err(refuse(reason, vec![]));
+        }
         let ordinary_tags = task
             .tags
             .iter()
             .filter(|tag| !menu.iter().any(|(label, entry)| entry.matches(label, tag)));
         Err(refuse(
-            format!("{reason}; choose exactly one routing label from: {choices}"),
+            reason,
             menu.keys()
                 .map(|label| {
                     Next::run(Op::Edit {
@@ -223,7 +178,7 @@ impl Config {
         ))
     }
 
-    fn dispatch_profile_choices(&self, task: &Task) -> Vec<Next> {
+    pub(super) fn dispatch_profile_choices(&self, task: &Task) -> Vec<Next> {
         self.profiles
             .keys()
             .map(|name| {
@@ -239,26 +194,47 @@ impl Config {
 }
 
 impl RoutingRule {
-    fn matches(&self, task: &Task, index: usize) -> Result<bool> {
-        if !matches_values(&self.kind, task.kind.as_deref())
-            || !matches_values(&self.size, task.size.as_deref())
-            || (!self.difficulty.is_empty()
-                && !task
-                    .difficulty
-                    .is_some_and(|value| self.difficulty.contains(&value)))
-            || self
-                .project
-                .as_deref()
-                .is_some_and(|p| Some(p) != task.project.as_deref())
+    pub(super) fn mismatch(
+        &self,
+        task: &Task,
+        index: usize,
+        label: Option<&str>,
+    ) -> Result<Option<&'static str>> {
+        let in_category = match self.label.as_deref() {
+            Some(required) => label == Some(required),
+            None => label.is_none_or(|label| label == GENERAL),
+        };
+        if !in_category {
+            return Ok(Some("Routing label does not match"));
+        }
+        if !matches_values(&self.kind, task.kind.as_deref()) {
+            return Ok(Some("Task kind does not match"));
+        }
+        if !matches_values(&self.size, task.size.as_deref()) {
+            return Ok(Some("Task size does not match"));
+        }
+        if !self.difficulty.is_empty()
+            && !task
+                .difficulty
+                .is_some_and(|value| self.difficulty.contains(&value))
         {
-            return Ok(false);
+            return Ok(Some("Task difficulty does not match"));
+        }
+        if self
+            .project
+            .as_deref()
+            .is_some_and(|p| Some(p) != task.project.as_deref())
+        {
+            return Ok(Some("Task project does not match"));
         }
         if let Some(pattern) = &self.title_regex {
             let regex = Regex::new(pattern)
                 .with_context(|| format!("compiling routing[{index}].title_regex"))?;
-            return Ok(regex.is_match(&task.title));
+            if !regex.is_match(&task.title) {
+                return Ok(Some("Task title does not match"));
+            }
         }
-        Ok(true)
+        Ok(None)
     }
 }
 

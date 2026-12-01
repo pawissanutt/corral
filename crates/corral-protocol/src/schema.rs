@@ -205,6 +205,28 @@ fn document() -> Value {
                 Internal,
             ],
         ),
+        method::<config::ConfigCheckRequest, config::ConfigCheck>(
+            &mut generator,
+            config::CONFIG_CHECK,
+            false,
+            &[
+                InvalidParams,
+                rpc::ErrorCode::Unauthenticated,
+                TooLarge,
+                Internal,
+            ],
+        ),
+        method::<config::ConfigRoutePreviewRequest, config::ConfigRoutePreview>(
+            &mut generator,
+            config::CONFIG_ROUTE_PREVIEW,
+            false,
+            &[
+                InvalidParams,
+                rpc::ErrorCode::Unauthenticated,
+                TooLarge,
+                Internal,
+            ],
+        ),
         method::<config::ProjectAdd, config::ProjectRegistration>(
             &mut generator,
             config::PROJECT_ADD,

@@ -80,6 +80,8 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                         | settings::CONFIG_FILES_V1
                         | settings::CONFIG_CONFIGS_V1
                         | settings::CONFIG_CHANGE_SETS_V1
+                        | settings::CONFIG_CHECK_V1
+                        | settings::CONFIG_ROUTE_PREVIEW_V1
                         | wire::AUTOMATION_V1
                         | settings::PI_STARTUP_V2
                         | settings::PI_APP_STARTUP_V2
@@ -359,6 +361,10 @@ pub(crate) fn serve(
                 owner,
             )?)
         }),
+        settings::CONFIG_CHECK => answer!(Ok(config::preview::check(shared, decode(params)?)?)),
+        settings::CONFIG_ROUTE_PREVIEW => {
+            answer!(Ok(config::preview::route_preview(shared, decode(params)?)?))
+        }
         settings::PROJECT_ADD => answer!({
             if !matches!(peer, Peer::Unix) {
                 return Err(Failure::new(
