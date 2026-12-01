@@ -4,7 +4,7 @@
 //! edit to the other side survives the reply.
 use corral_protocol::{
     app::ASSISTANT_V1,
-    config::{PI_APP_STARTUP_V1, PiAppStartupChange, PiAppStartupConfig, PiAppStartupSelection},
+    config::{PI_APP_STARTUP_V2, PiAppStartupChange, PiAppStartupConfig, PiAppStartupSelection},
 };
 
 use crate::model::{
@@ -14,14 +14,14 @@ use crate::model::{
 };
 
 pub const ASK_NOTE: &str = "Used for a new app Ask or Chat only. A chat that already exists, or a profile picked for one chat, keeps its own model and effort. Clear it to fall back to the daemon's default Pi profile.";
-pub const BUILD_NOTE: &str = "Used for new app-managed Build sessions only. Until saved here, Build inherits the terminal startup model. Clear the field and save to use the built-in default. A model chosen at launch still wins.";
+pub const BUILD_NOTE: &str = "Used for new app-managed Build sessions only. Until saved here, Build inherits the terminal startup profile. Clear the field and save to use the built-in default. A model chosen at launch still wins.";
 pub const ASK_CLEAR: &str = "Default Pi profile (not set)";
 pub const ASK_UNAVAILABLE: &str = "App Ask and Chat need a configured Pi harness or profile.";
 
 pub fn unavailable(feed: &Feed) -> Option<&'static str> {
     if !feed.ready() {
         Some("Connect to a supported daemon to edit these settings.")
-    } else if !feed.capable(PI_APP_STARTUP_V1) {
+    } else if !feed.capable(PI_APP_STARTUP_V2) {
         Some("This daemon does not expose the app startup settings.")
     } else {
         None
@@ -126,7 +126,7 @@ impl Editor {
     fn saved_build(&self) -> &str {
         self.saved
             .as_ref()
-            .and_then(|saved| saved.build_model.as_deref())
+            .and_then(|saved| saved.build_profile.as_deref())
             .unwrap_or_default()
     }
 
@@ -153,8 +153,8 @@ impl Editor {
             },
             Slot::Build => {
                 let model = self.build.trim();
-                PiAppStartupSelection::BuildModel {
-                    model: (!model.is_empty()).then(|| model.to_owned()),
+                PiAppStartupSelection::BuildProfile {
+                    profile: (!model.is_empty()).then(|| model.to_owned()),
                 }
             }
         };
@@ -205,7 +205,7 @@ impl Editor {
             self.ask.clone_from(&value.ask_profile);
         }
         if build_follows {
-            self.build = value.build_model.clone().unwrap_or_default();
+            self.build = value.build_profile.clone().unwrap_or_default();
         }
         self.saved = Some(value);
     }
@@ -242,7 +242,7 @@ impl Editor {
                 } else {
                     "Saved"
                 },
-                saved.build_model.as_deref().unwrap_or("built-in default")
+                saved.build_profile.as_deref().unwrap_or("built-in default")
             ),
         };
         let line = if self.dirty(slot) {
@@ -273,7 +273,7 @@ mod tests {
     fn read(editor: &mut Editor, revision: &str, ask: Option<&str>, build: Option<&str>) {
         editor.sent(Id::from("read".to_owned()), None, true);
         editor.settle(reply(
-            Some(json!({"revision": revision, "ask_profile": ask, "build_model": build, "build_inherited": false})),
+            Some(json!({"revision": revision, "ask_profile": ask, "build_profile": build, "build_inherited": false})),
             None,
         ));
     }
@@ -289,15 +289,15 @@ mod tests {
         let mut editor = Editor::default();
         editor.sent(Id::from("read".to_owned()), None, true);
         editor.settle(reply(
-            Some(json!({"revision": "r1", "ask_profile": null, "build_model": "openai/legacy", "build_inherited": true})),
+            Some(json!({"revision": "r1", "ask_profile": null, "build_profile": "openai/legacy", "build_inherited": true})),
             None,
         ));
         assert_eq!(editor.build, "openai/legacy");
         assert!(editor.change(Slot::Ask).is_none());
         assert_eq!(
             editor.change(Slot::Build).unwrap().selection,
-            PiAppStartupSelection::BuildModel {
-                model: Some("openai/legacy".into())
+            PiAppStartupSelection::BuildProfile {
+                profile: Some("openai/legacy".into())
             }
         );
 
@@ -314,7 +314,7 @@ mod tests {
         // One request at a time: the other side cannot save while this one is in flight.
         assert!(editor.change(Slot::Build).is_none());
         editor.settle(reply(
-            Some(json!({"revision": "r2", "ask_profile": "pi-sol-high", "build_model": "openai/legacy", "build_inherited": true})),
+            Some(json!({"revision": "r2", "ask_profile": "pi-sol-high", "build_profile": "openai/legacy", "build_inherited": true})),
             None,
         ));
         assert_eq!(editor.ask.as_deref(), Some("pi-sol-high"));
@@ -324,8 +324,8 @@ mod tests {
         assert_eq!(change.revision, "r2");
         assert_eq!(
             change.selection,
-            PiAppStartupSelection::BuildModel {
-                model: Some("openai/other".into())
+            PiAppStartupSelection::BuildProfile {
+                profile: Some("openai/other".into())
             }
         );
     }
@@ -339,10 +339,10 @@ mod tests {
         let change = save(&mut editor, Slot::Build);
         assert_eq!(
             change.selection,
-            PiAppStartupSelection::BuildModel { model: None }
+            PiAppStartupSelection::BuildProfile { profile: None }
         );
         editor.settle(reply(
-            Some(json!({"revision": "r2", "ask_profile": "pi-sol", "build_model": null, "build_inherited": false})),
+            Some(json!({"revision": "r2", "ask_profile": "pi-sol", "build_profile": null, "build_inherited": false})),
             None,
         ));
         assert_eq!(editor.build, "");
@@ -365,7 +365,7 @@ mod tests {
         save(&mut editor, Slot::Ask);
         editor.ask = None;
         editor.settle(reply(
-            Some(json!({"revision": "r2", "ask_profile": "pi-sol-high", "build_model": null, "build_inherited": false})),
+            Some(json!({"revision": "r2", "ask_profile": "pi-sol-high", "build_profile": null, "build_inherited": false})),
             None,
         ));
         assert_eq!(
@@ -393,7 +393,7 @@ mod tests {
         // Reload refreshes the revision and keeps both drafts.
         editor.sent(Id::from("reload".to_owned()), None, true);
         editor.settle(reply(
-            Some(json!({"revision": "r3", "ask_profile": "pi-sol-high", "build_model": null, "build_inherited": false})),
+            Some(json!({"revision": "r3", "ask_profile": "pi-sol-high", "build_profile": null, "build_inherited": false})),
             None,
         ));
         assert_eq!(editor.ask.as_deref(), Some("pi-sol"));
@@ -406,7 +406,7 @@ mod tests {
         let mut editor = Editor::default();
         editor.sent(Id::from("read".to_owned()), None, true);
         editor.settle(reply(
-            Some(json!({"revision": "r1", "ask_profile": null, "build_model": "openai/build", "build_inherited": false, "ask_problem": "Invalid profile"})),
+            Some(json!({"revision": "r1", "ask_profile": null, "build_profile": "openai/build", "build_inherited": false, "ask_problem": "Invalid profile"})),
             None,
         ));
         assert!(editor.status(Slot::Ask).1 && !editor.status(Slot::Build).1);
@@ -417,7 +417,7 @@ mod tests {
         editor.build.clear();
         assert_eq!(
             editor.change(Slot::Build).unwrap().selection,
-            PiAppStartupSelection::BuildModel { model: None }
+            PiAppStartupSelection::BuildProfile { profile: None }
         );
     }
 

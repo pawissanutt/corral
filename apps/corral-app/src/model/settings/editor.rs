@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use corral_protocol::config::ConfigDocument;
+use corral_protocol::config::{CONFIG_FILES_V1, ConfigDocument};
 use corral_types::{ConfigProblem, Refusal};
 use toml_edit::{DocumentMut, Value};
 
@@ -167,12 +167,17 @@ pub struct Editor {
     pub replaced: Option<String>,
     /// The problem of the file on disk the editor last opened the File part for.
     pub disk: Option<ConfigProblem>,
+    /// The set's other files, when corrald serves them (`config.files.v1`).
+    pub files: Vec<SetFile>,
+    /// The file the File part shows; none for corral.toml.
+    pub file: Option<String>,
 }
 
 impl Editor {
     /// Edits not yet saved.
     pub fn dirty(&self) -> bool {
         !self.invalid.is_empty()
+            || self.files_dirty()
             || self
                 .saved
                 .as_ref()
@@ -207,15 +212,16 @@ impl Editor {
 
     fn apply(&mut self, edit: &Edit) -> Result<(), String> {
         self.focus_path = None;
+        let target = self.target(edit);
         if let Edit::File(text) = edit {
-            self.draft.clone_from(text);
+            self.text_mut(target).clone_from(text);
             self.raw.clear();
             self.invalid.clear();
             self.added = None;
             self.open_rule = None;
             return Ok(());
         }
-        let mut doc = document::parse(&self.draft)?;
+        let mut doc = document::parse(self.text(target))?;
         self.added = None;
         match edit {
             Edit::Text(path, text) if text.is_empty() => document::remove(&mut doc, path),
@@ -319,7 +325,7 @@ impl Editor {
             Edit::Automation(change) => super::automation::apply(&mut doc, change),
             Edit::File(_) => {}
         }
-        self.draft = doc.to_string();
+        *self.text_mut(target) = doc.to_string();
         Ok(())
     }
 
@@ -415,7 +421,7 @@ impl Editor {
             }];
             return;
         };
-        let anchors = document::parse(&self.draft)
+        let anchors = document::parse(&self.view())
             .map(|doc| super::form::anchors(&doc))
             .unwrap_or_default();
         self.reasons = problems
@@ -430,16 +436,25 @@ impl Editor {
 /// (what lies below the anchor kept in the words), else at the top with its key.
 fn place(problem: &ConfigProblem, anchors: &[Path]) -> Reason {
     if let (Some(line), Some(column)) = (problem.line, problem.column) {
+        let at = match problem.file.as_deref() {
+            Some(file) => format!("{file}, line {line}"),
+            None => format!("Line {line}"),
+        };
         return Reason {
             at: None,
-            line: format!("Line {line}, column {column}: {}", problem.message),
+            line: format!("{at}, column {column}: {}", problem.message),
             position: Some((line, column)),
         };
     }
+    // A problem in one file of a set says which.
+    let message = match problem.file.as_deref() {
+        Some(file) => format!("{} ({file})", problem.message),
+        None => problem.message.clone(),
+    };
     let Some(key) = problem.key.as_deref().filter(|key| !key.is_empty()) else {
         return Reason {
             at: None,
-            line: problem.message.clone(),
+            line: message,
             position: None,
         };
     };
@@ -455,14 +470,14 @@ fn place(problem: &ConfigProblem, anchors: &[Path]) -> Reason {
         Some((anchor, rest, _)) => Reason {
             at: Some(anchor.clone()),
             line: match rest.trim_start_matches('.') {
-                "" => problem.message.clone(),
-                below => format!("{below}: {}", problem.message),
+                "" => message,
+                below => format!("{below}: {message}"),
             },
             position: None,
         },
         None => Reason {
             at: None,
-            line: format!("{key}: {}", problem.message),
+            line: format!("{key}: {message}"),
             position: None,
         },
     }
@@ -521,7 +536,13 @@ impl State {
             save: put.is_some(),
         });
         self.config.problem = None;
-        vec![Effect::Config { key, put }]
+        // A save lists only the other files it changes; corrald leaves the rest as they are.
+        let files = if put.is_some() {
+            self.config.changed_files()
+        } else {
+            Vec::new()
+        };
+        vec![Effect::Config { key, put, files }]
     }
 
     pub fn config_part(&mut self, part: Part) -> Vec<Effect> {
@@ -617,6 +638,7 @@ impl State {
         if let Some(saved) = &self.config.saved {
             self.config.draft.clone_from(saved);
         }
+        self.config.discard_files();
         self.config.raw.clear();
         self.config.invalid.clear();
         self.config.reasons.clear();
@@ -641,13 +663,25 @@ impl State {
         }
         self.config.waiting = None;
         let editor = &mut self.config;
-        if let Some(ConfigDocument { toml, revision, .. }) = operation.decode::<ConfigDocument>() {
+        if let Some(ConfigDocument {
+            toml,
+            revision,
+            files,
+        }) = operation.decode::<ConfigDocument>()
+        {
             let fresh = !editor.dirty();
             if waiting.save || fresh {
                 editor.draft.clone_from(&toml);
                 editor.raw.clear();
                 editor.invalid.clear();
             }
+            // Without the file set a daemon's extra files are not this editor's to change.
+            let files = if feed.capable(CONFIG_FILES_V1) {
+                files
+            } else {
+                Vec::new()
+            };
+            editor.take_files(files, waiting.save || fresh);
             editor.replaced = if waiting.save {
                 editor.revision.take()
             } else {
@@ -703,6 +737,9 @@ pub fn on_disk(problem: &ConfigProblem) -> String {
         _ => format!("corral.toml on disk is not valid: {problem}. Fix it in File and Save."),
     }
 }
+
+mod files;
+pub use files::{MAIN, SetFile};
 
 #[cfg(test)]
 mod tests;

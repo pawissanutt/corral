@@ -29,6 +29,7 @@ fn run(task: &str, started: &str) -> Run {
         session: None,
         started: at(started),
         ended: None,
+        profile_snapshot: None,
         outcome: None,
         summary: None,
         head_sha: None,

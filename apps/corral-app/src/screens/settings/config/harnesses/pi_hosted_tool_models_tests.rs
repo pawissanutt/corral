@@ -21,7 +21,7 @@ fn ModelPickerFixture() -> impl IntoElement {
         .unwrap();
     let key = Id::from("fixture-models");
     let mut editor = Editor::default();
-    editor.models[index].want(request(tool, route.0));
+    editor.models[index].want(request("", tool, route.0));
     editor.models[index].sent(Some((key.clone(), true)));
     let editor = signal(editor);
     view().child(model(app, editor, tool, route)).child(

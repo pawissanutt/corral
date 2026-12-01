@@ -639,6 +639,7 @@ impl Start {
                             name: (!name.is_empty()).then(|| name.to_owned()),
                             model,
                             effort,
+                            profile: None,
                             harness_profile,
                             acp_mode,
                         },

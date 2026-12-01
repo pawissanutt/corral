@@ -8,7 +8,7 @@ use super::super::parts::{button_row, cell, mono_cell, space};
 use crate::model::Form;
 use crate::model::settings::document::Path;
 use crate::model::settings::editor::{Edit, Part};
-use crate::model::settings::form::{Live, harness_fields, legacy_shown};
+use crate::model::settings::form::{Live, harness_fields, harness_kind_field, legacy_shown};
 use crate::model::settings::harnesses::{
     self, Details, Detection, Entry, Facts, Profile, Template,
 };
@@ -257,15 +257,36 @@ fn add_custom(app: AppState, configured: &[String]) -> AnyElement {
 }
 
 fn selected(app: AppState, item: Entry, facts: Memo<Details>, live: Memo<Live>) -> AnyElement {
-    let pi = item.key == "pi";
     let key = item.key.clone();
     let selected =
         computed(move || facts.with(|facts| facts.rows.get(&key).cloned().unwrap_or_default()));
-    let mut parts = vec![
-        hero(app, &item, selected),
-        space(app, 12.0),
-        h3_flush(app, "Setup & configuration", None),
-    ];
+    // A harness of the Pi kind, built in or not, has Pi's setup; the rest have their command.
+    let pi = computed(move || selected.with(Facts::pi));
+    let head = hero(app, &item, selected);
+    let setup = dynamic(move || {
+        let pi = pi.get();
+        let item = item.clone();
+        untracked(move || setup(app, &item, pi, facts, selected, live))
+    });
+    view()
+        .test_id("config-harness-detail")
+        .min_w(px(0.0))
+        .child(head)
+        .child(space(app, 12.0))
+        .child(h3_flush(app, "Setup & configuration", None))
+        .child(setup)
+        .into_element()
+}
+
+fn setup(
+    app: AppState,
+    item: &Entry,
+    pi: bool,
+    facts: Memo<Details>,
+    selected: Memo<Facts>,
+    live: Memo<Live>,
+) -> AnyElement {
+    let mut parts = Vec::new();
     if pi {
         parts.push(panel(
             app,
@@ -280,7 +301,7 @@ fn selected(app: AppState, item: Entry, facts: Memo<Details>, live: Memo<Live>) 
         parts.push(pi_hosted_tools::panel(app));
         parts.push(space(app, 10.0));
     } else {
-        parts.push(command(app, &item, live));
+        parts.push(command(app, item, live));
         parts.push(space(app, 10.0));
     }
     parts.push(task_profiles(app, pi, selected));
@@ -288,13 +309,9 @@ fn selected(app: AppState, item: Entry, facts: Memo<Details>, live: Memo<Live>) 
         parts.push(space(app, 10.0));
         parts.push(children(app, facts));
         parts.push(space(app, 10.0));
-        parts.push(command(app, &item, live));
+        parts.push(command(app, item, live));
     }
-    view()
-        .test_id("config-harness-detail")
-        .min_w(px(0.0))
-        .children(parts)
-        .into_element()
+    view().min_w(px(0.0)).children(parts).into_element()
 }
 
 fn hero(app: AppState, item: &Entry, selected: Memo<Facts>) -> AnyElement {
@@ -351,6 +368,7 @@ fn hero(app: AppState, item: &Entry, selected: Memo<Facts>) -> AnyElement {
                     false,
                 ))
                 .child(fact(app, "Executable", executable.into(), Token::Ink, true))
+                .child(fact(app, "Kind", facts.kind_words(), Token::Ink, false))
                 .child(fact(app, "Used by", facts.usage(), Token::Ink, false));
             match facts.discovery.acp_note {
                 Some(note) => fields.child(fact(app, "ACP", note.into(), Token::Ink2, false)),
@@ -411,7 +429,7 @@ fn children(app: AppState, facts: Memo<Details>) -> AnyElement {
                 h3_flush(app, "Pi child profiles", None),
                 mono_cell(app, children.path, Token::Ink2).into_element(),
                 cell(app, harnesses::CHILD_NOTE, Token::Ink3, false).into_element(),
-                mono_cell(app, "[build.profiles.<name>]", Token::Ink2).into_element(),
+                mono_cell(app, harnesses::CHILD_TABLE, Token::Ink2).into_element(),
             ];
             if !children.status.is_empty() {
                 parts.push(cell(app, children.status, Token::Ink3, false).into_element());
@@ -569,6 +587,7 @@ fn command(app: AppState, item: &Entry, live: Memo<Live>) -> AnyElement {
     if item.builtin.is_some() {
         parts.push(cell(app, harnesses::OVERRIDE_NOTE, Token::Ink3, false).into_element());
     }
+    parts.push(field(app, &harness_kind_field(&item.key), live));
     let shown = computed({
         let key = item.key.clone();
         move || {

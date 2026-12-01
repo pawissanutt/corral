@@ -193,11 +193,12 @@ pub enum Effect {
         key: Id,
         remove: BuildRemove,
     },
-    /// Read `corral.toml` (`config.get`), or replace it with `put` (`config.put`); the reply is
-    /// read under `key`.
+    /// Read the configuration set (`config.get`), or replace corral.toml with `put` and the
+    /// other `files` it lists (`config.put`); the reply is read under `key`.
     Config {
         key: Id,
         put: Option<String>,
+        files: Vec<corral_protocol::config::ConfigFileDocument>,
     },
 }
 

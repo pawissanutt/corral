@@ -502,13 +502,57 @@ fn group(app: AppState, group: Group, live: Memo<Live>) -> AnyElement {
     view().min_w(px(0.0)).children(parts).into_element()
 }
 
-/// The whole file as text.
+/// The set's files, one press each, when corrald serves more than corral.toml.
+fn file_choice(app: AppState) -> AnyElement {
+    let names = computed(move || app.settings.with(|state| state.config.file_names()));
+    let shown = computed(move || {
+        app.settings
+            .with(|state| state.config.shown_name().to_owned())
+    });
+    dynamic(move || {
+        let (names, shown) = (names.get(), shown.get());
+        if names.len() < 2 {
+            return None;
+        }
+        Some(untracked(move || {
+            let buttons = names
+                .into_iter()
+                .enumerate()
+                .map(|(at, name)| {
+                    let kind = if name == shown {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Ghost
+                    };
+                    let chosen = name.clone();
+                    button(
+                        app,
+                        name,
+                        kind,
+                        format!("seg-config-file-{at}"),
+                        move || {
+                            let chosen = chosen.clone();
+                            app.act(app.settings, move |state, _| state.show_file(chosen));
+                        },
+                    )
+                })
+                .collect();
+            super::parts::button_row(app, buttons)
+        }))
+    })
+    .into_element()
+}
+
+/// One file of the set as text: corral.toml unless another is chosen.
 fn file(app: AppState) -> AnyElement {
     let form = app.form;
-    let displayed = move || app.settings.with(|state| state.config.draft.clone());
+    let displayed = move || {
+        app.settings
+            .with(|state| state.config.shown_text().to_owned())
+    };
     let field = copyable_input(app, None, displayed)
         .test_id("field-config-file")
-        .label("corral.toml")
+        .label("Configuration file")
         .multiline(true)
         .submit_behavior(SubmitBehavior::Newline)
         .on_change(move |text: &str| edit(app, Edit::File(text.to_owned())))
@@ -540,6 +584,7 @@ fn file(app: AppState) -> AnyElement {
         .min_w(px(0.0))
         .gap(px(8.0))
         .child(cell(app, form::FILE_NOTE, Token::Ink3, false))
+        .child(file_choice(app))
         .child(field)
         .into_element()
 }
@@ -554,8 +599,8 @@ fn save_bar(app: AppState) -> AnyElement {
                 editor.dirty(),
                 crate::model::settings::automation::save_blocked(
                     app.automations_available(),
-                    editor.saved.as_deref(),
-                    &editor.draft,
+                    editor.saved_view().as_deref(),
+                    &editor.view(),
                 ),
                 editor.waiting.is_some(),
                 editor.saved.is_some(),

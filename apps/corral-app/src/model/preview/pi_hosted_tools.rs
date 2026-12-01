@@ -91,7 +91,14 @@ mod tests {
         assert!(feed.capable(PI_HOSTED_TOOLS_V1));
         let mut request = |id: &str, change| {
             let key = Id::from(id);
-            pi_hosted_tools(&mut feed, key.clone(), PiHostedToolsRequest { change });
+            pi_hosted_tools(
+                &mut feed,
+                key.clone(),
+                PiHostedToolsRequest {
+                    config: String::new(),
+                    change,
+                },
+            );
             feed.operations[&key].clone()
         };
         let before = request("read", None)

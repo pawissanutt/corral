@@ -9,6 +9,7 @@ use toml_edit::{DocumentMut, Item};
 
 use super::document::{self, Path, Seg};
 use super::form::{Field, Values, place};
+use super::kinds::Kind;
 use crate::model::daemon::Feed;
 
 const ROOT: &str = "profiles";
@@ -22,6 +23,8 @@ pub struct Summary {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub default: bool,
+    /// The harness kind, as `kinds::Catalog::profile` reads it; none for an unknown harness.
+    pub kind: Option<Kind>,
 }
 
 fn set(values: &Values, path: &Path) -> Option<String> {
@@ -36,6 +39,17 @@ pub fn summary(values: &Values, name: &str, default: Option<&str>) -> Summary {
         model: key("model"),
         effort: key("effort"),
         default: default == Some(name),
+        kind: None,
+    }
+}
+
+/// What a profile's harness kind lets it run. corrald still decides each launch.
+pub fn kind_words(kind: Option<Kind>) -> String {
+    match kind {
+        Some(kind) => format!("{} profile · {}", kind.label(), kind.jobs()),
+        None => {
+            "Unknown harness: name a configured or built-in harness to run this profile.".into()
+        }
     }
 }
 
@@ -55,9 +69,13 @@ impl Summary {
             .unwrap_or_else(|| "harness default model".into())
     }
 
-    /// The harness and effort: "claude · effort high".
+    /// The harness, its kind and effort: "claude (Command) · effort high".
     pub fn runs_words(&self) -> String {
         let harness = self.harness.as_deref().unwrap_or("harness unset");
+        let harness = match self.kind {
+            Some(kind) => format!("{harness} ({})", kind.label()),
+            None => harness.to_owned(),
+        };
         match &self.effort {
             Some(effort) => format!("{harness} · effort {effort}"),
             None => format!("{harness} · default effort"),
@@ -102,7 +120,7 @@ pub const DUPLICATE: &str = "Duplicate";
 pub const BACK: &str = "Profiles";
 pub const MORE: &str = "More";
 pub const EMPTY: &str = "No profiles defined in this file; corral's built-in profiles still apply.";
-pub const NOTE: &str = "A profile is what a worker or reviewer runs: a harness, its model and effort, and any extra arguments.";
+pub const NOTE: &str = "A profile is what every launch names: a harness, its model and effort, and for Pi one config. Its harness's kind decides which jobs it can run.";
 
 pub fn no_match(query: &str) -> String {
     format!("No profile matches “{}”.", query.trim())
@@ -275,14 +293,17 @@ pub struct Reference {
 }
 
 /// Every key of the draft the engine reads as a profile name and that names `name`: the
-/// workspace's worker profile, each project's worker profile and reviewer, and each routing
-/// rule's profile.
+/// workspace's worker profile, each project's worker profile and reviewer, each profile's
+/// `extends`, and each routing rule's profile.
 pub fn references(doc: &DocumentMut, name: &str) -> Vec<Reference> {
     let mut paths = vec![Path::of(&["defaults", "profile"])];
     for project in document::names(doc, "projects") {
         for key in ["profile", "reviewer"] {
             paths.push(Path::entry("projects", &project, key));
         }
+    }
+    for profile in document::names(doc, ROOT) {
+        paths.push(Path::entry(ROOT, &profile, "extends"));
     }
     paths.extend((0..document::rule_count(doc)).map(|index| Path::rule(index, "profile")));
     paths

@@ -12,6 +12,7 @@ pub mod extensions;
 pub mod form;
 pub mod harnesses;
 pub mod inherit;
+pub mod kinds;
 pub mod live;
 pub mod pi_app_startup;
 pub mod pi_hosted_tool_models;
@@ -35,4 +36,7 @@ pub struct State {
     pub acp_probe: acp::Probe,
     pub skills: skills::Editors,
     pub skill_fixture: skills::Fixture,
+    /// The `[configs.<name>]` the per-config panels (skills, hosted tools) act on; empty
+    /// until one is chosen, which corrald refuses.
+    pub agent_config: String,
 }

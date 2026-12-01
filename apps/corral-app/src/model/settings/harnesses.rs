@@ -11,6 +11,7 @@ use toml_edit::DocumentMut;
 use super::document::{self, Path};
 use super::editor::{Editor, Part};
 use super::form::built_in_table;
+use super::kinds::{Catalog, Kind};
 use super::live::{Standing, standing};
 use crate::model::daemon::Feed;
 
@@ -24,10 +25,12 @@ pub const TEMPLATE_NOTE: &str =
 pub const OVERRIDE_NOTE: &str = "This table replaces the built-in command and flags. Remove it to use the built-in definition again.";
 pub const LOGIN_NOTE: &str = "Sign in from a terminal on the daemon host as the user running corrald. The app does not sign in or check credentials.";
 pub const LOGIN_COMMAND: &str = "corral-pi login --provider openai-codex";
-pub const CHILD_NOTE: &str = "These profiles configure Pi child agents in task workers and build sessions. They do not change the task worker’s model. Edit pi.toml on the daemon host.";
+pub const CHILD_NOTE: &str = "The profiles each config lets a parent delegate to, in task workers, chats and build sessions. They do not change the parent's own model.";
 pub const PROFILES_NOTE: &str = "Task profiles select a harness for dispatch. This list reflects the corral.toml draft, including built-in profiles not overridden in the draft.";
-pub const PI_PROFILE_NOTE: &str = "For a Pi task profile, set the harness key to pi. Use a provider/model selector to choose a model, and set effort in the task profile if needed.";
-const PI_PATH: &str = ".corral-next/pi.toml";
+pub const PI_PROFILE_NOTE: &str = "A profile on a Pi harness takes a provider/model selector as its model, an effort if needed, and one config.";
+const PI_PATH: &str = ".corral-next/corral.toml";
+/// Where a config's children are named.
+pub const CHILD_TABLE: &str = "[configs.<name>.delegation] children";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuiltIn {
@@ -444,7 +447,12 @@ impl Children {
                 pi.child_profiles
                     .iter()
                     .map(|profile| Profile {
-                        name: profile.name.clone(),
+                        // One record per child per config; the config tells them apart.
+                        name: if profile.config.is_empty() {
+                            profile.name.clone()
+                        } else {
+                            format!("{} › {}", profile.config, profile.name)
+                        },
                         model: Some(profile.model.clone()),
                         effort: profile.effort.clone(),
                         editable: false,
@@ -461,9 +469,23 @@ impl Children {
 pub struct Facts {
     pub discovery: Discovery,
     pub profiles: Vec<Profile>,
+    /// The harness's kind in the draft, explicit or inferred.
+    pub kind: Option<Kind>,
 }
 
 impl Facts {
+    /// The kind and the jobs its profiles can run.
+    pub fn kind_words(&self) -> String {
+        self.kind.map_or_else(
+            || "Not known".into(),
+            |kind| format!("{} · {}", kind.label(), kind.jobs()),
+        )
+    }
+
+    pub fn pi(&self) -> bool {
+        self.kind == Some(Kind::Pi)
+    }
+
     pub fn usage(&self) -> String {
         match self.profiles.len() {
             0 => "No task profiles".into(),
@@ -481,9 +503,10 @@ pub struct Details {
 
 impl Details {
     pub fn read(editor: &Editor, feed: &Feed) -> Self {
-        let rows = document::parse(&editor.draft)
+        let rows = document::parse(&editor.view())
             .map(|doc| {
                 let mut profiles = profiles(&doc, feed);
+                let kinds = Catalog::drafted(Some(&doc), feed);
                 entries(&document::names(&doc, "harnesses"))
                     .into_iter()
                     .map(|item| {
@@ -491,6 +514,7 @@ impl Details {
                         let facts = Facts {
                             discovery: discovery(&doc, feed, &key),
                             profiles: profiles.remove(&key).unwrap_or_default(),
+                            kind: kinds.harness(&key),
                         };
                         (key, facts)
                     })

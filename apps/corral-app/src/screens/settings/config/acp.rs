@@ -316,7 +316,12 @@ pub(in crate::screens::settings) fn clear_fallback(
         view()
             .min_w(px(0.0))
             .child(dynamic(move || mono_cell(app, stored.get(), Token::Ink2)))
-            .child(cell(app, "Unsupported by ACP.", Token::Held, false))
+            .child(cell(
+                app,
+                field.note.unwrap_or_default(),
+                Token::Held,
+                false,
+            ))
             .child(button_row(
                 app,
                 vec![button(
@@ -339,7 +344,7 @@ pub(in crate::screens::settings) fn probe(app: AppState, profile: &str) -> AnyEl
         let profile = profile.clone();
         move || {
             app.settings.with(|state| {
-                let doc = document::parse(&state.config.draft).ok()?;
+                let doc = document::parse(&state.config.view()).ok()?;
                 acp::is_acp(&doc, &profile).then(|| {
                     app.feed.with(|feed| {
                         state.acp_probe.observe(

@@ -29,6 +29,7 @@ fn submitting_code_sends_only_the_trusted_code_start_fields() {
             name: Some("Check the docs".into()),
             model: Some("provider/model".into()),
             effort: Some("low".into()),
+            profile: None,
             harness_profile: None,
             acp_mode: None,
         }
@@ -54,7 +55,7 @@ fn acp_feed() -> (Feed, String) {
     let settings = feed.settings.as_mut().unwrap();
     settings.config = json!({
         "harnesses": { "agy": { "acp_argv": ["agy", "acp", "--literal=$x"] } },
-        "profiles": { "external": { "harness": "agy", "acp_mode": "default", "model": "acp/only", "effort": "auto-effort" } },
+        "profiles": { "external": { "harness": "agy", "mode": "default", "model": "acp/only", "effort": "auto-effort" } },
         "build": { "profiles": { "external": { "model": "pi/model", "effort": "low" } } }
     }).as_object().unwrap().clone();
     (feed, project)

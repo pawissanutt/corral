@@ -44,7 +44,7 @@ pub(super) fn routing(app: AppState, groups: &[Group], live: Memo<Live>) -> AnyE
         app.settings.with(|state| {
             app.feed.with(|feed| {
                 routing::read(
-                    &state.config.draft,
+                    &state.config.view(),
                     feed.settings
                         .as_ref()
                         .and_then(|settings| settings.built_in_defaults.as_ref()),
@@ -469,10 +469,10 @@ fn editor(
         format!("btn-config-rule-{index}-remove"),
         move || {
             app.act(app.settings, move |state, _| {
-                let before = state.config.draft.clone();
+                let before = state.config.view();
                 let effects = state.edit_config(Edit::Rules(RuleEdit::Remove(index)));
-                if state.config.draft != before {
-                    let left = document::parse(&state.config.draft)
+                if state.config.view() != before {
+                    let left = document::parse(&state.config.view())
                         .map(|doc| document::rule_count(&doc))
                         .unwrap_or_default();
                     state.config.added = Some(Path::rule(index.min(left.saturating_sub(1)), ROW));
@@ -505,7 +505,7 @@ fn add_rule(app: AppState, read: Memo<Routing>, handle: ElementRef) -> AnyElemen
         move || {
             let profile = untracked(|| {
                 app.settings.with(|state| {
-                    read.with(|routing| routing::new_rule_profile(&state.config.draft, routing))
+                    read.with(|routing| routing::new_rule_profile(&state.config.view(), routing))
                 })
             });
             edit(app, Edit::Rules(RuleEdit::Add(profile)));

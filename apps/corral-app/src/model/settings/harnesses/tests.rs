@@ -160,7 +160,7 @@ model = "test"
         built_in_defaults: json!({ "profiles": {
             "move-me": { "harness": "pi" }, "keep-me": { "harness": "pi" }, "incomplete": { "harness": "pi" }
         } }).as_object().cloned(),
-        pi_config: Some(PiConfigFacts { path: "/workspace/.corral-next/pi.toml".into(), status: PiConfigStatus::Read, child_profiles: vec![PiChildProfile { name: "child".into(), model: "test/child".into(), effort: None }] }),
+        pi_config: Some(PiConfigFacts { path: "/workspace/.corral-next/pi.toml".into(), status: PiConfigStatus::Read, child_profiles: vec![PiChildProfile { config: String::new(), name: "child".into(), model: "test/child".into(), effort: None }] }),
         ..SettingsSnapshot::default()
     }), link: Link::Up, ..Feed::default() };
     let details = Details::read(&state.config, &feed);

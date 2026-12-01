@@ -129,7 +129,7 @@ fn profile_row<'a>(feed: &'a Feed, profile: &str) -> Option<&'a Value> {
 
 pub(crate) fn is_acp_profile(feed: &Feed, profile: &str) -> bool {
     profile_row(feed, profile).is_some_and(|row| {
-        row.get("acp_mode").is_some_and(|mode| !mode.is_null())
+        row.get("mode").is_some_and(|mode| !mode.is_null())
             || row
                 .get("harness")
                 .and_then(Value::as_str)
@@ -190,7 +190,7 @@ pub fn dispatch_mode(feed: &Feed, profile: &str) -> (String, Vec<String>) {
         );
     }
     let inherited = profile_row(feed, profile)
-        .and_then(|row| row.get("acp_mode")?.as_str())
+        .and_then(|row| row.get("mode")?.as_str())
         .map_or_else(
             || "agent default".into(),
             |mode| format!("profile mode {mode}"),
@@ -311,7 +311,7 @@ mod tests {
         feed.capabilities
             .insert(corral_protocol::app::ACP_WORKER_V1.into());
         let row = feed.settings.as_mut().unwrap();
-        row.config = json!({"profiles":{"external":{"harness":"fixture","acp_mode":"built-in"}},
+        row.config = json!({"profiles":{"external":{"harness":"fixture","mode":"built-in"}},
             "harnesses":{"fixture":{"acp_argv":["scripted-fixture"]}}})
         .as_object()
         .unwrap()

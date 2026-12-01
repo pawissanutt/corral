@@ -326,6 +326,7 @@ fn acp_feed(id: &str, state: SessionState, assistant_state: AssistantState) -> F
         created: None,
         updated: None,
         build: Some(build),
+        profile_changed: false,
         fresh: false,
     };
     feed.assistants.insert(Id::from(id), row);

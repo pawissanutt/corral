@@ -30,7 +30,7 @@ pub fn part(app: AppState, listed: &Entries, groups: Vec<Group>, live: Memo<Live
     let rows = computed(move || {
         app.settings.with(|state| {
             app.feed
-                .with(|feed| extensions::rows(&state.config.draft, feed))
+                .with(|feed| extensions::rows(&state.config.view(), feed))
         })
     });
     let listing = dynamic(move || {

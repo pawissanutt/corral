@@ -30,9 +30,10 @@ pub(super) fn populate(feed: &mut Feed, projects: bool) {
         devices,
         hostname: Some("preview-workstation".into()),
         pi_config: Some(PiConfigFacts {
-            path: "/sample/.corral-next/pi.toml".into(),
+            path: "/sample/.corral-next/corral.toml".into(),
             status: PiConfigStatus::Read,
             child_profiles: vec![PiChildProfile {
+                config: "coding".into(),
                 name: "code-reader".into(),
                 model: "openai-codex/gpt-6.1-sol".into(),
                 effort: Some("medium".into()),

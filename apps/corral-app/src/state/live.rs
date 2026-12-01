@@ -542,7 +542,7 @@ impl AppState {
             Effect::BuildRemove { key, remove } => {
                 self.session_request(key, corral_protocol::build::BUILD_REMOVE, remove);
             }
-            Effect::Config { key, put } => self.send_config(key, put),
+            Effect::Config { key, put, files } => self.send_config(key, put, files),
             _ => {}
         }
     }

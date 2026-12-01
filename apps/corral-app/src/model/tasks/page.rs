@@ -473,6 +473,7 @@ mod tests {
             session: None,
             started: jiff::Timestamp::from_second(minute * 60).unwrap_or_default(),
             ended: None,
+            profile_snapshot: None,
             outcome: None,
             summary: None,
             head_sha: None,

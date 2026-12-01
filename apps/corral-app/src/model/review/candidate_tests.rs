@@ -220,6 +220,7 @@ fn onto_and_the_approve_form_never_offer_the_candidates_own_branch() {
         session: None,
         started: Timestamp::UNIX_EPOCH,
         ended: None,
+        profile_snapshot: None,
         outcome: None,
         summary: None,
         head_sha: None,

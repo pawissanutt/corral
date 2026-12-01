@@ -38,7 +38,8 @@ impl Request {
     }
 }
 
-pub type Context = (String, Option<String>);
+/// The store, the project in scope and the `[configs.<name>]` the catalog belongs to.
+pub type Context = (String, Option<String>, String);
 pub type Editors = BTreeMap<Context, Editor>;
 
 pub fn unavailable(feed: &Feed) -> Option<&'static str> {
@@ -169,7 +170,10 @@ mod tests {
     #[test]
     fn stale_shared_file_write_leaves_the_draft_and_original_revision_intact() {
         let mut fixture = Fixture::default();
-        let list = Request::List(PiSkillsRequest { project: None });
+        let list = Request::List(PiSkillsRequest {
+            config: String::new(),
+            project: None,
+        });
         let catalog = fixture.reply(&list).decode::<PiSkillsCatalog>().unwrap();
         let row = catalog
             .skills
@@ -178,12 +182,14 @@ mod tests {
             .unwrap();
         let id = row.id.clone();
         let get = Request::Get(PiSkillGet {
+            config: String::new(),
             project: None,
             id: id.clone(),
         });
         let saved = fixture.reply(&get).decode::<PiSkillDetail>().unwrap();
         let put = |project, text| {
             Request::Put(PiSkillPut {
+                config: String::new(),
                 project,
                 id: id.clone(),
                 text,

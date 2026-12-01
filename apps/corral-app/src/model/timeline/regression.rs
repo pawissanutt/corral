@@ -97,6 +97,7 @@ fn runs_and_events_draw_spans_waits_and_idle_on_the_task_lane() {
         session: None,
         started: at("2026-11-15T09:00:00Z"),
         ended: None,
+        profile_snapshot: None,
         outcome: None,
         summary: None,
         head_sha: None,
@@ -171,6 +172,7 @@ fn drops_and_reopens_are_drawn_and_each_lane_opens_its_task_or_live_session() {
         session: None,
         started: at("2026-11-15T09:00:00Z"),
         ended: None,
+        profile_snapshot: None,
         outcome: None,
         summary: None,
         head_sha: None,
@@ -181,6 +183,7 @@ fn drops_and_reopens_are_drawn_and_each_lane_opens_its_task_or_live_session() {
         corral_protocol::rows::AgentRow {
             run: run("T-1"),
             status: corral_types::SessionStatus::Working,
+            profile_changed: false,
             paused: None,
         },
     );
@@ -243,6 +246,7 @@ fn an_ended_headless_runs_lane_opens_its_session_and_another_ended_run_its_task(
         session,
         started: at("2026-11-15T09:00:00Z"),
         ended: Some(at("2026-11-15T10:00:00Z")),
+        profile_snapshot: None,
         outcome: Some(Outcome::Done),
         summary: None,
         head_sha: None,

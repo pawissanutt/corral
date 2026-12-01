@@ -20,9 +20,9 @@ fn cell(app: AppState, words: impl Into<SharedString>, ink: Token, strong: bool)
 pub fn part(app: AppState, live: Memo<Live>) -> AnyElement {
     let shape = computed(move || {
         app.settings.with(|state| {
-            document::parse(&state.config.draft).map(|doc| {
+            document::parse(&state.config.view()).map(|doc| {
                 let agents = automation::names(&doc, "agents");
-                let profiles = automation::profiles(&doc);
+                let profiles = app.feed.with(|feed| automation::profiles(&doc, feed));
                 let rules = automation::names(&doc, "rules")
                     .into_iter()
                     .map(|id| {
@@ -238,7 +238,7 @@ fn rule(
     let summary_id = id.clone();
     let summary = computed(move || {
         app.settings.with(|state| {
-            document::parse(&state.config.draft)
+            document::parse(&state.config.view())
                 .map(|doc| automation::summary(&doc, &summary_id))
                 .unwrap_or_default()
         })

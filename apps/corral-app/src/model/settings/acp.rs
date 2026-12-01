@@ -153,7 +153,7 @@ impl Preset {
         if self == Self::AgyAuto {
             document::set(
                 doc,
-                &Path::entry("profiles", profile, "acp_mode"),
+                &Path::entry("profiles", profile, "mode"),
                 Value::from("auto"),
             );
         }
@@ -186,14 +186,13 @@ fn subject(
     profile: &str,
     ignored: &[&str],
 ) -> Result<Subject, &'static str> {
-    let draft = document::parse(&editor.draft).map_err(|_| "Fix the draft before probing.")?;
+    let draft = document::parse(&editor.view()).map_err(|_| "Fix the draft before probing.")?;
     if !is_acp(&draft, profile) {
         return Err("Probe requires a configured ACP profile.");
     }
     let saved = editor
-        .saved
-        .as_deref()
-        .and_then(|saved| document::parse(saved).ok());
+        .saved_view()
+        .and_then(|saved| document::parse(&saved).ok());
     let matches = saved.as_ref().is_some_and(|saved| {
         let row = |doc, path: &Path| {
             document::get(doc, path)
@@ -348,13 +347,15 @@ impl State {
         if self.config.saved.is_none() || self.config.waiting.is_some() {
             return;
         }
-        let result = document::parse(&self.config.draft).and_then(|mut doc| {
+        // The preset's tables go to the file of the set that holds the profiles.
+        let at = self.config.holder_of("profiles");
+        let result = document::parse(self.config.text(at)).and_then(|mut doc| {
             preset.insert(&mut doc, feed)?;
             Ok(doc.to_string())
         });
         match result {
             Ok(draft) => {
-                self.config.draft = draft;
+                *self.config.text_mut(at) = draft;
                 self.config.problem = None;
             }
             Err(error) => self.config.problem = Some(error),

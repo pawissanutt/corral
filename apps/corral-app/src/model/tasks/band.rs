@@ -11,6 +11,7 @@ use crate::model::Id;
 use crate::model::daemon::{Feed, Task};
 use crate::model::next::{NextStep, next_step};
 use crate::model::pipeline::{phrase, pipeline};
+use crate::model::settings::kinds::{Catalog, Kind as HarnessKind};
 use crate::model::status::{Stage, status_word};
 use crate::model::work::{self, BlockedCard, loaded_task};
 
@@ -68,7 +69,9 @@ pub fn can_refresh_verdict(feed: &Feed, id: &str) -> bool {
                 .iter()
                 .rev()
                 .find(|run| run.role == Role::Reviewer)
-                .is_some_and(|run| run.harness == "pi")
+                .is_some_and(|run| {
+                    Catalog::served(feed).harness(&run.harness) == Some(HarnessKind::Pi)
+                })
     })
 }
 

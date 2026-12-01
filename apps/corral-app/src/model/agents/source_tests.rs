@@ -31,12 +31,14 @@ pub(crate) fn agent(task: &str, run: &str, role: Role) -> AgentRow {
             }),
             started: jiff::Timestamp::UNIX_EPOCH,
             ended: None,
+            profile_snapshot: None,
             outcome: None,
             summary: None,
             head_sha: None,
             quiet_since: None,
         },
         status: SessionStatus::Working,
+        profile_changed: false,
         paused: None,
     }
 }
@@ -64,6 +66,7 @@ pub(crate) fn assistant(id: &str, kind: AssistantKind) -> AssistantRow {
         created: None,
         updated: None,
         build: None,
+        profile_changed: false,
         fresh: false,
     }
 }

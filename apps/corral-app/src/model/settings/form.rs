@@ -10,7 +10,8 @@ use toml_edit::{DocumentMut, Item};
 use super::acp_choices::Setting;
 use super::document::{self, Path};
 use super::editor::{Editor, Part, Typed};
-use super::{acp, extensions, harnesses};
+use super::kinds::{Catalog, KIND_KEYS, Kind as HarnessKind};
+use super::{extensions, harnesses};
 use crate::model::daemon::Feed;
 
 /// What a field edits.
@@ -98,9 +99,22 @@ const PROJECT_KEYS: [&str; 11] = [
     "max_rounds",
     "branch_prefix",
 ];
-const PROFILE_KEYS: [&str; 6] = ["harness", "acp_mode", "model", "effort", "args", "fallback"];
+const PROFILE_KEYS: [&str; 10] = [
+    "harness",
+    "extends",
+    "description",
+    "mode",
+    "model",
+    "effort",
+    "service_tier",
+    "config",
+    "args",
+    "fallback",
+];
 const LEGACY_HARNESS_KEYS: [&str; 3] = ["command", "model_flag", "effort_flag"];
-const HARNESS_KEYS: [&str; 4] = ["command", "model_flag", "effort_flag", "acp_argv"];
+const HARNESS_KEYS: [&str; 5] = ["kind", "command", "model_flag", "effort_flag", "acp_argv"];
+/// Said under a key the profile's harness kind does not take, which only clearing helps.
+const NOT_TAKEN: &str = "This profile's harness kind does not use this key. Clear it.";
 const RULE_KEYS: [&str; 6] = [
     "kind",
     "size",
@@ -136,7 +150,11 @@ fn label(key: &str) -> &'static str {
         "env" => "Environment",
         "harness" => "Harness",
         "acp_argv" => "ACP argv",
-        "acp_mode" => "Default mode ID",
+        "mode" => "Default mode ID",
+        "extends" => "Extends",
+        "description" => "Description",
+        "service_tier" => "Service tier",
+        "config" => "Config",
         "fallback" => "Pi model fallback",
         "model" => "Model",
         "effort" => "Effort",
@@ -192,7 +210,7 @@ pub fn shape(editor: &Editor, feed: &Feed) -> Shape {
     if editor.part == Part::File {
         return Shape::File;
     }
-    let doc = match document::parse(&editor.draft) {
+    let doc = match document::parse(&editor.view()) {
         Ok(doc) => doc,
         Err(error) => return Shape::Unparsed(error),
     };
@@ -326,7 +344,13 @@ fn listed(editor: &Editor, doc: &DocumentMut, part: Part) -> Entries {
 fn entry(doc: &DocumentMut, feed: &Feed, part: Part, name: &str, profiles: &[String]) -> Group {
     let root = part.root().unwrap_or_default();
     let at = |key: &str| Path::entry(root, name, key);
-    let acp = part == Part::Profiles && acp::is_acp(doc, name);
+    let kind = (part == Part::Profiles)
+        .then(|| Catalog::drafted(Some(doc), feed).profile(name))
+        .flatten();
+    let acp = kind == Some(HarnessKind::Acp);
+    // Keys every kind takes show for a profile whose harness is unknown.
+    let takes = |key: &str| kind.map_or(!KIND_KEYS.contains(&key), |kind| kind.accepts(key));
+    let present = |key: &str| document::get(doc, &at(key)).is_some();
     let option = |setting| Kind::AcpOption {
         setting,
         profile: name.to_owned(),
@@ -371,12 +395,31 @@ fn entry(doc: &DocumentMut, feed: &Feed, part: Part, name: &str, profiles: &[Str
         Part::Profiles => PROFILE_KEYS
             .into_iter()
             .filter(|key| match *key {
-                "acp_mode" => acp || document::get(doc, &at(key)).is_some(),
                 "args" if acp => !document::lines(document::get(doc, &at(key))).is_empty(),
-                "fallback" => acp && document::get(doc, &at(key)).is_some(),
-                _ => true,
+                key => takes(key) || present(key),
             })
             .map(|key| match key {
+                "extends" => {
+                    let others = profiles.iter().filter(|other| *other != name).cloned();
+                    field(at(key), key, Kind::Text)
+                        .note("One profile that extends no other: its harness, model and settings apply where this profile sets none.")
+                        .offer("Profiles", others.collect())
+                }
+                "description" => field(at(key), key, Kind::Text)
+                    .note("What the profile is for; shown in pickers and to delegating parents."),
+                "mode" if acp => field(at(key), key, option(Setting::Mode))
+                    .note("Exact agent-reported ID. Leave blank to use the agent's policy without requesting a mode."),
+                "service_tier" if takes(key) => field(at(key), key, Kind::Text)
+                    .note("default or priority; priority needs an openai-codex/ model.")
+                    .offer("Tiers", vec!["default".into(), "priority".into()]),
+                "config" if takes(key) => field(at(key), key, Kind::Text)
+                    .note("The [configs.<name>] this profile's sessions use. None means no optional settings.")
+                    .offer("Configs", document::names(doc, "configs")),
+                "fallback" if takes(key) => lines(doc, at(key), key, "Add fallback model")
+                    .note("Pi model selectors tried in order when the model is unavailable."),
+                "mode" | "service_tier" | "config" | "fallback" if !takes(key) => {
+                    field(at(key), key, Kind::Text).note(NOT_TAKEN)
+                }
                 "harness" => {
                     let mut harnesses = document::names(doc, "harnesses");
                     if let Some(built_in) = built_in_table(feed, "harnesses") {
@@ -386,10 +429,6 @@ fn entry(doc: &DocumentMut, feed: &Feed, part: Part, name: &str, profiles: &[Str
                     }
                     field(at(key), key, Kind::Text).offer("Harnesses", harnesses)
                 }
-                "acp_mode" if acp => field(at(key), key, option(Setting::Mode))
-                    .note("Exact agent-reported ID. Leave blank to use the agent's policy without requesting a mode."),
-                "acp_mode" => field(at(key), key, Kind::Text)
-                    .note("Unsupported by this harness. Clear this ID or select an ACP harness."),
                 "model" | "effort" if acp => {
                     let setting = if key == "model" { Setting::Model } else { Setting::Effort };
                     field(at(key), key, option(setting))
@@ -399,7 +438,6 @@ fn entry(doc: &DocumentMut, feed: &Feed, part: Part, name: &str, profiles: &[Str
                     .note("ACP profiles do not support extra profile arguments. Remove these entries and edit ACP argv under Harnesses instead."),
                 "args" => lines(doc, at(key), key, "Add argument")
                     .note("one argument per line, after the model and effort flags"),
-                "fallback" => field(at(key), key, Kind::Text),
                 _ => field(at(key), key, Kind::Text),
             })
             .collect(),
@@ -410,6 +448,17 @@ fn entry(doc: &DocumentMut, feed: &Feed, part: Part, name: &str, profiles: &[Str
         rule: None,
         fields,
     }
+}
+
+/// A harness's kind, which says what its profiles can run.
+pub fn harness_kind_field(name: &str) -> Field {
+    let kinds = HarnessKind::ALL.map(|kind| kind.word().to_owned()).to_vec();
+    Field {
+        label: "Kind",
+        ..field(Path::entry("harnesses", name, "kind"), "kind", Kind::Text)
+    }
+    .note("pi, acp or command. Unset, it is acp with ACP argv, pi for the harness named pi, else command. A harness that wraps corral-pi sets pi.")
+    .offer("Kinds", kinds)
 }
 
 pub fn acp_argv_field(name: &str, count: usize) -> Field {
@@ -566,6 +615,9 @@ pub fn locate(path: &Path) -> Option<(Part, Option<String>, Option<&'static str>
             let part = match root.as_str() {
                 "projects" => Part::Projects,
                 "profiles" => Part::Profiles,
+                "harnesses" if key == "kind" => {
+                    return Some((Part::Harnesses, Some(name.clone()), Some("Kind")));
+                }
                 "harnesses" => Part::Harnesses,
                 _ => return None,
             };
@@ -693,8 +745,12 @@ pub struct Live {
 impl Live {
     pub fn of(editor: &Editor) -> Self {
         Self {
-            draft: Values::of(&editor.draft),
-            saved: editor.saved.as_deref().map(Values::of).unwrap_or_default(),
+            draft: Values::of(&editor.view()),
+            saved: editor
+                .saved_view()
+                .as_deref()
+                .map(Values::of)
+                .unwrap_or_default(),
         }
     }
 }
@@ -736,7 +792,7 @@ pub const REFUSED: &str =
     "corrald refused the save, so corral.toml is unchanged and your edits are kept.";
 
 /// What the File part says above the text.
-pub const FILE_NOTE: &str = "The whole file, for anything the form does not cover. The form and this text are one draft; Save sends it.";
+pub const FILE_NOTE: &str = "A file of the configuration as text, for anything the form does not cover. The form and the text are one draft; Save sends every file it changes.";
 
 /// A byte count in owner words.
 pub fn bytes(value: &str) -> String {

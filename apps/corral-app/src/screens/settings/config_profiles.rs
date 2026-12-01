@@ -20,12 +20,13 @@ use nsh_base::{menu, menu_item};
 use nsh_core::element::color as for_appearance;
 use nsh_core::prelude::*;
 
-use super::config_fields::{edit, entry, field, on_jump, row};
+use super::config_fields::{edit, entry, field, row};
 use super::parts::{button_row, cell, mono_cell, space};
 use crate::model::Form;
 use crate::model::settings::document::{self, Path};
 use crate::model::settings::editor::{Edit, Part};
-use crate::model::settings::form::{Entries, Field, Group, Live};
+use crate::model::settings::form::{Entries, Field, Group, Kind, Live};
+use crate::model::settings::kinds::Catalog;
 use crate::model::settings::profiles::{self, Check, Naming, Taken, key_of};
 use crate::state::AppState;
 use crate::ui::composer::copyable_input;
@@ -47,6 +48,9 @@ const DETAIL: f32 = 600.0;
 const MENU_MIN: f32 = 180.0;
 const TARGET: f32 = 44.0;
 
+mod advanced;
+use advanced::advanced;
+
 /// What every part of the screen reads: the shape's profiles, the one chosen and its fields,
 /// the draft's values, the names a new profile may land on, and the open name panel.
 #[derive(Clone)]
@@ -56,6 +60,7 @@ struct Cx {
     fields: Vec<Field>,
     live: Memo<Live>,
     taken: Memo<Taken>,
+    kinds: Memo<Catalog>,
     naming: Signal<Option<Naming>>,
     typed: Signal<String>,
 }
@@ -75,8 +80,12 @@ pub(super) fn profiles(
         fields: group.map(|group| group.fields.clone()).unwrap_or_default(),
         live,
         taken: computed(move || {
-            let draft = app.settings.with(|state| state.config.draft.clone());
+            let draft = app.settings.with(|state| state.config.view());
             app.feed.with(|feed| Taken::read(&draft, feed))
+        }),
+        kinds: computed(move || {
+            let draft = app.settings.with(|state| state.config.view());
+            app.feed.with(|feed| Catalog::read(&draft, feed))
         }),
         naming: signal(None),
         typed: signal(String::new()),
@@ -248,11 +257,13 @@ fn list(app: AppState, cx: &Cx) -> AnyElement {
 /// A profile's row: its name and whether the workspace defaults to it, by the draft or else
 /// corral, its model in full, its harness and effort; one line in a terminal.
 fn profile_row(app: AppState, cx: &Cx, name: String, selected: bool) -> AnyElement {
-    let (form, live, taken) = (app.form, cx.live, cx.taken);
+    let (form, live, taken, kinds) = (app.form, cx.live, cx.taken, cx.kinds);
     let read = name.clone();
     let summary = computed(move || {
         let default = taken.with(|taken| taken.default.clone());
-        live.with(|live| profiles::summary(&live.draft, &read, default.as_deref()))
+        let kind = kinds.with(|kinds| kinds.profile(&read));
+        let summary = live.with(|live| profiles::summary(&live.draft, &read, default.as_deref()));
+        profiles::Summary { kind, ..summary }
     });
     let shown = name.clone();
     let content = dynamic(move || {
@@ -476,6 +487,20 @@ fn detail(app: AppState, cx: &Cx, name: String, wide: bool) -> AnyElement {
         parts.push(space(app, 6.0));
     }
     parts.push(head(app, cx, &name, removing));
+    let kinds = cx.kinds;
+    let read = name.clone();
+    let runs = computed(move || kinds.with(|kinds| profiles::kind_words(kinds.profile(&read))));
+    parts.push(
+        dynamic(move || {
+            let words = runs.get();
+            untracked(move || {
+                cell(app, words, Token::Ink2, false)
+                    .test_id("config-profile-kind")
+                    .into_element()
+            })
+        })
+        .into_element(),
+    );
     parts.push(entry_reasons(app, &name));
     let gone = name.clone();
     let warning = dynamic(move || {
@@ -492,7 +517,10 @@ fn detail(app: AppState, cx: &Cx, name: String, wide: bool) -> AnyElement {
             Some("model") if shape.note.is_none() => chosen_field(app, cx, shape, &name, "model"),
             Some("effort") if shape.note.is_none() => chosen_field(app, cx, shape, &name, "effort"),
             Some("args") => advanced(app, shape.clone(), cx.live),
-            Some("fallback") => super::config::acp::clear_fallback(app, shape, cx.live),
+            // A fallback the profile's kind does not take can only be cleared.
+            Some("fallback") if shape.kind == Kind::Text => {
+                super::config::acp::clear_fallback(app, shape, cx.live)
+            }
             _ => field(app, shape, cx.live),
         })
         .collect();
@@ -634,7 +662,7 @@ fn removal(app: AppState, name: String, removing: Signal<bool>) -> AnyElement {
     let read = name.clone();
     let references = computed(move || {
         app.settings.with(|state| {
-            document::parse(&state.config.draft)
+            document::parse(&state.config.view())
                 .map(|doc| profiles::references(&doc, &read))
                 .unwrap_or_default()
         })
@@ -807,64 +835,5 @@ fn offer_row(app: AppState, path: &Path, key: &'static str, values: Vec<String>)
         .role(AccessibilityRole::Group)
         .label(profiles::offers_caption(key))
         .children(parts)
-        .into_element()
-}
-
-/// The arguments, folded under Advanced: open while a refusal names them or the last edit added
-/// one of their lines, and whenever a refusal comes to name them.
-fn advanced(app: AppState, args: Field, live: Memo<Live>) -> AnyElement {
-    let form = app.form;
-    let path = args.path.clone();
-    let named = path.clone();
-    let refused = computed(move || {
-        app.settings
-            .with(|state| state.config.reasons_at(&named).next().is_some())
-    });
-    let started = app.settings.with_untracked(|state| {
-        let added = state.config.added.as_ref();
-        added.is_some_and(|added| added.0.starts_with(&path.0))
-    });
-    let open = signal(started || refused.get_untracked());
-    effect(move || {
-        if refused.get() {
-            open.set(true);
-        }
-    });
-    let jump_path = path.clone();
-    let handle = element_ref();
-    on_jump(
-        app,
-        move |path| *path == jump_path,
-        move || open.set(true),
-        handle,
-    );
-    let count = computed(move || live.with(|live| live.draft.lines(&path).len()));
-    let toggle = dynamic(move || {
-        let (shown, count) = (open.get(), count.get());
-        untracked(move || {
-            button_with(
-                app,
-                profiles::advanced(shown, count),
-                ButtonKind::Quiet,
-                ButtonOptions {
-                    focus: Some(handle),
-                    ..ButtonOptions::default()
-                },
-                "btn-config-profile-advanced",
-                move || {
-                    open.update(|open| *open = !*open);
-                    after_answer(move || handle.focus());
-                },
-            )
-        })
-    })
-    .into_element();
-    let fields =
-        dynamic(move || open.get().then(|| untracked(|| field(app, &args, live)))).into_element();
-    view()
-        .min_w(px(0.0))
-        .gap(px(if form == Form::Terminal { 0.0 } else { 10.0 }))
-        .child(view().flex_row().child(toggle))
-        .child(fields)
         .into_element()
 }

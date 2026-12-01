@@ -20,7 +20,7 @@ impl Setting {
 
     pub fn key(self) -> &'static str {
         match self {
-            Self::Mode => "acp_mode",
+            Self::Mode => "mode",
             Self::Model => "model",
             Self::Effort => "effort",
         }

@@ -20,11 +20,11 @@ fn discover(app: AppState, editor: Signal<Editor>, tool: Tool, request: PiHosted
     let request_id = requests::new_id();
     let key = Id::from(request_id.clone());
     let sent = app
-        .pi_hosted_tool_models(request_id, request)
+        .pi_hosted_tool_models(request_id, request.clone())
         .map(|sent| (key, sent));
     editor.update(|editor| {
         let models = &mut editor.models[tool as usize];
-        if models.asked() == Some(request) {
+        if models.asked() == Some(&request) {
             models.sent(sent);
         }
     });
@@ -127,7 +127,7 @@ pub(super) fn model(app: AppState, editor: Signal<Editor>, tool: Tool, route: Ro
                 ButtonOptions::default(),
                 format!("btn-pi-hosted-tools-{}-models-refresh", tool.id()),
                 move || {
-                    let asked = editor.with_untracked(|state| state.models[index].asked());
+                    let asked = editor.with_untracked(|state| state.models[index].asked().cloned());
                     if let Some(request) = asked {
                         discover(app, editor, tool, request);
                     }

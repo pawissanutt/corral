@@ -339,9 +339,22 @@ fn check(text: &str) -> Result<(), Vec<ConfigProblem>> {
         profile(name, "defaults.profile".into(), &mut problems);
     }
     for (name, harness) in table("harnesses").into_iter().flatten() {
-        if harness["command"]
-            .as_str()
-            .is_none_or(|command| command.trim().is_empty())
+        let argv = !harness["acp_argv"].is_null();
+        match harness["kind"].as_str() {
+            Some("acp") if !argv => problems.push(keyed(
+                format!("harnesses.{name}.kind"),
+                "kind \"acp\" requires acp_argv",
+            )),
+            Some(kind) if argv && kind != "acp" => problems.push(keyed(
+                format!("harnesses.{name}.kind"),
+                "a harness with acp_argv must use kind \"acp\"",
+            )),
+            _ => {}
+        }
+        if !argv
+            && harness["command"]
+                .as_str()
+                .is_none_or(|command| command.trim().is_empty())
         {
             problems.push(keyed(
                 format!("harnesses.{name}.command"),
@@ -350,7 +363,35 @@ fn check(text: &str) -> Result<(), Vec<ConfigProblem>> {
         }
     }
     for (name, entry) in table("profiles").into_iter().flatten() {
-        let harness = entry["harness"].as_str().unwrap_or_default();
+        if !entry["acp_mode"].is_null() {
+            problems.push(keyed(
+                format!("profiles.{name}.acp_mode"),
+                format!(
+                    "profiles.{name}.acp_mode was removed; run corral-next config migrate-profiles"
+                ),
+            ));
+        }
+        let parent = entry["extends"].as_str();
+        if let Some(parent) = parent {
+            let message = if parent == name {
+                Some("cannot extend itself".to_owned())
+            } else if !profiles.iter().any(|known| known == parent) {
+                Some(format!("unknown profile {parent:?}"))
+            } else if !root["profiles"][parent]["extends"].is_null() {
+                Some(format!(
+                    "cannot extend {parent:?}, which itself extends another profile"
+                ))
+            } else {
+                None
+            };
+            if let Some(message) = message {
+                problems.push(keyed(format!("profiles.{name}.extends"), message));
+            }
+        }
+        let harness = entry["harness"]
+            .as_str()
+            .or_else(|| root["profiles"][parent.unwrap_or_default()]["harness"].as_str())
+            .unwrap_or_default();
         if !harnesses.iter().any(|known| known == harness) && !BUILT_IN_HARNESSES.contains(&harness)
         {
             problems.push(keyed(
@@ -440,7 +481,7 @@ mod tests {
         };
         let mut state = State::default();
         let run = |state: &mut State, feed: &mut Feed, effects: Vec<Effect>| {
-            let [Effect::Config { key, put }] = effects.as_slice() else {
+            let [Effect::Config { key, put, .. }] = effects.as_slice() else {
                 panic!("expected one config request");
             };
             config(feed, key, put.as_deref());

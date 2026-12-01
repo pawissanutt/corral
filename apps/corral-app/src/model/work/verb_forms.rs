@@ -580,7 +580,7 @@ mod tests {
 
         let config = json!({
             "defaults": {"profile": "ordinary"},
-            "profiles": {"ordinary": {"acp_mode": "native"}}
+            "profiles": {"ordinary": {"mode": "native"}}
         });
         let mut feed = Feed {
             settings: Some(SettingsSnapshot {

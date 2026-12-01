@@ -5,7 +5,8 @@ use serde_json::Value as Json;
 use toml_edit::{DocumentMut, Item, Table, Value};
 
 use super::document::{self, Path};
-use super::form::{Field, Kind};
+use super::form::{Field, Kind as FieldKind};
+use super::kinds::{Catalog, Job, Kind};
 use crate::model::daemon::Feed;
 
 pub const UNAVAILABLE: &str =
@@ -112,20 +113,9 @@ pub fn apply(doc: &mut DocumentMut, change: &Change) {
     }
 }
 
-pub fn profiles(doc: &DocumentMut) -> Vec<String> {
-    // The literal harness key `pi` can be overridden to launch an external agent.
-    if document::get(doc, &Path::entry("harnesses", "pi", "acp_argv")).is_some() {
-        return Vec::new();
-    }
-    let mut profiles = document::names(doc, "profiles");
-    if !profiles.iter().any(|name| name == "pi") {
-        profiles.insert(0, "pi".into());
-    }
-    profiles.retain(|name| {
-        document::get(doc, &Path::entry("profiles", name, "harness"))
-            .map_or(name == "pi", |item| item.as_str() == Some("pi"))
-    });
-    profiles
+/// The profiles whose harness kind runs automation agents, built-ins included.
+pub fn profiles(doc: &DocumentMut, feed: &Feed) -> Vec<String> {
+    Catalog::drafted(Some(doc), feed).running(Job::Automation)
 }
 
 pub fn field(
@@ -133,7 +123,7 @@ pub fn field(
     id: &str,
     key: &str,
     label: &'static str,
-    kind: Kind,
+    kind: FieldKind,
     note: Option<&'static str>,
 ) -> Field {
     Field {
@@ -176,18 +166,17 @@ pub fn preview_problems(root: &Json) -> Vec<ConfigProblem> {
             file: None,
         })
     };
+    let catalog = Catalog::json(root.as_object().unwrap_or(&serde_json::Map::new()), None);
     let agents = root["automation"]["agents"].as_object();
     for (id, agent) in agents.into_iter().flatten() {
         let profile = agent["profile"].as_str().unwrap_or_default();
-        let harness = root["profiles"]
-            .get(profile)
-            .and_then(|p| p["harness"].as_str());
-        if harness.is_some_and(|name| !root["harnesses"][name]["acp_argv"].is_null()) {
+        let kind = catalog.profile(profile);
+        if kind == Some(Kind::Acp) {
             problem(
                 format!("automation.agents.{id}.profile"),
                 "ACP automation is unavailable: this host does not provide isolated rule execution and verified activation receipts.",
             );
-        } else if harness != Some("pi") {
+        } else if !kind.is_some_and(|kind| kind.runs(Job::Automation)) {
             problem(
                 format!("automation.agents.{id}.profile"),
                 "Choose a named Pi profile",
@@ -243,7 +232,7 @@ mod tests {
         let doc = "[harnesses.pi]\nacp_argv = ['agy','acp']\n[profiles.triage]\nharness = 'pi'"
             .parse()
             .unwrap();
-        assert!(profiles(&doc).is_empty());
+        assert!(profiles(&doc, &Feed::default()).is_empty());
         let problems = preview_problems(&serde_json::json!({
             "profiles":{"triage":{"harness":"pi"}}, "harnesses":{"pi":{"acp_argv":["agy","acp"]}},
             "automation":{"agents":{"ops":{"profile":"triage","instructions":"Inspect the board"}}}
@@ -253,5 +242,15 @@ mod tests {
             problems[0].key.as_deref(),
             Some("automation.agents.ops.profile")
         );
+    }
+
+    /// Only a profile on the harness named `pi` was offered, so a user harness wrapping
+    /// corral-pi with `kind = "pi"` could not run an automation agent.
+    #[test]
+    fn a_profile_on_a_user_pi_kind_harness_is_offered_for_automation() {
+        let doc = "[harnesses.wrapped]\nkind = 'pi'\ncommand = 'corral-pi run {model_args}'\n[profiles.triage]\nharness = 'wrapped'\n[profiles.shell]\nharness = 'claude'"
+            .parse()
+            .unwrap();
+        assert_eq!(profiles(&doc, &Feed::default()), ["pi", "triage"]);
     }
 }

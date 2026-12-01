@@ -49,7 +49,7 @@ fn harness<'a>(row: &'a Value, feed: &'a Feed) -> Option<(&'a str, &'a Value)> {
 }
 
 pub(super) fn is_acp(row: &Value, feed: &Feed) -> bool {
-    text(row, "acp_mode").is_some()
+    text(row, "mode").is_some()
         || harness(row, feed)
             .is_some_and(|(_, row)| row.get("acp_argv").is_some_and(|v| !v.is_null()))
 }

@@ -38,8 +38,8 @@ impl AppState {
             }
             if automation::save_blocked(
                 available,
-                state.config.saved.as_deref(),
-                &state.config.draft,
+                state.config.saved_view().as_deref(),
+                &state.config.view(),
             ) {
                 return state.config_unsent(automation::UNAVAILABLE.into());
             }
@@ -116,7 +116,12 @@ impl AppState {
 
     /// Sends `config.get`, or `config.put` with `put`, under `key`; the sample preview answers
     /// it locally. One that cannot leave settles the editor with why.
-    pub(super) fn send_config(&self, key: Id, put: Option<String>) {
+    pub(super) fn send_config(
+        &self,
+        key: Id,
+        put: Option<String>,
+        files: Vec<corral_protocol::config::ConfigFileDocument>,
+    ) {
         let unsent = if self.fixture() {
             self.feed
                 .update(|feed| crate::model::preview::config(feed, &key, put.as_deref()));
@@ -140,7 +145,7 @@ impl AppState {
                     request: corral_protocol::config::ConfigDocument {
                         toml,
                         revision,
-                        files: Vec::new(),
+                        files,
                     },
                 },
                 None => ClientRequest::ConfigGet { request_id },
@@ -268,6 +273,6 @@ fn alone(editor: &Editor) -> bool {
     editor.part == Part::Profiles
         && editor.profile_focus
         && !editor.profile_beside
-        && document::parse(&editor.draft)
+        && document::parse(&editor.view())
             .is_ok_and(|doc| !document::names(&doc, "profiles").is_empty())
 }

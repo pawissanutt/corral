@@ -307,6 +307,7 @@ mod tests {
             session: None,
             started: Timestamp::UNIX_EPOCH,
             ended: None,
+            profile_snapshot: None,
             outcome: None,
             summary: None,
             head_sha: Some(failed.key.clone()),

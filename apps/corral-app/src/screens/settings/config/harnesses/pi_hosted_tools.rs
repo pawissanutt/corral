@@ -23,7 +23,8 @@ fn send(app: AppState, editor: Signal<Editor>, change: Option<PiHostedToolsChang
     let request_id = requests::new_id();
     let key = Id::from(request_id.clone());
     let saving = change.is_some();
-    let sent = app.pi_hosted_tools(request_id, PiHostedToolsRequest { change });
+    let config = editor.with_untracked(|editor| editor.config.clone());
+    let sent = app.pi_hosted_tools(request_id, PiHostedToolsRequest { config, change });
     editor.update(|editor| editor.sent(key, saving, sent));
 }
 
@@ -49,7 +50,10 @@ pub(super) fn panel(app: AppState) -> AnyElement {
     effect(move || {
         let ready = source.with(|source| source.1.is_none());
         untracked(|| {
-            editor.set(Editor::default());
+            let config = app
+                .settings
+                .with_untracked(|state| state.agent_config.clone());
+            editor.set(Editor::for_config(config));
             if ready {
                 send(app, editor, None);
             }

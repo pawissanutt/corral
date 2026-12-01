@@ -145,6 +145,7 @@ pub(super) fn row(feed: &Feed, record: &TaskDetail, records: &[TaskDetail]) -> T
         worker_route: None,
         recovery_session: None,
         gate_attempt: None,
+        profile_changed: false,
         plan_children: None,
     }
 }
@@ -286,6 +287,7 @@ fn agents(feed: &Feed, records: &[TaskDetail]) -> BTreeMap<Id, AgentRow> {
                     let row = AgentRow {
                         run: run.clone(),
                         status,
+                        profile_changed: false,
                         paused,
                     };
                     (id, row)

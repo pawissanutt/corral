@@ -34,9 +34,19 @@ pub struct Editor {
     just_saved: bool,
     /// Each tool's model list, by `Tool` index; kept across Save and Reload.
     pub models: [super::pi_hosted_tool_models::Discovery; 2],
+    /// The `[configs.<name>]` the routes belong to; empty until one is chosen, which corrald
+    /// refuses.
+    pub config: String,
 }
 
 impl Editor {
+    pub fn for_config(config: String) -> Self {
+        Self {
+            config,
+            ..Self::default()
+        }
+    }
+
     pub fn pending(&self) -> Option<&Id> {
         self.waiting.as_ref().map(|waiting| &waiting.key)
     }

@@ -661,27 +661,23 @@ pub(super) fn run(
         _ => "/preview/corral",
     };
     let base = record.task.base.clone().unwrap_or_else(|| "main".into());
+    let model = if harness(profile) == "codex" {
+        "terra"
+    } else {
+        "sol"
+    };
+    let effort = if role == Role::Reviewer {
+        "xhigh"
+    } else {
+        "high"
+    };
     Run {
         task: task.clone(),
         role,
         profile: profile.into(),
         harness: harness(profile).into(),
-        model: Some(
-            if harness(profile) == "codex" {
-                "terra"
-            } else {
-                "sol"
-            }
-            .into(),
-        ),
-        effort: Some(
-            if role == Role::Reviewer {
-                "xhigh"
-            } else {
-                "high"
-            }
-            .into(),
-        ),
+        model: Some(model.into()),
+        effort: Some(effort.into()),
         worktree: PathBuf::from(format!("{root}/.worktrees/{task}")),
         branch: format!("corral/{task}"),
         base_sha: sha(&format!("{base}@{task}"), 40),
@@ -692,6 +688,7 @@ pub(super) fn run(
         }),
         started: ago(feed, started),
         ended: None,
+        profile_snapshot: None,
         outcome: None,
         summary: None,
         head_sha: None,

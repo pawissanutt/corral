@@ -14,7 +14,8 @@ use nsh_core::prelude::*;
 pub(crate) fn context(app: AppState) -> Option<Context> {
     let store = app.feed.with(|feed| feed.store.clone())?;
     let project = app.project_scope().project().map(ToString::to_string);
-    Some((store, project))
+    let config = app.settings.with(|state| state.agent_config.clone());
+    Some((store, project, config))
 }
 
 pub(crate) fn edit(app: AppState, ctx: &Context, update: impl FnOnce(&mut Editor)) {
@@ -65,6 +66,7 @@ pub(crate) fn list(app: AppState, ctx: &Context) {
     send(app, ctx, |editor| {
         (!editor.dirty()).then(|| {
             Request::List(PiSkillsRequest {
+                config: ctx.2.clone(),
                 project: ctx.1.clone(),
             })
         })
@@ -88,6 +90,7 @@ pub(crate) fn get(app: AppState, ctx: &Context, id: &str) {
             editor.selected = Some(id.to_owned());
         }
         Some(Request::Get(PiSkillGet {
+            config: ctx.2.clone(),
             project: ctx.1.clone(),
             id: id.to_owned(),
         }))
@@ -100,6 +103,7 @@ pub(crate) fn save(app: AppState, ctx: &Context) {
         let saved = editor.saved.as_ref()?;
         (skills::editable(row) && editor.dirty()).then(|| {
             Request::Put(PiSkillPut {
+                config: ctx.2.clone(),
                 project: ctx.1.clone(),
                 id: row.id.clone(),
                 text: editor.draft.clone(),
@@ -114,6 +118,7 @@ pub(crate) fn toggle(app: AppState, ctx: &Context) {
         let row = editor.row()?;
         (!editor.dirty() && !row.required && !row.shadowed).then(|| {
             Request::Toggle(PiSkillToggle {
+                config: ctx.2.clone(),
                 project: ctx.1.clone(),
                 name: row.name.clone(),
                 enabled: !row.enabled,

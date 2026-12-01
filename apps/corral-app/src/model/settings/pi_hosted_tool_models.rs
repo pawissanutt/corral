@@ -12,8 +12,8 @@ use crate::model::{
     daemon::{Feed, Operation},
 };
 
-/// The request listing `route`'s models for `tool`, when the route names a provider.
-pub fn request(tool: Tool, route: &str) -> Option<PiHostedToolModelsRequest> {
+/// The request listing `route`'s models for `tool` in `config`, when the route names a provider.
+pub fn request(config: &str, tool: Tool, route: &str) -> Option<PiHostedToolModelsRequest> {
     let provider = match route {
         "openai" => PiHostedToolProvider::OpenAi,
         "openai-codex" => PiHostedToolProvider::OpenAiCodex,
@@ -25,7 +25,11 @@ pub fn request(tool: Tool, route: &str) -> Option<PiHostedToolModelsRequest> {
         Tool::Search => PiHostedTool::WebSearch,
         Tool::Image => PiHostedTool::ImageGen,
     };
-    Some(PiHostedToolModelsRequest { tool, provider })
+    Some(PiHostedToolModelsRequest {
+        config: config.to_owned(),
+        tool,
+        provider,
+    })
 }
 
 pub fn listable(feed: &Feed) -> bool {
@@ -59,15 +63,16 @@ impl Discovery {
         if self.asked == wanted {
             return false;
         }
+        let wants = wanted.is_some();
         *self = Self {
             asked: wanted,
             ..Self::default()
         };
-        wanted.is_some()
+        wants
     }
 
-    pub fn asked(&self) -> Option<PiHostedToolModelsRequest> {
-        self.asked
+    pub fn asked(&self) -> Option<&PiHostedToolModelsRequest> {
+        self.asked.as_ref()
     }
 
     pub fn pending(&self) -> Option<&Id> {
@@ -180,8 +185,11 @@ impl Editor {
             .map(|route| route.0);
         let wanted = route
             .filter(|_| self.saved.is_some())
-            .and_then(|route| request(tool, route));
-        self.models[index].want(wanted).then_some(wanted).flatten()
+            .and_then(|route| request(&self.config, tool, route));
+        self.models[index]
+            .want(wanted.clone())
+            .then_some(wanted)
+            .flatten()
     }
 
     /// A model chosen from the picker.

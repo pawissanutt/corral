@@ -69,9 +69,8 @@ fn acp_presets_are_independent_draft_edits_not_default_changes() {
         )),
         ["opencode", "acp"]
     );
-    let mode = |name| {
-        document::get(&doc, &Path::entry("profiles", name, "acp_mode")).and_then(Item::as_str)
-    };
+    let mode =
+        |name| document::get(&doc, &Path::entry("profiles", name, "mode")).and_then(Item::as_str);
     assert_eq!(mode("agy-auto"), Some("auto"));
     assert_eq!(mode("agy"), None);
     assert_eq!(mode("opencode"), None);
@@ -111,6 +110,7 @@ fn acp_argv_and_option_ids_are_literal_and_save_uses_the_draft_base_revision() {
         Effect::Config {
             key,
             put: Some(text),
+            ..
         },
     ] = &*state.save_config()
     else {
@@ -137,7 +137,7 @@ fn acp_probe_gates_on_explicit_saved_matching_profile_and_live_capability() {
     feed.capabilities.remove(ACP_SETTINGS_V1);
     assert!(state.begin_acp_probe(&feed, "agy", false).is_none());
     feed.capabilities.insert(ACP_SETTINGS_V1.into());
-    let mode = Path::entry("profiles", "agy", "acp_mode");
+    let mode = Path::entry("profiles", "agy", "mode");
     state.edit_config(Edit::Text(mode, "auto".into()));
     assert!(state.begin_acp_probe(&feed, "agy", false).is_none());
     state.discard_config();

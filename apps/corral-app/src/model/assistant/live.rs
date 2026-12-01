@@ -5,9 +5,7 @@ use corral_protocol::rows::{AssistantKind, AssistantLocation, AssistantRow, Assi
 
 use super::{QUICK, State};
 use crate::model::daemon::Feed;
-
-/// The harness the chat host runs as (`[harnesses.pi]`); its profiles are the assistant's models.
-const ASSISTANT_HARNESS: &str = "pi";
+use crate::model::settings::kinds::{Catalog, Job};
 
 /// A configured profile the assistant can answer with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +16,7 @@ pub struct ModelChoice {
     pub effort: Option<String>,
 }
 
-/// The configured profiles of the chat host's harness, in `corral.toml`'s order.
+/// The configured profiles whose harness kind runs chats (Pi), in the served order.
 pub fn models(feed: &Feed) -> Vec<ModelChoice> {
     let Some(profiles) = feed
         .settings
@@ -34,9 +32,10 @@ pub fn models(feed: &Feed) -> Vec<ModelChoice> {
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned)
     };
+    let kinds = Catalog::served(feed);
     profiles
         .iter()
-        .filter(|(_, profile)| text(profile, "harness").as_deref() == Some(ASSISTANT_HARNESS))
+        .filter(|(name, _)| kinds.profile(name).is_some_and(|kind| kind.runs(Job::Chat)))
         .map(|(name, profile)| ModelChoice {
             name: name.clone(),
             model: text(profile, "model").unwrap_or_else(|| "harness default".into()),
