@@ -1,8 +1,9 @@
 use super::shared_transcript;
 use crate::model::Id;
+use crate::model::daemon::ClientError;
 use crate::model::daemon::{DetailCache, Feed, detail_key};
 use crate::model::session::Ui;
-use corral_protocol::detail::DetailRef;
+use corral_protocol::detail::{DetailBody, DetailRef, HostPresence, SessionPage};
 use std::rc::Rc;
 
 fn cache(id: &str) -> (String, DetailCache) {
@@ -14,7 +15,18 @@ fn cache(id: &str) -> (String, DetailCache) {
         loading: false,
         stale: false,
         error: None,
-        merged: None,
+        merged: Some(DetailBody::Session(SessionPage {
+            id: id.into(),
+            role: "assistant".into(),
+            task: None,
+            run: None,
+            machine: None,
+            messages: Vec::new(),
+            older: None,
+            replyable: false,
+            reply_refusal: None,
+            host: HostPresence::NotRunning,
+        })),
     };
     (detail_key(&target), cache)
 }
@@ -78,4 +90,26 @@ fn writes_the_replay_reads_build_again() {
     changed(&feed, &ui, "a disclosure");
     feed.live.remove("a");
     changed(&feed, &ui, "its live state ending");
+}
+
+#[test]
+fn the_sync_time_counts_only_while_the_stale_note_names_it() {
+    let ui = Ui::default();
+    let mut feed = feed();
+    let (a, _) = cache("a");
+    // A failure's note names the error instead; no page, no note.
+    feed.details.get_mut(&a).unwrap().stale = true;
+    feed.details.get_mut(&a).unwrap().error = Some(ClientError {
+        code: "unavailable".into(),
+        message: "down".into(),
+    });
+    let first = build(&feed, &ui);
+    feed.synced = Some("12:05".into());
+    assert!(Rc::ptr_eq(&first, &build(&feed, &ui)));
+    let cache = feed.details.get_mut(&a).unwrap();
+    cache.error = None;
+    cache.merged = None;
+    let first = build(&feed, &ui);
+    feed.synced = Some("12:06".into());
+    assert!(Rc::ptr_eq(&first, &build(&feed, &ui)));
 }

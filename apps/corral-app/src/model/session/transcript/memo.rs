@@ -86,10 +86,9 @@ impl<'a> Probe<'a> {
             cache: cache.is_some(),
             feed,
             origin: crate::model::files::mention::session_origin(feed, id.as_str()),
-            // `replay`'s stale note; the cache's flags are in its entry's revision.
-            synced: cache
-                .filter(|cache| cache.stale && !cache.loading)
-                .and(feed.synced.as_ref()),
+            synced: shows_synced(cache)
+                .then_some(feed.synced.as_ref())
+                .flatten(),
         })
     }
 
@@ -152,6 +151,14 @@ impl<'a> Probe<'a> {
             synced: self.synced.cloned(),
         }
     }
+}
+
+/// Whether `replay`'s stale note names the last sync time: a page shown, no error (a history
+/// cap or a failure) to say instead, stale and not loading. The cache's fields are in its
+/// entry's revision.
+fn shows_synced(cache: Option<&DetailCache>) -> bool {
+    super::page(cache).is_some()
+        && cache.is_some_and(|cache| cache.stale && !cache.loading && cache.error.is_none())
 }
 
 /// The revision `read` would record now.

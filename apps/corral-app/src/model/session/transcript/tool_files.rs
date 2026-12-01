@@ -81,7 +81,13 @@ pub(super) fn open_file(raw: &super::tool::Raw<'_>, cx: super::replay::Cx<'_>) -
     let versioned = cx
         .feed
         .capable(corral_protocol::app::VERSIONED_FILES_V1)
-        .then(|| crate::model::files::mention::session_origin(cx.feed, cx.id))
+        // The transcript memo keys this origin by value; its closed-task fallback walks every
+        // detail, which would tie the transcript to all of them.
+        .then(|| {
+            crate::model::entries::unrecorded(|| {
+                crate::model::files::mention::session_origin(cx.feed, cx.id)
+            })
+        })
         .flatten()
         .and_then(|origin| Some((origin.project, origin.version?)));
     if !matches!(raw.tool, "read" | "write")

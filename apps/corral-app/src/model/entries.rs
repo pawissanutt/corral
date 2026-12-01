@@ -104,13 +104,22 @@ pub fn watch<R>(build: impl FnOnce() -> R) -> (R, Vec<Read>) {
         .unwrap_or_default();
     reads.sort();
     reads.dedup();
-    READS.with(|current| {
-        if let Some(current) = current.borrow_mut().as_mut() {
-            current.extend_from_slice(&reads);
-        }
-    });
     drop(restore);
+    // An outer recording's too; nothing is copied when there is none.
+    renote(&reads);
     (value, reads)
+}
+
+/// `read`'s result, its reads not recorded: for a value the cached build's key already holds.
+pub fn unrecorded<R>(read: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ACTIVE.with(|active| active.set(self.0));
+        }
+    }
+    let _restore = Restore(ACTIVE.with(|active| active.replace(false)));
+    read()
 }
 
 #[derive(Debug, Clone)]

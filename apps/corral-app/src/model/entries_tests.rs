@@ -56,4 +56,13 @@ fn a_recording_lists_the_entries_read_and_nests() {
     assert_eq!(watch(|| map.len()).1[0].key, None, "a whole-map read");
     let _ = map.get("unrecorded");
     assert!(watch(|| ()).1.is_empty());
+    let ((), reads) = watch(|| {
+        unrecorded(|| map.len());
+        let _ = map.get("b");
+    });
+    assert_eq!(
+        reads.len(),
+        1,
+        "an unrecorded read is left out, later ones are kept"
+    );
 }
