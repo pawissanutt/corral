@@ -60,3 +60,19 @@ fn the_default_delegation_hint_is_not_a_reference_to_a_profile_named_default() {
             .is_empty()
     );
 }
+
+#[test]
+fn renaming_a_delegation_hint_target_to_default_is_refused() {
+    use super::super::editor::Editor;
+
+    let draft = "[profiles.worker]\nharness = 'pi'\n[[configs.coding.delegation.routes]]\nprofile = 'worker'\n";
+    let mut editor = Editor {
+        draft: draft.into(),
+        ..Editor::default()
+    };
+    let view = document::parse(&editor.view()).unwrap();
+    if let Some(plan) = rename(&view, "worker", "default") {
+        editor.rename_profile(&plan).unwrap();
+    }
+    assert_eq!(editor.draft, draft);
+}

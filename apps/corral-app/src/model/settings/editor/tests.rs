@@ -326,3 +326,92 @@ fn who_runs_what_picks_edit_each_rows_key_in_the_draft() {
         ["scout"]
     );
 }
+
+fn split_editor(main: &str, fragment: &str) -> Editor {
+    Editor {
+        draft: main.into(),
+        files: vec![SetFile {
+            name: "config/a.toml".into(),
+            saved: fragment.into(),
+            draft: fragment.into(),
+        }],
+        ..Editor::default()
+    }
+}
+
+#[test]
+fn a_skill_toggle_copies_the_inherited_skills_table_from_the_file_set() {
+    let main = "[configs.base.skills]\nuser_dirs = ['~/skills']\ndisabled = ['existing']\n";
+    let fragment = "[configs.child]\nextends = 'base'\n[configs.base.skills]\nenabled = false\n";
+    let mut editor = split_editor(main, fragment);
+    editor
+        .apply(&Edit::Caps(caps::Change::Skill {
+            set: "child".into(),
+            name: "new".into(),
+            enabled: false,
+        }))
+        .unwrap();
+    assert_eq!(editor.draft, main);
+    let fragment = document::parse(&editor.files[0].draft).unwrap();
+    let item = |key| document::get(&fragment, &Path::of(&["configs", "child", "skills", key]));
+    assert_eq!(document::lines(item("user_dirs")), ["~/skills"]);
+    assert_eq!(document::lines(item("disabled")), ["existing", "new"]);
+    assert_eq!(item("enabled").and_then(|item| item.as_bool()), Some(false));
+}
+
+#[test]
+fn picking_a_reviewer_updates_children_in_the_file_that_lists_them() {
+    let main = "[configs.main.delegation]\nchildren = ['worker']\n";
+    let fragment = "[configs.main.delegation]\nreview_child = 'worker'\n";
+    let mut editor = split_editor(main, fragment);
+    editor
+        .apply(&Edit::Startup(startup::Change::ReviewChild {
+            set: "main".into(),
+            profile: Some("reviewer".into()),
+        }))
+        .unwrap();
+    let children = Path::of(&["configs", "main", "delegation", "children"]);
+    let reviewer = Path::of(&["configs", "main", "delegation", "review_child"]);
+    let main = document::parse(&editor.draft).unwrap();
+    let fragment = document::parse(&editor.files[0].draft).unwrap();
+    let merged = document::parse(&editor.view()).unwrap();
+    assert!(document::get(&fragment, &children).is_none());
+    assert!(document::get(&main, &reviewer).is_none());
+    assert_eq!(
+        document::lines(document::get(&main, &children)),
+        ["worker", "reviewer"]
+    );
+    assert_eq!(
+        document::lines(document::get(&merged, &children)),
+        ["worker", "reviewer"]
+    );
+    assert_eq!(
+        document::get(&fragment, &reviewer).and_then(|item| item.as_str()),
+        Some("reviewer")
+    );
+}
+
+#[test]
+fn a_hosted_tool_route_keeps_the_inherited_route_from_another_file() {
+    let main = "[configs.base.hosted_tools]\nimage_gen = 'provider/image'\n";
+    let fragment = "[configs.child]\nextends = 'base'\n";
+    let mut editor = split_editor(main, fragment);
+    editor
+        .apply(&Edit::Caps(caps::Change::Hosted {
+            set: "child".into(),
+            tool: "web_search",
+            selector: Some("provider/search".into()),
+        }))
+        .unwrap();
+    assert_eq!(editor.draft, main);
+    let fragment = document::parse(&editor.files[0].draft).unwrap();
+    let route = |tool| {
+        document::get(
+            &fragment,
+            &Path::of(&["configs", "child", "hosted_tools", tool]),
+        )
+        .and_then(|item| item.as_str())
+    };
+    assert_eq!(route("web_search"), Some("provider/search"));
+    assert_eq!(route("image_gen"), Some("provider/image"));
+}

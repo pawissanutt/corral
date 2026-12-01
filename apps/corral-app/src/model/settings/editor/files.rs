@@ -110,7 +110,7 @@ impl Editor {
     }
 
     /// The file holding the deepest table along `path`; corral.toml on a tie or when none does.
-    fn holder(&self, path: &[Seg]) -> Option<usize> {
+    pub(super) fn holder(&self, path: &[Seg]) -> Option<usize> {
         let depth = |text: &str| {
             let Ok(doc) = document::parse(text) else {
                 return 0;

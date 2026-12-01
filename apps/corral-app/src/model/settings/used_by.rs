@@ -168,21 +168,40 @@ pub struct Rename {
     pub writes: Vec<(Path, Value)>,
 }
 
-/// Plans a rename of a declared profile, avoiding in-draft collisions. The caller still checks
-/// for a built-in name collision via `profiles::Taken` and confirms before applying the plan.
+/// Plans a rename of a declared profile. An unavailable or unsafe rename changes nothing.
 pub fn rename(view: &DocumentMut, old: &str, new: &str) -> Option<Rename> {
-    let profiles = view.get("profiles")?.as_table_like()?;
-    if old == new
-        || new.is_empty()
+    plan_rename(view, old, new).ok()
+}
+
+/// Also explains a refusal to the rename panel. The caller still checks for a built-in
+/// name collision via `profiles::Taken` and confirms before applying the plan.
+pub fn plan_rename(view: &DocumentMut, old: &str, new: &str) -> Result<Rename, &'static str> {
+    if new.is_empty()
         || !new
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        || !profiles.get(old).is_some_and(Item::is_table_like)
-        || profiles.contains_key(new)
     {
-        return None;
+        return Err(profiles::RENAME_CHARS);
     }
-    let writes = references(view, old)
+    let profiles = view
+        .get("profiles")
+        .and_then(Item::as_table_like)
+        .filter(|profiles| profiles.get(old).is_some_and(Item::is_table_like))
+        .ok_or("The profile to rename is no longer in the draft.")?;
+    if old == new || profiles.contains_key(new) {
+        return Err("A profile with that name already exists in the draft.");
+    }
+    let uses = references(view, old);
+    if new == "default"
+        && uses
+            .iter()
+            .any(|usage| matches!(usage.kind, Kind::DelegationHint(_)))
+    {
+        return Err(
+            "Cannot rename to default: delegation hints use default for the parent's launch model.",
+        );
+    }
+    let writes = uses
         .into_iter()
         .filter_map(|usage| {
             let item = document::get(view, &usage.key)?;
@@ -203,7 +222,7 @@ pub fn rename(view: &DocumentMut, old: &str, new: &str) -> Option<Rename> {
             Some((usage.key, value))
         })
         .collect();
-    Some(Rename {
+    Ok(Rename {
         from: Path::of(&["profiles", old]),
         to: Path::of(&["profiles", new]),
         writes,

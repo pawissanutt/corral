@@ -73,7 +73,15 @@ impl Check {
         }
         self.asked = Some(request.clone());
         self.reply = Reply::Idle;
+        self.answer = None;
         Some(request)
+    }
+
+    /// Whether the check's request no longer describes the draft.
+    pub fn outdated(&self, current: Option<&ConfigCheckRequest>) -> bool {
+        self.asked
+            .as_ref()
+            .is_some_and(|asked| Some(asked) != current)
     }
 
     /// Records the request asked under `key`, and whether it left.
@@ -107,6 +115,7 @@ impl Check {
             }
             None => {
                 self.reply = Reply::Failed;
+                self.answer = None;
                 None
             }
         }
@@ -138,23 +147,38 @@ impl Check {
 }
 
 impl State {
-    /// The check the draft needs now, recorded as asked; none when it was asked already. A
-    /// draft back at the saved set forgets the check and its marks.
-    pub fn want_live_check(&mut self) -> Option<ConfigCheckRequest> {
-        let Some(request) = request(&self.config) else {
-            self.live_check = Check::default();
-            self.config.take_live(&[]);
-            return None;
-        };
-        self.live_check.want(request)
+    /// Clears the verdict and field marks as soon as they no longer describe the draft.
+    pub(crate) fn sync_live_check(&mut self) {
+        if self.live_check.asked.is_some() {
+            self.keep_live_check(request(&self.config).as_ref());
+        }
     }
 
-    /// Settles the check in flight with corrald's answer, placing its problems on their fields.
-    pub fn settle_live_check(&mut self, key: &Id, reply: &Operation) {
-        if let Some(answer) = self.live_check.settle(key, reply) {
-            let problems = answer.problems.clone();
-            self.config.take_live(&problems);
+    fn keep_live_check(&mut self, current: Option<&ConfigCheckRequest>) {
+        if self.live_check.outdated(current) {
+            self.live_check = Check::default();
+            self.config.take_live(&[]);
         }
+    }
+
+    /// The check the draft needs now, recorded as asked; none when it was asked already.
+    pub fn want_live_check(&mut self) -> Option<ConfigCheckRequest> {
+        let current = request(&self.config);
+        self.keep_live_check(current.as_ref());
+        self.live_check.want(current?)
+    }
+
+    /// Places only the current draft's problems. A failed current check clears its marks.
+    pub fn settle_live_check(&mut self, key: &Id, reply: &Operation) {
+        if self.live_check.pending() != Some(key) {
+            return;
+        }
+        self.sync_live_check();
+        let problems = self
+            .live_check
+            .settle(key, reply)
+            .map_or(&[][..], |answer| answer.problems.as_slice());
+        self.config.take_live(problems);
     }
 
     /// How many problems hold Save off: those the current draft's check found.

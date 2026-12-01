@@ -5,7 +5,7 @@
 use corral_protocol::config::ConfigCheckProblem;
 use corral_types::ConfigProblem;
 
-use super::super::{document, form};
+use super::super::{State, document, form};
 use super::{Editor, Reason, place};
 
 /// Before a live check's words on a field.
@@ -40,5 +40,13 @@ impl Editor {
     /// The live check's marks, placed and not.
     pub fn live_reasons(&self) -> impl Iterator<Item = &Reason> {
         self.reasons.iter().filter(|reason| reason.live)
+    }
+}
+
+impl State {
+    /// Clears all reasons when a new saved set arrives or edits are discarded.
+    pub(super) fn clear_config_reasons(&mut self) {
+        self.config.reasons.clear();
+        self.sync_live_check();
     }
 }

@@ -170,6 +170,7 @@ impl State {
         }
         match self.config.rename_profile(plan) {
             Ok(()) => {
+                self.sync_live_check();
                 self.config.problem = None;
                 vec![Effect::Toast(renamed_words(plan))]
             }

@@ -7,11 +7,11 @@
 //! corrald does; a cleared route keeps the set's (possibly empty) table, which still masks the
 //! inherited one.
 
-use toml_edit::{DocumentMut, Item, Table, Value};
+use toml_edit::{Array, Value};
 
 use super::super::configs;
 use super::super::document::{self, Path};
-use super::super::resolved::config_item;
+use super::Editor;
 
 /// The skills policy table and the hosted tools table of a set.
 pub const SKILLS: &str = "skills";
@@ -44,49 +44,23 @@ impl Change {
     }
 }
 
-pub(super) fn apply(doc: &mut DocumentMut, change: &Change) {
+pub(super) fn apply(editor: &mut Editor, change: &Change) -> Result<(), String> {
     match change {
-        Change::Skill { set, name, enabled } => {
-            own(doc, set, SKILLS);
-            let key = change.key();
-            let mut disabled = document::lines(document::get(doc, &key));
+        Change::Skill { set, name, enabled } => editor.edit_section(set, SKILLS, |skills| {
+            let mut disabled = document::lines(skills.and_then(|table| table.get("disabled")));
             disabled.retain(|held| held != name);
             if !enabled {
                 disabled.push(name.clone());
             }
-            let mut list = toml_edit::Array::new();
-            for name in disabled {
-                list.push(name);
-            }
-            document::set(doc, &key, Value::Array(list));
-        }
-        Change::Hosted { set, selector, .. } => {
-            own(doc, set, HOSTED_TOOLS);
-            let key = change.key();
-            match selector {
-                Some(selector) => document::set(doc, &key, Value::from(selector.as_str())),
-                None => document::remove(doc, &key),
-            }
-        }
-    }
-}
-
-/// Gives `set` its own `section` table: a copy of the one it inherits, else an empty one, shown
-/// with its header even while empty.
-fn own(doc: &mut DocumentMut, set: &str, section: &str) {
-    if document::get(doc, &configs::path(set, &[section])).is_some() {
-        return;
-    }
-    let mut item = config_item(doc, set, section)
-        .filter(|(origin, _)| *origin != set)
-        .map(|(_, item)| item.clone())
-        .unwrap_or_else(|| Item::Table(Table::new()));
-    if let Item::Table(table) = &mut item {
-        table.set_position(None);
-        table.set_implicit(false);
-    }
-    let at = configs::path(set, &[]);
-    if let Some(table) = document::table_mut(doc.as_table_mut(), &at.0, true) {
-        table.insert(section, item);
+            let list: Array = disabled.into_iter().collect();
+            vec![("disabled", Some(Value::Array(list)))]
+        }),
+        Change::Hosted {
+            set,
+            tool,
+            selector,
+        } => editor.edit_section(set, HOSTED_TOOLS, |_| {
+            vec![(*tool, selector.as_deref().map(Value::from))]
+        }),
     }
 }

@@ -34,16 +34,17 @@ fn checked(app: AppState, making: &Naming, taken: &Taken, typed: &str) -> (Check
     let Naming::Rename(from) = making else {
         return (check, 0);
     };
+    if !check.ready() {
+        return (check, 0);
+    }
     let view = app.settings.with(|state| state.config.view());
     let Ok(doc) = document::parse(&view) else {
         return (check, 0);
     };
-    let named = app.feed.with(|feed| used_by::used_by(&doc, feed, from));
-    let writes = named.iter().filter(|usage| !usage.inherited).count();
-    if check.ready() && used_by::rename(&doc, from, typed.trim()).is_none() {
-        return (Check::Refused(profiles::RENAME_CHARS.into()), writes);
+    match used_by::plan_rename(&doc, from, typed.trim()) {
+        Ok(plan) => (check, plan.writes.len()),
+        Err(reason) => (Check::Refused(reason.into()), 0),
     }
-    (check, writes)
 }
 
 fn panel(

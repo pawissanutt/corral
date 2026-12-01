@@ -98,3 +98,39 @@ fn save_is_held_only_by_the_current_drafts_problems() {
     assert!(state.want_live_check().is_none());
     assert_eq!(state.config.live_reasons().count(), 0);
 }
+
+#[test]
+fn edits_and_failed_checks_leave_no_stale_field_marks() {
+    let mut state = state();
+    state.edit_config(Edit::Text(config_key(), "first".into()));
+    ask(&mut state, "first");
+    let problem = reply(&[("profiles.fast.config", "unknown config")]);
+    state.settle_live_check(&Id::from("first"), &problem);
+    assert_eq!(state.config.live_reasons().count(), 1);
+
+    let model = Path::entry("profiles", "fast", "model");
+    state.edit_config(Edit::Text(model, "second".into()));
+    let immediately = state.config.live_reasons().count();
+    ask(&mut state, "second");
+    // A direct draft writer, like a profile preset, can change it before the observer
+    // or the next debounce runs. The reply must independently check its request.
+    state.config.draft.push_str("\n[limits]\nrunning = 4\n");
+    state.settle_live_check(&Id::from("second"), &problem);
+    let after_old_reply = state.config.live_reasons().count();
+    assert_eq!(state.live_blocking(), 0);
+    ask(&mut state, "third");
+    let failed = Operation {
+        value: None,
+        ..problem
+    };
+    state.settle_live_check(&Id::from("third"), &failed);
+    assert!(!state.live_check.checking());
+    assert_eq!(
+        [
+            immediately,
+            after_old_reply,
+            state.config.live_reasons().count()
+        ],
+        [0; 3]
+    );
+}

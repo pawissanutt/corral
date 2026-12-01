@@ -22,7 +22,13 @@ impl AppState {
         let able = computed(move || self.feed.with(live_check::able));
         let timer = stored(None::<Spawned<()>>);
         effect(move || {
-            draft.with(|_| ());
+            let outdated = draft.with(|current| {
+                self.settings
+                    .with_untracked(|state| state.live_check.outdated(current.as_ref()))
+            });
+            if outdated {
+                untracked(|| self.settings.update(|state| state.sync_live_check()));
+            }
             let able = able.get();
             if let Some(old) = timer.replace(None) {
                 old.cancel();

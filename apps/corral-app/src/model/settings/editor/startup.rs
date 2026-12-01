@@ -3,11 +3,11 @@
 //! means inherit `startup.profile`), and the Build profile's set's `review_child`, which the
 //! engine accepts only when the set lists it among its `children`.
 
-use toml_edit::{DocumentMut, Item, Value};
+use toml_edit::{Array, Value};
 
 use super::super::configs;
 use super::super::document::{self, Path};
-use super::super::resolved::config_item;
+use super::Editor;
 
 /// One startup change, applied to the draft as a whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,53 +34,26 @@ impl Change {
     }
 }
 
-pub(super) fn apply(doc: &mut DocumentMut, change: &Change) {
-    match change {
-        Change::Empty(path) => document::set(doc, path, Value::from("")),
-        Change::ReviewChild { set, profile } => review_child(doc, set, profile.as_deref()),
-    }
-}
-
-fn review_child(doc: &mut DocumentMut, set: &str, profile: Option<&str>) {
-    let delegation = configs::path(set, &["delegation"]);
-    let key = configs::path(set, &["delegation", "review_child"]);
-    if document::get(doc, &delegation).is_none() {
-        let inherited = config_item(doc, set, "delegation")
-            .filter(|(origin, _)| *origin != set)
-            .map(|(_, item)| item.clone());
-        let needed = profile.is_some()
-            || inherited
-                .as_ref()
-                .and_then(Item::as_table_like)
-                .is_some_and(|table| table.contains_key("review_child"));
-        if let Some(item) = inherited.filter(|_| needed) {
-            copy(doc, set, item);
+pub(super) fn review_child(
+    editor: &mut Editor,
+    set: &str,
+    profile: Option<&str>,
+) -> Result<(), String> {
+    editor.edit_section(set, "delegation", |delegation| {
+        let Some(profile) = profile else {
+            return if delegation.is_some_and(|table| table.contains_key("review_child")) {
+                vec![("review_child", None)]
+            } else {
+                Vec::new()
+            };
+        };
+        let mut edits = vec![("review_child", Some(Value::from(profile)))];
+        let mut listed = document::lines(delegation.and_then(|table| table.get("children")));
+        if !listed.iter().any(|child| child == profile) {
+            listed.push(profile.to_owned());
+            let children: Array = listed.into_iter().collect();
+            edits.push(("children", Some(Value::Array(children))));
         }
-    }
-    let Some(profile) = profile else {
-        document::remove(doc, &key);
-        return;
-    };
-    document::set(doc, &key, Value::from(profile));
-    let children = configs::path(set, &["delegation", "children"]);
-    let mut listed = document::lines(document::get(doc, &children));
-    if !listed.iter().any(|child| child == profile) {
-        listed.push(profile.to_owned());
-        let mut array = toml_edit::Array::new();
-        for child in listed {
-            array.push(child);
-        }
-        document::set(doc, &children, Value::Array(array));
-    }
-}
-
-/// Gives `set` a copy of another set's delegation table, printed after the tables already there.
-fn copy(doc: &mut DocumentMut, set: &str, mut item: Item) {
-    if let Item::Table(table) = &mut item {
-        table.set_position(None);
-    }
-    let at = configs::path(set, &[]);
-    if let Some(table) = document::table_mut(doc.as_table_mut(), &at.0, true) {
-        table.insert("delegation", item);
-    }
+        edits
+    })
 }
