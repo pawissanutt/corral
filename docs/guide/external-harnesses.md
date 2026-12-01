@@ -27,7 +27,7 @@ harness = "agy"
 A harness has a `kind`: `"pi"`, `"acp"` or `"command"`. If omitted, it is `"acp"`
 when `acp_argv` is present, otherwise `"pi"` when the harness is named `pi`, and
 `"command"` otherwise. An explicit `"acp"` kind requires `acp_argv`, and a harness
-with `acp_argv` must use `"acp"`. A profile with `acp_mode` uses ACP regardless of
+with `acp_argv` must use `"acp"`. A profile with `mode` uses ACP regardless of
 its harness kind.
 
 | Job | pi | acp | command |
@@ -43,11 +43,11 @@ For a Pi-kind harness other than `pi`, workers and reviewers use its command tem
 Chat, automation, Build, Code and children start `corral-pi` directly, using only the
 harness's `model_flag` and `effort_flag`.
 
-A harness uses exactly one of `acp_argv` or a legacy `command`. The argv list is literal: the first entry is the executable, remaining entries are individual arguments. No shell expansion or runner templates; don't use `model_flag`, `effort_flag`, profile `args` or Pi `fallback` to configure it. ACP workers do not use the legacy `[runner].wrap` or project command wrapper. `acp_mode`, `model` and `effort` in `[profiles.<name>]` are the agent's opaque option IDs, not Corral permission presets or Pi model selectors.
+A harness uses exactly one of `acp_argv` or a legacy `command`. The argv list is literal: the first entry is the executable, remaining entries are individual arguments. No shell expansion or runner templates; don't use `model_flag`, `effort_flag`, profile `args` or Pi `fallback` to configure it. ACP workers do not use the legacy `[runner].wrap` or project command wrapper. `mode`, `model` and `effort` in `[profiles.<name>]` are the agent's opaque option IDs, not Corral permission presets or Pi model selectors.
 
 ## Start Build or Code
 
-Open **Agents → New → New build session…** or **New code session…**. Choose the project and switch **Agent** from **corral-pi** to a saved ACP profile (shown as *harness · profile*, e.g. **agy · agy-auto**). This is a workspace `[profiles]` entry, not a Pi `[build.profiles]` child profile. Start with a **New worktree** for Build. Code uses the selected project's existing checkout; so does **In the checkout** for Build. Read the checkout warning and use a disposable or dedicated checkout for an initial trial. A checkout ownership check does not sandbox the agent or prevent unrelated programs from writing to the checkout.
+Open **Agents → New → New build session…** or **New code session…**. Choose the project and switch **Agent** from **corral-pi** to a saved ACP profile (shown as *harness · profile*, e.g. **agy · agy-auto**). This is a workspace `[profiles]` entry. Start with a **New worktree** for Build. Code uses the selected project's existing checkout; so does **In the checkout** for Build. Read the checkout warning and use a disposable or dedicated checkout for an initial trial. A checkout ownership check does not sandbox the agent or prevent unrelated programs from writing to the checkout.
 
 The launch sheet offers Mode, Model and Effort overrides based on a matching probe. A launch override wins over the profile; an unset profile value leaves the agent default unchanged (no setter, not a value named `default`). Override choices from an earlier probe aren't proof of the next session's settings. An unsupported or rejected request fails before the first prompt instead of silently choosing a different setting. The session header distinguishes chosen mode from reported effective mode. In **Details → ACP settings**, an enrolled owner can change advertised settings when the session is idle with no pending work; stale or busy requests don't change the setting. This changes the session, not the saved profile. A native `plan` mode is neither Corral Plan approval mode nor verified read-only access.
 

@@ -1,7 +1,7 @@
 # Configuration
 
-Configure the workspace engine in `.corral-next/corral.toml` and the Pi host in
-`.corral-next/pi.toml`. See the [daemon guide](daemon.md) for browser and device access.
+Configure the workspace engine and Pi profiles in the merged configuration file set.
+See the [daemon guide](daemon.md) for browser and device access.
 
 ## Register a project
 
@@ -29,7 +29,7 @@ description = "More deliberate implementation"
 ```
 
 The child inherits `harness` and `args` when its own values are empty. It inherits
-`model`, `effort`, `acp_mode`, `fallback`, `service_tier` and `config` when those fields
+`model`, `effort`, `mode`, `fallback`, `service_tier` and `config` when those fields
 are absent. Its own values take precedence. `extends` and `description` are never
 inherited. Use `description` to say what a profile is for.
 
@@ -37,8 +37,7 @@ inherited. Use `description` to say what a profile is for.
 
 Opt in under **Settings → Configuration → Harnesses** and use **Profiles** to inspect,
 edit and probe the saved choices. See [ACP setup, launches and rollback](external-harnesses.md).
-An ACP profile is a workspace `[profiles]` entry; it is not a `[build.profiles]` entry in
-`pi.toml`, and does not use legacy runner wrappers. To keep your session in its native
+An ACP profile is a workspace `[profiles]` entry and does not use legacy runner wrappers. To keep your session in its native
 harness instead, use the [opt-in skill and approved CLI artifact workflow](native-agent-skill.md).
 
 ## Running slots (`corral-next`)
@@ -157,80 +156,92 @@ directory at the same absolute path with the same user access (typically
 not an individual socket file: Pi creates the socket at startup. Without that shared directory
 Corral cannot connect to the wrapped host.
 
-## build
+## Configs, servers and delegation
 
-For app and terminal Build sessions, set child concurrency, child profiles and delegation
-policy in `.corral-next/pi.toml` at the Corral workspace root. A standalone Build reads
-that file at the Git top-level, or in the start directory outside Git. Resume rereads
-current settings from the recorded root, not the directory used to run the resume command.
-
-`[build] max_parallel` sets the per-session cap for running children (1–32, default 32).
-Set a lower value, such as `3`, to limit concurrency. This does not change the maximum of
-32 children in one `task` call or any board [running-task limits](#running-slots-corral-next). Eligible non-Build
-fleets and Explore also default to 32. Where the engine supplies role capability settings,
-explicit lower `fleet.max_parallel` and `subagents.max_parallel` values still apply. These
-limits are separate from `[build]`.
+A Pi profile may name one reusable config. Definitions have no effect until selected.
+A profile without a config has no MCP servers, skills, hosted tools, web, delegation or
+configured bash rules beyond the host's fixed rules. Role permissions still limit access.
 
 ```toml
-[build]
-max_parallel = 3
+[mcp.servers.docs]
+command = "docs-mcp"
+tools = { search = "read" }
 
-[build.profiles.trace]
-model = "openai-codex/gpt-6.1-sol"
+[configs.coding]
+mcp = ["docs"]
+build = { max_parallel = 3 }
+skills = { user_dirs = ["~/.agents/skills"] }
+
+[profiles.worker]
+harness = "pi"
+model = "openai-codex/gpt-6.2-sol"
+config = "coding"
+
+[profiles.trace]
+harness = "pi"
+model = "openai-codex/gpt-6-luna"
 effort = "medium"
-description = "Read-only execution-path tracing"
-role = "Trace the active call path; cite file and line for the enforcing check and note unresolved branches."
+service_tier = "priority"
+description = "Bounded read-only tracing"
 
-[build.delegation]
+[configs.coding.delegation]
+children = ["trace"]
+default_child = "trace"
 mode = "proactive"
 
-[[build.delegation.routes]]
-match = "Trace how a request is validated before it reaches storage"
+[[configs.coding.delegation.routes]]
+match = "Trace a request through validation"
 kind = "explore"
 profile = "trace"
 strategy = "prefer_child"
-
-[[build.delegation.routes]]
-match = "Implement an independent storage adapter against a stable interface"
-kind = "slice"
-profile = "default"
 ```
 
-Each child profile names a `provider/id`. `description` tells the parent what the profile is
-for: delegated work that matches no route goes to the profile whose description clearly fits
-it, so a profile described as UI work receives an unrouted UI slice. A profile other than
-`default` without a description is selected only by a route. Optional
-`role` supplies guidance for children launched by the Build `task` tool (nonblank inline
-text, up to 2,000 characters). It does not change the host-generated `build_review` brief
-or grant tools, expand ownership, or override host restrictions. The composed Build
-assignment (role, shared context, brief and acceptance check) must fit the existing
-32,768-character brief limit. `effort` is optional.
-The provider must be known to Corral and approved for the host. For a Build `explore`
-child on `openai-codex`, its profile can also set `service_tier = "priority"` (Fast).
-Omitting the tier or setting it to `"default"` leaves requests on the normal tier.
-The tier doesn't change reasoning effort, doesn't apply to implementation or review
-children, and isn't carried to another provider on fallback. For quick, bounded
-codebase exploration, start with `effort = "low"` and use `"medium"` for harder tracing.
-A named profile with no effort asks Pi for `off`, subject to the model's supported levels. You can configure
-`[build.profiles.default]`; otherwise `default` inherits the parent's launch model and effort.
-It is also used for delegated work that matches no route and fits no profile description.
+A config may extend one config that does not itself extend another. Its `mcp`,
+`delegation` and each settings table replace the parent's whole value, not individual
+nested keys. `mcp = []` removes inherited servers. Available settings tables are
+`skills`, `hosted_tools`, `web`, `browser`, `lsp`, `fallback`, `bash_rules`, `hooks`,
+`background_shell`, `llama_cpp`, `build` and `explore`. `build` accepts only
+`max_parallel`; `explore` accepts only `max_turns` and `timeout_secs`. The Pi host
+validates their contents. Configs and `service_tier` are Pi-only; priority tier requires
+an `openai-codex/` model.
 
-`standard` (the default) keeps the usual delegation judgment; `proactive` encourages
-starting substantial independent slices or useful bounded read-only exploration earlier.
-Proactive works without any profiles or routes. For each assignment, the parent picks the
-first clearly applicable route in file order, in either mode:
+Delegation lists allowed Pi child profiles. `default_child` and `review_child`, when
+set, must be in `children`. Routes select `explore` or `slice` and a listed profile or
+`default`. `strategy` is `when_delegating` (the default) or `prefer_child`. The parent
+judges route text in order. `standard` is the default mode; `proactive` encourages earlier
+bounded delegation. The parent starts children with `task` and collects them with
+`agent_wait`. An explore task may use `focus = "code"` or `"docs"`. A child profile
+supplies model settings, not extra permissions or its own config. Without a default child,
+`default` uses the parent's launch model and the host's top-level effort default. See
+[Build delegation](build-sessions.md#delegation).
 
-| Route field | Meaning |
-|---|---|
-| `match` | Description of the scoped work, not a keyword to trigger on. |
-| `kind` | `explore` for read-only research or `slice` for implementation. Both use the Build `task` tool. |
-| `profile` | A name in `[build.profiles]` or `default`; this is not the standalone Explore tool's `code` or `docs` setting. |
-| `strategy` | `when_delegating` (default) picks the kind and profile for work already being delegated. `prefer_child` can justify one meaningful standalone slice or a substantive bounded read-only question. Neither delegates trivial work nor allows overlapping writers. |
+## File set and migration
 
-Invalid delegation settings or unknown profile references refuse launch. A valid route,
-or a profile the parent chose by its description, can still be unavailable at runtime; the
-parent reports it rather than silently substituting another child profile, `default` included. It can continue inline only when allowed by the existing controls.
-To roll back proactive mode, remove `mode` or set it to `"standard"`; routes still apply.
-Remove the entire `[build.delegation]` section and its route tables to restore standard mode
-without routes. The concurrency cap is independent of this rollback. See [build sessions](build-sessions.md#delegation)
-for workflow and ownership.
+The set is `.corral-next/corral.toml` and regular, non-hidden `*.toml` files directly
+in `.corral-next/config/`, sorted by name. Symlinks are excluded; there can be at most
+64 files, each at most 256 KiB. Tables merge key by key; a non-table value set in two
+files is an error naming both files. Arrays do not merge.
+
+Use `corral-next config check` to validate the set, `corral-next config where <dotted.key>`
+to find its source, and `corral-next config get <dotted.key> --json` to inspect the merged
+value. An unset key returns exit 1 from `where` and JSON null from `get`. Use
+`corral-next --root <root> profiles resolve <name> --json` to inspect a resolved profile,
+or replace the name with `--startup terminal|build|ask` to inspect a startup selection.
+
+For an existing installation, run `corral-next config migrate-profiles` to preview the
+one-time migration, then add `--write` to apply it. It moves Pi settings into a shared
+config, converts child profiles and delegation, startup defaults, ACP mode and project
+review-neutral docs, and reports dropped role text and changes needing attention. For an
+expert model without a provider, supply `--expert-provider <id>` or leave it unmigrated.
+Conflicting names require a decision rather than an automatic rename. An existing
+`.corral-next/pi.toml` or `acp_mode` key is an error naming this migration command.
+
+```toml
+[startup]
+profile = "worker"       # terminal chat, Build and Code
+build_profile = "worker" # app Build; "" means no default
+ask_profile = "worker"   # app Ask and Chat
+```
+
+When `build_profile` is absent it inherits `profile`; an empty string suppresses that
+inheritance. See [startup defaults](corral-pi.md#defaults-for-app-launches).

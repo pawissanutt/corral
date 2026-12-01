@@ -20,11 +20,11 @@ cannot edit `.git`, `.corral` or `.corral-next` or unresolved destinations, prev
 corruption and unsafe destination mistakes. Explore and review children remain read-only;
 children cannot run Git write commands, preventing conflicting Git changes in a shared worktree.
 
-For `corral-pi chat`, enable rules for both `bash` and `job_start` by adding a top-level
-`[bash_rules]` table to the workspace's `.corral-next/pi.toml`. For example:
+For `corral-pi chat`, enable rules for both `bash` and `job_start` in the config selected
+by its profile. For example:
 
 ```toml
-[bash_rules]
+[configs.coding.bash_rules]
 allow = ["git status*", "git diff*"]
 ask = []
 deny = []

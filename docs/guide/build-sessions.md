@@ -26,13 +26,13 @@ By default, a Git build creates `.worktrees/build-<name>` on `build/<name>` at
 the current commit. `--here` works in the existing checkout and branch instead.
 The name is generated if omitted. `--project <name>` chooses a configured project;
 otherwise Pi detects the project from the checkout when possible. `--profile <name>`
-chooses a build profile. `--model [<provider>/]<id>`, `--provider <id>`,
+chooses a workspace profile. `--model [<provider>/]<id>`, `--provider <id>`,
 `--effort <level>`, `--aws-profile <name>`, `--aws-region <region>` and repeated
 `--fallback <provider>/<model>` select the model route; see [corral-pi](corral-pi.md).
 Without a model override, a new app-managed Build uses the **Build default** in
 app Settings (see [defaults for app launches](corral-pi.md#defaults-for-app-launches)).
-A terminal Build instead uses the startup model saved in Corral Pi's `/settings`.
-If that model is missing or unavailable, an interactive terminal launch asks before
+A terminal Build instead uses the startup profile saved in Corral Pi's `/settings`.
+If its model is missing or unavailable, an interactive terminal launch asks before
 creating a session or worktree. Resuming keeps the recorded model.
 
 `--headless` runs without the terminal interface; non-interactive launches are
@@ -78,24 +78,21 @@ one. Plan mode refuses `corral_artifact` calls while planning or awaiting plan r
 
 ## Delegation
 
-Build uses `standard` delegation unless configured otherwise. To encourage the parent to
-start substantial independent slices or useful bounded read-only exploration earlier, add
-this to `.corral-next/pi.toml` at the workspace root (Git top-level for a standalone build,
-or the start directory outside Git):
+Build uses `standard` delegation unless its profile names a config with another policy:
 
 ```toml
-[build.delegation]
+[configs.coding.delegation]
+children = ["trace"]
 mode = "proactive"
 ```
 
-You do not need to configure any profiles or routes. [Optional routes](configuration.md#build)
-describe scoped assignments and select a child kind and profile in either mode. For work
-that matches no route, the parent picks the configured profile whose `description` clearly
-fits the assignment, and otherwise the `default` child profile: a configured `default` if
-present, otherwise the parent's launch model and effort. The parent interprets the routes
-and descriptions and calls `task`; the host does not automatically start children.
-If a configured route or the chosen profile is unavailable, the parent reports it rather
-than substituting a profile, and only continues inline when allowed.
+Attach `config = "coding"` to the parent's profile and define `trace` as a Pi profile.
+[Optional routes](configuration.md#configs-servers-and-delegation) describe scoped
+assignments. The parent interprets routes and descriptions and calls `task`; use
+`kind = "explore"` and optional `focus = "code"` or `"docs"` for research, then
+`agent_wait` for the report. `default_child`, if set, must be listed in `children`.
+Otherwise `default` uses the parent's launch model and host top-level effort default.
+Unavailable choices are reported rather than silently substituted.
 
 In proactive mode the parent settles shared decisions, then dispatches ready outputs together
 before investigating each itself. A `task` batch can supply `context` once (up to 8,192
@@ -110,8 +107,8 @@ The parent keeps trivial or tightly coupled work inline, assigns each writer dis
 owned files, and integrates and checks child results. Delegation does not change approval
 or spending limits, independent review, or who chooses the exit. Cancelling a child leaves
 any edits it already made in the shared worktree. The per-session concurrency cap defaults
-to 32; set a lower `[build] max_parallel` in the same file to limit simultaneous children.
-To restore the original delegation policy, remove the `[build.delegation]` section and
+to 32; set a lower `[configs.coding.build] max_parallel` to limit simultaneous children.
+To restore the original delegation policy, remove the config's `delegation` section and
 its route tables. Policy changes take effect on the next launch or resume.
 
 ## Write and command approvals
@@ -131,12 +128,11 @@ Code slice children may edit outside the cwd and under `.worktrees`, but still c
 and unsafe destination mistakes. Explore and review children remain read-only. Children cannot
 run Git write commands, preventing conflicting Git changes in a shared worktree.
 
-To enable `bash_rules` for `bash` and `job_start`, add this top-level table to
-`.corral-next/pi.toml` in the workspace (or the repository root for a bare build). This
+To enable `bash_rules` for `bash` and `job_start`, add this table to the selected config. This
 example allows known commands and asks about unmatched ones:
 
 ```toml
-[bash_rules]
+[configs.coding.bash_rules]
 allow = ["git status*", "git diff*"]
 ask = []
 deny = []
@@ -187,13 +183,12 @@ approval through a clean replay only when the base advanced, the reviewed patch
 is identical, and the source, target, review inputs and gate policy still match.
 By default the old and new base trees must be identical.
 
-An owner can opt specific prose files into this exception in the workspace's
-`.corral-next/pi.toml`. Declare only files that are not requirements, instructions,
+An owner can opt specific prose files into this exception in the workspace config set. Declare only files that are not requirements, instructions,
 build inputs or otherwise relevant to reviewing changes in this project:
 
 ```toml
-[build.review_neutral_docs]
-app = ["docs/release-notes.md"] # app is the project name
+[projects.app]
+review_neutral_docs = ["docs/release-notes.md"] # app is the project name
 ```
 
 Only modifications to existing regular Markdown files at those exact lowercase

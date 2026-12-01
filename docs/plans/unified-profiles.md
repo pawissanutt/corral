@@ -1,6 +1,6 @@
 # Unified profiles
 
-Status: **proposal**. No runtime changes in this document.
+Status: **implemented**. Build session records store the resolved profile under `profile_snapshot` (`session.json` profile stays the name), and a child without a model or effort inherits the parent's launch model and the host's top-level effort default.
 
 ## Decisions
 

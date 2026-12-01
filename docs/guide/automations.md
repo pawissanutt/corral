@@ -4,7 +4,7 @@ In **Settings → Configuration → Automations**, create an agent with a Pi pro
 
 ACP task workers are not automation agents. An ACP profile can negotiate a session and still lack the isolated role policy, verified activation receipts, retirement, or budget controls a rule needs. Corral refuses that profile rather than starting a worker or a Pi chat in its place. Selecting an agent's native `auto` mode does not change this restriction.
 
-For example, use one agent to triage blockers as they happen and review the board each weekday. The two rules use separate named chats and do not consume coding slots. Their saved entries in `.corral-next/corral.toml` look like this:
+For example, use one agent to triage blockers as they happen and review the board each weekday. The two rules use separate named chats and do not consume coding slots. Their saved entries in the merged config set look like this:
 
 ```toml
 [automation.agents.triage]
@@ -21,6 +21,8 @@ agent = "triage"
 cron = "0 9 * * 1-5"
 enabled = true
 ```
+
+The agent uses the named profile and its config, not workspace-wide Pi settings.
 
 **Authority.** Saving an enabled rule authorizes its agent to act on the board under the interactive assistant's usual permissions. Be specific about what it should do. The host binds the saved instructions to automated turns for that rule; a block reason is data, not a new instruction or approval. Normal refusals, owner questions and approval checks still apply.
 

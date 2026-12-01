@@ -26,17 +26,17 @@ assess a change, but loading it does not grant editing tools. A user or project 
 with the same name does not replace the built-in one.
 
 Use **Settings → Configuration → Skills** in the app to read a skill or change its
-availability. Switches apply by name to new Pi sessions throughout this workspace;
+availability. Switches apply by name to new Pi sessions using the selected config;
 turning off `debugging` does not expose a shadowed project copy. Required role
 procedures cannot be switched off. If a custom skill has the same name as a role procedure,
 its switch affects only sessions that would load the custom file; the role still loads its
 required procedure. Built-in text is read-only.
 
 Select a project to manage its `.agents/skills` files. For project files, **Allowed by workspace** describes the name switch, not a guarantee that the file is active: a session resolves its own worktree, including its ignore rules. User skill directories must
-be explicitly listed under `[skills]` in `.corral-next/pi.toml`, for example:
+be explicitly listed in the profile's config, for example:
 
 ```toml
-[skills]
+[configs.coding.skills]
 user_dirs = ["~/.agents/skills"]
 ```
 
@@ -141,90 +141,36 @@ checkout, an independent review of committed changes, or a board proposal. None
 of these steps lands a branch, and filing a proposal remains your choice.
 Managed Build, workers and reviewers do not opt into these permissions.
 
-### Default model for terminal launches
+### Startup profiles
 
-In the Corral Pi terminal, open `/settings` and choose **Startup model**. This
-saves a default for new `corral-pi chat` and `corral-pi build` sessions in the
-workspace, without changing the current conversation. The setting is stored in
-`.corral-next/pi.toml`:
-
-```toml
-[startup]
-model = "openai-codex/gpt-6.2-sol"
-```
-
-An explicit model (including one from a Build `--profile`) takes precedence.
-A provider alone limits the startup picker to that provider. Resumes keep the
-conversation's recorded model; use `corral-pi chat --new` to start fresh. This
-setting does not change models for daemon-managed chat, task runs, or Build
-children.
-
-**Ask at launch** clears the default. If a default is missing or unavailable,
-new terminal launches ask you to use a model once or save it for future launches.
-There is no built-in choice. In headless mode, pass `--model <provider>/<id>` or
-use a Build profile with a model when there is no usable default. Bare Builds
-outside a Corral workspace have a separate personal startup default.
+In the Corral Pi terminal, `/settings` saves a startup profile for new terminal chat,
+Build and Code sessions. The workspace setting is `[startup].profile` in the merged
+config set. Explicit model and effort flags override the profile for that launch.
+Resumes keep the recorded model.
 
 ### Defaults for app launches
 
-In the Corral app, open **Settings → Configuration → Harnesses → Pi**:
+`[startup].ask_profile` chooses a profile for new app Ask and Chat sessions.
+`[startup].build_profile` chooses one for new app Builds. When the Build key is absent,
+it inherits `[startup].profile`; `build_profile = ""` explicitly selects no default.
+These settings do not change existing sessions or board routing. Use app Settings or
+`corral-next pi-startup read`, `write`, and `list` to manage startup choices.
 
-- **Ask and Chat default** selects a Pi profile from `corral.toml`, including its
-  model and effort. It applies to new app Ask threads and named chats, not to
-  existing chats or an explicit profile choice. Clearing it restores the former
-  Pi profile selection (the workspace's board default if it uses Pi, otherwise
-  the Pi fallback).
-- **Build default (app-managed)** selects a provider/model for new app Builds
-  started without a model override. A saved Build default can use `openai-codex`,
-  `openai`, `anthropic`, or `anthropic-api`. Until set, it inherits the terminal
-  startup model as before. Clearing and saving uses the daemon-managed Build's
-  built-in route; use the New Build sheet to choose a model for a single launch.
+### Explore children
 
-Each Save changes only its own setting in `.corral-next/pi.toml`: `[startup].ask_profile`
-for Ask/Chat or `[startup].build_model` for Build (an empty string means a cleared
-Build override; remove the key to inherit `[startup].model` again). Neither setting
-changes terminal launches, Code, board worker/reviewer routing, or existing sessions.
-
-### Model for standalone Explore
-
-In `.corral-next/pi.toml`, set a provider-qualified model for the standalone
-`explore` tool in chat and worker sessions:
+Start read-only research with `task` using `kind = "explore"`, optionally setting
+`focus` to `code` or `docs`, then collect the report with `agent_wait`. Choose a profile
+listed in the parent's config delegation, or `default`. The config can set ceilings:
 
 ```toml
-[explore]
-model = "openai-codex/gpt-6-luna"
+[configs.coding.explore]
+max_turns = 24       # 1..=64, default 24
+timeout_secs = 300   # 1..=600, default 300
 ```
 
-The override applies when its provider matches the parent's bound provider.
-Otherwise Explore inherits the parent's model without changing the login or
-billing route. New hosts read the setting at launch, including on resume.
-It does not change the parent model or the profiles used by `task` children.
-
-The same table sets the research ceilings for standalone Explore and worker
-`task` explore children. Both keys are optional:
-
-```toml
-[explore]
-max_turns = 24       # 1..=64 model turns, including the final answer; default 24
-timeout_secs = 300   # 1..=600; default 300
-```
-
-These are ceilings, not targets. A helper that answers after fewer than eight
-tool calls (unless `effort = "quick"`) gets one follow-up asking it to check
-unsupported claims and unexamined leads, provided at least three turns and 45
-seconds remain; the follow-up stops 15 seconds before the deadline and runs
-for at most three minutes. Standalone
-Explore results report their depth (turns, tool calls and KB of tool output) and
-label a thin answer so the parent can retry with `deep`; `task` child reports
-show tool calls in their usage line.
-
-Explore `effort` (`quick`, `standard`, `deep`) is also accepted on `task`
-explore children; omitted means `standard`. It sets a minimum thinking level
-(`off`, `low`, `high`); a profile with a stronger effort keeps its own. If the
-gap-check follow-up fails or produces no answer, the first answer is kept with
-a note. Code research children get a
-two-level map of the worktree in their prompt, because they do not load project
-guide files.
+Explore effort (`quick`, `standard`, `deep`) sets a minimum thinking level; a profile
+with stronger effort keeps it. These are ceilings, not targets. Code research children
+get a worktree map and do not load project guide files.
 
 ## From the app
 
@@ -259,10 +205,10 @@ you want. Listing does not run a tool or change preferences, and is separate fro
 | `anthropic` | Claude subscription; WebSearch only | Not offered |
 | `anthropic-api` | Claude Messages server-side search; metered API key | Not offered |
 
-For example, to search using a subscription and generate images using a platform key, set these in the workspace's `.corral-next/pi.toml`:
+For example, to search using a subscription and generate images using a platform key, set these in the selected config:
 
 ```toml
-[hosted_tools]
+[configs.coding.hosted_tools]
 web_search = "openai-codex/gpt-6.1-sol"
 image_gen = "openai/gpt-image-1"
 ```
@@ -282,7 +228,7 @@ Each model is named `<provider>/<model>`. The provider decides how you pay:
 | `openai` | Metered OpenAI API; `corral-pi login --provider openai` |
 | `anthropic-api` | Metered Anthropic API; `corral-pi login --provider anthropic-api` |
 | `amazon-bedrock` | Metered AWS profile; pass `--aws-profile` and `--aws-region` |
-| `llama.cpp` | Local inference; configure `[llama_cpp]` in `.corral-next/pi.toml` |
+| `llama.cpp` | Local inference; configure `[configs.<name>.llama_cpp]` |
 
 API login prompts for a hidden key, or you can pass `--key-file <path>` with an
 owner-only `0600` file. Existing API keys keep working. In Build and chat, `/model`
@@ -315,12 +261,10 @@ assignment and `--corral` for the engine executable. Direct launches can select 
 model with `--model <provider>/<model>` and reasoning effort with `--effort`.
 Use `--headless` for socket input without a terminal.
 
-A task worker starts on its configured profile's model. Each `task` child must select a
-configured, non-`default` `[build.profiles.<name>]` entry in `.corral-next/pi.toml`, the
-same profiles Build sessions use; it does not inherit the parent's model. The worker loads
-the logins those profiles name, including metered API providers, and its prompt lists them.
-An unusable profile is refused; choose another configured profile or continue inline.
-A worker launched on `llama.cpp` never loads a cloud login for its children.
+A task worker starts on its configured profile's model. Named `task` children come from
+that profile's config delegation list. Explore can also use `default`. The worker loads
+the logins named by its children, including metered providers; a worker on `llama.cpp`
+never loads a cloud login for its children. An unavailable child is refused.
 For daemon chat, configure a Pi profile or harness and put `corral-pi` on the daemon's
 `PATH`; chat does not require automatic dispatch or landing.
 
@@ -499,21 +443,21 @@ available.
 
 ## Quota fallback and API usage
 
-By default, an exhausted subscription quota stops the request. To configure workspace-wide
+By default, an exhausted subscription quota stops the request. To configure profile-specific
 provider fallback across `run`, `chat`, `build`, app launches, `--resume`, and `/model`
-switches, add `[fallback.providers]` to `.corral-next/pi.toml`:
+switches, add `[configs.coding.fallback.providers]` to the selected config:
 
 ```toml
-[fallback]
-children = false # set true to allow Build children and standalone subagents to spill over
+[configs.coding.fallback]
+children = false # set true to allow eligible Build children to spill over
 
-[fallback.providers]
+[configs.coding.fallback.providers]
 openai-codex = ["openai"]
 anthropic = ["anthropic-api"]
 ```
 
 When a subscription model hits quota before any output, Pi resolves `<target>/<model>` from
-`[fallback.providers]` in order, skips unavailable entries, announces the switch, and answers
+the config's `fallback.providers` in order, skips unavailable entries, announces the switch, and answers
 the same request on the next usable model. Restart restores the parent's selected
 fallback and subsequent model changes on that provider. Worker `task` children use their
 selected profile without fallback even when `children = true`; choose another profile or
@@ -521,7 +465,7 @@ continue inline on failure. Chat and Build owners can switch providers again wit
 
 For a per-profile override in `.corral-next/corral.toml` (or per-launch flags on `run`,
 `chat` or `build`), set `fallback = ["<provider>/<model>", ...]` (or repeat `--fallback`) to
-override `[fallback.providers]` with an explicit model list, or set `fallback = []` (or pass
+override the config's `fallback.providers` with an explicit model list, or set `fallback = []` (or pass
 `--no-fallback`) to keep a profile or launch subscription-only. Any API model you select or
 configure as a fallback incurs metered charges. Corral reports API usage and cost; it does
 not impose a spending cap. Engine Usage totals only requests hosts actually reported.
