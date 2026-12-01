@@ -68,7 +68,7 @@ fn prose(words: &str) -> MessageItem {
     })
 }
 
-fn page(messages: Vec<Message>) -> Option<Transcript> {
+fn page(messages: Vec<Message>) -> Option<crate::model::session::transcript::Shared<Transcript>> {
     let mut page = crate::model::session::transcript::transcript(
         &Id::from(SESSION),
         &Ui::default(),
@@ -77,7 +77,7 @@ fn page(messages: Vec<Message>) -> Option<Transcript> {
     );
     page.fill = Fill::Ready;
     page.messages = messages;
-    Some(page)
+    Some(crate::model::session::transcript::Shared::new(page))
 }
 
 /// Tool rows `alpha`, `middle` and `zulu`, with quiet rows between them, many views tall and
@@ -121,7 +121,7 @@ fn KeyboardFixture() -> impl IntoElement {
             reader,
             scroll().test_id("transcript").flex_1().min_h(px(0.0)),
             content,
-            move || shown.with(|t| t.as_ref().map(Transcript::following)),
+            move || shown.with(|t| t.as_ref().map(|t| t.following())),
             || None,
             move |key| shown.with(|t| t.as_ref()?.rows_below(key)),
             || 0,
