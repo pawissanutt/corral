@@ -40,6 +40,34 @@ fn ask_uses_the_daemon_choice_only_until_a_draft_sets_it() {
 }
 
 #[test]
+fn clearing_the_ask_override_does_not_show_it_as_the_fallback() {
+    let draft = "[defaults]\nprofile = 'pi'\n[profiles.custom]\nharness = 'pi'\n";
+    let saved: DocumentMut = format!("{draft}[startup]\nask_profile = 'custom'\n")
+        .parse()
+        .unwrap();
+    let feed = Feed {
+        settings: Some(SettingsSnapshot {
+            config: document::json(&saved),
+            ask_chat_profile: Some("custom".into()),
+            ..SettingsSnapshot::default()
+        }),
+        ..Feed::default()
+    };
+    let draft = draft.parse().unwrap();
+    let ask = &table(&draft, &feed)[0];
+    assert_eq!(ask.profile, None);
+    assert_eq!(ask.source, Source::OnSave);
+    for view in [&saved, &draft] {
+        let ask = &table(view, &feed)[0];
+        let default = offers(view, &feed, ask)
+            .into_iter()
+            .find(|offer| offer.pick == Pick::Default)
+            .unwrap();
+        assert!(!default.label.contains("custom"));
+    }
+}
+
+#[test]
 fn build_review_uses_the_builds_effective_delegation_not_default_child() {
     let view = r#"
 [startup]

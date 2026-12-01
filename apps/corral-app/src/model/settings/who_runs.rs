@@ -92,6 +92,7 @@ pub enum Source {
     Set(Path),
     InheritedStartup,
     Daemon,
+    OnSave,
     BuiltIn,
     ExplicitNone,
     Unset,
@@ -104,6 +105,7 @@ impl Source {
             Self::Set(_) => "set here",
             Self::InheritedStartup => "inherited from startup.profile",
             Self::Daemon => "served by corrald",
+            Self::OnSave => "decided on save",
             Self::BuiltIn => "built-in",
             Self::ExplicitNone => "explicitly none",
             Self::Unset => "unset",
@@ -116,6 +118,7 @@ impl Source {
             Self::Set(_) => "set",
             Self::InheritedStartup => "inherits",
             Self::Daemon => "corrald",
+            Self::OnSave => "on save",
             Self::BuiltIn => "built-in",
             Self::ExplicitNone => "none",
             Self::Unset => "unset",
@@ -144,6 +147,7 @@ impl Row {
     /// What happens when this job has no named profile.
     pub const fn empty_label(&self) -> &'static str {
         match self.job {
+            Job::AskChat if matches!(self.source, Source::OnSave) => "Decided on save",
             Job::AskChat => "No Ask and Chat profile reported",
             Job::BuildApp => "None; choose at launch",
             Job::Terminal => "Corral Pi defaults",
@@ -250,15 +254,11 @@ pub fn offers(view: &DocumentMut, feed: &Feed, row: &Row) -> Vec<Offer> {
             ]
         }
         Job::AskChat => {
-            let served = feed
-                .settings
-                .as_ref()
-                .and_then(|settings| settings.ask_chat_profile.as_deref())
-                .filter(|name| !name.is_empty());
-            let label = served.map_or_else(
-                || "Corrald's default".to_owned(),
-                |name| format!("Corrald's default ({name})"),
-            );
+            let label = match ask_default(feed) {
+                (Some(name), _) => format!("Corrald's default ({name})"),
+                (_, Source::OnSave) => "Default on save".into(),
+                _ => "Corrald's default".into(),
+            };
             vec![fallback(label, Pick::Default)]
         }
         Job::Terminal => vec![fallback("Corral Pi defaults".into(), Pick::Default)],
@@ -335,12 +335,7 @@ pub(super) fn table_with_routing(
     let get = |key: &Path| document::get(view, key);
     let (ask, ask_source) = match get(&ask_key) {
         Some(item) => (nonempty_name(item), Source::Set(ask_key.clone())),
-        None => feed
-            .settings
-            .as_ref()
-            .and_then(|settings| settings.ask_chat_profile.as_deref())
-            .filter(|name| !name.is_empty())
-            .map_or((None, Source::Unset), |name| (Some(name), Source::Daemon)),
+        None => ask_default(feed),
     };
     let terminal = get(&terminal_key).and_then(nonempty_name);
     let terminal_source = if get(&terminal_key).is_some() {
@@ -399,6 +394,27 @@ pub(super) fn table_with_routing(
         workers,
         row(Job::BuildReview, review, review_source, review_key),
     ]
+}
+
+fn ask_default(feed: &Feed) -> (Option<&str>, Source) {
+    let Some(settings) = &feed.settings else {
+        return (None, Source::Unset);
+    };
+    // The snapshot's merged saved config tells us whether the served choice includes an
+    // override. The daemon's choice without it depends on which Pi profiles are configured.
+    if settings
+        .config
+        .get("startup")
+        .and_then(|startup| startup.get("ask_profile"))
+        .is_some_and(serde_json::Value::is_string)
+    {
+        return (None, Source::OnSave);
+    }
+    settings
+        .ask_chat_profile
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .map_or((None, Source::Unset), |name| (Some(name), Source::Daemon))
 }
 
 fn nonempty_name(item: &Item) -> Option<&str> {

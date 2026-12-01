@@ -3,8 +3,8 @@
 //! changed file. A change is one changed key, or one added or removed entry (a profile, a
 //! config, a project, a routing rule, an automation, an extension) counted once: the root
 //! tables are containers, so an entry added under one is one change however many keys it
-//! holds, and each rule of an array of tables counts once. A file whose saved or draft text
-//! does not parse is counted as changed without a count. Each hunk of the diff names the key
+//! holds. Rules count once when added or removed; edits count by key. If either file version
+//! fails to parse, the file is changed without a count. Each hunk of the diff names the key
 //! its first changed line is under (the table headers and the key before it), which Review's
 //! Open field shows (`Editor::show_config`).
 
@@ -15,7 +15,7 @@ use super::editor::{Editor, MAIN};
 
 /// Lines of unchanged text kept around each change.
 const CONTEXT: usize = 2;
-/// Above this many cells the line diff gives up on matching and replaces the middle whole.
+/// Above this many cells the diff gives up on matching and replaces the middle whole.
 const MAX_CELLS: usize = 4_000_000;
 
 /// How much the draft changes, over every file of the set.
@@ -181,19 +181,13 @@ pub fn changes(saved: &str, draft: &str) -> Option<usize> {
     ))
 }
 
-/// Changes between two values `depth` tables down: a root table missing on one side is an
-/// empty one (it holds entries, each counted), anything else missing is one change.
+/// Changes between two values `depth` tables down: a root table or array of rules missing
+/// on one side is empty (its entries are counted), anything else missing is one change.
 fn count(a: Option<&Json>, b: Option<&Json>, depth: usize) -> usize {
     let none = Json::Object(Map::new());
-    let no_rows = Json::Array(Vec::new());
-    let empty = |other: &Json| match other {
-        Json::Object(_) => Some(&none),
-        Json::Array(rows) if rows.iter().any(Json::is_object) => Some(&no_rows),
-        _ => None,
-    };
     let (a, b) = match (a, b) {
-        (None, Some(b)) if depth == 1 => (empty(b), Some(b)),
-        (Some(a), None) if depth == 1 => (Some(a), empty(a)),
+        (None, Some(b @ Json::Object(_))) if depth == 1 => (Some(&none), Some(b)),
+        (Some(a @ Json::Object(_)), None) if depth == 1 => (Some(a), Some(&none)),
         pair => pair,
     };
     match (a, b) {
@@ -203,12 +197,37 @@ fn count(a: Option<&Json>, b: Option<&Json>, depth: usize) -> usize {
             .map(|key| count(a.get(key), b.get(key), depth + 1))
             .sum(),
         (Some(Json::Array(a)), Some(Json::Array(b))) if a.iter().chain(b).any(Json::is_object) => {
-            (0..a.len().max(b.len()))
-                .filter(|at| a.get(*at) != b.get(*at))
-                .count()
+            count_rows(a, b, depth + 1)
+        }
+        (Some(Json::Array(rows)), None) | (None, Some(Json::Array(rows)))
+            if rows.iter().any(Json::is_object) =>
+        {
+            rows.len()
         }
         (a, b) => usize::from(a != b),
     }
+}
+
+/// Unchanged rules anchor the comparison. Between anchors pair edited rows in order, and
+/// count each remaining unpaired row once as an addition or removal.
+fn count_rows(a: &[Json], b: &[Json], depth: usize) -> usize {
+    let anchors = diff_items(a, b).into_iter().filter_map(|op| match op {
+        Op::Same(i, j) => Some((i, j)),
+        _ => None,
+    });
+    let (mut i, mut j) = (0, 0);
+    let mut total = 0;
+    for (end_i, end_j) in anchors.chain(std::iter::once((a.len(), b.len()))) {
+        let (old, new) = (&a[i..end_i], &b[j..end_j]);
+        total += old.len().abs_diff(new.len());
+        total += old
+            .iter()
+            .zip(new)
+            .map(|(old, new)| count(Some(old), Some(new), depth))
+            .sum::<usize>();
+        (i, j) = (end_i + 1, end_j + 1);
+    }
+    total
 }
 
 /// One step of the line diff: a kept line (both indices), a removed one (the saved index) or
@@ -223,6 +242,10 @@ pub enum Op {
 /// The line diff of `a` to `b`: the longest common subsequence of the lines between their
 /// common head and tail; a middle too large to match is replaced whole.
 pub fn diff(a: &[&str], b: &[&str]) -> Vec<Op> {
+    diff_items(a, b)
+}
+
+fn diff_items<T: PartialEq>(a: &[T], b: &[T]) -> Vec<Op> {
     let head = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let tail = a[head..]
         .iter()
@@ -237,7 +260,7 @@ pub fn diff(a: &[&str], b: &[&str]) -> Vec<Op> {
         ops.extend((0..n).map(|at| Op::Removed(head + at)));
         ops.extend((0..m).map(|at| Op::Added(head + at)));
     } else {
-        // lcs[i][j]: the common lines of ma[i..] and mb[j..].
+        // lcs[i][j]: the common items of ma[i..] and mb[j..].
         let width = m + 1;
         let mut lcs = vec![0u32; (n + 1) * width];
         for i in (0..n).rev() {

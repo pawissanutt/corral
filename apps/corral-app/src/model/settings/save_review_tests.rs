@@ -30,6 +30,30 @@ fn an_added_profile_with_five_keys_counts_once() {
     );
 }
 
+#[test]
+fn removing_the_first_rule_counts_once() {
+    let rules =
+        "[[routing]]\nprofile = 'a'\n\n[[routing]]\nprofile = 'b'\n\n[[routing]]\nprofile = 'c'\n";
+    let draft = rules.replacen("[[routing]]\nprofile = 'a'\n\n", "", 1);
+    assert_eq!(changes(rules, &draft), Some(1));
+
+    let routes = |text: &str| {
+        format!(
+            "[configs.main.delegation]\nchildren = ['a', 'b', 'c']\n{}",
+            text.replace("routing", "configs.main.delegation.routes")
+        )
+    };
+    assert_eq!(changes(&routes(rules), &routes(&draft)), Some(1));
+    assert_eq!(changes(&routes(rules), &routes("")), Some(3));
+}
+
+#[test]
+fn changing_two_keys_in_one_rule_counts_twice() {
+    let saved = "[[routing]]\nprofile = 'a'\nkind = ['bug']\n";
+    let draft = "[[routing]]\nprofile = 'b'\nkind = ['feature']\n";
+    assert_eq!(changes(saved, draft), Some(2));
+}
+
 /// A key changed in a split file counts in that file, and corral.toml (unchanged) is no file
 /// of the review.
 #[test]
