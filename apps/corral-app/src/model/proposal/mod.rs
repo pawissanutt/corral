@@ -22,7 +22,7 @@ mod review;
 #[cfg(test)]
 mod tests;
 
-pub use find::{MAX_SHOWN, found, in_session, is_id};
+pub use find::{MAX_KNOWN, MAX_SHOWN, found, in_session, is_id};
 pub use review::{Change, Decide, Line, Sheet, SheetBody, Shown, line, sheet};
 
 /// A request about one proposal, under the key its reply is read by.
@@ -78,12 +78,20 @@ pub struct State {
     pub decisions: BTreeMap<String, Decision>,
     /// The proposal whose review sheet is open.
     pub open: Option<String>,
+    /// Each conversation's proposals, newest first, as its transcript named them while this
+    /// app ran: one that scrolled out of the loaded transcript (a reconnect reads only its
+    /// newest page) stays reopenable from the conversation.
+    pub known: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    /// A conversation shows these proposals: read each review not read yet.
-    Seen(Vec<String>),
+    /// Conversation `session`'s transcript names these proposals, newest first: remember them
+    /// and read each review not read yet.
+    Seen {
+        session: String,
+        ids: Vec<String>,
+    },
     /// Open the review sheet of a proposal, reading its review afresh.
     Open(String),
     /// Read the open proposal's review again.
@@ -98,18 +106,26 @@ pub enum Action {
 impl State {
     pub fn act(&mut self, action: Action, feed: &Feed) -> Vec<Effect> {
         match action {
-            Action::Seen(ids) => {
-                let unread: Vec<String> =
-                    ids.into_iter()
-                        // A read whose reply the feed no longer holds (a reset sample, an evicted
-                        // key) is read again.
-                        .filter(|id| {
-                            is_id(id)
-                                && self.reviews.get(id).is_none_or(|reads| {
-                                    !feed.operations.contains_key(&reads.latest)
-                                })
-                        })
-                        .collect();
+            Action::Seen { session, ids } => {
+                let known = self.known.entry(session).or_default();
+                for id in ids.iter().rev().filter(|id| is_id(id)) {
+                    known.retain(|known| known != id);
+                    known.insert(0, id.clone());
+                }
+                known.truncate(MAX_KNOWN);
+                let unread: Vec<String> = known
+                    .clone()
+                    .into_iter()
+                    // A read whose reply the feed no longer holds (a reset sample, an evicted
+                    // key) is read again.
+                    .filter(|id| {
+                        is_id(id)
+                            && self
+                                .reviews
+                                .get(id)
+                                .is_none_or(|reads| !feed.operations.contains_key(&reads.latest))
+                    })
+                    .collect();
                 unread.into_iter().map(|id| self.read(id)).collect()
             }
             Action::Open(id) if is_id(&id) => {

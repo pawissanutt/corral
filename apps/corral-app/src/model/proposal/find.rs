@@ -11,12 +11,14 @@ use serde_json::Value;
 
 use crate::model::daemon::Feed;
 
-/// The most proposals one conversation offers in its dock, newest first.
+/// The proposals one conversation's dock lists before `+n older`, newest first.
 pub const MAX_SHOWN: usize = 3;
+/// The most proposals one conversation keeps reopenable (a proposal lives at most an hour).
+pub const MAX_KNOWN: usize = 16;
 /// A daemon proposal ID: 32 lowercase hexadecimal digits.
 const ID_LEN: usize = 32;
 
-/// The proposal IDs `page` holds, newest first, each once, at most [`MAX_SHOWN`].
+/// The proposal IDs `page` holds, newest first, each once.
 pub fn found(page: &SessionPage) -> Vec<String> {
     let items: Vec<&SessionItem> = page.messages.iter().flat_map(|m| &m.items).collect();
     // A live transcript can carry a call and its result as separate records: pair them by ID.
@@ -64,7 +66,7 @@ pub fn found(page: &SessionPage) -> Vec<String> {
             seen.push(id);
         }
     }
-    seen.into_iter().rev().take(MAX_SHOWN).collect()
+    seen.into_iter().rev().collect()
 }
 
 /// The proposals the loaded transcript of session scope `scope` holds, newest first.
@@ -80,19 +82,32 @@ pub fn in_session(feed: &Feed, scope: &str) -> Vec<String> {
     .unwrap_or_default()
 }
 
-/// Whether `command` runs `corral[-next] config propose` or `config status` as words.
+/// Whether `command` runs `corral[-next] [global flags] config propose` or `config status`
+/// as words; `--root` may take its value as the next word.
 fn proposal_command(command: &str) -> bool {
     let words: Vec<&str> = command
         .split(|ch: char| ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')'))
         .filter(|word| !word.is_empty())
         .collect();
-    words.windows(3).any(|w| {
-        let program = w[0].rsplit('/').next().unwrap_or(w[0]);
-        matches!(
+    (0..words.len()).any(|at| {
+        let program = words[at].rsplit('/').next().unwrap_or(words[at]);
+        if !matches!(
             program,
             "corral" | "corral-next" | "\"$CORRAL\"" | "$CORRAL"
-        ) && w[1] == "config"
-            && matches!(w[2], "propose" | "status")
+        ) {
+            return false;
+        }
+        let mut rest = words[at + 1..].iter();
+        loop {
+            match rest.next() {
+                Some(&"--root") => _ = rest.next(),
+                Some(flag) if flag.starts_with('-') => {}
+                Some(&"config") => {
+                    return matches!(rest.next(), Some(&"propose" | &"status"));
+                }
+                _ => return false,
+            }
+        }
     })
 }
 

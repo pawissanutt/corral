@@ -14,7 +14,7 @@ fn bash(command: &str, output: &str) -> SessionItem {
     SessionItem::ToolCall {
         call_id: command.into(),
         name: "bash".into(),
-        arguments: format!("{{\"command\": \"{command}\"}}"),
+        arguments: serde_json::json!({ "command": command }).to_string(),
         summary: String::new(),
         state: SessionToolState::Done,
         paired: true,
@@ -104,7 +104,11 @@ fn only_proposal_commands_name_proposals_newest_first_once() {
             "corral-next config status x",
             &format!("{{\"id\":\"{B}\",\"state\":\"saved\"}}"),
         ),
-        bash("corral-next config status y", &format!("{A}: saved")),
+        // The documented assistant call puts a global flag before `config`.
+        bash(
+            "\"$CORRAL\" --json config status y",
+            &serde_json::json!({ "id": A, "state": "saved" }).to_string(),
+        ),
     ]));
     assert_eq!(found, vec![A.to_owned(), B.to_owned()]);
 }
@@ -244,4 +248,31 @@ fn the_sheet_keeps_full_instructions_and_separates_instructed_from_enforced() {
             .any(|line| line.starts_with("Instructed") && line.contains("corral"))
     );
     assert!(shown.scope.iter().any(|line| line.starts_with("Enforced")));
+}
+
+/// A reconnect reads only the newest transcript page: proposals named earlier, more than the
+/// dock lists, stay reopenable from that conversation.
+#[test]
+fn a_conversations_older_proposals_stay_reopenable_after_the_window_moves() {
+    let feed = Feed::default();
+    let mut state = State::default();
+    let ids: Vec<String> = (0..5).map(|n| format!("{n:032x}")).collect();
+    let newest_first: Vec<String> = ids.iter().rev().cloned().collect();
+    state.act(
+        Action::Seen {
+            session: "A-1".into(),
+            ids: newest_first.clone(),
+        },
+        &feed,
+    );
+    state.act(
+        Action::Seen {
+            session: "A-1".into(),
+            ids: vec![newest_first[0].clone()],
+        },
+        &feed,
+    );
+    assert_eq!(state.known["A-1"], newest_first);
+    state.act(Action::Open(ids[0].clone()), &feed);
+    assert_eq!(state.open.as_deref(), Some(ids[0].as_str()));
 }

@@ -12,7 +12,9 @@ const isState = (state: unknown): state is State => STATES.includes(state as Sta
 
 /** The proposals a proposal command's JSON (`{"id","state"}`) or human (`<id>: <state>`) output reports. */
 export function reportedProposals(command: string, output: string): { id: string; state: State }[] {
-  if (!/(?:^|[\s;&|(/"])(?:corral|corral-next|\$CORRAL"?)\s+config\s+(?:propose|status)\b/.test(command)) return [];
+  // Global flags (`--json`, `--root <dir>`) may come before `config`.
+  const call = /(?:^|[\s;&|(/"])(?:corral|corral-next|\$CORRAL"?)(?:\s+(?:--root\s+[^\s-]\S*|-\S+))*\s+config\s+(?:propose|status)\b/;
+  if (!call.test(command)) return [];
   try {
     const parsed: unknown = JSON.parse(output.trim());
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
