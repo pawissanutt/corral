@@ -664,6 +664,16 @@ fn a_roomy_reply_aligns_three_prose_columns_and_a_narrow_one_keeps_records() {
         }
         let tradeoff = text_of(nodes, "Cheap and works");
         assert!(tradeoff.size.height > px(40.0), "prose wraps in its column");
+        // Every column is long prose: each keeps the 11 em (176 pt) comfortable measure
+        // that chose the grid, plus its 24 pt padding, rather than an artifact's 4-10 em floor.
+        let columns = [
+            head[1].left() - head[0].left(),
+            head[2].left() - head[1].left(),
+        ];
+        assert!(
+            columns.iter().all(|c| *c >= px(199.0)),
+            "each column holds its comfortable measure: {columns:?}"
+        );
         let paragraph = text_of(nodes, "After the table");
         eprintln!(
             "pane {:?} wide; table {:?}..{:?}; paragraph {:?} wide; renderer: grid",

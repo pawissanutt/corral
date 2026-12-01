@@ -596,7 +596,7 @@ pub(crate) fn chat_markdown_streaming(
             tables::apply(&mut document, &plan.get());
             // The tables kept as grids are the app's, their prose columns wrapping.
             if !terminal {
-                *drawn.borrow_mut() = grid::lift(&mut document);
+                *drawn.borrow_mut() = grid::lift(&mut document, true);
             }
             document
         }),
@@ -656,7 +656,7 @@ fn laid_out(
     }
     // A phone's tables are records by now; a terminal keeps the text view's box-drawn table.
     let tables = if app.form == Form::Desktop {
-        grid::lift(&mut document)
+        grid::lift(&mut document, false)
     } else {
         Rc::from([])
     };

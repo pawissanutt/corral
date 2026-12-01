@@ -27,6 +27,8 @@ pub(super) const TABLE: &str = "corral-table";
 const AT: &str = "at";
 /// The attribute holding a digest of the table's content.
 const VERSION: &str = "v";
+/// The attribute marking a chat message's table, whose long columns keep [`COMFORT`] ems.
+const CHAT: &str = "chat";
 /// A cell's padding on each side, and the room it takes of a column, in rem.
 const PAD_X: f32 = 12.0;
 const PADDING: f32 = 2.0 * PAD_X / 16.0;
@@ -42,17 +44,18 @@ const SHARE_MOST: f32 = 60.0;
 const COMFORT: f32 = 11.0;
 
 /// The tables of `document` (in its blocks, quotes, lists, disclosures and footnotes) lifted
-/// out, each in its place a [`TABLE`] node naming its index in what is returned.
-pub(super) fn lift(document: &mut Document) -> Rc<[Table]> {
+/// out, each in its place a [`TABLE`] node naming its index in what is returned. A `chat`
+/// message's nodes are marked [`CHAT`], so their long columns keep [`COMFORT`] ems.
+pub(super) fn lift(document: &mut Document, chat: bool) -> Rc<[Table]> {
     let mut tables = Vec::new();
-    lift_blocks(&mut document.blocks, &mut tables);
+    lift_blocks(&mut document.blocks, &mut tables, chat);
     for note in &mut document.footnotes {
-        lift_blocks(&mut note.children, &mut tables);
+        lift_blocks(&mut note.children, &mut tables, chat);
     }
     tables.into()
 }
 
-fn lift_blocks(blocks: &mut [Block], tables: &mut Vec<Table>) {
+fn lift_blocks(blocks: &mut [Block], tables: &mut Vec<Table>, chat: bool) {
     for block in blocks {
         match block {
             Block::Table(table) => {
@@ -62,18 +65,20 @@ fn lift_blocks(blocks: &mut [Block], tables: &mut Vec<Table>) {
                 let mut hash = DefaultHasher::new();
                 format!("{table:?}").hash(&mut hash);
                 tables.push(std::mem::take(table));
-                *block = Block::Custom(
-                    CustomNode::new(TABLE)
-                        .with_attribute(AT, at.to_string())
-                        .with_attribute(VERSION, format!("{:x}", hash.finish())),
-                );
+                let mut node = CustomNode::new(TABLE)
+                    .with_attribute(AT, at.to_string())
+                    .with_attribute(VERSION, format!("{:x}", hash.finish()));
+                if chat {
+                    node = node.with_attribute(CHAT, "1");
+                }
+                *block = Block::Custom(node);
             }
             Block::Blockquote { children, .. } | Block::Details { children, .. } => {
-                lift_blocks(children, tables);
+                lift_blocks(children, tables, chat);
             }
             Block::List { items, .. } => {
                 for item in items {
-                    lift_blocks(&mut item.children, tables);
+                    lift_blocks(&mut item.children, tables, chat);
                 }
             }
             _ => {}
@@ -93,7 +98,7 @@ pub(super) fn table(
     if columns == 0 {
         return None;
     }
-    let (tracks, least) = tracks(table);
+    let (tracks, least) = tracks(table, node.attributes.contains_key(CHAT));
     let mut grid = Vec::with_capacity((columns + 1) * (table.rows.len() + 1));
     for (r, cells) in std::iter::once(&table.head).chain(&table.rows).enumerate() {
         let head = r == 0;
@@ -171,17 +176,22 @@ pub(super) fn table(
 /// line is short is never narrower than that line, so it does not wrap; a longer one may narrow
 /// to its longest word (within [`WORD_LEAST`] to [`WORD_MOST`]). Past their least, the columns
 /// share the width by the length of their widest lines, so prose columns take most of it.
-fn tracks(table: &Table) -> (String, f32) {
+/// In a chat message (`chat`), a long column's least is [`COMFORT`] ems (or its longest word,
+/// when wider): the floor [`comfortable`] promised when it chose the grid.
+fn tracks(table: &Table, chat: bool) -> (String, f32) {
     let (line, word) = measured(table);
     let mut least_sum = 0.0;
     let tracks = line
         .iter()
         .zip(&word)
         .map(|(&line, &word)| {
+            let long = word.clamp(WORD_LEAST, WORD_MOST);
             let least = if line <= SHORT {
                 line
+            } else if chat {
+                long.max(COMFORT)
             } else {
-                word.clamp(WORD_LEAST, WORD_MOST)
+                long
             } + PADDING;
             least_sum += least;
             let share = line.clamp(1.0, SHARE_MOST);
@@ -194,23 +204,11 @@ fn tracks(table: &Table) -> (String, f32) {
 
 /// The width in points at which [`table`]'s grid reads comfortably: a short column whole on one
 /// line, a longer one at least [`COMFORT`] ems (or its longest word, when wider), each with its
-/// padding, plus the outer rules. Never less than the grid's least width, so a grid given this
-/// width never scrolls; a chat message shows its table as records below it.
+/// padding, plus the outer rules: the chat grid's least width, so a grid given this width
+/// keeps every column at that measure and never scrolls; a chat message shows its table as
+/// records below it.
 pub(super) fn comfortable(table: &Table) -> f32 {
-    let (line, word) = measured(table);
-    let rem: f32 = line
-        .iter()
-        .zip(&word)
-        .map(|(&line, &word)| {
-            let comfort = if line <= SHORT {
-                line
-            } else {
-                word.clamp(WORD_LEAST, WORD_MOST).max(COMFORT)
-            };
-            comfort + PADDING
-        })
-        .sum();
-    (rem * REM_SIZE.0).ceil() + 2.0
+    (tracks(table, true).1 * REM_SIZE.0).ceil() + 2.0
 }
 
 /// Each column's widest line and widest word, in ems.
@@ -291,7 +289,7 @@ mod tests {
         let Some(Block::Table(table)) = document.blocks.first() else {
             panic!("a table");
         };
-        let (tracks, least) = tracks(table);
+        let (tracks, least) = tracks(table, false);
         assert!(least < 30.0, "{least}: {tracks}");
         let first = tracks.split(" minmax").next().unwrap_or_default();
         let one_line = ems("1. Routing") + PADDING;
@@ -305,7 +303,7 @@ mod tests {
     fn every_table_is_lifted_and_named_in_order_even_inside_a_list() {
         let mut document = Parser::new()
             .markdown("| a | b |\n| - | - |\n| 1 | 2 |\n\n- item\n\n  | c |\n  | - |\n  | 3 |\n");
-        let tables = lift(&mut document);
+        let tables = lift(&mut document, false);
         assert_eq!(tables.len(), 2);
         let named = |block: &Block| match block {
             Block::Custom(node) if node.name == TABLE => node.attributes.get(AT).cloned(),
