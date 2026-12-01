@@ -122,7 +122,6 @@ model = "openai-codex/gpt-6.1-sol"
 effort = "medium"
 service_tier = "priority"
 description = "Read-only execution-path tracing"
-instructions = "Trace the active call path; cite file and line for the enforcing check."
 
 [profiles.trace.use]
 mcp = []
@@ -161,7 +160,6 @@ table. Relaxing a cell later is one edit with its own evidence.
 | `fallback`, `service_tier` | pi | `service_tier` keeps its current limit to explore children. |
 | `args` | pi, command | |
 | `description` | all | What the profile is for; shown in pickers and to delegating parents. |
-| `instructions` | pi | Replaces `[build.profiles].role`, which collides with the session role. |
 | `use` | pi | Selection, section 4. |
 
 A field a kind does not accept is a config problem naming the profile and the field, as
@@ -170,6 +168,13 @@ is replaced as a whole, not merged, so a child's selection is readable on its ow
 a missing parent or a two-level chain is a config problem.
 
 Absent `effort` means the harness or model default everywhere.
+
+A profile carries no prompt text. `[build.profiles].role` is removed without a
+replacement: it reaches only Build `task` children (`assignment` in
+`extensions/fleet/runtime.ts`), not worker or chat children, and it is a third place for
+wording next to the kind's host prompt and the parent's brief. What a child should do
+belongs in the brief; when to pick a profile belongs in its `description` and in route
+`match` text; how a kind behaves belongs in the host prompt for that kind.
 
 ### One resolver
 
@@ -238,7 +243,6 @@ harness = "pi"
 model = "anthropic/claude-fable-5-2"
 effort = "high"
 description = "Read-only consultation on hard design questions"
-instructions = "Cite path:line evidence and state uncertainties. Your answer is advice."
 
 # pi.toml
 [children]
@@ -265,7 +269,7 @@ What replaces each removed piece:
 | explore `profile` (`code` or `docs`) | `focus` on an explore child in `task` |
 | explore `scope`, `starting_points`, `constraints` | part of the brief |
 | `corral_expert(question, context, paths)` | `task` with `kind = "explore"` on a consult profile |
-| the expert's fixed consult prompt | that profile's `instructions` |
+| the expert's fixed consult prompt | the host research prompt every explore child gets |
 | `[expert] max_turns`, `timeout_secs`, `max_parallel` | removed; the explore ceilings apply |
 
 - The delegation policy moves from `[build.delegation]` to `[children.delegation]` with the
@@ -352,7 +356,8 @@ from the snapshot, so "same name, different agent" is visible.
 `--write` under the current config revisions:
 
 - Each `[build.profiles.<name>]` becomes `[profiles.<name>]` with `harness = "pi"`, and its
-  name joins `[children] profiles`. `role` becomes `instructions`.
+  name joins `[children] profiles`. A `role` is dropped and its text printed, so the owner
+  can move it into a route's `match` or a `description`.
 - A migrated child without `effort` gets `effort = "off"`, preserving what it does today.
 - `[build.profiles.default]` becomes `[profiles.build-default]` with
   `[children] default = "build-default"`. `[build.profiles.review]` becomes
@@ -422,6 +427,9 @@ Rename `SummaryProfile` and `ResearchProfile` in whichever phase touches those f
 5. **Built-in profiles.** `omo`, `omp`, `claude`, `pi` and `generic` are profiles named
    after harnesses, and the built-in default is `omp-sol`. Whether to keep shipping them is
    separate from this design and not decided here.
+6. **No prompt text in a profile.** Recommended, not yet confirmed by the owner. The cost
+   is that a per-model nudge has no home; if one proves necessary it returns as a field
+   that applies to every child of that profile in every role.
 
 ## Not audited
 
