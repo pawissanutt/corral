@@ -414,7 +414,7 @@ fn stored_colorful_markdown_draws_the_transcript_on_launch() {
 fn light_palette_choices_stay_clear_of_the_beside_preview() {
     let storage = MemoryStorage::new([
         ("corral.destination".to_owned(), "settings".to_owned()),
-        ("corral.settings".to_owned(), "general".to_owned()),
+        ("corral.settings".to_owned(), "appearance".to_owned()),
     ]);
     let mut config = desktop_sized(1140.0, 900.0);
     config.storage = Some(storage);

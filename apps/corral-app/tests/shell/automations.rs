@@ -120,8 +120,7 @@ fn settled(app: &mut Headless, id: &str, done: impl Fn(&str) -> bool) -> String 
 fn journey(config: EngineConfig, view: &str) {
     let mut app = preview(config, &[]);
     app.press("id:nav-settings").unwrap();
-    app.press("id:settings-config").unwrap();
-    app.press("id:tab-config-8").unwrap();
+    app.press("id:settings-automations").unwrap();
     app.wait_for(&format!("id:{view}")).unwrap();
     // Next week lies wholly ahead of now, whenever the test runs.
     let this_week = settled(&mut app, "schedule-range", |range| !range.is_empty());
