@@ -213,3 +213,39 @@ fn a_recorded_page_marks_open_spans_and_spans_begun_before_the_window() {
         "{at:?}"
     );
 }
+
+#[test]
+fn pointer_zoom_keeps_anchor_in_place_and_continuous_pan_clamps_to_bounds() {
+    let bounds = (0, 300);
+    let mut state = State::default();
+
+    // Zoom in around minute 240 (at 80% of [0, 300]): span halves to 150 and 240 stays at 80%.
+    state.zoom_around(bounds, 240, 0.5);
+    assert_eq!(state.visible(bounds), (120, 270));
+
+    // Repeated gentle zoom-in converges cleanly down to MIN_SPAN without stalling or panicking.
+    for _ in 0..40 {
+        state.zoom_around(bounds, 240, 0.8);
+    }
+    let min_view = state.visible(bounds);
+    assert_eq!(min_view.1 - min_view.0, MIN_SPAN);
+
+    // Small zoom-out factor still expands by at least 1 minute from MIN_SPAN.
+    state.zoom_around(bounds, 240, 1.05);
+    let widened = state.visible(bounds);
+    assert!(widened.1 - widened.0 > MIN_SPAN);
+
+    // Continuous pan_by and origin-based pan_from clamp cleanly inside bounds.
+    state.zoom = Some((120, 270));
+    state.pan_by(bounds, 20);
+    assert_eq!(state.visible(bounds), (140, 290));
+    state.pan_from(bounds, (120, 270), -500);
+    assert_eq!(state.visible(bounds), (0, 150));
+    state.pan_from(bounds, (120, 270), 500);
+    assert_eq!(state.visible(bounds), (150, 300));
+
+    // Large zoom-out clears zoom back to full range.
+    state.zoom_around(bounds, 200, 3.0);
+    assert_eq!(state.zoom, None);
+    assert_eq!(state.visible(bounds), bounds);
+}

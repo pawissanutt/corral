@@ -127,6 +127,53 @@ impl State {
         }
         Vec::new()
     }
+    /// Rescales the visible interval by `factor` around `anchor` (`factor < 1.0` zooms in,
+    /// `factor > 1.0` zooms out), preserving the anchor's relative screen position inside `bounds`.
+    pub fn zoom_around(&mut self, bounds: (i64, i64), anchor: i64, factor: f64) -> Vec<Effect> {
+        if !factor.is_finite() || factor <= 0.0 || (factor - 1.0).abs() < 1e-6 {
+            return Vec::new();
+        }
+        let (from, to) = self.visible(bounds);
+        let full = (bounds.1 - bounds.0).max(1);
+        let span = (to - from).max(1);
+        let raw = ((span as f64) * factor).round() as i64;
+        let wanted = if factor < 1.0 {
+            raw.min(span - 1).max(MIN_SPAN)
+        } else {
+            raw.max(span + 1)
+        };
+        if wanted >= full {
+            self.zoom = None;
+            return Vec::new();
+        }
+        let anchor = anchor.clamp(from, to);
+        let ratio = (anchor - from) as f64 / span as f64;
+        let start = anchor - (ratio * wanted as f64).round() as i64;
+        self.zoom = Some(fit_inside(start, wanted, bounds));
+        Vec::new()
+    }
+    /// Shifts the zoomed interval by `delta_minutes`, clamped inside `bounds`.
+    pub fn pan_by(&mut self, bounds: (i64, i64), delta_minutes: i64) -> Vec<Effect> {
+        let (from, to) = self.visible(bounds);
+        if (from, to) != bounds && delta_minutes != 0 {
+            self.zoom = Some(fit_inside(from + delta_minutes, to - from, bounds));
+        }
+        Vec::new()
+    }
+    /// Shifts an interactive drag from its starting interval `origin` by `delta_minutes`, avoiding
+    /// cumulative rounding drift across frames.
+    pub fn pan_from(
+        &mut self,
+        bounds: (i64, i64),
+        origin: (i64, i64),
+        delta_minutes: i64,
+    ) -> Vec<Effect> {
+        let span = (origin.1 - origin.0).max(MIN_SPAN);
+        if span < bounds.1 - bounds.0 {
+            self.zoom = Some(fit_inside(origin.0 + delta_minutes, span, bounds));
+        }
+        Vec::new()
+    }
     /// Pin the instant the pointer reads at `at` on `lane`, so a key or a control that acts
     /// next acts there and the reading stays once the pointer goes.
     pub fn pin_on(&mut self, bounds: (i64, i64), at: i64, lane: Option<String>) -> Vec<Effect> {
