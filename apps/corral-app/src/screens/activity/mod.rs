@@ -9,6 +9,7 @@
 
 mod feed;
 mod feed_filter;
+mod feed_row;
 
 use nsh_core::prelude::*;
 

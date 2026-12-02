@@ -33,11 +33,15 @@ pub const FEED_RESET: &str = "Clear filters";
 pub struct FeedEvent {
     /// `18:40`, local.
     pub at: String,
+    /// The engine event kind so rows can show a distinct icon and hue per action.
+    pub kind: EventKind,
     /// What happened, readable: `Moved`, `Gate failed`, `Review started`.
     pub label: String,
     pub category: Category,
     /// Blocked, failed or forced: named beside the label, not only coloured.
     pub alert: Option<Alert>,
+    /// True when this device tracks a seen cursor and the event is newer than `seen.through`.
+    pub unseen: bool,
     /// The task the event concerns; empty for an event about none.
     pub id: String,
     /// The task's title when the board holds it.
@@ -91,13 +95,29 @@ impl FeedEvent {
 pub struct FeedDay {
     /// `Today`, `Yesterday`, `Wed 18 Nov`.
     pub label: String,
+    /// Number of events in this day carrying an alert.
+    pub alerts: usize,
     pub events: Vec<FeedEvent>,
+}
+
+/// Summary counts for the loaded in-scope Feed and its category tabs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FeedCounts {
+    pub total: usize,
+    pub shown: usize,
+    pub unseen: usize,
+    pub problems: usize,
+    /// Counts per `Category::ALL` index matching the active `who` + `search` filters.
+    pub by_category: [usize; 5],
+    /// Total matching the active `who` + `search` filters (for the "All" category option).
+    pub all_categories: usize,
 }
 
 /// The whole Feed page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeedPage {
     pub days: Vec<FeedDay>,
+    pub counts: FeedCounts,
     /// Move this device's seen cursor through the newest event, while corrald serves changes.
     pub mark_seen: Option<Button>,
     /// Fetch the page before the oldest row shown, while corrald has more.
@@ -153,7 +173,13 @@ fn loaded_titles(feed: &Feed) -> BTreeMap<&str, &str> {
         .collect()
 }
 
-fn event_row(event: &Event, at: String, feed: &Feed, titles: &BTreeMap<&str, &str>) -> FeedEvent {
+fn event_row(
+    event: &Event,
+    at: String,
+    unseen: bool,
+    feed: &Feed,
+    titles: &BTreeMap<&str, &str>,
+) -> FeedEvent {
     let text = match event.kind {
         // The headline says the outcome already.
         EventKind::Gate | EventKind::Verdict => String::new(),
@@ -162,6 +188,7 @@ fn event_row(event: &Event, at: String, feed: &Feed, titles: &BTreeMap<&str, &st
     let alert = Alert::of(event);
     FeedEvent {
         at,
+        kind: event.kind,
         label: headline(event),
         // A failed gate is a problem first: Problems keeps every alert.
         category: if alert.is_some() {
@@ -170,6 +197,7 @@ fn event_row(event: &Event, at: String, feed: &Feed, titles: &BTreeMap<&str, &st
             Category::of(event.kind)
         },
         alert,
+        unseen,
         id: event.task.clone().unwrap_or_default(),
         title: event
             .task
@@ -197,6 +225,14 @@ pub fn feed_page(feed: &Feed, scope: &Scope, filter: &FeedFilter) -> FeedPage {
     let mut days: Vec<(Date, Vec<FeedEvent>)> = Vec::new();
     let mut loaded = 0usize;
     let mut shown = 0usize;
+    let mut counts = FeedCounts::default();
+    let has_seen = feed.seen.is_some();
+    let through = feed.seen.as_ref().map_or(0, |seen| seen.through);
+    let without_category = FeedFilter {
+        category: None,
+        who: filter.who,
+        search: filter.search.clone(),
+    };
     let titles = loaded_titles(feed);
     for event in feed
         .changes
@@ -205,12 +241,28 @@ pub fn feed_page(feed: &Feed, scope: &Scope, filter: &FeedFilter) -> FeedPage {
         .filter(|event| in_scope(event, feed, &scope))
     {
         loaded += 1;
+        counts.total += 1;
+        let unseen = has_seen && event.seq > through;
+        if unseen {
+            counts.unseen += 1;
+        }
         let (day, at) = local_day(event.ts, feed);
-        let row = event_row(event, at, feed, &titles);
-        if !row.kept(filter, event.kind.as_str()) {
+        let row = event_row(event, at, unseen, feed, &titles);
+        if row.alert.is_some() {
+            counts.problems += 1;
+        }
+        let kind_name = event.kind.as_str();
+        if row.kept(&without_category, kind_name) {
+            counts.all_categories += 1;
+            if let Some(cat_idx) = Category::ALL.iter().position(|&cat| cat == row.category) {
+                counts.by_category[cat_idx] += 1;
+            }
+        }
+        if !row.kept(filter, kind_name) {
             continue;
         }
         shown += 1;
+        counts.shown += 1;
         match days.last_mut() {
             Some((last, events)) if *last == day => events.push(row),
             _ => days.push((day, vec![row])),
@@ -218,7 +270,6 @@ pub fn feed_page(feed: &Feed, scope: &Scope, filter: &FeedFilter) -> FeedPage {
     }
     let up = feed.link == Link::Up;
     let loading = changes_loading(feed);
-    let through = feed.seen.as_ref().map_or(0, |seen| seen.through);
     let head = feed
         .changes
         .keys()
@@ -246,9 +297,11 @@ pub fn feed_page(feed: &Feed, scope: &Scope, filter: &FeedFilter) -> FeedPage {
             .into_iter()
             .map(|(day, events)| FeedDay {
                 label: day_label(day, feed),
+                alerts: events.iter().filter(|event| event.alert.is_some()).count(),
                 events,
             })
             .collect(),
+        counts,
         // Each device keeps its own cursor: marking seen here leaves the others' marks.
         mark_seen: feed.capable(corral_protocol::app::CHANGES_V1).then(|| {
             if head > through {
@@ -488,5 +541,57 @@ mod tests {
 
         let empty = feed_page(&feed_at_noon(), &Scope::All, &none);
         assert!(empty.notice.is_some() && empty.no_match.is_none());
+    }
+
+    /// Feed counts track totals, category buckets under actor/search filters, day alert counts,
+    /// exact event kinds, and unseen markers past the seen cursor.
+    #[test]
+    fn feed_counts_unseen_and_day_alerts_track_filtered_and_cursor_state() {
+        let mut feed = feed_at_noon();
+        feed.seen = Some(corral_protocol::app::SeenCursor {
+            through: 2,
+            ..corral_protocol::app::SeenCursor::default()
+        });
+        for item in [
+            event(1, "2026-11-14T08:00:00Z", EventKind::Created, None),
+            Event {
+                actor: Actor::Agent,
+                detail: json!({"reason": "needs confirmation"}),
+                ..event(2, "2026-11-15T09:00:00Z", EventKind::Blocked, None)
+            },
+            Event {
+                actor: Actor::Agent,
+                detail: json!({"result": "fail"}),
+                ..event(3, "2026-11-15T10:00:00Z", EventKind::Gate, None)
+            },
+            Event {
+                actor: Actor::Owner,
+                detail: json!({"body": "looks good"}),
+                ..event(4, "2026-11-15T11:00:00Z", EventKind::Commented, None)
+            },
+        ] {
+            feed.changes.insert(item.seq, item);
+        }
+
+        let agent_runs_only = FeedFilter {
+            category: Some(Category::Run),
+            who: Some(Who::Agent),
+            ..FeedFilter::default()
+        };
+        let page = feed_page(&feed, &Scope::All, &agent_runs_only);
+        assert_eq!(page.counts.total, 4);
+        assert_eq!(page.counts.shown, 0);
+        assert_eq!(page.counts.unseen, 2);
+        assert_eq!(page.counts.problems, 2);
+        assert_eq!(page.counts.all_categories, 2);
+        assert_eq!(page.counts.by_category, [0, 0, 0, 0, 2]);
+
+        let page_all = feed_page(&feed, &Scope::All, &FeedFilter::default());
+        assert_eq!(page_all.days[0].alerts, 2);
+        assert_eq!(page_all.days[1].alerts, 0);
+        assert!(page_all.days[0].events[0].unseen);
+        assert_eq!(page_all.days[0].events[0].kind, EventKind::Commented);
+        assert!(!page_all.days[0].events[2].unseen);
+        assert_eq!(page_all.days[0].events[2].kind, EventKind::Blocked);
     }
 }
