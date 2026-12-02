@@ -21,8 +21,9 @@ use crate::model::system::words::{busiest, languages};
 use crate::model::system::{Node, Pick, State};
 use crate::model::{Form, Hue};
 use crate::state::AppState;
+use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with};
 use crate::ui::kit::marks::hue_ink;
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, RADIUS_MD, TYPE_MICRO, Token, color};
 
 use super::Host;
 use super::card::{Look, paint_card};
@@ -37,30 +38,112 @@ pub(super) fn measure(font: Font, words: &str) -> f32 {
     measure_text(&css(font), words).0
 }
 
-/// The map of the shown level: laid out again when the scene or the room changes, painted
-/// again when the overlay, the pick or the filter does.
+/// The map of the shown level: laid out again when the scene, zoom or room changes, painted
+/// again when the overlay, pick, hover or filter does.
 pub fn map(app: AppState, scene: Memo<Option<Scene>>, host: Host) -> AnyElement {
     let width = signal(0.0_f32);
+    let zoom = signal(1.0_f32);
+    let hovered: Signal<Option<Pick>> = signal(None);
     let placed = computed(move || {
         let room = width.get();
+        let factor = zoom.get();
         let scene = scene.get()?;
-        (room > 0.0).then(|| (layout::layout(&scene, room, &measure), scene))
+        (room > 0.0).then(|| {
+            let target_w = (room * factor).max(420.0);
+            (layout::layout(&scene, target_w, &measure), scene)
+        })
     });
+    let zoom_bar = (app.form == Form::Desktop).then(|| zoom_controls(app, zoom));
     // The drawing never sizes its container: the room comes from the page, not the map.
-    view()
+    let body = view()
         .w_full()
         .min_w(px(0.0))
         .overflow_hidden()
         .on_layout(move |frame: &Bounds<Points>| width.set(frame.size.width.0))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(None))
         .child(dynamic(move || {
             let (layout, scene) = placed.get()?;
             // The buttons speak each card's and edge's mark, so new marks place them again.
             let marks = host.marks();
             let room = width.get_untracked();
             Some(untracked(|| {
-                drawn(app, layout, scene, room, host, marks.as_ref())
+                drawn(app, layout, scene, room, host, marks.as_ref(), hovered)
             }))
-        }))
+        }));
+    if app.form == Form::Desktop {
+        view()
+            .w_full()
+            .min_w(px(0.0))
+            .rounded(px(RADIUS_MD))
+            .border_1()
+            .border_color(color(Token::Rule))
+            .bg(color(Token::Surface))
+            .overflow_hidden()
+            .children(zoom_bar)
+            .child(body)
+            .into_element()
+    } else {
+        body.into_element()
+    }
+}
+
+fn zoom_controls(app: AppState, zoom: Signal<f32>) -> AnyElement {
+    let opts = ButtonOptions {
+        compact: true,
+        ..ButtonOptions::default()
+    };
+    let label = text(move || format!("{}%", (zoom.get() * 100.0).round() as u32))
+        .font_family(FONT_MONO)
+        .tabular_nums()
+        .text_size(px(TYPE_MICRO))
+        .text_color(color(Token::Ink2));
+    view()
+        .test_id("system-zoom-bar")
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .px(px(10.0))
+        .py(px(5.0))
+        .bg(color(Token::BgSunk))
+        .border_b_1()
+        .border_color(color(Token::Rule))
+        .child(
+            text("Hover any node to trace dependencies")
+                .font_family(FONT_TEXT)
+                .text_size(px(TYPE_MICRO))
+                .text_color(color(Token::Ink3)),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .child(button_with(
+                    app,
+                    "−",
+                    ButtonKind::Quiet,
+                    opts,
+                    "btn-zoom-out",
+                    move || zoom.update(|z| *z = (*z - 0.15).clamp(0.65, 1.6)),
+                ))
+                .child(view().min_w(px(42.0)).items_center().child(label))
+                .child(button_with(
+                    app,
+                    "+",
+                    ButtonKind::Quiet,
+                    opts,
+                    "btn-zoom-in",
+                    move || zoom.update(|z| *z = (*z + 0.15).clamp(0.65, 1.6)),
+                ))
+                .child(button_with(
+                    app,
+                    "Fit",
+                    ButtonKind::Quiet,
+                    opts,
+                    "btn-zoom-reset",
+                    move || zoom.set(1.0),
+                )),
+        )
         .into_element()
 }
 
@@ -71,6 +154,7 @@ fn drawn(
     room: f32,
     host: Host,
     marks: Option<&Marks>,
+    hovered: Signal<Option<Pick>>,
 ) -> AnyElement {
     let (w, h) = (layout.width.max(1.0), layout.height.max(1.0));
     let spoken = format!(
@@ -79,7 +163,7 @@ fn drawn(
         scene.cards.len(),
         scene.edges.len()
     );
-    let (boxes, handles) = hit_boxes(app, &layout, &scene, host, marks);
+    let (boxes, handles) = hit_boxes(app, &layout, &scene, host, marks, hovered);
     reveal_pick(app, host, handles);
     let paint_layout = layout.clone();
     let paint_scene = scene.clone();
@@ -91,7 +175,14 @@ fn drawn(
             canvas(move || {
                 let state = host.state(app);
                 let marks = host.marks();
-                paint(&paint_layout, &paint_scene, &state, marks.as_ref())
+                let hover = hovered.get();
+                paint(
+                    &paint_layout,
+                    &paint_scene,
+                    &state,
+                    marks.as_ref(),
+                    hover.as_ref(),
+                )
             })
             .absolute()
             .top(px(0.0))
@@ -147,16 +238,21 @@ pub(super) fn bounds(r: Rect) -> Bounds<Points> {
     nsh_core::prelude::bounds(point(px(r.x), px(r.y)), size(px(r.w), px(r.h)))
 }
 
-/// What the pick and the filter light: every card and edge, unless something is picked (its
-/// neighbourhood) or a filter is typed (its matches).
+/// What the pick, hover and filter light: every card and edge, unless something is picked or
+/// hovered (its neighbourhood) or a filter is typed (its matches).
 struct Lit<'a> {
     scene: &'a Scene,
     state: &'a State,
+    hovered: Option<&'a Pick>,
     /// A task's marks: what they leave unmarked is dimmed.
     marks: Option<&'a Marks>,
 }
 
-impl Lit<'_> {
+impl<'a> Lit<'a> {
+    fn focus(&self) -> Option<&'a Pick> {
+        self.state.picked.as_ref().or(self.hovered)
+    }
+
     fn marked(&self, node: &Node) -> bool {
         self.marks
             .is_none_or(|marks| marked::of(marks, node).is_some())
@@ -166,7 +262,7 @@ impl Lit<'_> {
         if !passes(self.scene, card, &self.state.filter) || !self.marked(&card.node) {
             return false;
         }
-        match &self.state.picked {
+        match self.focus() {
             Some(Pick::Node(node)) => {
                 node == &card.node
                     || self.scene.edges.iter().any(|e| {
@@ -191,7 +287,7 @@ impl Lit<'_> {
         if !matched(from) || !matched(to) || (self.marks.is_some() && edge.change.is_empty()) {
             return false;
         }
-        match &self.state.picked {
+        match self.focus() {
             Some(Pick::Node(node)) => node == from || node == to,
             Some(Pick::Edge(a, b)) => a == from && b == to,
             None => true,
@@ -199,19 +295,36 @@ impl Lit<'_> {
     }
 
     fn picked_edge(&self, from: &Node, to: &Node) -> bool {
-        matches!(&self.state.picked, Some(Pick::Edge(a, b)) if a == from && b == to)
+        matches!(self.focus(), Some(Pick::Edge(a, b)) if a == from && b == to)
     }
 }
 
-const DIM: f32 = 0.28;
+const DIM: f32 = 0.24;
 
-fn paint(layout: &Layout, scene: &Scene, state: &State, marks: Option<&Marks>) -> Painter {
+fn paint(
+    layout: &Layout,
+    scene: &Scene,
+    state: &State,
+    marks: Option<&Marks>,
+    hovered: Option<&Pick>,
+) -> Painter {
     let lit = Lit {
         scene,
         state,
+        hovered,
         marks,
     };
-    let mut p = Painter::new();
+    let mut p = Painter::new().fill_color(ink(Token::Rule).opacity(0.6));
+    let step = 24.0;
+    let mut gy = step / 2.0;
+    while gy < layout.height {
+        let mut gx = step / 2.0;
+        while gx < layout.width {
+            p = p.fill_rect(gx, gy, 1.5, 1.5);
+            gx += step;
+        }
+        gy += step;
+    }
     for caption in &layout.captions {
         if let Some(y) = caption.rule {
             p = p
@@ -246,7 +359,7 @@ fn paint(layout: &Layout, scene: &Scene, state: &State, marks: Option<&Marks>) -
         // In a task's Impact the stroke says what the change did, picked or not: an unchanged
         // edge stays dimmed and a changed one keeps the change colour; a halo marks the pick.
         let on = lit.edge(edge);
-        let strong = state.picked.is_some() && on;
+        let strong = lit.focus().is_some() && on;
         let base = 1.1 + 2.4 * (1.0 + edge.count as f32).log10() / (1.0 + most).log10();
         let (stroke, width, dash): (Hsla, f32, &[Points]) = match edge.kind {
             EdgeKind::Declared | EdgeKind::Module => (ink(Token::Ink3), base, &[]),
@@ -334,11 +447,21 @@ fn paint(layout: &Layout, scene: &Scene, state: &State, marks: Option<&Marks>) -
             continue;
         };
         let picked = state.picked == Some(Pick::Node(card.node.clone()));
+        let card_hovered = matches!(hovered, Some(Pick::Node(node)) if node == &card.node);
         // A task's pick may be an untouched card; it is shown whole all the same.
         let shown = lit.card(card) || (picked && marks.is_some());
         p = p.global_alpha(if shown { 1.0 } else { DIM });
         let mark = marks.map(|marks| marked::of(marks, &card.node).copied());
-        p = paint_card(p, card, placed.rect, &view, scene, picked, mark);
+        p = paint_card(
+            p,
+            card,
+            placed.rect,
+            &view,
+            scene,
+            picked,
+            card_hovered,
+            mark,
+        );
     }
     p.global_alpha(1.0)
 }
@@ -412,6 +535,7 @@ fn hit_boxes(
     scene: &Scene,
     host: Host,
     marks: Option<&Marks>,
+    hovered: Signal<Option<Pick>>,
 ) -> (Vec<AnyElement>, Vec<(Node, ElementRef)>) {
     let mut boxes = Vec::new();
     let mut handles = Vec::new();
@@ -442,6 +566,7 @@ fn hit_boxes(
             6.0,
             host,
             Some(handle),
+            hovered,
         ));
     }
     for route in &layout.routes {
@@ -479,11 +604,13 @@ fn hit_boxes(
             9.0,
             host,
             None,
+            hovered,
         ));
     }
     (boxes, handles)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn hit(
     app: AppState,
     area: Rect,
@@ -495,8 +622,11 @@ fn hit(
     host: Host,
     // A card's, so a pick made elsewhere can bring it into view.
     handle: Option<ElementRef>,
+    hovered: Signal<Option<Pick>>,
 ) -> AnyElement {
     let desktop = app.form == Form::Desktop;
+    let enter_pick = pick.clone();
+    let leave_pick = pick.clone();
     let v = view();
     let v = match handle {
         Some(handle) => v.element_ref(&handle),
@@ -513,6 +643,16 @@ fn hit(
         .role(AccessibilityRole::Button)
         .label(spoken.clone())
         .on_press(move || host.pick(app, pick.clone()))
+        .when(desktop, |v| {
+            v.on_mouse_enter(move |_: &MouseEvent| hovered.set(Some(enter_pick.clone())))
+                .on_mouse_leave(move |_: &MouseEvent| {
+                    hovered.update(|now| {
+                        if now.as_ref() == Some(&leave_pick) {
+                            *now = None;
+                        }
+                    });
+                })
+        })
         .focus_visible(|s| {
             s.outline(px(2.0))
                 .outline_color(color(Token::Focus))
@@ -523,18 +663,5 @@ fn hit(
 }
 
 pub(super) fn tip(words: SharedString) -> AnyElement {
-    view()
-        .px(px(8.0))
-        .py(px(4.0))
-        .rounded(px(6.0))
-        .bg(color(Token::Surface))
-        .border_1()
-        .border_color(color(Token::Rule2))
-        .child(
-            text(words)
-                .font_family(FONT_TEXT)
-                .text_size(px(11.5))
-                .text_color(color(Token::Ink)),
-        )
-        .into_element()
+    crate::ui::chart::tip(words)
 }

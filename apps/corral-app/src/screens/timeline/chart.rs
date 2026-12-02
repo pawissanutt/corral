@@ -7,7 +7,7 @@
 //! Metrics are `css/app.css` "timeline" and the mockup's `timeline()` and `burnup()` drawing code;
 //! the four hatches are its `#hatch*` patterns in `js/ui.js`.
 
-use std::f32::consts::{SQRT_2, TAU};
+use std::f32::consts::TAU;
 
 use nsh_core::canvas::CanvasTextAlign;
 use nsh_core::prelude::*;
@@ -17,15 +17,15 @@ use std::rc::Rc;
 use super::shown::Shown;
 use super::{edges, guide, headers};
 use crate::model::Live;
-use crate::model::timeline::{self, Burnup, BurnupSeries, Kind, LaneView, Layout, Scale};
+use crate::model::timeline::{self, Kind, LaneView, Layout, Scale};
 use crate::model::{Form, Hue};
 use crate::state::AppState;
-use crate::ui::chart::{grid, ink, mono_font, now, text_font, tip};
+use crate::ui::chart::{ink, mono_font, now, text_font, tip};
 use crate::ui::kit::marks::{hue_fill, hue_ink};
 use crate::ui::tokens::{Token, color};
 
 /// A segment bar's height.
-pub(super) const BAR: f32 = 12.0;
+pub(super) const BAR: f32 = 14.0;
 /// An action dot: the box the mockup centres it in, and its radius.
 pub(super) const DOT: f32 = 10.0;
 const DOT_RADIUS: f32 = 4.5;
@@ -49,17 +49,9 @@ const AXIS_ADVANCE: f32 = 6.4;
 pub(super) const LABEL_GAP: f32 = 8.0;
 /// Room under the last lane for the now caption.
 const FOOT: f32 = 18.0;
-/// The legend swatch (`.legend i`).
+/// The legend swatch (`18 x 8 pt`, 2.5 pt corners), drawn as the chart draws its bars.
 const SWATCH_WIDTH: f32 = 18.0;
 const SWATCH_HEIGHT: f32 = 8.0;
-/// The burn-up's height (the mockup's 404×150 desktop, 354×140 phone).
-const BURNUP_HEIGHT: f32 = 150.0;
-const BURNUP_HEIGHT_PHONE: f32 = 140.0;
-/// The mockup mixes the corral colour 55 % with ink-3 for review; ink-3 laid over the corral
-/// colour at 45 % is that blend.
-const REVIEW_MIX: f32 = 0.45;
-/// The idle hatch's lines are ink-4 at 55 %.
-const IDLE_ALPHA: f32 = 0.55;
 
 /// The lanes chart: hour ticks and grid, the owner and automatic action lanes, one lane per task
 /// or run with its segments drawn by kind (solid run, gate, review, land; hatched idle and
@@ -128,7 +120,7 @@ fn drawn_lanes(app: AppState, layout: &Layout, input: guide::Input) -> AnyElemen
         .into_element()
 }
 
-/// The legend's sample of a kind (18 by 8 pt, 2 pt corners), drawn as the chart draws its bars.
+/// The legend's sample of a kind (18 by 8 pt, 2.5 pt corners), drawn as the chart draws its bars.
 /// Hidden from screen readers: the label beside it names the kind.
 pub fn swatch(kind: Kind) -> AnyElement {
     canvas(move || {
@@ -136,7 +128,7 @@ pub fn swatch(kind: Kind) -> AnyElement {
             Painter::new(),
             kind,
             Rect::new(0.0, 0.0, SWATCH_WIDTH, SWATCH_HEIGHT),
-            2.0,
+            2.5,
         )
     })
     .w(px(SWATCH_WIDTH))
@@ -144,36 +136,6 @@ pub fn swatch(kind: Kind) -> AnyElement {
     .flex_shrink_0()
     .accessibility_elements_hidden(true)
     .into_element()
-}
-
-/// The goal burn-up (R23): the round grid, scope dashed in ink-3, landed solid in ink, the two end
-/// labels and the first and last day. Its container's width, 150 pt high (140 on the phone);
-/// screen readers hear the model's summary.
-pub fn burnup(app: AppState, series: BurnupSeries) -> AnyElement {
-    let height = if app.form == Form::Phone {
-        BURNUP_HEIGHT_PHONE
-    } else {
-        BURNUP_HEIGHT
-    };
-    let width = signal(0.0_f32);
-    view()
-        .w_full()
-        .mt(px(6.0))
-        .on_layout(move |frame: &Bounds<Points>| width.set(frame.size.width.0))
-        .child(dynamic(move || {
-            let room = width.get();
-            (room > 0.0).then(|| {
-                let chart = timeline::burnup(&series, room, height);
-                let spoken = chart.accessible_label.clone();
-                canvas(move || paint_burnup(&chart))
-                    .w(px(room))
-                    .h(px(height))
-                    .role(AccessibilityRole::Image)
-                    .label(spoken)
-                    .into_element()
-            })
-        }))
-        .into_element()
 }
 
 #[derive(Clone, Copy)]
@@ -213,10 +175,9 @@ fn segment_rect(top: f32, segment: &timeline::PlacedSegment) -> Rect {
     Rect::new(segment.x, top, segment.width, BAR)
 }
 
-/// One bar in the look of its kind: solid for run, gate, review (the mixed corral) and land;
-/// hatched for idle (faint lines, no ground) and blocked (lines in the state colour on its quiet
-/// ground, leaning the other way); outlined on its quiet ground for awaiting acceptance; a cross
-/// for dropped and a ring for reopened, centred on the instant.
+/// One pill/mark in the look of its kind: solid pills for run, gate and land; soft fill + solid
+/// border for review and awaiting acceptance; dashed semantic border for blocked/waiting on you;
+/// quiet horizontal connector for idle; cross/ring instants centered on the mark.
 fn bar(p: Painter, kind: Kind, area: Rect, radius: f32) -> Painter {
     let hue = kind.hue();
     let (cx, cy) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
@@ -238,35 +199,30 @@ fn bar(p: Painter, kind: Kind, area: Rect, radius: f32) -> Painter {
             .begin_path()
             .arc(cx, cy, r, 0.0, TAU)
             .stroke(),
-        Kind::Review => solid(p, area, radius, now(hue_ink(hue)))
-            .global_alpha(REVIEW_MIX)
-            .fill_color(ink(Token::Ink3))
-            .fill()
-            .global_alpha(1.0),
-        Kind::Idle => hatch(
-            p,
-            area,
-            radius,
-            Stripes {
-                ground: None,
-                line: ink(Token::Ink4).opacity(IDLE_ALPHA),
-                width: 1.4,
-                pitch: 6.0,
-                rising: true,
-            },
-        ),
-        Kind::Ask => hatch(
-            p,
-            area,
-            radius,
-            Stripes {
-                ground: Some(now(hue_fill(hue))),
-                line: now(hue_ink(hue)),
-                width: 1.4,
-                pitch: 6.0,
-                rising: false,
-            },
-        ),
+        Kind::Review => solid(p, area, radius, now(hue_fill(Hue::Corral)))
+            .stroke_color(now(hue_ink(Hue::Corral)))
+            .line_width(1.4)
+            .begin_path()
+            .round_rect(area.bounds(), px(radius))
+            .stroke(),
+        Kind::Idle => {
+            let line_h = 3.0_f32.min(area.h);
+            let line_rect = Rect::new(
+                area.x,
+                area.y + (area.h - line_h) / 2.0,
+                area.w.max(2.0),
+                line_h,
+            );
+            solid(p, line_rect, line_h / 2.0, ink(Token::Rule2))
+        }
+        Kind::Ask => solid(p, area, radius, now(hue_fill(hue)))
+            .stroke_color(now(hue_ink(hue)))
+            .line_width(1.4)
+            .line_dash(&[px(4.0), px(2.5)])
+            .begin_path()
+            .round_rect(area.bounds(), px(radius))
+            .stroke()
+            .line_dash(&[]),
         Kind::Held => solid(p, area, radius, now(hue_fill(hue)))
             .stroke_color(now(hue_ink(hue)))
             .line_width(1.2)
@@ -281,46 +237,6 @@ fn solid(p: Painter, area: Rect, radius: f32, fill: Hsla) -> Painter {
         .begin_path()
         .round_rect(area.bounds(), px(radius))
         .fill()
-}
-
-/// A hatch: diagonal lines `pitch` apart across the box, over an optional ground.
-struct Stripes {
-    ground: Option<Hsla>,
-    line: Hsla,
-    width: f32,
-    pitch: f32,
-    /// `/` (the mockup's 45° patterns) rather than `\` (its -45° waiting pattern).
-    rising: bool,
-}
-
-fn hatch(p: Painter, area: Rect, radius: f32, stripes: Stripes) -> Painter {
-    let Rect { x, y, w, h } = area;
-    let mut p = p
-        .save()
-        .begin_path()
-        .round_rect(area.bounds(), px(radius))
-        .clip();
-    if let Some(ground) = stripes.ground {
-        p = p.fill_color(ground).fill_rect(x, y, w, h);
-    }
-    p = p
-        .stroke_color(stripes.line)
-        .line_width(stripes.width)
-        .begin_path();
-    // The stripes keep to one grid over the whole canvas, as an SVG pattern in user space does,
-    // so the hatch of neighbouring bars lines up.
-    let step = stripes.pitch * SQRT_2;
-    let offset = if stripes.rising { y + h } else { -y };
-    let mut c = ((x - h + offset) / step).floor() * step - offset;
-    while c <= x + w {
-        p = if stripes.rising {
-            p.move_to(c, y + h).line_to(c + h, y)
-        } else {
-            p.move_to(c, y).line_to(c + h, y + h)
-        };
-        c += step;
-    }
-    p.stroke().restore()
 }
 
 /// A lane's mono id in ink-3 and its title in ink: beside each other in the desktop's label
@@ -430,7 +346,17 @@ fn paint_lanes(layout: &Layout, phone: bool) -> Painter {
     let quiet = ink(Token::Ink3);
     let foot = layout.height - FOOT;
 
-    let mut p = Painter::new()
+    let mut p = Painter::new();
+    for pair in layout.ticks.chunks_exact(2) {
+        let w = (pair[1].x - pair[0].x).max(0.0);
+        p = p.fill_color(ink(Token::BgSunk).opacity(0.45)).fill_rect(
+            pair[0].x,
+            layout.top - 6.0,
+            w,
+            foot - (layout.top - 6.0),
+        );
+    }
+    p = p
         .stroke_color(ink(Token::Rule))
         .line_width(1.0)
         .begin_path();
@@ -518,25 +444,36 @@ fn paint_lanes(layout: &Layout, phone: bool) -> Painter {
                 .fill_text(&words, x, top + BAR - 2.0);
         }
         for segment in &lane.segments {
-            p = bar(p, segment.kind, segment_rect(top, segment), 2.0);
+            p = bar(p, segment.kind, segment_rect(top, segment), 4.5);
         }
     }
     p = edges::paint(p, layout, phone);
 
-    let strong = ink(Token::Ink);
     let Some(current) = &layout.now else {
         return p;
     };
-    p.stroke_color(strong)
-        .line_width(1.2)
+    let accent = ink(Token::AccentInk);
+    let badge_w = (current.label.chars().count() as f32 * AXIS_ADVANCE + 10.0).max(28.0);
+    let badge_x = (current.x - badge_w / 2.0)
+        .max(layout.label_width)
+        .min((layout.width - badge_w).max(layout.label_width));
+    p.stroke_color(accent)
+        .line_width(1.5)
         .begin_path()
         .move_to(current.x, layout.top - 4.0)
         .line_to(current.x, foot)
         .stroke()
+        .fill_color(accent)
+        .begin_path()
+        .round_rect(
+            Rect::new(badge_x, foot + 1.0, badge_w, 15.0).bounds(),
+            px(4.0),
+        )
+        .fill()
         .font(&axis)
-        .fill_color(strong)
-        .text_align(CanvasTextAlign::End)
-        .fill_text(&current.label, current.x - 2.0, foot + 12.0)
+        .fill_color(ink(Token::BtnInk))
+        .text_align(CanvasTextAlign::Center)
+        .fill_text(&current.label, badge_x + badge_w / 2.0, foot + 12.0)
 }
 
 /// Where a lane's last drawn bar ends, if it has one.
@@ -747,53 +684,4 @@ pub(super) fn hit(form: Form, area: Rect, spoken: &str, pressed: Option<Pressed>
                 .on_press(move |event: &PressEvent| press_at(app, (&lane, &live), reads, event))
         })
         .into_element()
-}
-
-fn polyline(p: Painter, points: &[timeline::Point]) -> Painter {
-    points
-        .iter()
-        .enumerate()
-        .fold(p.begin_path(), |p, (i, at)| {
-            if i == 0 {
-                p.move_to(at.x, at.y)
-            } else {
-                p.line_to(at.x, at.y)
-            }
-        })
-        .stroke()
-}
-
-fn paint_burnup(chart: &Burnup) -> Painter {
-    let axis = mono_font(10.5);
-    let quiet = ink(Token::Ink3);
-    let [first_day, last_day] = &chart.axis_labels;
-    let left = first_day.1;
-    let right = last_day.1;
-    let lines: Vec<(String, f32)> = chart
-        .grid
-        .iter()
-        .map(|&(value, y)| (value.to_string(), y))
-        .collect();
-    let mut p = grid(Painter::new(), left, right, &lines);
-    p = p
-        .stroke_color(quiet)
-        .line_width(1.4)
-        .line_dash(&[px(4.0), px(3.0)]);
-    p = polyline(p, &chart.scope);
-    p = p
-        .line_dash(&[])
-        .stroke_color(ink(Token::Ink))
-        .line_width(1.8);
-    p = polyline(p, &chart.landed);
-    p = p
-        .font(&axis)
-        .fill_color(quiet)
-        .text_align(CanvasTextAlign::End);
-    for (words, x, y) in &chart.series_labels {
-        p = p.fill_text(words, *x, *y);
-    }
-    p.text_align(CanvasTextAlign::Start)
-        .fill_text(&first_day.0, first_day.1, first_day.2)
-        .text_align(CanvasTextAlign::End)
-        .fill_text(&last_day.0, last_day.1, last_day.2)
 }

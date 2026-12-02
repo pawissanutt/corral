@@ -125,9 +125,12 @@ fn facts(view: &HostView, kind: Kind) -> Option<Facts> {
     })
 }
 
-/// A gauge `share` full: the series colour, held once nearly full.
+/// A gauge `share` full with 3-tier semantic severity and 80%/90% threshold ticks.
 fn gauge(share: f32, stale: bool) -> AnyElement {
-    let fill = if share >= 0.9 {
+    let clamped = share.clamp(0.0, 1.0);
+    let fill = if clamped >= 0.90 {
+        Token::Fail
+    } else if clamped >= 0.75 {
         Token::Held
     } else {
         Token::Worker
@@ -135,9 +138,12 @@ fn gauge(share: f32, stale: bool) -> AnyElement {
     view()
         .relative()
         .w_full()
-        .h(px(6.0))
-        .rounded(px(3.0))
-        .bg(color(Token::Rule))
+        .h(px(8.0))
+        .rounded(px(4.0))
+        .bg(color(Token::BgSunk))
+        .border_1()
+        .border_color(color(Token::Rule))
+        .overflow_hidden()
         .accessibility_elements_hidden(true)
         .child(
             view()
@@ -145,19 +151,42 @@ fn gauge(share: f32, stale: bool) -> AnyElement {
                 .left(px(0.0))
                 .top(px(0.0))
                 .bottom(px(0.0))
-                .w(relative(share.clamp(0.0, 1.0)))
+                .w(relative(clamped))
                 .rounded(px(3.0))
                 .opacity(if stale { 0.45_f32 } else { 1.0_f32 })
                 .bg(color(fill)),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(relative(0.80))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .w(px(1.0))
+                .bg(color(Token::Rule2).opacity(0.65)),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(relative(0.90))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .w(px(1.0))
+                .bg(color(Token::Rule2).opacity(0.8)),
         )
         .into_element()
 }
 
 /// One figure's card on the desktop and the phone.
-fn card(app: AppState, data: Memo<HostView>, kind: Kind) -> AnyElement {
+fn card(
+    app: AppState,
+    data: Memo<HostView>,
+    kind: Kind,
+    shared_hover: Signal<Option<usize>>,
+) -> AnyElement {
     let phone = app.form == Form::Phone;
     let shown = computed(move || data.with(|v| facts(v, kind)));
-    let reading = chart::Reading::new();
+    let reading = chart::Reading::new(shared_hover);
     let words = dynamic(move || {
         let facts = shown.get()?;
         Some(untracked(|| card_words(app, kind, &facts)))
@@ -258,6 +287,7 @@ fn card_words(app: AppState, kind: Kind, facts: &Facts) -> AnyElement {
 }
 
 fn cards(app: AppState, data: Memo<HostView>) -> AnyElement {
+    let shared_hover = signal(None::<usize>);
     view()
         .flex_row()
         .flex_wrap()
@@ -266,7 +296,7 @@ fn cards(app: AppState, data: Memo<HostView>) -> AnyElement {
         .children(
             Kind::ALL
                 .into_iter()
-                .map(|kind| card(app, data, kind))
+                .map(|kind| card(app, data, kind, shared_hover))
                 .collect::<Vec<_>>(),
         )
         .into_element()

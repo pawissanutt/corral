@@ -502,9 +502,22 @@ fn rows(by: UsageBy, summary: &UsageSummary, feed: &Feed) -> Vec<GroupRow> {
                 .then(a.key.cmp(&b.key))
         }),
     }
+    let weights: Vec<f64> = {
+        let token_sum: u64 = ordered.iter().map(|g| g.total.input + g.total.output).sum();
+        if token_sum > 0 {
+            ordered
+                .iter()
+                .map(|g| (g.total.input + g.total.output) as f64)
+                .collect()
+        } else {
+            ordered.iter().map(|g| g.total.requests as f64).collect()
+        }
+    };
+    let total_weight: f64 = weights.iter().sum();
     ordered
         .into_iter()
-        .map(|group| {
+        .zip(weights)
+        .map(|(group, weight)| {
             let (key, named, detail) = match &group.key {
                 Some(key) => {
                     let (words, detail) = key_words(by, key, feed);
@@ -513,7 +526,14 @@ fn rows(by: UsageBy, summary: &UsageSummary, feed: &Feed) -> Vec<GroupRow> {
                 None => (missing(by).to_owned(), false, None),
             };
             let id = format!("usage-row-{}", group.key.as_deref().unwrap_or("none"));
-            group_row(id, key, named, detail, group)
+            let share = if total_weight > 0.0 {
+                (weight / total_weight).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            let mut row = group_row(id, key, named, detail, group);
+            row.share = share;
+            row
         })
         .collect()
 }
@@ -540,6 +560,7 @@ fn group_row(
         key,
         named,
         detail,
+        share: 0.0,
         covered,
         runs_missing,
         reasons,
@@ -622,6 +643,10 @@ fn day_strip(days: Days, series: &UsageSeries) -> DayStrip {
                     used(summary) as f32 / peak as f32
                 },
                 tokens: used(summary),
+                input: total.input,
+                output: total.output,
+                requests: total.requests,
+                estimate_usd: total.estimate_usd.unwrap_or(0.0).max(0.0),
                 tick: day.strftime("%-d %b").to_string(),
                 hint,
             }

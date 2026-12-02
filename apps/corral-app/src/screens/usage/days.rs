@@ -20,8 +20,9 @@ use crate::model::chart::{bar_width, compact, labelled, scale};
 use crate::model::usage::{DayBar, DayStrip};
 use crate::state::AppState;
 use crate::ui::chart::{AXIS_ADVANCE, AXIS_SIZE, PICKED, SERIES, grid, gutter, ink, mono_font};
+use crate::ui::kit::button::seg;
 use crate::ui::kit::text::h3;
-use crate::ui::tokens::{FONT_TEXT, RADIUS_MD, RADIUS_XS, Token, color};
+use crate::ui::tokens::{FONT_TEXT, RADIUS_MD, RADIUS_XS, TYPE_MICRO, Token, color};
 
 /// The canvas's height on desktop and web, and on the phone.
 const HEIGHT: f32 = 180.0;
@@ -40,14 +41,30 @@ const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█
 /// From this many Cells a day, its last Cell is a gap, so neighbouring days read apart.
 const GAPPED_DAY: usize = 3;
 
-/// What the chart keeps while the page's figures update under it: its measured width and the
-/// day pointed at and picked, so a live update neither blanks the plot for a frame nor drops
-/// the day being read. Made once per page.
+/// Which metric the daily bar chart plots on graphical forms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum DayMetric {
+    #[default]
+    Tokens,
+    EstCost,
+    Requests,
+}
+
+const METRICS: [(DayMetric, &str); 3] = [
+    (DayMetric::Tokens, "Tokens"),
+    (DayMetric::EstCost, "Est. cost"),
+    (DayMetric::Requests, "Requests"),
+];
+
+/// What the chart keeps while the page's figures update under it: its measured width, selected
+/// metric, and the day pointed at and picked, so a live update neither blanks the plot for a frame
+/// nor drops the day being read. Made once per page.
 #[derive(Clone, Copy)]
 pub(super) struct Reading {
     width: Signal<f32>,
     hovered: Signal<Option<usize>>,
     picked: Signal<Option<usize>>,
+    metric: Signal<DayMetric>,
 }
 
 impl Reading {
@@ -56,26 +73,87 @@ impl Reading {
             width: signal(0.0),
             hovered: signal(None),
             picked: signal(None),
+            metric: signal(DayMetric::Tokens),
         }
     }
 }
 
 /// The strip in `room` terminal Cells (unused on desktop and the phone, which measure).
 pub(super) fn strip(app: AppState, strip: &DayStrip, room: usize, reading: Reading) -> AnyElement {
-    let drawn = match app.form {
-        Form::Terminal => view()
-            .accessible(true)
-            .role(AccessibilityRole::Image)
-            .label(strip.spoken.clone())
-            .child(cells(strip, room))
-            .into_element(),
-        Form::Desktop | Form::Phone => graphic(app, strip, reading),
-    };
+    if app.form == Form::Terminal {
+        return view()
+            .test_id("usage-days")
+            .child(h3(app, strip.title, Some(strip.note.clone())))
+            .child(
+                view()
+                    .accessible(true)
+                    .role(AccessibilityRole::Image)
+                    .label(strip.spoken.clone())
+                    .child(cells(strip, room)),
+            )
+            .into_element();
+    }
+    let header = view()
+        .flex_row()
+        .flex_wrap()
+        .items_end()
+        .justify_between()
+        .gap(px(8.0))
+        .child(h3(app, strip.title, Some(strip.note.clone())))
+        .child(seg(
+            app,
+            &METRICS,
+            move || reading.metric.get(),
+            move |metric| reading.metric.set(metric),
+            "seg-usage-metric",
+        ));
     view()
         .test_id("usage-days")
-        .child(h3(app, strip.title, Some(strip.note.clone())))
-        .child(drawn)
+        .gap(px(6.0))
+        .child(header)
+        .child(graphic(app, strip, reading))
         .into_element()
+}
+
+fn format_axis(value: u64, metric: DayMetric) -> String {
+    match metric {
+        DayMetric::EstCost => {
+            let dollars = value as f64 / 100.0;
+            if value == 0 {
+                "$0".to_owned()
+            } else if dollars >= 1000.0 {
+                format!("${:.1}K", dollars / 1000.0)
+            } else if value.is_multiple_of(100) {
+                format!("${}", value / 100)
+            } else {
+                format!("${dollars:.2}")
+            }
+        }
+        DayMetric::Tokens | DayMetric::Requests => compact(value),
+    }
+}
+
+fn day_value(day: &DayBar, metric: DayMetric) -> u64 {
+    match metric {
+        DayMetric::Tokens => day.tokens,
+        DayMetric::EstCost => (day.estimate_usd * 100.0).round() as u64,
+        DayMetric::Requests => day.requests,
+    }
+}
+
+fn metric_peak(bars: &[DayBar], metric: DayMetric) -> u64 {
+    bars.iter()
+        .map(|bar| day_value(bar, metric))
+        .max()
+        .unwrap_or(0)
+}
+
+fn metric_avg(bars: &[DayBar], metric: DayMetric) -> f32 {
+    if bars.is_empty() {
+        return 0.0;
+    }
+    let sum: f64 = bars.iter().map(|bar| day_value(bar, metric) as f64).sum();
+    (sum / bars.len() as f64) as f32
 }
 
 /// Where the plot and its labels fall at one width.
@@ -91,14 +169,19 @@ struct Geometry {
     tick_width: f32,
 }
 
+#[allow(dead_code)]
 fn geometry(bars: &[DayBar], peak: u64, room: f32, height: f32) -> Geometry {
+    geometry_for(bars, peak, room, height, DayMetric::Tokens)
+}
+
+fn geometry_for(bars: &[DayBar], peak: u64, room: f32, height: f32, metric: DayMetric) -> Geometry {
     let scale = scale(peak, LINES);
     let base = (height - FOOT).round();
     let y = |value: u64| base - value as f32 / scale.top as f32 * (base - TOP);
     let lines: Vec<(String, f32)> = scale
         .ticks
         .iter()
-        .map(|&value| (compact(value), y(value)))
+        .map(|&value| (format_axis(value, metric), y(value)))
         .collect();
     let left = gutter(lines.iter().map(|(label, _)| label.as_str()));
     let right = (room - 2.0).max(left + 1.0);
@@ -155,12 +238,12 @@ fn label_x(g: &Geometry, index: usize) -> f32 {
         .min(g.right - half)
 }
 
-/// The plot with the day read now (`at`) banded and its bar and label in the picked colour.
-fn paint(g: &Geometry, bars: &[DayBar], at: Option<usize>) -> Painter {
+/// The plot with the day read now (`at`) banded, stacked or single metric bars, and period avg.
+fn paint(g: &Geometry, bars: &[DayBar], at: Option<usize>, metric: DayMetric) -> Painter {
     let mut p = Painter::new();
     if let Some(at) = at.filter(|&at| at < bars.len()) {
         p = p
-            .fill_color(ink(Token::Hover))
+            .fill_color(ink(Token::AccentBg))
             .begin_path()
             .round_rect(
                 rect(g.left + at as f32 * g.slot, TOP, g.slot, g.base - TOP),
@@ -169,21 +252,67 @@ fn paint(g: &Geometry, bars: &[DayBar], at: Option<usize>) -> Painter {
             .fill();
     }
     p = grid(p, g.left, g.right, &g.lines);
+    let radius = (g.bar / 2.0).min(2.5);
     for (index, day) in bars.iter().enumerate() {
-        if day.tokens == 0 {
+        let value = day_value(day, metric);
+        if value == 0 {
             continue;
         }
-        let height = (day.tokens as f32 / g.top_value as f32 * (g.base - TOP)).max(1.0);
+        let height = (value as f32 / g.top_value.max(1) as f32 * (g.base - TOP)).max(2.0);
         let x = g.left + index as f32 * g.slot + (g.slot - g.bar) / 2.0;
-        let fill = if at == Some(index) { PICKED } else { SERIES };
+        let top_y = g.base - height;
+        let picked = at == Some(index);
+        if metric == DayMetric::Tokens && day.input + day.output > 0 {
+            let split = day.input as f32 / (day.input + day.output) as f32;
+            let in_h = (height * split).round().clamp(1.0, height);
+            let out_h = (height - in_h).max(0.0);
+            let in_hue = if picked { PICKED } else { SERIES };
+            let out_hue = if picked { Token::Focus } else { Token::Corral };
+            p = p
+                .save()
+                .begin_path()
+                .round_rect(rect(x, top_y, g.bar, height), px(radius))
+                .clip()
+                .fill_color(ink(in_hue))
+                .fill_rect(x, g.base - in_h, g.bar, in_h);
+            if out_h > 0.5 {
+                p = p.fill_color(ink(out_hue)).fill_rect(x, top_y, g.bar, out_h);
+            }
+            p = p.restore();
+        } else {
+            let fill = if picked {
+                PICKED
+            } else {
+                match metric {
+                    DayMetric::Tokens => SERIES,
+                    DayMetric::EstCost => Token::Ok,
+                    DayMetric::Requests => Token::Corral,
+                }
+            };
+            p = p
+                .fill_color(ink(fill))
+                .begin_path()
+                .round_rect(rect(x, top_y, g.bar, height), px(radius))
+                .fill();
+        }
+    }
+    let avg = metric_avg(bars, metric);
+    if avg > 0.0 && g.top_value > 0 {
+        let avg_y = (g.base - avg / g.top_value as f32 * (g.base - TOP)).clamp(TOP + 8.0, g.base);
+        let y = avg_y.round() + 0.5;
         p = p
-            .fill_color(ink(fill))
+            .stroke_color(ink(Token::Ink3).opacity(0.6))
+            .line_width(1.0)
+            .line_dash(&[px(4.0), px(3.0)])
             .begin_path()
-            .round_rect(
-                rect(x, g.base - height, g.bar, height),
-                px((g.bar / 2.0).min(2.0)),
-            )
-            .fill();
+            .move_to(g.left, y)
+            .line_to(g.right, y)
+            .stroke()
+            .line_dash(&[])
+            .font(&mono_font(AXIS_SIZE))
+            .fill_color(ink(Token::Ink3))
+            .text_align(CanvasTextAlign::End)
+            .fill_text("avg", g.right - 2.0, avg_y - 3.0);
     }
     let centre = |index: usize| label_x(g, index);
     p = p
@@ -213,6 +342,47 @@ fn paint(g: &Geometry, bars: &[DayBar], at: Option<usize>) -> Painter {
     p
 }
 
+fn legend_dot(token: Token, label: &'static str) -> AnyElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(5.0))
+        .child(view().size(px(7.0)).rounded_full().bg(color(token)))
+        .child(
+            text(label)
+                .font_family(FONT_TEXT)
+                .text_size(px(TYPE_MICRO))
+                .text_color(color(Token::Ink3)),
+        )
+        .into_element()
+}
+
+fn chart_legend(metric: DayMetric) -> AnyElement {
+    let items: Vec<AnyElement> = match metric {
+        DayMetric::Tokens => vec![
+            legend_dot(SERIES, "Input"),
+            legend_dot(Token::Corral, "Output"),
+            legend_dot(Token::Ink3, "Avg"),
+        ],
+        DayMetric::EstCost => vec![
+            legend_dot(Token::Ok, "Est. cost"),
+            legend_dot(Token::Ink3, "Avg"),
+        ],
+        DayMetric::Requests => vec![
+            legend_dot(Token::Corral, "Requests"),
+            legend_dot(Token::Ink3, "Avg"),
+        ],
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .flex_shrink_0()
+        .accessibility_elements_hidden(true)
+        .children(items)
+        .into_element()
+}
+
 /// The chart, its readout over it, the days as hover and press targets over the canvas, and
 /// the keys that walk them once it has the focus.
 fn graphic(app: AppState, strip: &DayStrip, reading: Reading) -> AnyElement {
@@ -222,11 +392,12 @@ fn graphic(app: AppState, strip: &DayStrip, reading: Reading) -> AnyElement {
         width,
         hovered,
         picked,
+        metric,
     } = reading;
     let bars: Rc<[DayBar]> = strip.bars.clone().into();
     let count = bars.len();
     let shown = computed(move || hovered.get().or(picked.get()).filter(|&at| at < count));
-    let peak = strip.peak;
+    let strip_peak = strip.peak;
     let last = count.saturating_sub(1);
 
     let words = bars.clone();
@@ -247,6 +418,7 @@ fn graphic(app: AppState, strip: &DayStrip, reading: Reading) -> AnyElement {
             }))
             .into_element()
     });
+    let legend = dynamic(move || chart_legend(metric.get()));
 
     // The day read now as the chart's value, which a screen reader says as the keys move it.
     let said = bars.clone();
@@ -261,8 +433,27 @@ fn graphic(app: AppState, strip: &DayStrip, reading: Reading) -> AnyElement {
     });
     let plot = dynamic(move || {
         let room = width.get();
+        let active_metric = metric.get();
         let bars = bars.clone();
-        (room > 0.0).then(|| untracked(|| plot(bars, peak, room, height, shown, hovered, picked)))
+        let peak = if active_metric == DayMetric::Tokens {
+            strip_peak
+        } else {
+            metric_peak(&bars, active_metric)
+        };
+        (room > 0.0).then(|| {
+            untracked(|| {
+                plot(
+                    bars,
+                    peak,
+                    room,
+                    height,
+                    shown,
+                    hovered,
+                    picked,
+                    active_metric,
+                )
+            })
+        })
     });
 
     let keys = ["left", "right", "home", "end"]
@@ -270,7 +461,17 @@ fn graphic(app: AppState, strip: &DayStrip, reading: Reading) -> AnyElement {
         .filter_map(|key| Keystroke::parse_with(key, false).ok());
     let chart = view()
         .gap(px(6.0))
-        .child(view().min_h(px(32.0)).justify_end().child(readout))
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_end()
+                .justify_between()
+                .gap(px(8.0))
+                .min_h(px(28.0))
+                .child(view().flex_1().min_w(px(0.0)).child(readout))
+                .child(legend),
+        )
         .child(
             view()
                 .test_id("usage-days-chart")
@@ -336,6 +537,7 @@ fn hover_on(hovered: Signal<Option<usize>>, index: usize) {
 }
 
 /// The canvas at `room` wide, redrawn when the day read now changes, under one target a day.
+#[allow(clippy::too_many_arguments)]
 fn plot(
     bars: Rc<[DayBar]>,
     peak: u64,
@@ -344,8 +546,9 @@ fn plot(
     shown: Memo<Option<usize>>,
     hovered: Signal<Option<usize>>,
     picked: Signal<Option<usize>>,
+    metric: DayMetric,
 ) -> AnyElement {
-    let g = Rc::new(geometry(&bars, peak, room, height));
+    let g = Rc::new(geometry_for(&bars, peak, room, height, metric));
     let targets: Vec<AnyElement> = (0..bars.len())
         .map(|index| {
             view()
@@ -368,7 +571,7 @@ fn plot(
         .w(px(room))
         .h(px(height))
         .child(
-            canvas(move || paint(&painted, &bars, shown.get()))
+            canvas(move || paint(&painted, &bars, shown.get(), metric))
                 .absolute()
                 .top(px(0.0))
                 .left(px(0.0))
@@ -436,6 +639,10 @@ mod tests {
         let day = |tokens| DayBar {
             fraction: 1.0,
             tokens,
+            input: tokens,
+            output: 0,
+            requests: 0,
+            estimate_usd: 0.0,
             tick: "25 Nov".into(),
             hint: String::new(),
         };
@@ -452,6 +659,10 @@ mod tests {
             .map(|at| DayBar {
                 fraction: 0.0,
                 tokens: if at == 45 { 2_800_000 } else { 0 },
+                input: if at == 45 { 2_800_000 } else { 0 },
+                output: 0,
+                requests: 0,
+                estimate_usd: 0.0,
                 tick: "25 Nov".into(),
                 hint: String::new(),
             })

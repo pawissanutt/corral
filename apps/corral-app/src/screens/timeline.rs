@@ -7,6 +7,7 @@
 //! in place. Over the lanes, on every form, their filters and zoom (`timeline/lens.rs`); the
 //! graphical forms read an instant with the time guide (`timeline/guide.rs`).
 
+mod burnup;
 mod cells;
 mod chart;
 mod edges;
@@ -16,6 +17,7 @@ mod inspector;
 mod lens;
 mod scope;
 mod shown;
+mod summary;
 
 use corral_protocol::detail::DetailRef;
 use nsh_core::prelude::*;
@@ -107,6 +109,12 @@ fn desktop(app: AppState, data: Memo<Shown>) -> AnyElement {
         .flex_col()
         .child(status(app, data))
         .child(view().px(px(18.0)).pt(px(10.0)).child(lens::bar(app, data)))
+        .child(
+            view()
+                .px(px(18.0))
+                .pt(px(10.0))
+                .child(summary::strip(app, data)),
+        )
         .child(
             view()
                 .pt(px(12.0))
@@ -602,7 +610,7 @@ fn burnup_body(
     let drawn = if form == Form::Terminal {
         cells::burnup(&series)
     } else {
-        chart::burnup(app, series)
+        burnup::burnup(app, series)
     };
     view()
         .flex_col()
@@ -625,7 +633,7 @@ fn burnup_body(
 fn tally_row(form: Form, tally: &[TallyEntry]) -> AnyElement {
     let ink = |line: BurnupLine| match line {
         BurnupLine::Scope => color(Token::Ink3),
-        BurnupLine::Landed => color(Token::Ink),
+        BurnupLine::Landed => hue_ink(Hue::Ok),
     };
     let items = tally.iter().map(|entry| {
         let words = text(entry.words.clone())
