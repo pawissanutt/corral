@@ -168,6 +168,7 @@ pub(super) fn hint(app: AppState, keys: &[(&'static str, &'static str)]) -> Opti
             }
             view()
                 .flex_row()
+                .flex_shrink_0()
                 .items_center()
                 .gap(px(4.0))
                 .child(crate::ui::atoms::key_hint(keys))
@@ -506,11 +507,14 @@ pub(super) fn foot_row(
         .flex_wrap()
         .items_center()
         .gap(px(8.0))
-        .child(view().flex_1().min_w(px(0.0)).children(keys))
+        .when_some(keys, |row, keys| {
+            row.child(view().max_w(relative(1.0)).min_w(px(0.0)).child(keys))
+        })
         .child(
             view()
                 .flex_row()
                 .flex_wrap()
+                .flex_grow(1.0)
                 .items_center()
                 .justify_end()
                 .gap(px(if form == Form::Terminal { 16.0 } else { 8.0 }))
