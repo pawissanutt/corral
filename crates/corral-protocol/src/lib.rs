@@ -6,6 +6,7 @@ pub mod attachment;
 #[cfg(test)]
 mod attachment_tests;
 pub mod build;
+mod build_identity;
 pub mod config;
 pub mod detail;
 pub mod device;
@@ -30,6 +31,7 @@ pub use app::{
     BUILD_V1, CHANGES_V1, CLOSED_V1, PLANS_V1, PROJECTS_V1, REVIEW_V1, SESSION_ACP_V1,
     SESSION_FLEET_V1, SESSION_STATE_V1, SESSION_TRANSCRIPT_V1, SETTINGS_V1, TIMELINE_V1, USAGE_V1,
 };
+pub use build_identity::BuildIdentity;
 pub use corral_types::{
     Applied, Artifact, Blocked, Check, Event, Next, Op, Refusal, Run, SessionStatus, Status, Task,
     Usage, UsageBy, UsageGroup, UsageSummary, UsageTotal,
@@ -84,6 +86,9 @@ pub struct DaemonInfo {
     pub version: String,
     pub store: String,
     pub epoch: u64,
+    /// Diagnostic only. Older daemons do not advertise a build identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<BuildIdentity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

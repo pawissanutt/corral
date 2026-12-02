@@ -154,6 +154,19 @@ impl Store {
         newest_first: bool,
         limit: u16,
     ) -> Result<Vec<Event>> {
+        self.event_page_excluding(task, after, before, newest_first, limit, None)
+    }
+
+    /// Omit an unsupported kind before applying the page limit, keeping raw sequence cursors.
+    pub fn event_page_excluding(
+        &self,
+        task: Option<&str>,
+        after: Option<u64>,
+        before: Option<u64>,
+        newest_first: bool,
+        limit: u16,
+        omit_kind: Option<EventKind>,
+    ) -> Result<Vec<Event>> {
         let lower = after.unwrap_or(0).saturating_add(1);
         let upper = before.map_or(i64::MAX as u64, |seq| seq.saturating_sub(1));
         let Ok(lower) = i64::try_from(lower) else {
@@ -161,36 +174,53 @@ impl Store {
         };
         let upper = i64::try_from(upper).unwrap_or(i64::MAX);
         let order = if newest_first { "DESC" } else { "ASC" };
-        let sql = if task.is_some() {
-            format!(
-                "SELECT events.seq,events.ts,events.task,events.run,events.kind,events.actor,events.detail,tasks.project FROM events LEFT JOIN tasks ON tasks.id=events.task WHERE events.seq BETWEEN ?1 AND ?2 AND events.task=?4 ORDER BY events.seq {order} LIMIT ?3"
-            )
+        let task_filter = if task.is_some() {
+            " AND events.task=?5"
         } else {
-            format!(
-                "SELECT events.seq,events.ts,events.task,events.run,events.kind,events.actor,events.detail,tasks.project FROM events LEFT JOIN tasks ON tasks.id=events.task WHERE events.seq BETWEEN ?1 AND ?2 ORDER BY events.seq {order} LIMIT ?3"
-            )
+            ""
         };
+        let sql = format!(
+            "SELECT events.seq,events.ts,events.task,events.run,events.kind,events.actor,events.detail,tasks.project FROM events LEFT JOIN tasks ON tasks.id=events.task WHERE events.seq BETWEEN ?1 AND ?2 AND events.kind IS NOT ?4{task_filter} ORDER BY events.seq {order} LIMIT ?3"
+        );
         let mut statement = self
             .connection
             .prepare_cached(&sql)
             .context("prepare event page")?;
+        let kind = omit_kind.map(EventKind::as_str);
         let rows = if let Some(task) = task {
-            statement.query(params![lower, upper, limit, task])
+            statement.query(params![lower, upper, limit, kind, task])
         } else {
-            statement.query(params![lower, upper, limit])
+            statement.query(params![lower, upper, limit, kind])
         }
         .context("query event page")?;
         read_events(rows)
     }
 
     pub fn event_count_after(&self, after: u64) -> Result<u64> {
+        self.event_count_after_excluding(after, None)
+    }
+
+    pub fn event_count_after_excluding(
+        &self,
+        after: u64,
+        omit_kind: Option<EventKind>,
+    ) -> Result<u64> {
         let Ok(after) = i64::try_from(after) else {
             return Ok(0);
         };
-        self.connection
-            .query_row("SELECT count(*) FROM events WHERE seq>?1", [after], |row| {
-                row.get::<_, i64>(0)
-            })
+        let count = match omit_kind {
+            Some(kind) => self.connection.query_row(
+                "SELECT count(*) FROM events WHERE seq>?1 AND kind<>?2",
+                params![after, kind.as_str()],
+                |row| row.get::<_, i64>(0),
+            ),
+            None => self.connection.query_row(
+                "SELECT count(*) FROM events WHERE seq>?1",
+                [after],
+                |row| row.get::<_, i64>(0),
+            ),
+        };
+        count
             .context("count engine events")?
             .try_into()
             .context("event count must not be negative")

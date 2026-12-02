@@ -471,6 +471,7 @@ fn acp_inbox_questions_and_count_changes_require_workbench_opt_in() {
             },
             subs.system_features(),
             subs.has_acp_workbench(),
+            subs.activity_kind_to_omit(),
         )
         .unwrap();
         let Some(DetailBody::Inbox(page)) = reply.body else {

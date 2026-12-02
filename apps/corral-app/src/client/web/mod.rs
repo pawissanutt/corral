@@ -631,7 +631,7 @@ impl Driver {
                         .ok_or_else(|| PAIRING_REQUIRED.to_owned())?;
                     self.app.welcomed(self.feed, &welcome);
                     self.feed.update(|feed| {
-                        feed.welcome_received(welcome.daemon.store, welcome.health);
+                        feed.welcome_received(welcome.daemon, welcome.health);
                         feed.device = DeviceLink::Enrolled {
                             id: credential.device.clone(),
                             name: credential.name.clone(),

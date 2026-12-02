@@ -14,6 +14,9 @@ pub const ROUTE_PREVIEW: &str = "route.preview";
 /// The daemon answers `route.preview` and annotates board-plan tasks with their routes.
 pub const ROUTE_PREVIEW_V1: &str = "route.preview.v1";
 pub const CHANGES_V1: &str = "changes.v1";
+/// Opt in to the `landing` progress event in activity pages and details. The completed
+/// `landed` event is part of the baseline and is always served.
+pub const ACTIVITY_LANDING_V1: &str = "activity.landing.v1";
 pub const PLANS_V1: &str = "plans.v1";
 pub const PROJECTS_V1: &str = "projects.v1";
 pub const AGENTS_V1: &str = "agents.v1";

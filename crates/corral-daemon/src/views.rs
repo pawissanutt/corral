@@ -31,7 +31,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use corral_engine::{Engine, SessionRef};
+use corral_engine::{Engine, EventKind, SessionRef};
 use corral_protocol::{
     app::{APP_CONTROL_MAX, CHANGES_LIMIT_MAX, ChangesPage, ChangesQuery, SeenCursor},
     detail::{DetailGet, DetailReply, TERMINAL_ARRAYS_MAX, TERMINAL_ROWS_MAX, TerminalSnapshot},
@@ -60,7 +60,7 @@ impl std::error::Error for NotFound {}
 
 #[cfg(test)]
 fn detail(shared: &Shared, query: DetailGet) -> Result<DetailReply> {
-    detail_for_client(shared, query, SystemFeatures::default(), false)
+    detail_for_client(shared, query, SystemFeatures::default(), false, None)
 }
 
 pub(crate) fn detail_for_client(
@@ -68,6 +68,7 @@ pub(crate) fn detail_for_client(
     query: DetailGet,
     system_features: SystemFeatures,
     acp_workbench: bool,
+    omit_kind: Option<EventKind>,
 ) -> Result<DetailReply> {
     if let Some(reply) = system::read(shared, &query, system_features)? {
         return Ok(reply);
@@ -91,16 +92,21 @@ pub(crate) fn detail_for_client(
     if let Some(reply) = inbox::read(&engine.store, &query, acp_workbench)? {
         return Ok(reply);
     }
-    details::read(&engine, query)
+    details::read(&engine, query, omit_kind)
 }
 
 pub(crate) struct ChangesRequest {
     pub query: ChangesQuery,
     pub seen: SeenCursor,
+    pub omit_kind: Option<EventKind>,
 }
 
 pub(crate) fn changes(shared: &Shared, request: ChangesRequest) -> Result<ChangesPage> {
-    let ChangesRequest { query, seen } = request;
+    let ChangesRequest {
+        query,
+        seen,
+        omit_kind,
+    } = request;
     ensure!(
         (1..=CHANGES_LIMIT_MAX).contains(&query.limit),
         "invalid: changes limit must be 1..={CHANGES_LIMIT_MAX}"
@@ -113,16 +119,16 @@ pub(crate) fn changes(shared: &Shared, request: ChangesRequest) -> Result<Change
     let store = &engine.store;
     store.read_snapshot(|| {
         let head = store.latest_seq()?;
-        // All simple-engine events are owner-visible; cursors are raw sequences,
-        // never inferred from the count or from the current page.
-        let total = store.event_count_after(0)?;
-        let unseen = store.event_count_after(seen.through)?;
-        let mut events = store.event_page(
+        // Counts describe the negotiated view; cursors are always raw sequences.
+        let total = store.event_count_after_excluding(0, omit_kind)?;
+        let unseen = store.event_count_after_excluding(seen.through, omit_kind)?;
+        let mut events = store.event_page_excluding(
             None,
             query.after,
             query.before,
             query.after.is_none(),
             query.limit,
+            omit_kind,
         )?;
         let mut bytes = REPLY_MAX - 1024;
         let mut count = 0;
@@ -137,7 +143,10 @@ pub(crate) fn changes(shared: &Shared, request: ChangesRequest) -> Result<Change
         }
         events.truncate(count);
         let older = if let Some(seq) = events.iter().map(|event| event.seq).min() {
-            (!store.event_page(None, None, Some(seq), true, 1)?.is_empty()).then_some(seq)
+            (!store
+                .event_page_excluding(None, None, Some(seq), true, 1, omit_kind)?
+                .is_empty())
+            .then_some(seq)
         } else {
             None
         };

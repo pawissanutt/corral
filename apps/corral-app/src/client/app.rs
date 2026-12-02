@@ -49,6 +49,7 @@ pub(super) const CAPS: &[&str] = &[
     wire::TASKS_DELTA_V1,
     corral_protocol::device::DEVICE_V1,
     CHANGES_V1,
+    ACTIVITY_LANDING_V1,
     PLANS_V1,
     PROJECTS_V1,
     AGENTS_V1,
@@ -748,7 +749,15 @@ mod tests {
             slots: None,
         };
         let mut feed = Feed::default();
-        feed.welcome_received("/readiness/.corral".into(), health_reading.clone());
+        feed.welcome_received(
+            wire::DaemonInfo {
+                version: "fixture".into(),
+                store: "/readiness/.corral".into(),
+                epoch: 1,
+                build: None,
+            },
+            health_reading.clone(),
+        );
         for identity in [
             DeviceLink::Unenrolled,
             DeviceLink::Failed("credential read failed".into()),

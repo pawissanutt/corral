@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use crate::{server, state::Shared};
 
 mod acp_launch;
+mod activity;
 mod attachments;
 mod config_proposals;
 mod diagram;
@@ -232,12 +233,16 @@ impl Client {
     }
 
     fn connect_with(path: &Path, caps: Vec<String>) -> Self {
+        Self::connect_welcome(path, caps).0
+    }
+
+    fn connect_welcome(path: &Path, caps: Vec<String>) -> (Self, wire::Welcome) {
         let stream = UnixStream::connect(path)
             .unwrap_or_else(|error| panic!("connecting to daemon fixture {path:?}: {error}"));
         stream.set_read_timeout(Some(REPLY_TIMEOUT)).unwrap();
         stream.set_write_timeout(Some(WRITE_TIMEOUT)).unwrap();
         let mut client = Self(stream);
-        let _: wire::Welcome = client.ok(
+        let welcome = client.ok(
             wire::HELLO,
             wire::Hello {
                 proto: wire::Proto {
@@ -251,7 +256,7 @@ impl Client {
                 },
             },
         );
-        client
+        (client, welcome)
     }
 
     fn call(&mut self, method: &str, params: impl Serialize) -> Result<Value, rpc::Error> {

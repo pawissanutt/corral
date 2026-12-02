@@ -58,6 +58,7 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
                     cap.as_str(),
                     wire::TASKS_V1
                         | wire::CHANGES_V1
+                        | app::ACTIVITY_LANDING_V1
                         | wire::PLANS_V1
                         | wire::PROJECTS_V1
                         | wire::AGENTS_V1
@@ -128,6 +129,7 @@ pub(crate) fn welcome(shared: &Shared, hello: wire::Hello) -> wire::Welcome {
             version: env!("CARGO_PKG_VERSION").into(),
             store: shared.devices().store_name(),
             epoch: shared.epoch(),
+            build: Some(wire::BuildIdentity::current(env!("CARGO_PKG_VERSION"))),
         },
         health: shared.health(),
     }
@@ -489,6 +491,7 @@ pub(crate) fn serve(
                 query,
                 topics.system_features(),
                 topics.has_acp_workbench(),
+                topics.activity_kind_to_omit(),
             )?)
         }),
         app::CHANGES_PAGE => answer!({
@@ -501,6 +504,7 @@ pub(crate) fn serve(
                 views::ChangesRequest {
                     query: decode(params)?,
                     seen,
+                    omit_kind: topics.activity_kind_to_omit(),
                 },
             )?)
         }),

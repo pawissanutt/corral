@@ -101,6 +101,7 @@ fn acp_workbench_reads_require_both_client_and_host_negotiation() {
             },
             Default::default(),
             workbench,
+            None,
         )
     };
     for target in [

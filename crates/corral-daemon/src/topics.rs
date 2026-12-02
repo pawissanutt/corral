@@ -35,6 +35,7 @@ pub(crate) struct Subscriptions<'a> {
     waker: Option<Arc<Waker>>,
     row_watch: Option<Arc<RowWatch>>,
     tasks_delta: bool,
+    landing_activity: bool,
     tasks_revision: u64,
     acp_settings: bool,
     acp_worker: bool,
@@ -63,6 +64,7 @@ impl<'a> Subscriptions<'a> {
             waker: None,
             row_watch: None,
             tasks_delta: false,
+            landing_activity: false,
             tasks_revision: 0,
             acp_settings: false,
             acp_worker: false,
@@ -90,6 +92,7 @@ impl<'a> Subscriptions<'a> {
             }
             self.tasks_delta = tasks_delta;
         }
+        self.landing_activity = caps.iter().any(|cap| cap == wire::app::ACTIVITY_LANDING_V1);
         self.acp_settings = caps.iter().any(|cap| cap == wire::app::ACP_SETTINGS_V1);
         self.session_fleet = caps.iter().any(|cap| cap == wire::app::SESSION_FLEET_V1);
         self.session_transcript = caps
@@ -140,6 +143,10 @@ impl<'a> Subscriptions<'a> {
             }
             self.sessions.acp_workbench = acp_workbench;
         }
+    }
+
+    pub(crate) fn activity_kind_to_omit(&self) -> Option<corral_types::EventKind> {
+        (!self.landing_activity).then_some(corral_types::EventKind::Landing)
     }
 
     pub(crate) fn has_acp_workbench(&self) -> bool {

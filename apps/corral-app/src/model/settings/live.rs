@@ -89,6 +89,92 @@ pub fn daemon_connection_details(feed: &Feed) -> Vec<(&'static str, String)> {
     rows
 }
 
+/// Which kind of client this build is, for the build rows' labels: a desktop shell, or an app
+/// that is not one (the browser, the terminal, the phone).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppKind {
+    Desktop,
+    App,
+}
+
+/// The daemon behind the current transport welcome. Nothing is returned without one: a retained
+/// or sample feed may still hold health, but never an identity this connection announced.
+fn welcomed(feed: &Feed) -> Option<&corral_protocol::DaemonInfo> {
+    feed.daemon_info.as_ref().filter(|_| feed.transport_ready)
+}
+
+/// A long commit over short lines, so it stays whole and legible in the value column.
+fn wrap_commit(commit: &str) -> String {
+    commit
+        .chars()
+        .collect::<Vec<_>>()
+        .chunks(20)
+        .map(|chunk| chunk.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One build's rows: its version label, full commit and commit date when it has one.
+fn build_rows(
+    rows: &mut Vec<Fact>,
+    keys: [&'static str; 3],
+    identity: &corral_protocol::BuildIdentity,
+) {
+    rows.push((keys[0], identity.version.clone()));
+    rows.push((
+        keys[1],
+        identity
+            .commit
+            .as_deref()
+            .map_or_else(|| "not recorded".to_owned(), wrap_commit),
+    ));
+    if let Some(date) = &identity.commit_date {
+        rows.push((keys[2], date.clone()));
+    }
+}
+
+/// The Connection page's build identities and activity compatibility: this app's build, the
+/// daemon's build as its current welcome announced it, and whether that welcome negotiated
+/// landing activity events.
+pub fn build_details(feed: &Feed, kind: AppKind) -> Vec<Fact> {
+    let mut rows = Vec::new();
+    let app = corral_protocol::BuildIdentity::current(env!("CARGO_PKG_VERSION"));
+    build_rows(
+        &mut rows,
+        match kind {
+            AppKind::Desktop => ["Desktop build", "Desktop commit", "Desktop commit date"],
+            AppKind::App => ["App build", "App commit", "App commit date"],
+        },
+        &app,
+    );
+    let daemon_keys = ["Daemon build", "Daemon commit", "Daemon commit date"];
+    let welcome = welcomed(feed);
+    match welcome.and_then(|info| info.build.as_ref()) {
+        Some(build) => build_rows(&mut rows, daemon_keys, build),
+        None => rows.push((
+            daemon_keys[0],
+            if welcome.is_some() {
+                "Unavailable · this daemon does not report its build"
+            } else {
+                "Unavailable · no daemon connected"
+            }
+            .into(),
+        )),
+    }
+    rows.push((
+        "Landing activity",
+        match welcome {
+            Some(_) if feed.capable(corral_protocol::app::ACTIVITY_LANDING_V1) => {
+                "Supported · this daemon sends landing activity events"
+            }
+            Some(_) => "Not confirmed · Update the daemon to confirm support for landing activity",
+            None => "Not checked · needs a connection to a daemon",
+        }
+        .into(),
+    ));
+    rows
+}
+
 fn daemon_state(state: DaemonState) -> &'static str {
     match state {
         DaemonState::Healthy => "healthy",

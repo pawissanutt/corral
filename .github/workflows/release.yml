@@ -152,7 +152,11 @@ jobs:
           # the developer host. Supply the equivalent tools in a disposable checkout.
           src="$RUNNER_TEMP/app-src"
           mkdir "$src"
-          git archive HEAD | tar -x -C "$src"
+          # The archive has no .git; pass provenance verified against this checkout.
+          export CORRAL_BUILD_COMMIT="$(git rev-parse --verify HEAD^{commit})"
+          test "$CORRAL_BUILD_COMMIT" = "$CORRAL_GUIDES_SOURCE_REVISION"
+          export CORRAL_BUILD_COMMIT_DATE="$(git show -s --format=%cs "$CORRAL_BUILD_COMMIT")"
+          git archive "$CORRAL_BUILD_COMMIT" | tar -x -C "$src"
           cat > "$src/apps/corral-app/.cargo/config.toml" <<'EOF'
           [build]
           rustc-wrapper = ""

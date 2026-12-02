@@ -26,7 +26,11 @@ const BINARY_BYTES: usize = 32 * 1024;
 /// Bytes of an artifact's head read to tell text from binary before its first page.
 pub(super) const INSPECT_BYTES: u64 = 64 * 1024;
 
-pub(super) fn read(engine: &Engine, query: DetailGet) -> Result<DetailReply> {
+pub(super) fn read(
+    engine: &Engine,
+    query: DetailGet,
+    omit_kind: Option<EventKind>,
+) -> Result<DetailReply> {
     if let DetailRef::Terminal { id } = &query.target {
         ensure!(
             query.page.is_none(),
@@ -59,7 +63,7 @@ pub(super) fn read(engine: &Engine, query: DetailGet) -> Result<DetailReply> {
         &query.target,
         DetailRef::Task { .. } | DetailRef::Plan { .. }
     ) {
-        return gate::task_or_plan(engine, &query);
+        return gate::task_or_plan(engine, &query, omit_kind);
     }
     if let DetailRef::ProjectBranches { project } = &query.target {
         return project_branches(engine, &query, project);
@@ -125,7 +129,7 @@ pub(super) fn read(engine: &Engine, query: DetailGet) -> Result<DetailReply> {
                     }),
                 )
             }
-            _ => paged_reply(&query, seq, body(engine, &query.target)?),
+            _ => paged_reply(&query, seq, body(engine, &query.target, omit_kind)?),
         }
     })
 }
@@ -149,7 +153,7 @@ fn paginate_reply(
     reply(query, seq, etag, body, next)
 }
 
-fn body(engine: &Engine, target: &DetailRef) -> Result<DetailBody> {
+fn body(engine: &Engine, target: &DetailRef, omit_kind: Option<EventKind>) -> Result<DetailBody> {
     let store = &engine.store;
     Ok(match target {
         DetailRef::Citation { reference } => {
@@ -159,7 +163,8 @@ fn body(engine: &Engine, target: &DetailRef) -> Result<DetailBody> {
             // `not_found`, not a refusal: a client tells a cited task that does not exist from
             // a read that failed.
             let task = store.get_task(id)?.ok_or(NotFound("task not found"))?;
-            let mut events = store.event_page(Some(id), None, None, true, 50)?;
+            let mut events =
+                store.event_page_excluding(Some(id), None, None, true, 50, omit_kind)?;
             events.reverse();
             DetailBody::Task(TaskDetail {
                 pending_review_verdict: engine.pending_review_verdict(&task)?,
@@ -203,7 +208,10 @@ fn body(engine: &Engine, target: &DetailRef) -> Result<DetailBody> {
             ensure!(from < to, "invalid: timeline start must precede end");
             let mut runs = store.all_runs()?;
             runs.retain(|run| run.started < to && run.ended.is_none_or(|end| end > from));
-            let events = store.events_in_window(from, to)?;
+            let mut events = store.events_in_window(from, to)?;
+            if let Some(kind) = omit_kind {
+                events.retain(|event| event.kind != kind);
+            }
             let tasks = timeline_tasks(store, &runs, &events)?;
             DetailBody::Timeline(TimelinePage {
                 runs: app_runs(runs),

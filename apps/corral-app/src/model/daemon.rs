@@ -1,7 +1,7 @@
 //! Owned daemon snapshots, independent of the transport and the UI runtime. Rows hold the
 //! `corral_types` values the daemon serves; the app derives groups and rails from them.
 use crate::model::Id;
-use corral_protocol::{Health, app::*, detail::*, rows::*};
+use corral_protocol::{DaemonInfo, Health, app::*, detail::*, rows::*};
 use corral_types::{Event, Refusal, SystemRow, UsageSummary};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -162,6 +162,8 @@ pub struct Feed {
     /// A one-line connection problem; absent while up.
     pub problem: Option<String>,
     pub health: Option<Health>,
+    /// Identity from the current authenticated welcome, never from retained data.
+    pub daemon_info: Option<DaemonInfo>,
     pub board: Board,
     pub session: Option<AppSession>,
     /// Current transport welcome, authenticated identity and projection readiness are distinct.
@@ -288,6 +290,7 @@ impl Feed {
 
     pub fn mark_stale(&mut self) {
         self.transport_ready = false;
+        self.daemon_info = None;
         self.projection_ready = false;
         self.session = None;
         self.registry = crate::model::devices::Registry::Unknown;
@@ -347,14 +350,15 @@ impl Feed {
             .get_or_insert_with(|| "Waiting for the daemon board".into());
     }
 
-    pub fn welcome_received(&mut self, store: String, health: Health) {
+    pub fn welcome_received(&mut self, daemon: DaemonInfo, health: Health) {
         self.transport_ready = true;
-        self.workspace = std::path::Path::new(&store)
+        self.workspace = std::path::Path::new(&daemon.store)
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .and_then(|parent| parent.to_str())
             .map(str::to_owned);
-        self.store = Some(store);
+        self.store = Some(daemon.store.clone());
+        self.daemon_info = Some(daemon);
         self.health_received(health);
     }
 

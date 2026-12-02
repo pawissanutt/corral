@@ -217,6 +217,7 @@ fn acp_build_live_cold_transcript_matches_and_unsafe_resume_refuses() {
             serde_json::from_value(json!({"kind":"session", "id":id})).unwrap(),
             Default::default(),
             false,
+            None,
         )
         .unwrap();
         let Some(DetailBody::Session(page)) = reply.body else {

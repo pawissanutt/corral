@@ -83,6 +83,7 @@ fn accept(listener: &UnixListener, supported: bool) -> UnixStream {
             version: "fixture".into(),
             store: "fixture".into(),
             epoch: 1,
+            build: None,
         },
         health: wire::Health::down(),
     };

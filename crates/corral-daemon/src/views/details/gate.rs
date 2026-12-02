@@ -20,10 +20,17 @@ pub(super) fn read(
     reply(query, seq, etag, DetailBody::GateAttempt(page), None)
 }
 
-pub(super) fn task_or_plan(engine: &Engine, query: &DetailGet) -> Result<DetailReply> {
-    let (seq, mut model) = engine
-        .store
-        .read_snapshot(|| Ok((engine.store.latest_seq()?, body(engine, &query.target)?)))?;
+pub(super) fn task_or_plan(
+    engine: &Engine,
+    query: &DetailGet,
+    omit_kind: Option<EventKind>,
+) -> Result<DetailReply> {
+    let (seq, mut model) = engine.store.read_snapshot(|| {
+        Ok((
+            engine.store.latest_seq()?,
+            body(engine, &query.target, omit_kind)?,
+        ))
+    })?;
     let stable = fingerprint(&(&query.target, &model))?;
     let attempts = match &mut model {
         DetailBody::Task(model) => {

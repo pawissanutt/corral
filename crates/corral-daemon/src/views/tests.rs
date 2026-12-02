@@ -124,6 +124,7 @@ fn changes_pages_raw_event_sequences_and_device_seen_independently() {
                     limit: 2,
                 },
                 seen: seen.clone(),
+                omit_kind: None,
             },
         )
         .unwrap()
@@ -189,6 +190,7 @@ fn landed_task_events_include_project_in_all_views() {
                 through: 0,
                 at: None,
             },
+            omit_kind: None,
         },
     )
     .unwrap();

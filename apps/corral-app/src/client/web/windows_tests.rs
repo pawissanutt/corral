@@ -317,6 +317,7 @@ async fn send_welcome(socket: &mut WebSocketStream<TcpStream>, noise: &mut Trans
             version: "fixture".into(),
             store: "fixture".into(),
             epoch: 1,
+            build: None,
         },
         health: wire::Health::down(),
     };

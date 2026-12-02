@@ -9,6 +9,7 @@ use super::parts::{button_row, cell, frame, mono_cell, space};
 use crate::model::devices::PairClient;
 use crate::model::settings;
 use crate::model::settings::connect::{self, Guide};
+use crate::model::settings::live::{self, AppKind};
 use crate::model::{DataState, Form};
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with};
@@ -44,8 +45,51 @@ pub fn page(app: AppState) -> AnyElement {
         app,
         "Connection",
         12.0,
-        vec![super::enrolment::this_device(app), details, help(app)],
+        vec![
+            super::enrolment::this_device(app),
+            details,
+            builds(app),
+            help(app),
+        ],
     )
+}
+
+/// What this client is: a desktop shell, or an app (the browser, the terminal, the phone).
+fn app_kind(app: AppState) -> AppKind {
+    if app.form == Form::Desktop && crate::client::page_origin().is_none() {
+        AppKind::Desktop
+    } else {
+        AppKind::App
+    }
+}
+
+/// The builds on each side of the connection and whether they agree on landing activity: this
+/// app's build, the daemon's as its current welcome announced it, read live. Shown on every
+/// form, connected or not, so a mismatch can be read before and after connecting.
+fn builds(app: AppState) -> AnyElement {
+    let kind = app_kind(app);
+    let rows = dynamic(move || {
+        let rows = app.feed.with(|feed| live::build_details(feed, kind));
+        untracked(move || {
+            qtable(
+                app,
+                &[Width::Fixed(144.0), Width::Fill],
+                rows.into_iter()
+                    .map(|(key, value)| {
+                        vec![
+                            cell(app, key, Token::Ink3, false).into_element(),
+                            mono_cell(app, value, Token::Ink).into_element(),
+                        ]
+                    })
+                    .collect(),
+            )
+        })
+    });
+    view()
+        .min_w(px(0.0))
+        .child(h3(app, "Builds", None))
+        .child(rows)
+        .into_element()
 }
 
 /// The way to Help: the guides read here before any connection, so the first page offers them.
@@ -127,6 +171,7 @@ fn disconnected(app: AppState) -> AnyElement {
                 .into_element()
         })
     }));
+    parts.push(builds(app));
     parts.push(help(app));
     parts.push(h3(app, "Without a connection", None));
     parts.push(

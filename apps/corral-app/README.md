@@ -198,6 +198,18 @@ on the same port, even when its target differs.
 
 ## Live data
 
+Build identities are diagnostics, not compatibility checks. The displayed version uses the
+component's Cargo package version and, when available, a short source commit suffix; the full
+commit and its ISO 8601 calendar date (`YYYY-MM-DD`) are separate optional fields. They describe
+the source commit, not the build time or uncommitted local changes. A Git checkout or linked
+worktree supplies them at compile time. Exported sources without Git metadata leave them absent,
+unless the build supplies both `CORRAL_BUILD_COMMIT` (full SHA) and
+`CORRAL_BUILD_COMMIT_DATE`; the release web build supplies these from its verified checkout before
+archiving. Package and installer versions are unchanged. Older peers may omit identity fields;
+unavailable metadata must not be interpreted as a mismatch or a capability guarantee. Protocol
+compatibility is negotiated separately. The daemon sends in-progress `landing` events only when
+`activity.landing.v1` is negotiated; older clients still receive completed `landed` events.
+
 Use the matching release's `corrald-next`, or build it from this checkout
 (`crates/corral-daemon`); an older installed daemon does not necessarily support the app
 contracts. The frontend does not emulate missing capabilities.
