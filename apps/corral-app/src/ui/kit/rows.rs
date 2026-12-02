@@ -9,7 +9,7 @@ use crate::model::hue::Hue;
 use crate::state::AppState;
 use crate::ui::kit::chip::chip;
 use crate::ui::term::{self, cells};
-use crate::ui::tokens::{Token, color, row_height};
+use crate::ui::tokens::{Token, color, row_height, row_height_for};
 
 const RING: f32 = 2.0;
 /// The phone row's least height (`.prow`).
@@ -256,7 +256,7 @@ fn shell(
         .on_press(move || on_press());
     let row = match form {
         Form::Desktop => row
-            .when(!tall, |row| row.h(px(row_height(form))))
+            .when(!tall, |row| row.h(move || px(row_height_for(app))))
             .when(tall, |row| row.min_h(px(DESK_TALL_ROW)).py(px(6.0)))
             .pl(px(16.0))
             .pr(px(14.0))
@@ -275,7 +275,7 @@ fn shell(
                     .top(px(4.0))
                     .bottom(px(4.0))
                     .w(px(1.0))
-                    .bg(color(Token::Ink))
+                    .bg(color(Token::AccentInk))
                     .opacity(move || if selected.get() { 1.0_f32 } else { 0.0_f32 }),
             ),
         Form::Phone => row

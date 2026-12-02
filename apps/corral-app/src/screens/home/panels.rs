@@ -132,8 +132,8 @@ fn lane_row(app: AppState, lane: Lane) -> AnyElement {
 }
 
 /// A graphical track's width and height, and the inset of its band.
-const TRACK_WIDTH: f32 = 150.0;
-const TRACK_HEIGHT: f32 = 16.0;
+const TRACK_WIDTH: f32 = 184.0;
+const TRACK_HEIGHT: f32 = 18.0;
 const BAND_INSET: f32 = 4.0;
 
 /// A lane's track over the plotted part of today, from its start to now. Each phase has its own
@@ -417,6 +417,44 @@ pub(super) fn by_status(app: AppState, scope: Memo<Scope>) -> AnyElement {
                 );
             }
         };
+        let summary_bar = (form != Form::Terminal && open > 0).then(|| {
+            let total = open.max(1) as f32;
+            let segments: Vec<AnyElement> = bars
+                .iter()
+                .filter(|status| status.count > 0)
+                .map(|status| {
+                    let look = status_look(status.status);
+                    let pct = ((status.count as f32 / total) * 100.0).round() as u32;
+                    let pill = view()
+                        .h_full()
+                        .flex_grow((status.count as f32 / total).max(0.02))
+                        .rounded(px(2.0))
+                        .bg(hue_ink(look.hue));
+                    tip(
+                        form,
+                        pill,
+                        format!("{} {} ({pct}%)", status.count, status.word).into(),
+                    )
+                    .into_element()
+                })
+                .collect();
+            view()
+                .px(px(12.0))
+                .pt(px(10.0))
+                .pb(px(6.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .w_full()
+                        .h(px(10.0))
+                        .gap(px(2.0))
+                        .rounded(px(3.0))
+                        .bg(color(Token::BgSunk))
+                        .p(px(1.0))
+                        .children(segments),
+                )
+                .into_element()
+        });
         let width = match form {
             Form::Terminal => term::cells(12.0),
             Form::Desktop | Form::Phone => px(90.0),
@@ -450,7 +488,7 @@ pub(super) fn by_status(app: AppState, scope: Memo<Scope>) -> AnyElement {
             "Tasks by status".into(),
             None,
             Some(go(app, format!("{open} open"), Destination::Tasks)),
-            view().children(rows).into_element(),
+            view().children(summary_bar).children(rows).into_element(),
         )
     })
 }

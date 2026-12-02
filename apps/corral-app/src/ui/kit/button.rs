@@ -21,7 +21,10 @@ use crate::state::AppState;
 use crate::ui::atoms::control_height;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::term::{self, cells, key_cap};
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color, text_size};
+use crate::ui::tokens::{
+    CONTROL_MD, CONTROL_SM, FONT_MONO, FONT_TEXT, RADIUS_PHONE, RADIUS_SM, RADIUS_XS, Token, color,
+    text_size,
+};
 
 /// The minimum touch target on a phone.
 const TARGET: f32 = 44.0;
@@ -103,7 +106,7 @@ pub fn button_with(
     let test_id: String = test_id.into();
     let look = Look::of(form, kind, options.danger);
     let compact = options.compact && form == Form::Desktop;
-    let height = control_height(if compact { 24.0 } else { 30.0 });
+    let height = control_height(if compact { CONTROL_SM } else { CONTROL_MD });
     let glyph = options
         .icon
         .zip(look.icon)
@@ -167,7 +170,7 @@ pub fn button_with(
             .h(px(height))
             .when(bare, |b| b.w(px(height)))
             .when(!bare, |b| b.px(if compact { px(8.0) } else { look.pad }))
-            .rounded(px(if compact { 5.0 } else { 6.0 }))
+            .rounded(px(if compact { 5.0 } else { RADIUS_SM }))
             .hover(look.hover)
             .active(look.active)
             .focus_visible(ring),
@@ -175,7 +178,7 @@ pub fn button_with(
             .min_h(px(TARGET))
             .when(bare, |b| b.w(px(TARGET)))
             .when(!bare, |b| b.px(look.pad))
-            .rounded(px(10.0))
+            .rounded(px(RADIUS_PHONE))
             .active(look.active)
             .focus_visible(ring),
     };
@@ -291,7 +294,7 @@ impl Look {
                 active: |s| s.opacity(0.8),
             },
             ButtonKind::Ghost => Look {
-                fill: AdaptiveColor::TRANSPARENT,
+                fill: color(Token::Surface),
                 ink: color(Token::Ink),
                 outline: Some(color(Token::Rule2)),
                 bold: false,
@@ -501,7 +504,7 @@ fn seg_option(
                 })
                 .border_color(move || {
                     if on() {
-                        color(Token::Rule2)
+                        color(Token::AccentInk).opacity(0.55)
                     } else {
                         AdaptiveColor::TRANSPARENT
                     }
@@ -559,7 +562,7 @@ pub fn tab_strip_with<T: Copy + PartialEq + 'static>(
                     .h(px(2.0))
                     .mx(px(8.0))
                     .rounded(px(2.0))
-                    .bg(color(Token::Ink))
+                    .bg(color(Token::AccentInk))
             }),
     };
     strip
@@ -623,13 +626,13 @@ fn strip_tab(
             .pt(px(7.0))
             .pb(px(8.0))
             .px(px(10.0))
-            .rounded(px(4.0))
+            .rounded(px(RADIUS_XS))
             .hover(|s| s.bg(color(Token::Hover)))
             .focus_visible(ring),
         Form::Phone => item
             .min_h(px(TARGET))
             .px(px(12.0))
-            .rounded(px(6.0))
+            .rounded(px(RADIUS_SM))
             .active(|s| s.bg(color(Token::Hover)))
             .focus_visible(ring),
     };

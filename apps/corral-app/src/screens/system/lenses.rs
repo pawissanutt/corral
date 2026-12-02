@@ -21,7 +21,7 @@ use crate::ui::kit::button::{ButtonKind, button};
 use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::notice::notice;
 use crate::ui::kit::page::{Width, body, columns, context, pane};
-use crate::ui::kit::rows::list_row;
+use crate::ui::kit::rows::list_row_wrap;
 use crate::ui::kit::text::{h3, plain};
 use crate::ui::term;
 use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color};
@@ -362,7 +362,7 @@ fn lens_row(
         lens::status_word(row.status)
     );
     let facts = format!("{} · {}", row.kind_word(), lens::status_word(row.status));
-    list_row(
+    list_row_wrap(
         app,
         label,
         format!("lens-{n}"),
@@ -387,7 +387,15 @@ fn lens_row(
             view()
                 .flex_1()
                 .min_w(px(0.0))
-                .child(plain(app, row.title).number_of_lines(1u32))
+                .flex_col()
+                .gap(px(if app.form == Form::Terminal { 0.0 } else { 2.0 }))
+                .child(
+                    plain(app, row.title)
+                        .number_of_lines(1u32)
+                        .when(app.form != Form::Terminal, |t| {
+                            t.font_weight(FontWeight::MEDIUM)
+                        }),
+                )
                 .child(quiet(app, facts).number_of_lines(1u32))
                 .into_element(),
         ],
@@ -521,7 +529,7 @@ fn checks(app: AppState, d: Diagram, on_pick: OnPick) -> AnyElement {
                 .enumerate()
                 .map(|(n, issue)| {
                     let (element, on_pick) = (issue.element.clone(), on_pick.clone());
-                    list_row(
+                    list_row_wrap(
                         app,
                         format!("{}: {}", issue.what, issue.message),
                         format!("{id}-{n}"),
@@ -531,6 +539,8 @@ fn checks(app: AppState, d: Diagram, on_pick: OnPick) -> AnyElement {
                             view()
                                 .flex_1()
                                 .min_w(px(0.0))
+                                .flex_col()
+                                .gap(px(if app.form == Form::Terminal { 0.0 } else { 2.0 }))
                                 .child(plain(app, issue.what).text_color(hue_ink(hue)))
                                 .child(quiet(app, issue.message))
                                 .into_element(),

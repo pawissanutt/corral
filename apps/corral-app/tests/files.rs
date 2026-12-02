@@ -247,15 +247,31 @@ fn a_project_without_sessions_is_browsed_and_searched_in_files() {
     app.wait_for("id:files-crumb-1").unwrap();
     app.press("id:files-row-pages/index.md").unwrap();
     app.wait_for("id:file-preview").unwrap();
+    app.wait_for("id:file-markdown").unwrap();
+    app.wait_for("text:/Welcome/").unwrap();
+    app.press("id:btn-file-mode-source").unwrap();
+    app.wait_for("id:file-source").unwrap();
     app.wait_for("text:/# Welcome/").unwrap();
+    app.press("id:btn-file-mode-preview").unwrap();
+    app.wait_for("id:file-markdown").unwrap();
     app.press("id:btn-file-close").unwrap();
     app.wait_for_gone("id:file-preview", Duration::from_secs(5))
         .unwrap();
+    app.wait_for("id:files-review-empty").unwrap();
 
     app.press("id:files-crumb-0").unwrap();
+    // Expanding `pages/` inline via its chevron reveals `pages/index.md` inside the tree.
+    app.wait_for("id:files-toggle-pages").unwrap();
+    app.press("id:files-toggle-pages").unwrap();
+    app.wait_for("id:files-row-pages/index.md").unwrap();
+    app.press("id:files-toggle-pages").unwrap();
+    app.wait_for_gone("id:files-row-pages/index.md", Duration::from_secs(5))
+        .unwrap();
+
     app.type_text("id:field-files-search", "index").unwrap();
     app.press("id:files-row-pages/index.md").unwrap();
-    app.wait_for("text:/# Welcome/").unwrap();
+    app.wait_for("id:file-markdown").unwrap();
+    app.wait_for("text:/Welcome/").unwrap();
     app.press("id:btn-file-close").unwrap();
 
     app.press("id:files-project-corral").unwrap();
@@ -295,9 +311,10 @@ fn phone_back_from_a_file_returns_to_the_tree() {
     app.press("id:files-pick-site").unwrap();
     app.press("id:files-row-pages").unwrap();
     app.press("id:files-row-pages/index.md").unwrap();
-    app.wait_for("text:/# Welcome/").unwrap();
+    app.wait_for("id:file-markdown").unwrap();
+    app.wait_for("text:/Welcome/").unwrap();
     app.browser().back().unwrap();
-    app.wait_for_gone("text:/# Welcome/", Duration::from_secs(5))
+    app.wait_for_gone("id:file-markdown", Duration::from_secs(5))
         .unwrap();
     app.wait_for("id:files-row-pages/index.md").unwrap();
     assert!(app.screen().matches("id:files-crumb-1").unwrap());
@@ -540,4 +557,36 @@ fn an_assistant_session_offers_no_files() {
     app.press_key("alt+f").unwrap();
     assert!(!app.screen().matches("id:field-files-search").unwrap());
     assert!(!app.screen().matches("id:files-tree").unwrap());
+}
+
+/// Clicking a folder row toggles its children inline under the repository root while keeping root
+/// siblings visible, multiple branches can stay open together, and Collapse all folds them at once.
+#[test]
+fn files_tree_toggles_folders_inline_and_collapses_all() {
+    let mut app = start(Idiom::Desktop);
+    palette(&mut app, Idiom::Desktop, "Insight › Files");
+    app.press("id:files-pick-corral").unwrap();
+    app.wait_for("id:files-row-src").unwrap();
+    app.wait_for("id:files-row-README.md").unwrap();
+
+    // Clicking the folder row itself expands `src` inline and keeps root siblings visible.
+    app.press("id:files-row-src").unwrap();
+    app.wait_for("id:files-row-src/lib.rs").unwrap();
+    assert!(app.screen().matches("id:files-row-README.md").unwrap());
+
+    // Clicking `src` again collapses it in place.
+    app.press("id:files-row-src").unwrap();
+    app.wait_for_gone("id:files-row-src/lib.rs", Duration::from_secs(5))
+        .unwrap();
+
+    // Expanding multiple branches reveals Collapse all, which closes every expanded folder.
+    app.press("id:files-row-src").unwrap();
+    app.press("id:files-row-assets").unwrap();
+    app.wait_for("id:files-row-src/lib.rs").unwrap();
+    app.wait_for("id:files-row-assets/logo.png").unwrap();
+    app.press("id:btn-files-collapse-all").unwrap();
+    app.wait_for_gone("id:files-row-src/lib.rs", Duration::from_secs(5))
+        .unwrap();
+    app.wait_for_gone("id:files-row-assets/logo.png", Duration::from_secs(5))
+        .unwrap();
 }

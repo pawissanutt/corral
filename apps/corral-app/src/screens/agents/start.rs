@@ -25,7 +25,7 @@ use crate::ui::kit::button::{ButtonKind, ButtonOptions, button_with, menu_trigge
 use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::overlay::{Modal, counted, modal};
 use crate::ui::term;
-use crate::ui::tokens::{FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_TEXT, Token, color, scrim};
 
 use super::run_agents;
 use super::session::popup;
@@ -44,7 +44,7 @@ pub(crate) fn new_menu(app: AppState) -> AnyElement {
         .collect();
     menu()
         .popup_style(popup(form))
-        .backdrop_style(|s| s.bg(color(Token::Shell).opacity(0.5)))
+        .backdrop_style(|s| s.bg(scrim().opacity(0.5)))
         .on_open_change(counted(app))
         .trigger(menu_trigger(app, new.label, "New session", new.id))
         .child(view().children(items))
@@ -549,7 +549,7 @@ pub(crate) fn pane_new_menu(app: AppState) -> AnyElement {
     ];
     menu()
         .popup_style(popup(form))
-        .backdrop_style(|s| s.bg(color(Token::Shell).opacity(0.5)))
+        .backdrop_style(|s| s.bg(scrim().opacity(0.5)))
         .on_open_change(counted(app))
         .trigger(menu_trigger(
             app,

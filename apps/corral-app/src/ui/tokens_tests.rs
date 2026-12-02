@@ -102,9 +102,27 @@ fn quiet_text_and_failing_health_pill_meet_aa_contrast() {
             check(hue, &format!("{hue}-bg"));
             check(hue, "background");
         }
+        check("primary-foreground", "primary");
+        for ground in ["background", "surface", "accent-bg"] {
+            check("accent-ink", ground);
+        }
+        for fg in [
+            "shell-ink",
+            "shell-ink-2",
+            "shell-ok",
+            "shell-held",
+            "shell-you",
+            "shell-accent",
+        ] {
+            check(fg, "shell");
+        }
+        for fg in ["shell-ink", "shell-ink-2"] {
+            check(fg, "shell-sel");
+        }
+        check("shell-on-fail", "shell-fail");
     }
     // The failing health segment: the dark appearance's fail fill under the shell's own dark, in
-    // both appearances, as the always-dark shell draws it.
+    // both appearances, as the dark shell draws it.
     let pill = contrast(
         token(&theme, "dark", "shell"),
         token(&theme, "dark", "fail"),

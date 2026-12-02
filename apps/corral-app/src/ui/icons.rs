@@ -6,7 +6,7 @@
 
 use nsh_core::prelude::*;
 
-use crate::model::{Area, Destination, PhoneTab};
+use crate::model::{Area, Destination, PhoneTab, SettingsSection};
 
 const NOW: ImageAsset = asset!("icons/now.svg");
 const CHANGES: ImageAsset = asset!("icons/changes.svg");
@@ -21,6 +21,7 @@ const SEARCH: ImageAsset = asset!("icons/search.svg");
 const MORE: ImageAsset = asset!("icons/more.svg");
 const BACK: ImageAsset = asset!("icons/back.svg");
 const CHEVRON: ImageAsset = asset!("icons/chev.svg");
+const CHEVRON_DOWN: ImageAsset = asset!("icons/chev-down.svg");
 const CLOSE: ImageAsset = asset!("icons/close.svg");
 const BRAND: ImageAsset = asset!("icons/brand.svg");
 const ZOOM: ImageAsset = asset!("icons/zoom.svg");
@@ -35,6 +36,7 @@ const BATTERY: ImageAsset = asset!("icons/batt.svg");
 const SIDEBAR: ImageAsset = asset!("icons/sidebar.svg");
 const PLUS: ImageAsset = asset!("icons/plus.svg");
 const PROJECT: ImageAsset = asset!("icons/project.svg");
+const FOLDER_OPEN: ImageAsset = asset!("icons/folder-open.svg");
 const PIN: ImageAsset = asset!("icons/pin.svg");
 // The count glyphs share the rail marks' and actor dots' 12-unit shapes, so a stat reads as the
 // mark it counts.
@@ -57,6 +59,14 @@ const LENSES: ImageAsset = asset!("icons/lenses.svg");
 const HISTORY: ImageAsset = asset!("icons/history.svg");
 const DOCUMENTS: ImageAsset = asset!("icons/documents.svg");
 const INBOX: ImageAsset = asset!("icons/inbox.svg");
+const OVERVIEW: ImageAsset = asset!("icons/overview.svg");
+const CLOCK: ImageAsset = asset!("icons/clock.svg");
+const PUZZLE: ImageAsset = asset!("icons/puzzle.svg");
+const SLIDERS: ImageAsset = asset!("icons/sliders.svg");
+const PALETTE: ImageAsset = asset!("icons/palette.svg");
+const BELL: ImageAsset = asset!("icons/bell.svg");
+const LINK: ImageAsset = asset!("icons/link.svg");
+const HELP: ImageAsset = asset!("icons/help.svg");
 
 /// The mock's sprite (`ui.js`, `i-*`). `Ask` is the sprite's `i-chat` speech bubble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -74,6 +84,7 @@ pub enum Icon {
     More,
     Back,
     Chevron,
+    ChevronDown,
     Close,
     Brand,
     /// A dock pane's maximise control.
@@ -100,6 +111,8 @@ pub enum Icon {
     Plus,
     /// A folder: a configured project (its page, the composer's default project).
     Project,
+    /// An expanded folder inside a hierarchical file or document tree.
+    FolderOpen,
     /// A push pin: the quick thread kept at the top of Now.
     Pin,
     /// A filled dot: waits on the owner (the sprite's `m-you`).
@@ -140,6 +153,22 @@ pub enum Icon {
     Host,
     /// A tray: Activity › Inbox, what was brought to the owner.
     Inbox,
+    /// A 2x2 grid: Settings › Overview.
+    Overview,
+    /// A clock face: Settings › Automations.
+    Clock,
+    /// A cube: Settings › Extensions.
+    Puzzle,
+    /// Sliders: Settings › Advanced.
+    Sliders,
+    /// A palette: Settings › Appearance.
+    Palette,
+    /// A bell: Settings › Notifications.
+    Bell,
+    /// Linked chain: Settings › Connection.
+    Link,
+    /// A question circle: Settings › Help.
+    Help,
 }
 
 impl Icon {
@@ -184,6 +213,25 @@ impl Icon {
         Icon::area(tab.area())
     }
 
+    /// Leading icon for each Settings section.
+    pub const fn settings_section(section: SettingsSection) -> Icon {
+        match section {
+            SettingsSection::Overview => Icon::Overview,
+            SettingsSection::Projects => Icon::Project,
+            SettingsSection::Agents => Icon::Agents,
+            SettingsSection::Automations => Icon::Clock,
+            SettingsSection::Extensions => Icon::Puzzle,
+            SettingsSection::Advanced => Icon::Sliders,
+            SettingsSection::General => Icon::Settings,
+            SettingsSection::Appearance => Icon::Palette,
+            SettingsSection::Notifications => Icon::Bell,
+            SettingsSection::Help => Icon::Help,
+            SettingsSection::Connection => Icon::Link,
+            SettingsSection::Devices => Icon::Phone,
+            SettingsSection::Daemon => Icon::Host,
+        }
+    }
+
     const fn asset(self) -> ImageAsset {
         match self {
             Icon::Now => NOW,
@@ -199,6 +247,7 @@ impl Icon {
             Icon::More => MORE,
             Icon::Back => BACK,
             Icon::Chevron => CHEVRON,
+            Icon::ChevronDown => CHEVRON_DOWN,
             Icon::Close => CLOSE,
             Icon::Brand => BRAND,
             Icon::Zoom => ZOOM,
@@ -213,6 +262,7 @@ impl Icon {
             Icon::Sidebar => SIDEBAR,
             Icon::Plus => PLUS,
             Icon::Project => PROJECT,
+            Icon::FolderOpen => FOLDER_OPEN,
             Icon::Pin => PIN,
             Icon::NeedsYou => NEEDS_YOU,
             Icon::Moving => MOVING,
@@ -233,6 +283,14 @@ impl Icon {
             Icon::History => HISTORY,
             Icon::Documents => DOCUMENTS,
             Icon::Inbox => INBOX,
+            Icon::Overview => OVERVIEW,
+            Icon::Clock => CLOCK,
+            Icon::Puzzle => PUZZLE,
+            Icon::Sliders => SLIDERS,
+            Icon::Palette => PALETTE,
+            Icon::Bell => BELL,
+            Icon::Link => LINK,
+            Icon::Help => HELP,
         }
     }
 }

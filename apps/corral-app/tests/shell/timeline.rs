@@ -149,3 +149,46 @@ fn timeline_phone_taps_pin_an_instant_on_the_lane() {
         .unwrap();
     app.wait_for("id:inspector").unwrap();
 }
+
+#[test]
+fn timeline_mouse_wheel_zooms_and_drag_pans_without_pinning() {
+    let mut app = preview(desktop(), &[("corral.destination", "timeline")]);
+    app.press("id:seg-range-1").unwrap();
+    app.wait_for("id:lane-T-11").unwrap();
+    app.wait_for("text:/the whole range/").unwrap();
+
+    // Vertical scroll up zooms into the timeline.
+    app.wheel("id:timeline-plot", point(px(0.0), px(-120.0)))
+        .unwrap();
+    app.wait_for("text:/ of /").unwrap();
+    let after_zoom = text_of(&app, "timeline-interval");
+    assert!(after_zoom.contains(" of "), "{after_zoom}");
+
+    // Horizontal drag pans the zoomed window without triggering a pin/open press.
+    app.drag(
+        "id:timeline-plot",
+        point(px(140.0), px(0.0)),
+        nsh_testing::DragOptions::default(),
+    )
+    .unwrap();
+    let after_drag = text_of(&app, "timeline-interval");
+    assert_ne!(after_drag, after_zoom, "horizontal drag panned interval");
+    assert_eq!(
+        app.screen().count("id:btn-guide-unpin").unwrap(),
+        0,
+        "drag must not pin an instant"
+    );
+
+    // Horizontal wheel pans later again.
+    app.wheel("id:timeline-plot", point(px(120.0), px(0.0)))
+        .unwrap();
+    let after_hwheel = text_of(&app, "timeline-interval");
+    assert_ne!(after_hwheel, after_drag, "horizontal wheel panned interval");
+
+    // Scrolling down repeatedly returns smoothly to the full range.
+    for _ in 0..6 {
+        app.wheel("id:timeline-plot", point(px(0.0), px(360.0)))
+            .unwrap();
+    }
+    app.wait_for("text:/the whole range/").unwrap();
+}

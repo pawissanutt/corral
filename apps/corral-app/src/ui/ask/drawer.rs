@@ -22,7 +22,7 @@ use crate::ui::kit::button::{ButtonKind, ButtonOptions, button, button_with};
 use crate::ui::kit::marks::{hue_ink, mark};
 use crate::ui::kit::page_phone::short_window;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_TEXT, Token, color, text_size};
+use crate::ui::tokens::{FONT_TEXT, Token, color, scrim, text_size};
 
 /// The sheet's largest share of the screen (`.asksheet`).
 const SHEET_SHARE: f32 = 0.92;
@@ -338,7 +338,7 @@ pub(crate) fn overlay(app: AppState) -> AnyElement {
         .border_l(px(1.0))
         .border_l_color(color(Token::Rule2))
         .shadow_2xl()
-        .shadow_color(color(Token::Shell))
+        .shadow_color(scrim())
         .bind_motion(&entrance)
         .style_when(move || app.pane_aside(), |s| s.hidden())
         .into_element()
@@ -544,7 +544,7 @@ pub(crate) fn phone_panel(app: AppState) -> AnyElement {
         .border_t(px(1.0))
         .border_color(color(Token::Rule2))
         .shadow_2xl()
-        .shadow_color(color(Token::Shell))
+        .shadow_color(scrim())
         .role(AccessibilityRole::Region)
         .label("Ask")
         .child(

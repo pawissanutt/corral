@@ -17,7 +17,7 @@ use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::page::Width;
 use crate::ui::kit::table::utable;
 use crate::ui::kit::text::{dim, mono, plain};
-use crate::ui::tokens::{FONT_MONO, Token, color};
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, RADIUS_XS, TYPE_MICRO, Token, color};
 
 /// Desktop figure columns: room for "12 of 14", "1.2M", "$1,061", "Est. cost" and "Reported".
 const DESKTOP: [Width; 6] = [
@@ -88,11 +88,34 @@ fn key(app: AppState, row: &GroupRow) -> AnyElement {
             let marker = text("◐").flex_shrink_0().text_color(hue_ink(Hue::Held));
             hinted(app, marker, why)
         }));
+    let share_bar = (app.form == Form::Desktop && row.share > 0.005).then(|| {
+        view()
+            .relative()
+            .w_full()
+            .max_w(px(160.0))
+            .h(px(3.0))
+            .mt(px(3.0))
+            .rounded(px(2.0))
+            .bg(color(Token::Rule))
+            .accessibility_elements_hidden(true)
+            .child(
+                view()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0))
+                    .bottom(px(0.0))
+                    .w(relative(row.share.clamp(0.02, 1.0)))
+                    .rounded(px(2.0))
+                    .bg(color(Token::Worker).opacity(0.65)),
+            )
+            .into_element()
+    });
     view()
         .test_id(&row.id)
         .flex_1()
         .min_w(px(0.0))
         .child(line)
+        .children(share_bar)
         .into_element()
 }
 
@@ -103,6 +126,97 @@ fn record(app: AppState, row: &GroupRow) -> AnyElement {
         .child(key(app, row))
         .child(dim(app, row.summary()).tabular_nums())
         .into_element()
+}
+
+/// Top multi-segment stacked bar showing concentration across top groups on Desktop.
+fn distribution(rows: &[GroupRow]) -> Option<AnyElement> {
+    let active: Vec<&GroupRow> = rows.iter().filter(|r| r.share > 0.005).collect();
+    if active.len() < 2 {
+        return None;
+    }
+    const SWATCHES: [Token; 4] = [Token::Worker, Token::Corral, Token::Ok, Token::Held];
+    let top: Vec<(&GroupRow, Token)> = active
+        .iter()
+        .take(4)
+        .enumerate()
+        .map(|(idx, row)| (*row, SWATCHES[idx]))
+        .collect();
+    let rest_share: f32 = active.iter().skip(4).map(|r| r.share).sum();
+    let bar = view()
+        .flex_row()
+        .w_full()
+        .h(px(8.0))
+        .gap(px(2.0))
+        .rounded(px(RADIUS_XS))
+        .overflow_hidden()
+        .accessibility_elements_hidden(true)
+        .children(top.iter().map(|(row, token)| {
+            view()
+                .h_full()
+                .flex_grow(row.share.max(0.01))
+                .rounded(px(2.0))
+                .bg(color(*token))
+                .into_element()
+        }))
+        .when(rest_share > 0.005, |b| {
+            b.child(
+                view()
+                    .h_full()
+                    .flex_grow(rest_share)
+                    .rounded(px(2.0))
+                    .bg(color(Token::Rule2)),
+            )
+        });
+    let legend = view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(12.0))
+        .children(top.iter().map(|(row, token)| {
+            let pct = (row.share * 100.0).round() as u32;
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .child(view().size(px(7.0)).rounded_full().bg(color(*token)))
+                .child(
+                    text(format!("{} {pct}%", row.key))
+                        .font_family(FONT_TEXT)
+                        .text_size(px(TYPE_MICRO))
+                        .tabular_nums()
+                        .text_color(color(Token::Ink2)),
+                )
+                .into_element()
+        }))
+        .when(rest_share > 0.005, |l| {
+            let pct = (rest_share * 100.0).round() as u32;
+            l.child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(view().size(px(7.0)).rounded_full().bg(color(Token::Rule2)))
+                    .child(
+                        text(format!("Other {pct}%"))
+                            .font_family(FONT_TEXT)
+                            .text_size(px(TYPE_MICRO))
+                            .tabular_nums()
+                            .text_color(color(Token::Ink3)),
+                    ),
+            )
+        });
+    Some(
+        view()
+            .px(px(12.0))
+            .py(px(10.0))
+            .gap(px(7.0))
+            .bg(color(Token::BgSunk))
+            .border_b_1()
+            .border_color(color(Token::Rule))
+            .child(bar)
+            .child(legend)
+            .into_element(),
+    )
 }
 
 /// The table, or `records` where the width has no room for its columns.
@@ -121,7 +235,10 @@ pub fn table(app: AppState, page: &Page, records: bool) -> AnyElement {
             .into_element()
     } else {
         let ink = color(Token::Ink);
-        utable(
+        let summary_bar = (form == Form::Desktop)
+            .then(|| distribution(&page.rows))
+            .flatten();
+        let grid = utable(
             app,
             if form == Form::Terminal {
                 &TERMINAL
@@ -149,7 +266,12 @@ pub fn table(app: AppState, page: &Page, records: bool) -> AnyElement {
                     ]
                 })
                 .collect(),
-        )
+        );
+        if let Some(summary_bar) = summary_bar {
+            view().child(summary_bar).child(grid).into_element()
+        } else {
+            grid
+        }
     };
     view()
         .test_id("usage-groups")

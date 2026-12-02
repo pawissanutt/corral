@@ -3,22 +3,27 @@
 
 use nsh_core::prelude::*;
 
+use crate::model::appearance::Density;
 use crate::model::{Form, Tone};
+use crate::state::AppState;
 
 /// A colour role of `theme.json`. Shell roles colour the desktop title bar, the sidebar and the
-/// phone health strip, which stay dark in both appearances.
+/// phone health strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Token {
     Bg,
     BgSunk,
     Surface,
     Surface2,
+    SurfaceUser,
     Shell,
     ShellInk,
     ShellInk2,
     ShellSel,
+    ShellHover,
     /// The hairline between two parts of the shell.
     ShellRule,
+    ShellAccent,
     Rule,
     Rule2,
     Ink,
@@ -28,6 +33,8 @@ pub enum Token {
     Sel,
     Hover,
     Focus,
+    AccentInk,
+    AccentBg,
     Btn,
     BtnInk,
     You,
@@ -114,11 +121,14 @@ impl Token {
             Token::BgSunk => "bg-sunk",
             Token::Surface => "surface",
             Token::Surface2 => "surface-2",
+            Token::SurfaceUser => "surface-user",
             Token::Shell => "shell",
             Token::ShellInk => "shell-ink",
             Token::ShellInk2 => "shell-ink-2",
             Token::ShellSel => "shell-sel",
+            Token::ShellHover => "shell-hover",
             Token::ShellRule => "shell-rule",
+            Token::ShellAccent => "shell-accent",
             Token::Rule => "rule",
             Token::Rule2 => "rule-2",
             Token::Ink => "foreground",
@@ -128,6 +138,8 @@ impl Token {
             Token::Sel => "sel",
             Token::Hover => "hover",
             Token::Focus => "focus",
+            Token::AccentInk => "accent-ink",
+            Token::AccentBg => "accent-bg",
             Token::Btn => "primary",
             Token::BtnInk => "primary-foreground",
             Token::You => "you",
@@ -255,10 +267,27 @@ pub fn text_size(form: Form) -> f32 {
 }
 
 pub fn row_height(form: Form) -> f32 {
+    row_height_with(form, Density::Comfortable)
+}
+
+/// Row height for `form` and desktop `density`: Phone keeps 56 pt touch rows and Terminal keeps
+/// 16 pt Cells regardless of desktop density.
+pub fn row_height_with(form: Form, density: Density) -> f32 {
     match form {
-        Form::Desktop => 30.0,
+        Form::Desktop => match density {
+            Density::Comfortable => 30.0,
+            Density::Compact => 24.0,
+        },
         Form::Phone => 56.0,
         Form::Terminal => 16.0,
+    }
+}
+
+/// Reactive row height for `app`, tracking `app.density` on Desktop.
+pub fn row_height_for(app: AppState) -> f32 {
+    match app.form {
+        Form::Desktop => row_height_with(Form::Desktop, app.density.get()),
+        form => row_height_with(form, Density::Comfortable),
     }
 }
 
@@ -279,6 +308,32 @@ pub const MEASURE_FORM: f32 = 960.0;
 pub const MEASURE_CONVERSATION: f32 = 820.0;
 /// Prose and Markdown: about 75 characters a line.
 pub const MEASURE_PROSE: f32 = 680.0;
+
+/// Design-system corner radii (points).
+pub const RADIUS_XS: f32 = 4.0;
+pub const RADIUS_SM: f32 = 6.0;
+pub const RADIUS_MD: f32 = 8.0;
+pub const RADIUS_LG: f32 = 12.0;
+pub const RADIUS_PHONE: f32 = 10.0;
+
+/// Design-system desktop type scale (points).
+pub const TYPE_MICRO: f32 = 11.0;
+pub const TYPE_META: f32 = 12.0;
+pub const TYPE_BODY: f32 = 13.0;
+pub const TYPE_SUBHEAD: f32 = 14.0;
+pub const TYPE_TITLE: f32 = 16.0;
+pub const TYPE_METRIC: f32 = 22.0;
+
+/// Standard desktop control heights (points).
+pub const CONTROL_SM: f32 = 24.0;
+pub const CONTROL_MD: f32 = 30.0;
+
+/// Always-dark colour (the dark appearance's shell) for modal backdrops and drop shadows,
+/// even when Light mode draws a light shell.
+pub fn scrim() -> AdaptiveColor {
+    let dark = color(Token::Shell).dark;
+    AdaptiveColor { light: dark, dark }
+}
 
 /// The colour a health tone is drawn in.
 pub fn tone(tone: Tone) -> AdaptiveColor {

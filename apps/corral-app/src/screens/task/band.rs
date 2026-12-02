@@ -103,13 +103,24 @@ pub(crate) fn decision(app: AppState, id: Id, flat: bool) -> AnyElement {
         (Form::Terminal, true) => band.into_element(),
         (Form::Terminal, false) => band.child(term::hrule()).into_element(),
         (Form::Desktop | Form::Phone, true) => band.pb(px(12.0)).into_element(),
-        (Form::Desktop | Form::Phone, false) => band
-            .py(px(12.0))
-            .px(px(if form == Form::Phone { 18.0 } else { 20.0 }))
-            .border_b(px(1.0))
-            .border_color(color(Token::Rule))
-            .bg(color(Token::Surface))
-            .into_element(),
+        (Form::Desktop | Form::Phone, false) => {
+            let actionable = move || {
+                matches!(
+                    kind.get(),
+                    Some(Kind::Blocked | Kind::Decide | Kind::GateFailed)
+                )
+            };
+            band.py(px(12.0))
+                .px(px(if form == Form::Phone { 18.0 } else { 20.0 }))
+                .border_b(px(1.0))
+                .border_color(color(Token::Rule))
+                .bg(color(Token::Surface))
+                .style_when(actionable, |s| {
+                    s.bg(color(Token::Surface2))
+                        .border_color(color(Token::Rule2))
+                })
+                .into_element()
+        }
     }
 }
 

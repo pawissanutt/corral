@@ -13,7 +13,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::button::{ButtonKind, button};
 use crate::ui::kit::chip::illus;
 use crate::ui::kit::text::dim;
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color, scrim};
 
 /// The browser page drawn as the thing being shared.
 const PAGE_TITLE: &str = "DiffView";
@@ -86,7 +86,7 @@ fn phone(app: AppState, step: Signal<Step>, caption: Signal<String>) -> AnyEleme
             view()
                 .absolute()
                 .inset_0()
-                .bg(color(Token::Shell).opacity(0.5))
+                .bg(scrim().opacity(0.5))
                 .focusable(false)
                 .accessibility_elements_hidden(true)
                 .on_press(move || close(app, step, caption)),
@@ -106,7 +106,7 @@ fn phone(app: AppState, step: Signal<Step>, caption: Signal<String>) -> AnyEleme
                 .border_t(px(1.0))
                 .border_color(color(Token::Rule2))
                 .shadow_2xl()
-                .shadow_color(color(Token::Shell))
+                .shadow_color(scrim())
                 .child(
                     view()
                         .pb(move || {

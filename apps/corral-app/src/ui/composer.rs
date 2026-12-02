@@ -24,7 +24,7 @@ use crate::ui::ask::{act, attach_controls, chip_row, drawer, field_row, plus, tr
 use crate::ui::kit::chip::chip;
 use crate::ui::kit::marks::hue_ink;
 use crate::ui::kit::text::rich_small;
-use crate::ui::tokens::{FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_TEXT, Token, color, scrim};
 
 #[cfg(target_os = "linux")]
 mod clipboard;
@@ -413,7 +413,7 @@ pub fn ask_surface(app: AppState) -> AnyElement {
             .open(move || Some(app.is_open(Overlay::Ask)))
             .close_on_swipe(true)
             .on_open_change(move |_: &SheetEvent| act(app, assistant::Action::CloseAsk))
-            .backdrop_style(|s| s.bg(color(Token::Shell).opacity(0.5)))
+            .backdrop_style(|s| s.bg(scrim().opacity(0.5)))
             // Made on each opening, so the field and its focus request start fresh. Built
             // untracked: a signal the build reads must not rebuild the open sheet and lose the
             // draft's focus.

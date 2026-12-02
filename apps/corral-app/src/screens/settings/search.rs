@@ -65,16 +65,27 @@ fn over(app: AppState, ground: Ground, rest: impl Fn() -> AnyElement + 'static) 
             .with(|query| !query.trim().is_empty())
     });
     let inset = if app.form == Form::Phone { 16.0 } else { 0.0 };
+    let body = dynamic(move || {
+        if searching.get() {
+            untracked(|| view().px(px(inset)).child(hits(app, ground)).into_element())
+        } else {
+            untracked(&rest)
+        }
+    });
+    if ground == Ground::Shell {
+        return view()
+            .flex_1()
+            .min_h(px(0.0))
+            .flex_col()
+            .gap(px(6.0))
+            .child(view().flex_shrink_0().child(field(app, ground)))
+            .child(scroll().flex_1().min_h(px(0.0)).child(body))
+            .into_element();
+    }
     view()
         .gap(px(6.0))
         .child(view().px(px(inset)).child(field(app, ground)))
-        .child(dynamic(move || {
-            if searching.get() {
-                untracked(|| view().px(px(inset)).child(hits(app, ground)).into_element())
-            } else {
-                untracked(&rest)
-            }
-        }))
+        .child(body)
         .into_element()
 }
 

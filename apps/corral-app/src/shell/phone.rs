@@ -139,7 +139,8 @@ fn health_strip(app: AppState) -> AnyElement {
         .cursor_pointer()
         .role(AccessibilityRole::Button)
         .label(Area::Settings.label())
-        .active(|s| s.opacity(0.7))
+        .hover(|s| s.bg(color(Token::ShellHover)))
+        .active(|s| s.bg(color(Token::ShellSel)))
         .focus_visible(ring)
         .on_press(move || app.go(Destination::Settings))
         .child(icon(Icon::Settings, 20.0, color(Token::ShellInk)));
@@ -153,12 +154,15 @@ fn health_strip(app: AppState) -> AnyElement {
         .cursor_pointer()
         .role(AccessibilityRole::Button)
         .label(AGENTS_LABEL)
-        .active(|s| s.opacity(0.7))
+        .hover(|s| s.bg(color(Token::ShellHover)))
+        .active(|s| s.bg(color(Token::ShellSel)))
         .focus_visible(ring)
         .on_press(move || app.open_agents())
         .child(icon(Icon::Agents, 20.0, color(Token::ShellInk)));
     view()
         .bg(color(Token::Shell))
+        .border_b(px(1.0))
+        .border_color(color(Token::ShellRule))
         .pt_safe_area_plus(px(2.0))
         .pb(px(6.0))
         .pl_safe_area_plus(px(16.0))
@@ -563,7 +567,7 @@ fn app_tabs(nav: Nav) -> AnyElement {
         untracked(move || {
             tabs()
                 .flex_row()
-                .bg(color(Token::Bg).opacity(0.92))
+                .bg(color(Token::Surface).opacity(0.96))
                 .border_t_1()
                 .border_t_color(color(Token::Rule))
                 .pt(px(6.0))
@@ -587,7 +591,7 @@ fn app_tab(nav: Nav, item: PhoneTab) -> AnyElement {
     let selected = computed(move || nav.tab.get() == item);
     let ink = move || {
         if selected.get() {
-            color(Token::Ink)
+            color(Token::AccentInk)
         } else {
             color(Token::Ink3)
         }

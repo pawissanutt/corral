@@ -79,6 +79,7 @@ fn runs(
     p
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_card(
     p: Painter,
     card: &Card,
@@ -86,6 +87,7 @@ pub(super) fn paint_card(
     look: &Look,
     scene: &Scene,
     picked: bool,
+    hovered: bool,
     // Under a task's marks: this card's, if any.
     mark: Option<Option<Mark>>,
 ) -> Painter {
@@ -99,12 +101,59 @@ pub(super) fn paint_card(
             .begin_path()
             .round_rect(bounds(grown(r, 4.0)), px(radius + 3.0))
             .stroke();
+    } else if hovered {
+        p = p
+            .stroke_color(ink(Token::AccentInk).opacity(0.75))
+            .line_width(1.5)
+            .begin_path()
+            .round_rect(bounds(grown(r, 3.0)), px(radius + 2.0))
+            .stroke();
     }
     p = p
         .fill_color(ink(Token::Surface))
         .begin_path()
         .round_rect(bounds(r), px(radius))
         .fill();
+    if !port && !card.excluded() {
+        let accent = if picked || hovered {
+            ink(Token::AccentInk)
+        } else {
+            match look.overlay {
+                Overlay::Structure => {
+                    let lang = card.file.as_ref().map(|(l, _, _)| l.as_str()).or_else(|| {
+                        card.stats.as_ref().and_then(|s| {
+                            s.languages
+                                .iter()
+                                .max_by_key(|(_, n)| *n)
+                                .map(|(l, _)| l.as_str())
+                        })
+                    });
+                    lang.and_then(|l| language_slot(&look.languages, l))
+                        .map_or_else(|| ink(Token::Rule2), |s| now(hue_ink(slot_hue(s))))
+                }
+                Overlay::Activity => {
+                    if share(scene, card, Overlay::Activity, look.window) > 0.0 {
+                        now(hue_ink(Hue::Worker))
+                    } else {
+                        ink(Token::Rule2)
+                    }
+                }
+                Overlay::Coverage => match read_shares(card) {
+                    Some((_, _, failed)) if failed > 0.0 => now(hue_ink(Hue::Fail)),
+                    Some(_) => now(hue_ink(Hue::Ok)),
+                    None => ink(Token::Rule2),
+                },
+            }
+        };
+        p = p
+            .save()
+            .begin_path()
+            .round_rect(bounds(r), px(radius))
+            .clip()
+            .fill_color(accent.opacity(if picked || hovered { 0.9 } else { 0.65 }))
+            .fill_rect(r.x, r.y, r.w, 3.0)
+            .restore();
+    }
     if mark.is_none()
         && look.overlay == Overlay::Activity
         && matches!(card.kind, Kind::Package | Kind::Folder | Kind::Module)

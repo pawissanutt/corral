@@ -69,6 +69,10 @@ pub struct DayBar {
     pub fraction: f32,
     /// Input and output tokens reported, which a graphical chart plots against its scale.
     pub tokens: u64,
+    pub input: u64,
+    pub output: u64,
+    pub requests: u64,
+    pub estimate_usd: f64,
     /// The day under its bar: `25 Nov`.
     pub tick: String,
     /// The day's figures in words, as the Day grouping's row gives them.
@@ -106,7 +110,7 @@ impl DayStrip {
 }
 
 /// One group's totals beside the runs it covers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GroupRow {
     /// `usage-row-<key>`.
     pub id: String,
@@ -115,6 +119,8 @@ pub struct GroupRow {
     pub named: bool,
     /// A task's title, after its id.
     pub detail: Option<String>,
+    /// Share of the period's total tokens (or requests when uncounted), `0.0..=1.0`.
+    pub share: f32,
     /// The group's runs that reported usage, of those started in the period: "18" when every
     /// run did, "12 of 14" when not.
     pub covered: String,

@@ -32,6 +32,8 @@ const ROLES: &[(&str, &str)] = &[
     ("muted-foreground", "secondary_text"),
     ("accent", "hover_background"),
     ("accent-foreground", "text"),
+    ("accent-ink", "accent"),
+    ("accent-bg", "selection_background"),
     ("destructive", "error"),
     ("border", "border"),
     ("input", "border_strong"),
@@ -45,11 +47,14 @@ const ROLES: &[(&str, &str)] = &[
     ("bg-sunk", "surface_sunken"),
     ("surface", "surface"),
     ("surface-2", "surface_key"),
+    ("surface-user", "surface_user"),
     ("shell", "shell_background"),
     ("shell-ink", "shell_text"),
     ("shell-ink-2", "shell_secondary"),
     ("shell-sel", "shell_selection"),
+    ("shell-hover", "shell_selection"),
     ("shell-rule", "shell_border"),
+    ("shell-accent", "accent"),
     ("rule", "border"),
     ("rule-2", "border_strong"),
     ("ink-2", "text"),
@@ -78,15 +83,14 @@ const ROLES: &[(&str, &str)] = &[
     ("diff-del", "diff_removed_background"),
     ("diff-del-ink", "diff_removed_text"),
     ("diff-del-text", "diff_removed_text"),
-    // The shell keeps to its own roles: the catalog checks only shell text on the shell, and a
-    // light preset's status inks do not read on its dark shell. The dot, the frame, the word
-    // and the pill still tell the tones apart.
+    // The shell preserves status colours across named palettes because both light and dark
+    // presets maintain AA contrast on their matching shell ground.
     ("shell-focus", "shell_focus"),
-    ("shell-ok", "shell_text"),
-    ("shell-held", "shell_text"),
-    ("shell-you", "shell_text"),
-    ("shell-fail", "error_background"),
-    ("shell-on-fail", "text"),
+    ("shell-ok", "success"),
+    ("shell-held", "warning"),
+    ("shell-you", "warning"),
+    ("shell-fail", "error"),
+    ("shell-on-fail", "background"),
     // The ring of a control on the shell; the original theme keeps its body focus there.
     ("shell-control-focus", "shell_focus"),
     // A diff's changed word: the original theme tints it with its row's ink, which a palette
@@ -158,14 +162,17 @@ const FILLS: &[&str] = &[
     "secondary",
     "muted",
     "accent",
+    "accent-bg",
     "sidebar",
     "sidebar-accent",
     "selection",
     "bg-sunk",
     "surface",
     "surface-2",
+    "surface-user",
     "shell",
     "shell-sel",
+    "shell-hover",
     "sel",
     "hover",
     "you-bg",
@@ -217,6 +224,56 @@ pub enum Look {
     TerminalDefault,
 }
 
+/// How the shell (sidebar and top bar) is coloured when the light appearance is active.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShellTone {
+    /// Follow the active light theme or preset (light shell on light presets).
+    #[default]
+    Match,
+    /// Keep the dark slot's shell colours even when Light appearance is active.
+    Dark,
+}
+
+impl ShellTone {
+    pub fn parse(stored: Option<&str>) -> Self {
+        match stored.map(str::trim) {
+            Some("dark") => Self::Dark,
+            _ => Self::Match,
+        }
+    }
+
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Match => "match",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+/// Shell and sidebar tokens copied from the dark slot onto the light slot when `ShellTone::Dark`
+/// is chosen.
+const SHELL_KEYS: &[&str] = &[
+    "sidebar",
+    "sidebar-foreground",
+    "sidebar-accent",
+    "sidebar-accent-foreground",
+    "sidebar-border",
+    "shell",
+    "shell-ink",
+    "shell-ink-2",
+    "shell-sel",
+    "shell-hover",
+    "shell-rule",
+    "shell-accent",
+    "shell-focus",
+    "shell-ok",
+    "shell-held",
+    "shell-you",
+    "shell-fail",
+    "shell-on-fail",
+    "shell-control-focus",
+];
+
 /// The preset chosen for each appearance slot, as stored: `None` is the original theme. A
 /// stored ID is kept as written, even one this build does not know, so a newer build's choice
 /// survives a downgrade; drawing falls back without rewriting it.
@@ -224,6 +281,7 @@ pub enum Look {
 pub struct Palettes {
     pub light: Option<String>,
     pub dark: Option<String>,
+    pub light_shell: ShellTone,
 }
 
 /// What the stored word names: `original` (or nothing) is the app's own theme.
@@ -297,7 +355,7 @@ pub fn theme(palettes: &Palettes, look: Look, markdown: MarkdownStyle) -> Option
     let light = drawn(palettes.light.as_deref(), Appearance::Light);
     let dark = drawn(palettes.dark.as_deref(), Appearance::Dark);
     let colorful = markdown == MarkdownStyle::Colorful;
-    if light.is_none() && dark.is_none() && !colorful {
+    if light.is_none() && dark.is_none() && !colorful && palettes.light_shell == ShellTone::Match {
         return None;
     }
     let mut base: Value = serde_json::from_str(BASE_THEME).ok()?;
@@ -326,6 +384,23 @@ pub fn theme(palettes: &Palettes, look: Look, markdown: MarkdownStyle) -> Option
                 }
             }
             (None, _) => {}
+        }
+    }
+    if palettes.light_shell == ShellTone::Dark && look == Look::Catalog {
+        let dark_shell: Vec<(&str, Value)> = vars
+            .get("dark")
+            .and_then(Value::as_object)
+            .map(|dark_map| {
+                SHELL_KEYS
+                    .iter()
+                    .filter_map(|&key| dark_map.get(key).cloned().map(|val| (key, val)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(Value::Object(light_map)) = vars.get_mut("light") {
+            for (key, val) in dark_shell {
+                light_map.insert(key.to_owned(), val);
+            }
         }
     }
     serde_json::to_string(&base).ok()
@@ -386,6 +461,30 @@ pub fn viewer_look(palettes: &Palettes, dark: bool) -> String {
             |roles| serde_json::json!({ "dark": dark, "roles": roles }),
         )
         .to_string()
+}
+
+/// Four sRGB swatch dots (`[background, surface, accent, success]`) for a palette choice in the
+/// Appearance picker. `None` returns the built-in Corral theme's swatches for `appearance`.
+pub fn swatch(id: Option<&str>, appearance: Appearance) -> [u32; 4] {
+    if let Some((_, preset)) = drawn(id, appearance) {
+        let pick = |role: &str, fallback: u32| {
+            preset
+                .roles
+                .get(role)
+                .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
+                .unwrap_or(fallback)
+        };
+        return [
+            pick("background", 0x0f161c),
+            pick("surface", 0x161e26),
+            pick("accent", 0x71b3ff),
+            pick("success", 0x71d790),
+        ];
+    }
+    match appearance {
+        Appearance::Light => [0xeff3f6, 0xfdfeff, 0x0052b7, 0x006a29],
+        Appearance::Dark => [0x0f161c, 0x161e26, 0x71b3ff, 0x71d790],
+    }
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 
 use crate::model::Form;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_TEXT, Token, color};
+use crate::ui::tokens::{CONTROL_MD, FONT_TEXT, RADIUS_PHONE, RADIUS_SM, TYPE_BODY, Token, color};
 
 /// The smallest pressable height on the phone.
 const TARGET: f32 = 44.0;
@@ -37,7 +37,11 @@ pub fn look(entry: Input, form: Form, multiline: bool) -> Input {
         .placeholder_color(move || for_appearance(color(Token::Ink4)))
         .caret_color(move || for_appearance(color(Token::Ink)))
         .selection_color(move || for_appearance(color(Token::Sel)))
-        .bg(AdaptiveColor::TRANSPARENT)
+        .bg(if form == Form::Terminal {
+            AdaptiveColor::TRANSPARENT
+        } else {
+            color(Token::Surface)
+        })
         .border_1()
         .border_color(color(Token::Rule2))
         .focus(|s| s.border_color(color(Token::Focus)));
@@ -49,25 +53,25 @@ pub fn look(entry: Input, form: Form, multiline: bool) -> Input {
             .px(term::cells(1.0)),
         (Form::Desktop, false) => entry
             .font_family(FONT_TEXT)
-            .text_size(px(13.0))
-            .h(px(32.0))
+            .text_size(px(TYPE_BODY))
+            .h(px(CONTROL_MD))
             .px(px(10.0))
-            .rounded(px(6.0)),
+            .rounded(px(RADIUS_SM)),
         (Form::Desktop, true) => entry
             .font_family(FONT_TEXT)
-            .text_size(px(13.0))
+            .text_size(px(TYPE_BODY))
             .line_height(px(19.0))
             .min_h(px(96.0))
             .max_h(px(288.0))
             .px(px(10.0))
             .py(px(7.0))
-            .rounded(px(6.0)),
+            .rounded(px(RADIUS_SM)),
         (Form::Phone, false) => entry
             .font_family(FONT_TEXT)
             .text_size(px(16.0))
             .min_h(px(TARGET))
             .px(px(12.0))
-            .rounded(px(10.0)),
+            .rounded(px(RADIUS_PHONE)),
         (Form::Phone, true) => entry
             .font_family(FONT_TEXT)
             .text_size(px(16.0))
@@ -76,6 +80,6 @@ pub fn look(entry: Input, form: Form, multiline: bool) -> Input {
             .max_h(px(240.0))
             .px(px(12.0))
             .py(px(10.0))
-            .rounded(px(10.0)),
+            .rounded(px(RADIUS_PHONE)),
     }
 }

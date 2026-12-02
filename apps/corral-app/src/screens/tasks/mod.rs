@@ -35,13 +35,13 @@ use crate::ui::kit::list::{
     ListPage, Row, cell_mono, cell_text, cell_title_kept, list_page_with, phone_lines,
 };
 use crate::ui::kit::more::press;
-use crate::ui::kit::next::{more_button, next_button};
+use crate::ui::kit::next::{more_button, row_next_button};
 use crate::ui::kit::page::head;
 use crate::ui::kit::page_phone::search;
 use crate::ui::kit::status::{pipeline_marks, status_mark};
 use crate::ui::kit::text::dim;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_TEXT, MEASURE_FORM, Token, color, text_size};
+use crate::ui::tokens::{CONTROL_MD, FONT_TEXT, MEASURE_FORM, RADIUS_SM, Token, color, text_size};
 
 /// The filter field's width beside the head's title: points on a desktop, Cells in a terminal.
 const FILTER_WIDTH: f32 = 220.0;
@@ -220,7 +220,7 @@ fn filter(app: AppState) -> AnyElement {
             let (height, size) = if form == Form::Phone {
                 (40.0, 16.0)
             } else {
-                (28.0, text_size(form))
+                (CONTROL_MD, text_size(form))
             };
             view()
                 .when(form == Form::Desktop, |field| field.w(px(FILTER_WIDTH)))
@@ -229,7 +229,7 @@ fn filter(app: AppState) -> AnyElement {
                 .gap(px(8.0))
                 .h(px(height))
                 .px(px(10.0))
-                .rounded(px(6.0))
+                .rounded(px(RADIUS_SM))
                 .border_1()
                 .border_color(color(Token::Rule2))
                 .bg(color(Token::Surface))
@@ -553,7 +553,7 @@ fn cell(
                         .flex_row()
                         .items_center()
                         .gap(px(4.0))
-                        .children(next.map(|next| next_button(app, &shown, &next, false)))
+                        .children(next.map(|next| row_next_button(app, &shown, &next)))
                         .child(more_button(app, record, true))
                         .into_element()
                 })

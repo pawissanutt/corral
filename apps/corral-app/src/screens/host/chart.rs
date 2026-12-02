@@ -26,12 +26,12 @@ const FOOT: f32 = 16.0;
 /// Gridlines over zero at most.
 const LINES: u64 = 2;
 /// The second line's colour, beside [`SERIES`].
-const SECOND: Token = Token::Ink2;
+const SECOND: Token = Token::Corral;
 /// Block heights from an eighth to full.
 const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
-/// What a trend keeps while the readings move under it: its measured width and the reading
-/// pointed at and picked. Made once per card.
+/// What a trend keeps while the readings move under it: its measured width, a shared hover cursor
+/// across cards so spikes correlate vertically, and its own keyboard/tap selection.
 #[derive(Clone, Copy)]
 pub(super) struct Reading {
     width: Signal<f32>,
@@ -40,10 +40,10 @@ pub(super) struct Reading {
 }
 
 impl Reading {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(hovered: Signal<Option<usize>>) -> Self {
         Self {
             width: signal(0.0),
-            hovered: signal(None),
+            hovered,
             picked: signal(None),
         }
     }
@@ -94,6 +94,7 @@ struct Geometry {
     base: f32,
     axis: Option<Axis>,
     count: usize,
+    cpu_thresholds: bool,
 }
 
 impl Geometry {
@@ -108,6 +109,7 @@ impl Geometry {
             base: (height - FOOT).round(),
             axis: Some(axis),
             count: count(series),
+            cpu_thresholds: kind == Kind::Cpu,
         }
     }
 
@@ -124,6 +126,7 @@ impl Geometry {
                 ticks: Vec::new(),
             }),
             count: count(series),
+            cpu_thresholds: false,
         }
     }
 
@@ -153,6 +156,36 @@ impl Geometry {
 
 fn count(series: &[Series]) -> usize {
     series.iter().map(|s| s.points.len()).max().unwrap_or(0)
+}
+
+/// Soft translucent area fill under each continuous non-`None` span.
+fn area(mut p: Painter, g: &Geometry, points: &[Option<f64>], fill: Hsla) -> Painter {
+    p = p.fill_color(fill);
+    let mut at = 0;
+    while at < points.len() {
+        let Some(first) = points[at] else {
+            at += 1;
+            continue;
+        };
+        let mut end = at;
+        while end + 1 < points.len() && points[end + 1].is_some() {
+            end += 1;
+        }
+        if end > at {
+            p = p
+                .begin_path()
+                .move_to(g.x(at), g.base)
+                .line_to(g.x(at), g.y(first));
+            for (i, val) in points.iter().enumerate().take(end + 1).skip(at + 1) {
+                if let Some(value) = val {
+                    p = p.line_to(g.x(i), g.y(*value));
+                }
+            }
+            p = p.line_to(g.x(end), g.base).close_path().fill();
+        }
+        at = end + 1;
+    }
+    p
 }
 
 /// One line with its gaps: the pen lifts over a missing reading, and a reading with gaps on
@@ -190,7 +223,7 @@ fn line(mut p: Painter, g: &Geometry, points: &[Option<f64>], hue: Hsla) -> Pain
     p
 }
 
-/// The trend with the reading read now (`at`) ruled and its points marked.
+/// The trend with CPU threshold bands, area washes, synchronized crosshair and haloed point.
 fn paint(
     g: &Geometry,
     series: &[Series],
@@ -200,6 +233,28 @@ fn paint(
 ) -> Painter {
     let mut p = Painter::new();
     let full = g.axis.as_ref().is_some_and(|axis| !axis.ticks.is_empty());
+    if full && g.cpu_thresholds {
+        let y80 = g.y(80.0);
+        let y95 = g.y(95.0);
+        let y100 = g.y(100.0);
+        let width = (g.right - g.left).max(0.0);
+        if y80 > y95 {
+            p = p.fill_color(ink(Token::HeldBg).opacity(0.45)).fill_rect(
+                g.left,
+                y95,
+                width,
+                y80 - y95,
+            );
+        }
+        if y95 > y100 {
+            p = p.fill_color(ink(Token::FailBg).opacity(0.55)).fill_rect(
+                g.left,
+                y100,
+                width,
+                y95 - y100,
+            );
+        }
+    }
     if let Some(axis) = g.axis.as_ref().filter(|_| full) {
         let lines: Vec<(String, f32)> = axis
             .ticks
@@ -219,7 +274,7 @@ fn paint(
     }
     if let Some(at) = at.filter(|&at| at < g.count) {
         p = p
-            .stroke_color(ink(Token::Rule2))
+            .stroke_color(ink(Token::AccentInk).opacity(0.55))
             .line_width(1.0)
             .begin_path()
             .move_to(g.x(at).round() + 0.5, g.top)
@@ -228,27 +283,37 @@ fn paint(
     }
     p = p.global_alpha(if stale { 0.45 } else { 1.0 });
     for (n, s) in series.iter().enumerate() {
-        let (hue, dash): (Token, &[Points]) = if n == 0 {
-            (SERIES, &[])
+        let (hue, dash, area_alpha): (Token, &[Points], f32) = if n == 0 {
+            (SERIES, &[], 0.16)
         } else {
-            (SECOND, &[px(4.0), px(3.0)])
+            (SECOND, &[px(4.0), px(3.0)], 0.09)
         };
+        if full {
+            p = area(p, g, &s.points, ink(hue).opacity(area_alpha));
+        }
         p = p
             .stroke_color(ink(hue))
-            .line_width(if full { 1.6 } else { 1.3 })
+            .line_width(if full { 1.8 } else { 1.4 })
             .line_dash(dash);
         p = line(p, g, &s.points, ink(hue));
     }
     p = p.line_dash(&[]).global_alpha(1.0);
     if let Some(at) = at.filter(|&at| at < g.count) {
-        p = p.fill_color(ink(PICKED));
-        for value in series
+        for (n, value) in series
             .iter()
-            .filter_map(|s| s.points.get(at).copied().flatten())
+            .enumerate()
+            .filter_map(|(n, s)| s.points.get(at).copied().flatten().map(|v| (n, v)))
         {
+            let hue = if n == 0 { PICKED } else { SECOND };
+            let (cx, cy) = (g.x(at), g.y(value));
             p = p
+                .fill_color(ink(hue).opacity(0.24))
                 .begin_path()
-                .arc(g.x(at), g.y(value), 2.6, 0.0, TAU)
+                .arc(cx, cy, 5.0, 0.0, TAU)
+                .fill()
+                .fill_color(ink(hue))
+                .begin_path()
+                .arc(cx, cy, 2.8, 0.0, TAU)
                 .fill();
         }
     }

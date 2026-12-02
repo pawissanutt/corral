@@ -6,9 +6,33 @@
 //! stored until Apply, and Cancel puts the prior look and words back.
 
 use super::nav::ThemeChoice;
-use super::palette::Palettes;
+use super::palette::{Palettes, ShellTone};
 use super::reading::Reading;
 use super::theme_catalog::Appearance;
+
+/// Desktop row and sidebar spacing density on this device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Density {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+impl Density {
+    pub fn parse(stored: Option<&str>) -> Self {
+        match stored.map(str::trim) {
+            Some("compact") => Self::Compact,
+            _ => Self::Comfortable,
+        }
+    }
+
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Comfortable => "comfortable",
+            Self::Compact => "compact",
+        }
+    }
+}
 
 /// What this device drew and read before the editor's first unapplied change.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +41,7 @@ pub struct Prior {
     pub reading: Reading,
     /// The Theme choice, which a change made while an edit is unapplied joins it.
     pub theme: ThemeChoice,
+    pub density: Density,
 }
 
 /// The look a reset proposes: the original theme in both slots, Quiet Markdown, review cues
@@ -26,8 +51,23 @@ pub fn defaults(theme: ThemeChoice) -> Prior {
         palettes: Palettes::default(),
         reading: Reading::default(),
         theme,
+        density: Density::Comfortable,
     }
 }
+
+pub const LIGHT_SHELLS: [(ShellTone, &str); 2] = [
+    (ShellTone::Match, "Match theme"),
+    (ShellTone::Dark, "Always dark"),
+];
+
+pub const LIGHT_SHELL_NOTE: &str = "Use a dark sidebar and top bar while keeping a light canvas.";
+
+pub const DENSITIES: [(Density, &str); 2] = [
+    (Density::Comfortable, "Comfortable"),
+    (Density::Compact, "Compact"),
+];
+
+pub const DENSITY_NOTE: &str = "Adjusts desktop row and sidebar spacing on this device.";
 
 /// Which appearance slot the app draws while the editor is open: the one Theme picks, or
 /// either slot shown for a look without changing Theme.

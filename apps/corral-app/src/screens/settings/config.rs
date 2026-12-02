@@ -25,13 +25,13 @@ use super::{config_profiles, config_routing};
 
 pub(super) mod acp;
 mod automations;
-mod schedule;
 mod configs;
 mod extensions;
 mod harnesses;
 pub(super) mod notices;
 mod review;
 mod save_bar;
+mod schedule;
 mod skills;
 use crate::model::settings::document::Path;
 use crate::model::settings::editor::{Edit, Part};

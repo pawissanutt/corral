@@ -155,15 +155,11 @@ fn a_published_project_artifacts_source_opens_outside_the_finders_filter() {
     app.press("id:btn-documents-send").unwrap();
     app.wait_for("id:documents-source >> text:corral:2")
         .unwrap();
-    app.press("id:nav-activity").unwrap();
-    app.wait_for("id:nav-artifacts").unwrap();
     app.press("id:nav-artifacts").unwrap();
     app.wait_for("id:field-artifacts").unwrap();
     app.type_text("id:field-artifacts", "-not-a-match").unwrap();
     app.wait_for_gone("id:artifact-corral:2", Duration::from_secs(5))
         .unwrap();
-    app.press("id:nav-insight").unwrap();
-    app.wait_for("id:nav-documents").unwrap();
     app.press("id:nav-documents").unwrap();
     app.wait_for("id:documents-source >> text:corral:2")
         .unwrap();
@@ -172,4 +168,25 @@ fn a_published_project_artifacts_source_opens_outside_the_finders_filter() {
     // The sample's `corral:2` by its catalog hash, not another artifact of that title.
     app.wait_for(&format!("id:artifact-full >> text:{}", "5d17".repeat(16)))
         .unwrap();
+}
+
+#[test]
+fn documents_tree_expands_and_collapses_folders_in_place() {
+    let mut app = library();
+    // F-1 starts expanded so D-1 inside it is immediately visible in the hierarchical tree.
+    app.wait_for("id:documents-row-F-1").unwrap();
+    app.wait_for("id:documents-row-D-1").unwrap();
+    app.wait_for("id:documents-toggle-F-1").unwrap();
+
+    // Toggling F-1 collapses its subtree in place without navigating away.
+    app.press("id:documents-toggle-F-1").unwrap();
+    app.wait_for_gone("id:documents-row-D-1", Duration::from_secs(5))
+        .unwrap();
+    app.press("id:documents-toggle-F-1").unwrap();
+    app.wait_for("id:documents-row-D-1").unwrap();
+
+    // Selecting D-1 opens its reading view and keeps the tree visible alongside it.
+    app.press("id:documents-row-D-1").unwrap();
+    app.wait_for("id:btn-documents-source").unwrap();
+    assert!(app.screen().matches("id:documents-row-F-1").unwrap());
 }

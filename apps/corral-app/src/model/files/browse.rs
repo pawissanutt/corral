@@ -142,10 +142,24 @@ pub enum Action {
     },
     /// Show a folder's contents (empty: the root).
     Open(String),
-    /// Unfold or fold a folder under the one in view.
+    /// Unfold or fold a folder in place under the repository root.
     Toggle(String),
+    /// Collapse every expanded folder back to the repository root.
+    CollapseAll,
     Search(String),
     Select(Option<String>),
+}
+
+/// Inserts every non-empty ancestor prefix of `folder` into `expanded`.
+fn expand_ancestors(expanded: &mut BTreeSet<String>, folder: &str) {
+    let mut at = String::new();
+    for part in folder.split('/').filter(|part| !part.is_empty()) {
+        if !at.is_empty() {
+            at.push('/');
+        }
+        at.push_str(part);
+        expanded.insert(at.clone());
+    }
 }
 
 impl State {
@@ -166,10 +180,16 @@ impl State {
                 }
             }
             Action::At(at) => {
+                let mut expanded = BTreeSet::new();
+                expand_ancestors(&mut expanded, &at.folder);
+                if let Some((parent, _)) = at.selected.as_deref().and_then(|p| p.rsplit_once('/')) {
+                    expand_ancestors(&mut expanded, parent);
+                }
                 *self = State {
                     project: Some(at.project),
                     version: at.version,
                     folder: at.folder,
+                    expanded,
                     selected: at.selected,
                     ..State::default()
                 };
@@ -186,17 +206,47 @@ impl State {
                 }
             }
             Action::Open(folder) => {
-                self.folder = folder.trim_matches('/').to_owned();
-                self.expanded.clear();
+                let folder = folder.trim_matches('/').to_owned();
+                self.folder = folder.clone();
                 self.search.clear();
-            }
-            Action::Toggle(folder) => {
-                if !self.expanded.remove(&folder) {
-                    self.expanded.insert(folder);
+                if folder.is_empty() {
+                    self.expanded.clear();
+                } else {
+                    expand_ancestors(&mut self.expanded, &folder);
                 }
             }
+            Action::Toggle(folder) => {
+                let folder = folder.trim_matches('/').to_owned();
+                if folder.is_empty() {
+                    return;
+                }
+                if self.expanded.remove(&folder) {
+                    if self.folder == folder || under(&folder, &self.folder) {
+                        self.folder = folder
+                            .rsplit_once('/')
+                            .map_or_else(String::new, |(parent, _)| parent.to_owned());
+                    }
+                } else {
+                    expand_ancestors(&mut self.expanded, &folder);
+                    self.folder = folder;
+                }
+            }
+            Action::CollapseAll => {
+                self.expanded.clear();
+                self.folder.clear();
+            }
             Action::Search(words) => self.search = words,
-            Action::Select(path) => self.selected = path,
+            Action::Select(path) => {
+                self.selected = path.clone();
+                if let Some(path) = path {
+                    if let Some((parent, _)) = path.rsplit_once('/') {
+                        expand_ancestors(&mut self.expanded, parent);
+                        self.folder = parent.to_owned();
+                    } else {
+                        self.folder.clear();
+                    }
+                }
+            }
         }
     }
 
@@ -274,8 +324,8 @@ pub fn search_read(state: &State) -> Option<DetailRef> {
     })
 }
 
-/// Every read the page shows now: the resolution while unpinned, else the search or the folder
-/// in view with each unfolded folder under it.
+/// Every read the page shows now: the resolution while unpinned, else the search or the
+/// repository root with each unfolded folder under it.
 pub fn reads(state: &State) -> Vec<DetailRef> {
     if let Some(resolve) = resolve_read(state) {
         return vec![resolve];
@@ -283,7 +333,7 @@ pub fn reads(state: &State) -> Vec<DetailRef> {
     if let Some(search) = search_read(state) {
         return vec![search];
     }
-    let mut reads: Vec<DetailRef> = list_read(state, &state.folder).into_iter().collect();
+    let mut reads: Vec<DetailRef> = list_read(state, "").into_iter().collect();
     reads.extend(
         state
             .expanded
@@ -295,26 +345,19 @@ pub fn reads(state: &State) -> Vec<DetailRef> {
     reads
 }
 
-/// The unfolded folders whose listings a tree reads at once, besides the folder in view.
-const UNFOLDED: usize = 16;
+/// The unfolded folders whose listings a tree reads at once, besides the repository root.
+const UNFOLDED: usize = 64;
 
-/// Whether an unfolded folder's entries show: it is under the folder in view and every folder
-/// between them is unfolded too.
+/// Whether an unfolded folder's entries show: every ancestor folder back to root is unfolded.
 fn shown(state: &State, path: &str) -> bool {
-    if !under(&state.folder, path) {
-        return false;
-    }
     let mut at = path;
     while let Some((parent, _)) = at.rsplit_once('/') {
-        if parent == state.folder {
-            return true;
-        }
         if !state.expanded.contains(parent) {
             return false;
         }
         at = parent;
     }
-    state.folder.is_empty()
+    !path.is_empty()
 }
 
 fn under(folder: &str, path: &str) -> bool {
@@ -350,6 +393,15 @@ pub enum Status {
     Unavailable(String, Option<DetailRef>),
 }
 
+/// Whether a tree row is an actual entry or an inline folder status placeholder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowKind {
+    Entry,
+    Loading,
+    Empty,
+    Note(String),
+}
+
 /// One row of the tree or of what the search found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -361,6 +413,7 @@ pub struct Row {
     pub directory: bool,
     pub expanded: bool,
     pub selected: bool,
+    pub kind: RowKind,
 }
 
 /// A step of the breadcrumbs: the folder it opens.
@@ -385,6 +438,7 @@ pub struct Page {
     pub versions: Vec<(String, Version)>,
     pub crumbs: Vec<Crumb>,
     pub searching: bool,
+    pub expanded_count: usize,
     pub rows: Vec<Row>,
     pub status: Status,
     /// What the rows may leave out (a bound reached), or that a folder is empty.
@@ -414,6 +468,7 @@ pub fn page(state: &State, feed: &Feed) -> Page {
         versions,
         crumbs: crumbs(state),
         searching: state.query().is_some(),
+        expanded_count: state.expanded.len(),
         rows: Vec::new(),
         status: Status::Loading,
         note: None,
@@ -462,6 +517,7 @@ pub fn page(state: &State, feed: &Feed) -> Page {
                             directory: false,
                             expanded: false,
                             selected: state.selected.as_deref() == Some(path.as_str()),
+                            kind: RowKind::Entry,
                         }
                     })
                     .collect();
@@ -479,22 +535,14 @@ pub fn page(state: &State, feed: &Feed) -> Page {
         }
         return page;
     }
-    let Some(read) = list_read(state, &state.folder) else {
+    let Some(read) = list_read(state, "") else {
         return page;
     };
     let stale = feed.detail(&read).is_some_and(|cache| cache.stale);
-    match served(feed, &read, state, &state.folder) {
+    match served(feed, &read, state, "") {
         Served::Found(Found::Listing(listing)) => {
             let mut truncated = listing.truncated;
-            tree(
-                feed,
-                state,
-                listing,
-                &state.folder,
-                0,
-                &mut page.rows,
-                &mut truncated,
-            );
+            tree(feed, state, listing, "", 0, &mut page.rows, &mut truncated);
             page.note = if truncated {
                 Some("This folder has more entries than one read lists.".into())
             } else if listing.entries.is_empty() {
@@ -546,6 +594,7 @@ fn tree(
             directory: entry.directory,
             expanded,
             selected: state.selected.as_deref() == Some(path.as_str()),
+            kind: RowKind::Entry,
         });
         if !expanded {
             continue;
@@ -553,10 +602,51 @@ fn tree(
         let Some(read) = list_read(state, &path) else {
             continue;
         };
-        if let Served::Found(Found::Listing(inner)) = served(feed, &read, state, &path) {
-            *truncated |= inner.truncated;
-            tree(feed, state, inner, &path, depth + 1, rows, truncated);
+        match served(feed, &read, state, &path) {
+            Served::Found(Found::Listing(inner)) => {
+                *truncated |= inner.truncated;
+                if inner.entries.is_empty() {
+                    rows.push(placeholder_row(&path, "(empty)", depth + 1, RowKind::Empty));
+                } else {
+                    tree(feed, state, inner, &path, depth + 1, rows, truncated);
+                }
+            }
+            Served::Found(Found::Search(_)) | Served::Loading => {
+                rows.push(placeholder_row(
+                    &path,
+                    "Loading…",
+                    depth + 1,
+                    RowKind::Loading,
+                ));
+            }
+            Served::Unavailable(words) => {
+                rows.push(placeholder_row(
+                    &path,
+                    &words,
+                    depth + 1,
+                    RowKind::Note(words.clone()),
+                ));
+            }
         }
+    }
+}
+
+fn placeholder_row(parent: &str, label: &str, depth: usize, kind: RowKind) -> Row {
+    let suffix = match &kind {
+        RowKind::Loading => "__loading",
+        RowKind::Empty => "__empty",
+        RowKind::Note(_) => "__note",
+        RowKind::Entry => "__entry",
+    };
+    Row {
+        path: format!("{parent}/{suffix}"),
+        name: label.to_owned(),
+        folder: parent.to_owned(),
+        depth,
+        directory: false,
+        expanded: false,
+        selected: false,
+        kind,
     }
 }
 

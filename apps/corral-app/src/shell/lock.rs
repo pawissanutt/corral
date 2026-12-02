@@ -16,7 +16,7 @@ use crate::model::Live;
 use crate::model::daemon::Feed;
 use crate::state::AppState;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::tokens::{FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_TEXT, Token, color, scrim};
 
 /// The wallpaper's top padding under the status bar (`.lock` 74 pt less the 54 pt status bar).
 const TOP: f32 = 20.0;
@@ -168,7 +168,7 @@ fn card(push: Push, open: Rc<dyn Fn(Live)>) -> AnyElement {
         .rounded(px(CARD_RADIUS))
         .bg(on_light(Token::Surface).opacity(CARD_OPACITY))
         .shadow_lg()
-        .shadow_color(color(Token::Shell))
+        .shadow_color(scrim())
         .role(AccessibilityRole::Button)
         .label(format!("{APP_NAME}, {}. {}", push.title, push.body))
         .test_id("lock-push")

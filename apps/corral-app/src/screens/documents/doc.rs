@@ -11,11 +11,12 @@
 use nsh_core::prelude::*;
 
 use super::quiet;
+use super::tree::doc_hue;
 use crate::model::artifacts::content::{Body, Content};
 use crate::model::documents::open::Go;
 use crate::model::documents::{
-    Action, CONTENT, DocView, EVIDENCE, LENSES, LOADING_DOCUMENT, OPEN_SOURCE, Page, RELATED,
-    REVISIONS, RevisionRow, SOURCE, STALE, Status, TASKS, unavailable,
+    Action, CONTENT, DocView, EVIDENCE, Item, LENSES, LOADING_DOCUMENT, OPEN_SOURCE, Page, RELATED,
+    REVISIONS, RevisionRow, Row, SOURCE, STALE, Status, TASKS, unavailable,
 };
 use crate::model::files::mention::Origin;
 use crate::model::text::span;
@@ -23,6 +24,7 @@ use crate::model::{Destination, Form, Hue};
 use crate::screens::markdown::{artifact_markdown, provide_styles};
 use crate::screens::mentions::with_origin;
 use crate::state::AppState;
+use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::button::{ButtonKind, button};
 use crate::ui::kit::chip::chip;
 use crate::ui::kit::marks::{hue_ink, preview_line};
@@ -34,9 +36,15 @@ use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color};
 
 /// A wide image stops at this width, as the Artifacts preview's does.
 const IMAGE_MAX: f32 = 640.0;
+/// Optimal reading column width for document prose.
+const DOC_MEASURE: f32 = 820.0;
 
 fn gap(app: AppState) -> f32 {
-    if app.form == Form::Terminal { 0.0 } else { 8.0 }
+    if app.form == Form::Terminal {
+        0.0
+    } else {
+        12.0
+    }
 }
 
 fn title(app: AppState, words: String, id: &str) -> AnyElement {
@@ -45,30 +53,147 @@ fn title(app: AppState, words: String, id: &str) -> AnyElement {
         .font_weight(FontWeight::BOLD)
         .text_color(color(Token::Ink))
         .when(app.form != Form::Terminal, |t| {
-            t.font_family(FONT_TEXT).text_size(px(17.0))
+            t.font_family(FONT_TEXT)
+                .text_size(px(20.0))
+                .line_height(px(26.0))
         })
         .into_element()
 }
 
-/// The open folder: its name and what it holds; its contents are the list.
+/// Overview shown when no folder or document is selected yet.
+pub(super) fn library_hint(app: AppState, data: Memo<Page>, fallback: &'static str) -> AnyElement {
+    if app.form == Form::Terminal {
+        return quiet(app, fallback).into_element();
+    }
+    let summary = computed(move || {
+        data.with(|page| (page.folder_count, page.doc_count, page.project.clone()))
+    });
+    dynamic(move || {
+        let (folders, docs, project) = summary.get();
+        let subtitle = match project {
+            Some(project) => format!(
+                "{project} holds {folders} {} and {docs} {}.",
+                if folders == 1 { "folder" } else { "folders" },
+                if docs == 1 { "document" } else { "documents" }
+            ),
+            None => String::new(),
+        };
+        Some(untracked(|| {
+            view()
+                .max_w(px(560.0))
+                .p(px(24.0))
+                .gap(px(10.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(color(Token::Rule))
+                .bg(color(Token::Surface))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(icon(Icon::Documents, 20.0, color(Token::AccentInk)))
+                        .child(
+                            text("Documents library")
+                                .font_family(FONT_TEXT)
+                                .text_size(px(16.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(color(Token::Ink)),
+                        ),
+                )
+                .children((!subtitle.is_empty()).then(|| plain(app, subtitle).into_element()))
+                .child(quiet(app, fallback))
+                .into_element()
+        }))
+    })
+    .into_element()
+}
+
+/// The open folder: its name, counts, and a clickable directory index of direct items.
 pub(super) fn folder(app: AppState, data: Memo<Page>) -> AnyElement {
     let shown = computed(move || data.with(|page| page.folder.clone()));
     dynamic(move || {
         let folder = shown.get()?;
         Some(untracked(|| {
-            view()
-                .gap(px(gap(app)))
+            let form = app.form;
+            let header = view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .when(form != Form::Terminal, |v| {
+                    v.child(icon(Icon::Project, 18.0, color(Token::AccentInk)))
+                })
                 .child(title(app, folder.name.clone(), "documents-folder-title"))
-                .child(label_value(
-                    app,
-                    "ID",
-                    mono(app, folder.id.clone()).into_element(),
-                ))
-                .child(quiet(app, folder.words.clone()))
+                .child(chip(app, folder.id.clone(), Hue::Neutral))
+                .child(quiet(app, folder.words.clone()));
+
+            let index = if form == Form::Terminal || folder.children.is_empty() {
+                None
+            } else {
+                Some(
+                    view()
+                        .rounded(px(10.0))
+                        .border_1()
+                        .border_color(color(Token::Rule))
+                        .bg(color(Token::Surface))
+                        .overflow_hidden()
+                        .children(
+                            folder
+                                .children
+                                .into_iter()
+                                .enumerate()
+                                .map(|(idx, child)| folder_child_row(app, child, idx > 0)),
+                        )
+                        .into_element(),
+                )
+            };
+
+            view()
+                .max_w(px(DOC_MEASURE))
+                .gap(px(gap(app)))
+                .child(header)
+                .children(index)
                 .into_element()
         }))
     })
     .into_element()
+}
+
+fn folder_child_row(app: AppState, row: Row, border_top: bool) -> AnyElement {
+    let open = row.item.clone();
+    let is_folder = matches!(row.item, Item::Folder(_));
+    let glyph = if is_folder {
+        icon(Icon::Project, 14.0, color(Token::Ink2))
+    } else {
+        icon(Icon::Files, 14.0, hue_ink(doc_hue(&row.kind)))
+    };
+    let tail = if is_folder { row.words } else { row.kind };
+    view()
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(row.label)
+        .cursor_pointer()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .px(px(14.0))
+        .py(px(10.0))
+        .when(border_top, |v| {
+            v.border_t_1().border_color(color(Token::Rule))
+        })
+        .hover(|s| s.bg(color(Token::Surface2)))
+        .on_press(move || app.documents_act(Action::Open(Some(open.clone()))))
+        .child(view().flex_none().child(glyph))
+        .child(
+            plain(app, row.title)
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1u32)
+                .flex_1()
+                .min_w(px(0.0)),
+        )
+        .child(quiet(app, tail).flex_shrink_0())
+        .into_element()
 }
 
 /// The open document, rebuilt only when what it shows changes.
@@ -92,10 +217,11 @@ pub(super) fn document(app: AppState, data: Memo<Page>) -> AnyElement {
 }
 
 fn document_view(app: AppState, doc: DocView) -> AnyElement {
+    let form = app.form;
     let mut parts = vec![title(app, doc.title.clone(), "documents-doc-title")];
     let mut tags: Vec<AnyElement> = Vec::new();
     if !doc.doc_type.is_empty() {
-        tags.push(chip(app, doc.doc_type.clone(), Hue::Corral));
+        tags.push(chip(app, doc.doc_type.clone(), doc_hue(&doc.doc_type)));
     }
     if doc.older {
         tags.push(chip(
@@ -103,19 +229,34 @@ fn document_view(app: AppState, doc: DocView) -> AnyElement {
             format!("Revision {} of {}", doc.revision, doc.current),
             Hue::Held,
         ));
+    } else if doc.current > 0 {
+        tags.push(chip(
+            app,
+            format!("Rev {} · Current", doc.revision),
+            Hue::Ok,
+        ));
     }
     if !tags.is_empty() {
         parts.push(
             view()
                 .flex_row()
                 .flex_wrap()
+                .items_center()
                 .gap(px(6.0))
                 .children(tags)
                 .into_element(),
         );
     }
     if let Some(description) = doc.description.clone().filter(|d| !d.is_empty()) {
-        parts.push(plain(app, description).into_element());
+        parts.push(
+            plain(app, description)
+                .when(form != Form::Terminal, |t| {
+                    t.text_size(px(13.5))
+                        .line_height(px(20.0))
+                        .text_color(color(Token::Ink2))
+                })
+                .into_element(),
+        );
     }
     match &doc.status {
         Status::Loading => parts.push(loading(app, LOADING_DOCUMENT, &[(0.6, 1.0), (0.4, 1.0)])),
@@ -130,40 +271,86 @@ fn document_view(app: AppState, doc: DocView) -> AnyElement {
         )),
         Status::Ready => {}
     }
-    parts.push(source(app, &doc.artifact, doc.revision));
-    parts.extend(
+
+    let mut meta_items = vec![source(app, &doc.artifact, doc.revision)];
+    meta_items.extend(
         doc.facts.iter().map(|(label, value)| {
             label_value(app, *label, plain(app, value.clone()).into_element())
         }),
     );
-    parts.push(label_value(
+    meta_items.push(label_value(
         app,
         "Link",
         mono(app, doc.link.clone()).into_element(),
     ));
+    if form == Form::Terminal {
+        parts.extend(meta_items);
+    } else {
+        parts.push(
+            view()
+                .px(px(14.0))
+                .py(px(10.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(color(Token::Rule))
+                .bg(color(Token::Surface2))
+                .flex_row()
+                .flex_wrap()
+                .gap(px(14.0))
+                .children(meta_items)
+                .into_element(),
+        );
+    }
+
+    let content_node = view()
+        .test_id("documents-content")
+        .min_w(px(0.0))
+        .when(form != Form::Terminal, |v| {
+            v.p(px(if form == Form::Desktop { 20.0 } else { 14.0 }))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(color(Token::Rule))
+                .bg(color(Token::Surface))
+        })
+        .child(content(app, &doc.content))
+        .into_element();
+    parts.push(h3(app, CONTENT, Some(format!("revision {}", doc.revision))));
+    parts.push(content_node);
+
     if !doc.revisions.is_empty() {
         parts.push(h3(app, REVISIONS, Some(doc.revisions.len().to_string())));
         let current = doc.current;
-        parts.extend(
-            doc.revisions
-                .into_iter()
-                .map(|row| revision(app, row, current)),
-        );
+        if form == Form::Terminal {
+            parts.extend(
+                doc.revisions
+                    .into_iter()
+                    .map(|row| revision(app, row, current)),
+            );
+        } else {
+            parts.push(
+                view()
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(color(Token::Rule))
+                    .bg(color(Token::Surface))
+                    .overflow_hidden()
+                    .children(
+                        doc.revisions
+                            .into_iter()
+                            .map(|row| revision(app, row, current)),
+                    )
+                    .into_element(),
+            );
+        }
     }
     if let Some(related) = related(app, doc.revision, &doc.tasks, &doc.evidence, &doc.lenses) {
         parts.push(h3(app, RELATED, None));
         parts.push(related);
     }
-    parts.push(h3(app, CONTENT, Some(format!("revision {}", doc.revision))));
-    parts.push(
-        view()
-            .test_id("documents-content")
-            .min_w(px(0.0))
-            .child(content(app, &doc.content))
-            .into_element(),
-    );
+
     view()
         .test_id("documents-document")
+        .max_w(px(DOC_MEASURE))
         .gap(px(gap(app)))
         .min_w(px(0.0))
         .children(parts)

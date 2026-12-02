@@ -14,6 +14,7 @@
 
 mod doc;
 mod form;
+mod tree;
 
 use nsh_core::prelude::*;
 
@@ -21,8 +22,8 @@ use crate::model::act::ActStatus;
 use crate::model::documents::open::Go;
 use crate::model::documents::{
     ASK_HEADING, ASK_WORDS, Action, Crumb, Draft, EMPTY_HEADING, EMPTY_WORDS, FormKind, HINT, Item,
-    LOADING, MOVE, NEW_FOLDER, PUBLISH, Page, REFRESH, RENAME, REVISE, Row, SEARCH_FIELD,
-    SEARCH_LABEL, STALE, Status, TITLE, UNAVAILABLE_HEADING, page, served_tree, unavailable,
+    LOADING, MOVE, NEW_FOLDER, PUBLISH, Page, REFRESH, RENAME, REVISE, SEARCH_FIELD, SEARCH_LABEL,
+    STALE, Status, TITLE, UNAVAILABLE_HEADING, page, served_tree, unavailable,
 };
 use crate::model::list::inspector_width;
 use crate::model::projects::Scope;
@@ -30,13 +31,10 @@ use crate::model::text::span;
 use crate::model::{Form, Hue, Id, Live};
 use crate::state::AppState;
 use crate::ui::kit::button::{ButtonKind, button};
-use crate::ui::kit::chip::chip;
-use crate::ui::kit::filters::search_field;
 use crate::ui::kit::notice::{empty, loading, notice};
 use crate::ui::kit::page::{
     Width, body, columns, context, head, measure_fill, measured_head, pane,
 };
-use crate::ui::kit::rows::{list_row, list_row_tall};
 use crate::ui::kit::text::plain;
 use crate::ui::term;
 use crate::ui::tokens::{FONT_TEXT, MEASURE_PAGE, Token, color};
@@ -45,8 +43,8 @@ use crate::ui::tokens::{FONT_TEXT, MEASURE_PAGE, Token, color};
 const BESIDE_CELLS: f32 = 100.0;
 /// A stacked terminal detail's rows.
 const STACKED_ROWS: f32 = 14.0;
-/// The desktop list's width beside the detail: room for a title and its type.
-const LIST_WIDTH: f32 = 360.0;
+/// Left explorer rail width on desktop.
+const LIST_WIDTH: f32 = 320.0;
 
 pub fn screen(app: AppState) -> AnyElement {
     let data = computed(move || {
@@ -65,13 +63,24 @@ pub fn screen(app: AppState) -> AnyElement {
             untracked(|| shown(app, data))
         }
     });
+    let body = if app.form == Form::Desktop {
+        view()
+            .flex_1()
+            .flex_col()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .child(content)
+            .into_element()
+    } else {
+        measure_fill(app, MEASURE_PAGE, content.into_element())
+    };
     view()
         .flex_1()
         .flex_col()
         .min_w(px(0.0))
         .min_h(px(0.0))
         .child(page_head(app, data))
-        .child(measure_fill(app, MEASURE_PAGE, content.into_element()))
+        .child(body)
         .into_element()
 }
 
@@ -261,7 +270,7 @@ fn page_head(app: AppState, data: Memo<Page>) -> AnyElement {
         }))
     })
     .into_element();
-    if app.form == Form::Phone {
+    if app.form != Form::Terminal {
         return head(app, TITLE, None, vec![actions]);
     }
     measured_head(app, MEASURE_PAGE, TITLE, None, vec![actions])
@@ -460,40 +469,6 @@ fn crumbs(app: AppState, data: Memo<Page>) -> AnyElement {
     .into_element()
 }
 
-/// The search field, the actions on what is open, and the breadcrumbs.
-fn bar(app: AppState, data: Memo<Page>) -> AnyElement {
-    let form = app.form;
-    let search = search_field(
-        app,
-        SEARCH_FIELD,
-        SEARCH_LABEL,
-        move || app.documents.with(|state| state.search.clone()),
-        move |typed| app.documents_act(Action::Search(typed.to_owned())),
-    );
-    let top = view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
-        .child(search)
-        .child(context_buttons(app, data))
-        .into_element();
-    view()
-        .flex_none()
-        .flex_col()
-        .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
-        .when(form == Form::Terminal, |v| v.px(term::cells(1.0)))
-        .when(form != Form::Terminal, |v| {
-            v.px(px(16.0))
-                .py(px(8.0))
-                .border_b(px(1.0))
-                .border_color(color(Token::Rule))
-        })
-        .child(top)
-        .child(crumbs(app, data))
-        .into_element()
-}
-
 /// Where the tree's read stands, when it is not simply shown.
 fn state_block(app: AppState, data: Memo<Page>) -> AnyElement {
     let status = computed(move || {
@@ -529,114 +504,60 @@ fn state_block(app: AppState, data: Memo<Page>) -> AnyElement {
     .into_element()
 }
 
-fn item_id(item: &Item) -> &str {
-    match item {
-        Item::Folder(id) | Item::Document(id) => id,
-    }
-}
-
-fn row_view(app: AppState, row: Row) -> AnyElement {
-    let form = app.form;
-    let item = row.item.clone();
-    let selected = move || {
-        app.documents
-            .with(|state| state.at.as_ref() == Some(&item) || state.cursor.as_ref() == Some(&item))
-    };
-    let open = row.item.clone();
-    let press = move || app.documents_act(Action::Open(Some(open.clone())));
-    let id = format!("documents-row-{}", item_id(&row.item));
-    let kind = if form == Form::Terminal {
-        quiet(app, format!("[{}]", row.kind))
-            .flex_shrink_0()
-            .into_element()
-    } else {
-        let hue = if matches!(row.item, Item::Folder(_)) {
-            Hue::Neutral
-        } else {
-            Hue::Corral
-        };
-        chip(app, row.kind.clone(), hue)
-    };
-    let mark = if matches!(row.item, Item::Folder(_)) {
-        "▸ "
-    } else {
-        ""
-    };
-    let title = plain(app, format!("{mark}{}", row.title))
-        .number_of_lines(1u32)
-        .font_weight(FontWeight::SEMIBOLD);
-    let words = quiet(app, row.words.clone()).number_of_lines(1u32);
-    if form == Form::Terminal {
-        let title = view().flex_1().min_w(px(0.0)).child(title).into_element();
-        return list_row(
-            app,
-            row.label,
-            id,
-            selected,
-            press,
-            vec![title, kind, words.flex_shrink_0().into_element()],
-        );
-    }
-    let first = view()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .child(view().flex_1().min_w(px(0.0)).child(title))
-        .child(kind)
-        .into_element();
-    let lines = view()
-        .flex_1()
-        .min_w(px(0.0))
-        .gap(px(2.0))
-        .child(first)
-        .children((!row.words.is_empty()).then(|| words.into_element()))
-        .into_element();
-    list_row_tall(app, row.label, id, selected, press, vec![lines])
-}
-
-/// The folder's contents or what the search finds; for an empty library, how to start.
-fn list(app: AppState, data: Memo<Page>) -> AnyElement {
-    let rows =
-        computed(move || data.with(|page| (page.rows.clone(), page.none.clone(), page.empty)));
-    let shown = dynamic(move || {
-        let (rows, none, empty_tree) = rows.get();
-        untracked(|| {
-            if empty_tree {
-                let starts = view()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(8.0))
-                    .children(create_buttons(app, data))
-                    .into_element();
-                return view()
-                    .test_id("documents-empty")
-                    .child(empty(app, EMPTY_HEADING, EMPTY_WORDS, Some(starts)))
-                    .into_element();
-            }
-            view()
-                .test_id("documents-rows")
-                .children(none.map(|words| {
-                    view()
-                        .when(app.form == Form::Desktop, |v| v.px(px(16.0)).py(px(8.0)))
-                        .when(app.form == Form::Phone, |v| v.px(px(18.0)).py(px(10.0)))
-                        .when(app.form == Form::Terminal, |v| v.pl(term::cells(1.0)))
-                        .child(quiet(app, words))
-                        .into_element()
-                }))
-                .children(rows.into_iter().map(|row| row_view(app, row)))
-                .into_element()
-        })
-    })
-    .into_element();
+/// Sticky review header at the top of the right pane: breadcrumbs + contextual edit actions.
+fn review_head(app: AppState, data: Memo<Page>) -> AnyElement {
     view()
-        .flex_col()
-        .min_w(px(0.0))
-        .child(state_block(app, data))
-        .child(shown)
+        .flex_none()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .px(px(20.0))
+        .py(px(10.0))
+        .bg(color(Token::Surface))
+        .border_b_1()
+        .border_color(color(Token::Rule))
+        .child(view().flex_1().min_w(px(0.0)).child(crumbs(app, data)))
+        .child(context_buttons(app, data))
         .into_element()
 }
 
-/// The open form, else the open document or folder, else a hint.
+/// Compact search/actions/crumbs bar for Phone and Terminal.
+fn compact_bar(app: AppState, data: Memo<Page>) -> AnyElement {
+    let form = app.form;
+    let search = crate::ui::kit::filters::search_field(
+        app,
+        SEARCH_FIELD,
+        SEARCH_LABEL,
+        move || app.documents.with(|state| state.search.clone()),
+        move |typed| app.documents_act(Action::Search(typed.to_owned())),
+    );
+    let top = view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.0))
+        .child(search)
+        .child(context_buttons(app, data))
+        .into_element();
+    view()
+        .flex_none()
+        .flex_col()
+        .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
+        .when(form == Form::Terminal, |v| v.px(term::cells(1.0)))
+        .when(form != Form::Terminal, |v| {
+            v.px(px(16.0))
+                .py(px(8.0))
+                .border_b_1()
+                .border_color(color(Token::Rule))
+        })
+        .child(top)
+        .child(crumbs(app, data))
+        .into_element()
+}
+
+/// The open form, else the open document or folder, else an inviting overview hint.
 fn detail(app: AppState, data: Memo<Page>) -> AnyElement {
     // A form is rebuilt for every draft opened, not only when the first one opens: another
     // action pressed while a form shows must show (and send) its own fields.
@@ -657,7 +578,7 @@ fn detail(app: AppState, data: Memo<Page>) -> AnyElement {
             1 => form::form(app, data, opened),
             2 => doc::document(app, data),
             3 => doc::folder(app, data),
-            _ => quiet(app, HINT).into_element(),
+            _ => doc::library_hint(app, data, HINT),
         })
     })
     .into_element()
@@ -665,27 +586,57 @@ fn detail(app: AppState, data: Memo<Page>) -> AnyElement {
 
 fn shown(app: AppState, data: Memo<Page>) -> AnyElement {
     let form = app.form;
+    if form == Form::Desktop {
+        let rail = view()
+            .w(px(LIST_WIDTH))
+            .flex_none()
+            .min_h(px(0.0))
+            .flex_col()
+            .bg(color(Token::BgSunk))
+            .border_r_1()
+            .border_color(color(Token::Rule))
+            .child(tree::rail_header(app, data))
+            .child(
+                scroll()
+                    .test_id("documents")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(tree::list(app, data)),
+            );
+        let review = view()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .flex_col()
+            .bg(color(Token::Bg))
+            .child(review_head(app, data))
+            .child(
+                scroll()
+                    .test_id("inspector")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(view().px(px(24.0)).py(px(20.0)).child(detail(app, data))),
+            );
+        return view()
+            .flex_1()
+            .flex_row()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .child(rail)
+            .child(review)
+            .into_element();
+    }
     let page = match form {
         Form::Phone => phone(app, data),
-        Form::Desktop => columns(
-            app,
-            vec![
-                (
-                    Width::Fixed(LIST_WIDTH),
-                    pane(app, "documents", list(app, data)),
-                ),
-                (Width::Fill, context(app, "inspector", detail(app, data))),
-            ],
-            1,
-        ),
         Form::Terminal => terminal(app, data),
+        Form::Desktop => unreachable!(),
     };
     view()
         .flex_1()
         .flex_col()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .child(bar(app, data))
+        .child(compact_bar(app, data))
         .when(form == Form::Terminal, |v| v.child(term::hrule()))
         .child(page)
         .into_element()
@@ -706,7 +657,7 @@ fn phone(app: AppState, data: Memo<Page>) -> AnyElement {
             } else {
                 view()
                     .child(context(app, "inspector", detail(app, data)))
-                    .child(list(app, data))
+                    .child(tree::list(app, data))
                     .into_element()
             }
         })
@@ -723,7 +674,7 @@ fn terminal(app: AppState, data: Memo<Page>) -> AnyElement {
         return columns(
             app,
             vec![
-                (Width::Fill, body(app, "documents", list(app, data))),
+                (Width::Fill, body(app, "documents", tree::list(app, data))),
                 (
                     Width::Fixed(side * 12.0),
                     context(app, "inspector", detail(app, data)),
@@ -736,7 +687,7 @@ fn terminal(app: AppState, data: Memo<Page>) -> AnyElement {
         .flex_1()
         .flex_col()
         .min_h(px(0.0))
-        .child(body(app, "documents", list(app, data)))
+        .child(body(app, "documents", tree::list(app, data)))
         .child(term::hrule())
         .child(
             scroll()

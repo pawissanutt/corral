@@ -51,6 +51,7 @@ use crate::model::{
 const DESTINATION_KEY: &str = "corral.destination";
 const SETTINGS_KEY: &str = "corral.settings";
 const THEME_KEY: &str = "corral.theme";
+const DENSITY_KEY: &str = "corral.density";
 const SIDEBAR_KEY: &str = "corral.sidebar";
 const RAW_TOOLS_KEY: &str = "corral.tools.raw";
 
@@ -66,6 +67,8 @@ pub struct AppState {
     pub palettes: Signal<crate::model::palette::Palettes>,
     /// How written Markdown reads on this device (`state::reading`).
     pub reading: Signal<crate::model::reading::Reading>,
+    /// Desktop row and sidebar spacing density (`state::appearance`).
+    pub density: Signal<crate::model::appearance::Density>,
     /// Settings' appearance editor: unapplied changes wait here for Apply or Cancel.
     pub appearance: appearance::Editor,
     /// The transport writes here even while the explicitly selected synthetic feed is shown.
@@ -272,6 +275,9 @@ impl AppState {
             ),
             palettes: signal(palette::load()),
             reading: signal(reading::load()),
+            density: signal(crate::model::appearance::Density::parse(
+                Storage::get_item(DENSITY_KEY).as_deref(),
+            )),
             appearance: appearance::Editor::new(),
             sidebar: signal(preference(SIDEBAR_KEY, SidebarPref::from_slug).unwrap_or_default()),
             raw_tools: signal(crate::model::settings::connect::raw_tools(

@@ -8,7 +8,7 @@ use crate::model::session::ReceiverChoice;
 use crate::state::AppState;
 use crate::ui::kit::overlay::counted;
 use crate::ui::term;
-use crate::ui::tokens::{Token, color};
+use crate::ui::tokens::{Token, color, scrim};
 
 use super::super::{PHONE_CHIP, chip_slop};
 use super::{act, small};
@@ -79,7 +79,7 @@ pub(super) fn receiver_menu(
                 Form::Terminal => s.min_w(term::cells(24.0)),
             }
         })
-        .backdrop_style(|s| s.bg(color(Token::Shell).opacity(0.5)))
+        .backdrop_style(|s| s.bg(scrim().opacity(0.5)))
         .on_open_change(counted(app))
         .trigger(trigger)
         .child(

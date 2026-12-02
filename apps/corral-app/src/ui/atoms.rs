@@ -17,7 +17,9 @@ use crate::state::AppState;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::hint::tip;
 use crate::ui::term::cells;
-use crate::ui::tokens::{FONT_MONO, Token, color, row_height, text_size};
+use crate::ui::tokens::{
+    FONT_MONO, RADIUS_PHONE, RADIUS_SM, RADIUS_XS, Token, color, row_height_for, text_size,
+};
 
 const FOCUS_RING: f32 = 2.0;
 
@@ -41,21 +43,31 @@ pub fn control_height(height: f32) -> f32 {
 
 /// A key cap in the mono font: key_hint("/"), key_hint("Ctrl K").
 pub fn key_hint(keys: &'static str) -> AnyElement {
+    key_cap_with(keys, Token::Rule2, Token::BgSunk, Token::Ink3)
+}
+
+/// A key cap drawn on the shell chrome (sidebar and top bar), using shell tokens so it stays
+/// legible in both Light and Dark shells.
+pub fn shell_key_hint(keys: &'static str) -> AnyElement {
+    key_cap_with(keys, Token::ShellRule, Token::ShellHover, Token::ShellInk2)
+}
+
+fn key_cap_with(keys: &'static str, border: Token, fill: Token, ink: Token) -> AnyElement {
     view()
         .flex_row()
         .items_center()
         .flex_shrink_0()
         .h(px(16.0))
         .px(px(4.0))
-        .rounded(px(3.0))
+        .rounded(px(RADIUS_XS))
         .border_1()
-        .border_color(color(Token::Rule2))
-        .bg(color(Token::BgSunk))
+        .border_color(color(border))
+        .bg(color(fill))
         .child(
             text(keys)
                 .font_family(FONT_MONO)
                 .text_size(px(10.5))
-                .text_color(color(Token::Ink3))
+                .text_color(color(ink))
                 .number_of_lines(1u32),
         )
         .into_element()
@@ -186,17 +198,36 @@ fn row(
                     .into_element(),
             )
         }
-        Form::Desktop | Form::Phone => glyph
-            .zip(look.icon)
-            .map(|(glyph, size)| dynamic(move || icon(glyph, size, ink()))),
+        Form::Desktop | Form::Phone => glyph.zip(look.icon).map(|(glyph, size)| {
+            dynamic(move || {
+                let tint = if form == Form::Desktop && selected.get() {
+                    color(Token::ShellAccent)
+                } else {
+                    ink()
+                };
+                icon(glyph, size, tint)
+            })
+        }),
     };
+    let active_bar = (form == Form::Desktop).then(|| {
+        view()
+            .absolute()
+            .left(px(0.0))
+            .top(px(5.0))
+            .bottom(px(5.0))
+            .w(px(2.0))
+            .rounded(px(1.0))
+            .bg(color(Token::ShellAccent))
+            .opacity(move || if selected.get() { 1.0_f32 } else { 0.0_f32 })
+    });
     view()
         .element_ref(&handle)
+        .relative()
         .flex_row()
         .items_center()
         .flex_shrink_0()
         .gap(px(look.gap))
-        .h(px(control_height(row_height(form))))
+        .h(move || px(control_height(row_height_for(app))))
         .px(px(look.pad))
         .rounded(px(look.radius))
         .cursor_pointer()
@@ -221,6 +252,7 @@ fn row(
             })
         })
         .on_press(move || on_press())
+        .children(active_bar)
         .children(leading)
         .child(
             text(label)
@@ -261,12 +293,12 @@ impl RowLook {
                 ink: color(Token::ShellInk2),
                 ink_selected: color(Token::ShellInk),
                 selected_bg: color(Token::ShellSel),
-                hover: color(Token::ShellSel).opacity(0.6),
+                hover: color(Token::ShellHover),
                 focus: Some(color(Token::ShellFocus)),
                 icon: Some(16.0),
                 pad: 8.0,
                 gap: 10.0,
-                radius: 6.0,
+                radius: RADIUS_SM,
             },
             Form::Phone => RowLook {
                 ink: color(Token::Ink),
@@ -277,7 +309,7 @@ impl RowLook {
                 icon: Some(22.0),
                 pad: 16.0,
                 gap: 12.0,
-                radius: 10.0,
+                radius: RADIUS_PHONE,
             },
             // NSH draws a selected, hovered or pressed row's band itself: an app fill would be
             // a second one, and on a terminal without bands the standard grey the reversed

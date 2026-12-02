@@ -18,7 +18,7 @@ use crate::ui::kit::board_status::{board_status, dim_stale};
 use crate::ui::kit::hint::tip;
 use crate::ui::kit::page;
 use crate::ui::term;
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, MEASURE_PAGE, Token, color};
+use crate::ui::tokens::{FONT_MONO, FONT_TEXT, MEASURE_PAGE, RADIUS_MD, TYPE_METRIC, Token, color};
 
 use super::parts::ask_project;
 use super::{cards, panels};
@@ -228,7 +228,7 @@ fn tile_frame(app: AppState, tile: Tile, fill: bool, strip: bool, first: bool) -
                 })
                 .when(!strip, |v| {
                     v.pt(px(9.0))
-                        .rounded(px(8.0))
+                        .rounded(px(RADIUS_MD))
                         .border_1()
                         .border_color(color(if tile.you { Token::You } else { Token::Rule }))
                         .bg(color(Token::Surface))
@@ -247,8 +247,8 @@ fn tile_frame(app: AppState, tile: Tile, fill: bool, strip: bool, first: bool) -
                 value
                     .font_family(FONT_MONO)
                     .tabular_nums()
-                    .text_size(px(20.0))
-                    .line_height(px(24.0)),
+                    .text_size(px(TYPE_METRIC))
+                    .line_height(px(26.0)),
             )
             .child(
                 view()
@@ -280,7 +280,7 @@ fn tile_frame(app: AppState, tile: Tile, fill: bool, strip: bool, first: bool) -
                     if strip {
                         s
                     } else {
-                        s.border_color(color(Token::Rule2))
+                        s.border_color(color(Token::AccentInk).opacity(0.6))
                     }
                 })
             })
@@ -298,15 +298,13 @@ fn meter((used, limit): (u64, u64)) -> AnyElement {
         .gap(px(2.0))
         .accessibility_elements_hidden(true)
         .children((0..limit.min(12)).map(|at| {
+            let active = at < used;
             view()
-                .w(px(6.0))
-                .h(px(8.0))
-                .rounded(px(1.0))
-                .bg(color(if at < used {
-                    Token::Worker
-                } else {
-                    Token::Rule2
-                }))
+                .w(px(7.0))
+                .h(px(10.0))
+                .rounded(px(2.0))
+                .bg(color(if active { Token::Worker } else { Token::BgSunk }))
+                .when(!active, |v| v.border_1().border_color(color(Token::Rule2)))
                 .into_element()
         }))
         .into_element()
@@ -315,26 +313,32 @@ fn meter((used, limit): (u64, u64)) -> AnyElement {
 /// The last days as small bars against the costliest, on a zero baseline (`ui::chart`'s
 /// inline form: the series colour and the baseline, no scale): a day without cost is no bar.
 fn spark(days: &[f32]) -> AnyElement {
+    let newest = days.iter().rposition(|&share| share > 0.0);
     view()
         .flex_row()
         .items_end()
         .flex_shrink_0()
         .gap(px(2.0))
-        .h(px(14.0))
+        .h(px(18.0))
         .border_b_1()
         .border_color(color(Token::Rule2))
         .accessibility_elements_hidden(true)
-        .children(days.iter().map(|&share| {
+        .children(days.iter().enumerate().map(|(idx, &share)| {
             let share = if share > 0.0 {
-                share.clamp(0.08, 1.0)
+                share.clamp(0.10, 1.0)
             } else {
                 0.0
             };
+            let fill = if newest == Some(idx) {
+                color(Token::AccentInk)
+            } else {
+                color(crate::ui::chart::SERIES).opacity(0.72)
+            };
             view()
-                .w(px(4.0))
+                .w(px(5.0))
                 .h(relative(share))
-                .rounded_t(px(1.0))
-                .bg(color(crate::ui::chart::SERIES))
+                .rounded_t(px(2.0))
+                .bg(fill)
                 .into_element()
         }))
         .into_element()

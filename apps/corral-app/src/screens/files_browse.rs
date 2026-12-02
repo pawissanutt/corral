@@ -12,21 +12,24 @@ use nsh_core::prelude::*;
 
 use crate::model::files::FileTarget;
 use crate::model::files::browse::{
-    self, ASK_HEADING, ASK_WORDS, Action, HINT, LOADING, Page, RESOLVING, Row, SEARCH_FIELD,
+    self, ASK_HEADING, ASK_WORDS, Action, HINT, LOADING, Page, RESOLVING, SEARCH_FIELD,
     SEARCH_LABEL, State, Status, TITLE,
 };
 use crate::model::projects::Scope;
 use crate::model::{Form, Hue};
 use crate::state::AppState;
+use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::button::{ButtonKind, button};
 use crate::ui::kit::chip::chip;
 use crate::ui::kit::filters::search_field;
 use crate::ui::kit::notice::{empty, loading};
 use crate::ui::kit::page::{body, head, measure_fill, measured_head};
-use crate::ui::kit::rows::list_row;
 use crate::ui::kit::text::plain;
 use crate::ui::term;
 use crate::ui::tokens::{FONT_TEXT, MEASURE_PAGE, Token, color};
+
+/// Left explorer rail width on Desktop `Insight › Files`.
+const TREE_RAIL_WIDTH: f32 = 310.0;
 
 /// Which tree: the Files page's own, or the one in an open file's place over another page.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,7 +40,7 @@ pub enum Tree {
 
 impl Tree {
     /// Tracked.
-    fn state(self, app: AppState) -> State {
+    pub(super) fn state(self, app: AppState) -> State {
         match self {
             Tree::Page => app.files.page.get(),
             Tree::Folder => app
@@ -48,7 +51,11 @@ impl Tree {
         }
     }
 
-    fn act(self, app: AppState, action: Action) {
+    pub(super) fn state_untracked(self, app: AppState) -> State {
+        untracked(|| self.state(app))
+    }
+
+    pub(super) fn act(self, app: AppState, action: Action) {
         match self {
             Tree::Page => app.files_act(action),
             Tree::Folder => app.files.folder.update(|folder| {
@@ -60,7 +67,7 @@ impl Tree {
     }
 
     /// Opens a file in the shared preview: beside the Files page, or in the folder's place.
-    fn open(self, app: AppState, target: FileTarget) {
+    pub(super) fn open(self, app: AppState, target: FileTarget) {
         if self == Tree::Page {
             app.files_act(Action::Select(Some(target.path.clone())));
         }
@@ -74,15 +81,28 @@ pub fn screen(app: AppState) -> AnyElement {
     let content = dynamic(move || {
         if asking.get() {
             untracked(|| picker(app))
+        } else if app.form == Form::Desktop {
+            untracked(|| split_workbench(app))
         } else {
             untracked(|| explorer(app, Tree::Page))
         }
     });
     let actions = page_actions(app);
-    let top = if app.form == Form::Phone {
+    let top = if app.form == Form::Phone || app.form == Form::Desktop {
         head(app, TITLE, None, vec![actions])
     } else {
         measured_head(app, MEASURE_PAGE, TITLE, None, vec![actions])
+    };
+    let body = if app.form == Form::Desktop {
+        view()
+            .flex_1()
+            .flex_col()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .child(content)
+            .into_element()
+    } else {
+        measure_fill(app, MEASURE_PAGE, content.into_element())
     };
     view()
         .flex_1()
@@ -90,7 +110,112 @@ pub fn screen(app: AppState) -> AnyElement {
         .min_w(px(0.0))
         .min_h(px(0.0))
         .child(top)
-        .child(measure_fill(app, MEASURE_PAGE, content.into_element()))
+        .child(body)
+        .into_element()
+}
+
+/// Desktop split-pane workbench: full-width repository/ref context bar over a `BgSunk` explorer
+/// rail and a `Bg` code/file review pane.
+fn split_workbench(app: AppState) -> AnyElement {
+    keep(app, Tree::Page);
+    let data = computed(move || {
+        let state = Tree::Page.state(app);
+        app.feed.with(|feed| browse::page(&state, feed))
+    });
+    let opened = computed(move || app.nav.with(|nav| nav.file().cloned()));
+    let review = dynamic(move || {
+        let target = opened.get();
+        untracked(move || match target {
+            Some(target) => super::files::embedded(app, target),
+            None => review_empty(app),
+        })
+    });
+    let rail = view()
+        .w(px(TREE_RAIL_WIDTH))
+        .flex_none()
+        .min_h(px(0.0))
+        .flex_col()
+        .bg(color(Token::BgSunk))
+        .border_r_1()
+        .border_color(color(Token::Rule))
+        .child(explorer_body(app, Tree::Page, data, false));
+    view()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .flex_col()
+        .child(super::files_tree::context_bar(app, Tree::Page, data, true))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .flex_row()
+                .child(rail)
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .min_h(px(0.0))
+                        .flex_col()
+                        .bg(color(Token::Bg))
+                        .child(review),
+                ),
+        )
+        .into_element()
+}
+
+fn review_empty(app: AppState) -> AnyElement {
+    let facts = computed(move || {
+        app.files.page.with(|state| {
+            (
+                state.project.clone().unwrap_or_default(),
+                state.version.label(),
+            )
+        })
+    });
+    let subtitle = dynamic(move || {
+        let (project, version) = facts.get();
+        if project.is_empty() {
+            return None;
+        }
+        Some(untracked(|| {
+            chip(app, format!("{project} · {version}"), Hue::Corral)
+        }))
+    });
+    view()
+        .test_id("files-review-empty")
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .p(px(28.0))
+        .child(
+            view()
+                .max_w(px(460.0))
+                .p(px(24.0))
+                .gap(px(10.0))
+                .items_start()
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(color(Token::Rule))
+                .bg(color(Token::Surface))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(icon(Icon::Files, 22.0, color(Token::AccentInk)))
+                        .child(
+                            text("Select a file to review")
+                                .font_family(FONT_TEXT)
+                                .text_size(px(16.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(color(Token::Ink)),
+                        ),
+                )
+                .child(subtitle)
+                .child(quiet(app, HINT)),
+        )
         .into_element()
 }
 
@@ -360,6 +485,10 @@ pub fn explorer(app: AppState, tree: Tree) -> AnyElement {
         let state = tree.state(app);
         app.feed.with(|feed| browse::page(&state, feed))
     });
+    explorer_body(app, tree, data, true)
+}
+
+fn explorer_body(app: AppState, tree: Tree, data: Memo<Page>, include_context: bool) -> AnyElement {
     let search = search_field(
         app,
         SEARCH_FIELD,
@@ -375,21 +504,31 @@ pub fn explorer(app: AppState, tree: Tree) -> AnyElement {
         })
         .flex_col()
         .child(status(app, data))
-        .child(rows(app, tree, data));
+        .child(super::files_tree::rows(app, tree, data));
     let rows = match (tree, form) {
-        (Tree::Page, Form::Desktop) => scroll().flex_1().child(rows.px(px(16.0))).into_element(),
+        (Tree::Page, Form::Desktop) => scroll()
+            .flex_1()
+            .min_h(px(0.0))
+            .child(rows.py(px(4.0)))
+            .into_element(),
         (Tree::Page, Form::Terminal) => scroll().flex_1().child(rows).into_element(),
         _ => rows.into_element(),
     };
     let bar = view()
         .flex_none()
         .flex_col()
-        .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
-        .child(version(app, tree, data))
+        .gap(px(if form == Form::Terminal { 0.0 } else { 8.0 }))
+        .children(include_context.then(|| super::files_tree::context_bar(app, tree, data, false)))
         .child(search)
         .child(crumbs(app, tree, data));
     let bar = match (tree, form) {
-        (Tree::Page, Form::Desktop | Form::Phone) => bar.px(px(16.0)).py(px(8.0)),
+        (Tree::Page, Form::Desktop) => bar
+            .px(px(12.0))
+            .pt(px(10.0))
+            .pb(px(8.0))
+            .border_b_1()
+            .border_color(color(Token::Rule)),
+        (Tree::Page, Form::Phone) => bar.px(px(16.0)).py(px(8.0)),
         (Tree::Page, Form::Terminal) => bar.px(term::cells(1.0)),
         _ => bar,
     };
@@ -398,13 +537,19 @@ pub fn explorer(app: AppState, tree: Tree) -> AnyElement {
         .flex_col()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .gap(px(if form == Form::Terminal { 0.0 } else { 6.0 }))
+        .gap(px(
+            if form == Form::Terminal || (tree == Tree::Page && form == Form::Desktop) {
+                0.0
+            } else {
+                6.0
+            },
+        ))
         .child(bar)
         .child(rows)
         .into_element()
 }
 
-fn quiet(app: AppState, words: impl Into<SharedString>) -> Text {
+pub(super) fn quiet(app: AppState, words: impl Into<SharedString>) -> Text {
     let words = text(words.into()).text_color(color(Token::Ink3));
     match app.form {
         Form::Terminal => words,
@@ -412,88 +557,14 @@ fn quiet(app: AppState, words: impl Into<SharedString>) -> Text {
     }
 }
 
-/// The project and exact version read, whether it is live, and the other choices.
-fn version(app: AppState, tree: Tree, data: Memo<Page>) -> AnyElement {
-    let facts = computed(move || {
-        data.with(|page| {
-            (
-                page.project.clone().unwrap_or_default(),
-                page.version.clone(),
-                page.live,
-                page.version_hint.clone(),
-                page.versions.clone(),
-                page.projects.clone(),
-            )
-        })
+/// The project's root › folder › …, each step but the last opening its folder, plus a
+/// one-click Collapse all action on desktop/phone while folders are expanded.
+fn crumbs(app: AppState, tree: Tree, data: Memo<Page>) -> AnyElement {
+    let crumbs = computed(move || {
+        data.with(|page| (page.crumbs.clone(), page.searching, page.expanded_count))
     });
     dynamic(move || {
-        let (project, label, live, hint, versions, projects) = facts.get();
-        untracked(|| {
-            let pinned = view()
-                .test_id("files-version")
-                .child(chip(
-                    app,
-                    format!("{project} · {label}"),
-                    if live { Hue::Held } else { Hue::Corral },
-                ))
-                .into_element();
-            let kind = if live {
-                view()
-                    .test_id("files-live")
-                    .child(chip(app, "Live", Hue::Held))
-                    .into_element()
-            } else {
-                chip(app, "Read only", Hue::Neutral)
-            };
-            let mut choices: Vec<AnyElement> = Vec::new();
-            if tree == Tree::Page {
-                choices.extend(versions.into_iter().map(|(name, version)| {
-                    button(
-                        app,
-                        name.clone(),
-                        ButtonKind::Quiet,
-                        format!("files-at-{name}"),
-                        move || app.files_act(Action::Version(version.clone())),
-                    )
-                }));
-                if projects.len() > 1 {
-                    choices.extend(projects.into_iter().filter(|id| *id != project).map(|id| {
-                        let pick = id.clone();
-                        button(
-                            app,
-                            id.clone(),
-                            ButtonKind::Ghost,
-                            format!("files-project-{id}"),
-                            move || app.files_act(Action::Follow(pick.clone())),
-                        )
-                    }));
-                }
-            }
-            view()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(pinned)
-                        .child(kind)
-                        .children(choices),
-                )
-                .child(quiet(app, hint).into_element())
-                .into_element()
-        })
-    })
-    .into_element()
-}
-
-/// The project's root › folder › …, each step but the last opening its folder.
-fn crumbs(app: AppState, tree: Tree, data: Memo<Page>) -> AnyElement {
-    let crumbs = computed(move || data.with(|page| (page.crumbs.clone(), page.searching)));
-    dynamic(move || {
-        let (crumbs, searching) = crumbs.get();
+        let (crumbs, searching, expanded_count) = crumbs.get();
         untracked(|| {
             let mut steps: Vec<AnyElement> = Vec::new();
             for (n, crumb) in crumbs.into_iter().enumerate() {
@@ -513,15 +584,34 @@ fn crumbs(app: AppState, tree: Tree, data: Memo<Page>) -> AnyElement {
                     })
                 });
             }
-            view()
+            let collapse =
+                (!searching && expanded_count > 0 && app.form != Form::Terminal).then(|| {
+                    button(
+                        app,
+                        "Collapse all",
+                        ButtonKind::Quiet,
+                        "btn-files-collapse-all",
+                        move || tree.act(app, Action::CollapseAll),
+                    )
+                });
+            let trail = view()
                 .test_id("files-crumbs")
                 .role(AccessibilityRole::Group)
                 .label("Breadcrumbs")
+                .flex_1()
+                .min_w(px(0.0))
                 .flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap(px(6.0))
-                .children(steps)
+                .children(steps);
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(6.0))
+                .child(trail)
+                .children(collapse)
                 .into_element()
         })
     })
@@ -586,114 +676,4 @@ fn status(app: AppState, data: Memo<Page>) -> AnyElement {
         })
     })
     .into_element()
-}
-
-fn rows(app: AppState, tree: Tree, data: Memo<Page>) -> AnyElement {
-    let shown = computed(move || data.with(|page| (page.rows.clone(), page.searching)));
-    dynamic(move || {
-        let (rows, searching) = shown.get();
-        untracked(|| {
-            let hint = (tree == Tree::Page && !rows.is_empty() && app.form != Form::Phone)
-                .then(|| quiet(app, HINT).into_element());
-            view()
-                .flex_col()
-                .children(
-                    rows.into_iter()
-                        .map(|row| row_view(app, tree, row, searching)),
-                )
-                .children(hint)
-                .into_element()
-        })
-    })
-    .into_element()
-}
-
-fn row_view(app: AppState, tree: Tree, row: Row, searching: bool) -> AnyElement {
-    let form = app.form;
-    let indent = match form {
-        Form::Terminal => term::cells(2.0 * row.depth as f32),
-        _ => px(16.0 * row.depth as f32),
-    };
-    let fold = row.directory.then(|| {
-        let path = row.path.clone();
-        button(
-            app,
-            if row.expanded { "▾" } else { "▸" },
-            ButtonKind::Quiet,
-            format!("files-toggle-{}", row.path),
-            move || tree.act(app, Action::Toggle(path.clone())),
-        )
-    });
-    let name = plain(
-        app,
-        if row.directory {
-            format!("{}/", row.name)
-        } else {
-            row.name.clone()
-        },
-    )
-    .number_of_lines(1u32)
-    .font_weight(if row.directory {
-        FontWeight::SEMIBOLD
-    } else {
-        FontWeight::NORMAL
-    })
-    .into_element();
-    let mut content = vec![name];
-    if searching && !row.folder.is_empty() {
-        content.push(
-            quiet(app, row.folder.clone())
-                .number_of_lines(1u32)
-                .flex_1()
-                .min_w(px(0.0))
-                .into_element(),
-        );
-    }
-    let path = row.path.clone();
-    let selected = move || tree.state(app).selected.as_deref() == Some(path.as_str());
-    let press = {
-        let path = row.path.clone();
-        let directory = row.directory;
-        move || {
-            if directory {
-                tree.act(app, Action::Open(path.clone()));
-            } else if let Some(target) = tree.state_untracked(app).target(&path) {
-                tree.open(app, target);
-            }
-        }
-    };
-    let label = if row.directory {
-        format!("Open folder {}", row.path)
-    } else {
-        format!("Preview {}", row.path)
-    };
-    let line = list_row(
-        app,
-        label,
-        format!("files-row-{}", row.path),
-        selected,
-        press,
-        content,
-    );
-    view()
-        .flex_row()
-        .items_center()
-        .pl(indent)
-        .child(
-            view()
-                .w(match form {
-                    Form::Terminal => term::cells(2.0),
-                    _ => px(28.0),
-                })
-                .flex_none()
-                .children(fold),
-        )
-        .child(view().flex_1().min_w(px(0.0)).child(line))
-        .into_element()
-}
-
-impl Tree {
-    fn state_untracked(self, app: AppState) -> State {
-        untracked(|| self.state(app))
-    }
 }

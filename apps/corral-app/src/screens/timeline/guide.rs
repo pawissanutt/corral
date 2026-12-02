@@ -10,6 +10,7 @@
 //! the layout drawn, so zoom, filters, scrolling and resizing move it with the lanes. Test ids
 //! "timeline-plot", "timeline-readout", "timeline-annotation", "btn-guide-unpin".
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use nsh_core::TouchEvent;
@@ -31,11 +32,26 @@ const CARD: f32 = 280.0;
 const CARD_GAP: f32 = 12.0;
 /// Room under the last lane the line stops short of (the now caption's).
 const FOOT: f32 = 18.0;
+/// Horizontal pointer travel before a click becomes a timeline pan drag.
+const DRAG_THRESHOLD: f32 = 5.0;
+/// Points per discrete mouse wheel notch line.
+const WHEEL_LINE: f32 = 36.0;
+/// Vertical wheel travel in points for a 2x zoom step.
+const WHEEL_ZOOM_SPAN: f64 = 360.0;
 /// What the readout says while nothing is read.
-const PROMPT: &str = "Point at the lanes to read an instant and click to pin it, or focus the \
-                      chart: ← → step, Page Up / Page Down jump to a recorded change, + − zoom \
-                      around the instant read, 0 fits, Escape unpins.";
+const PROMPT: &str = "Point to read, click to pin, scroll to zoom, drag to pan — or focus: ← → \
+                      step, Page Up / Page Down jump, + − zoom, 0 fits, Escape unpins.";
 const PROMPT_PHONE: &str = "Tap a lane to read that instant.";
+
+/// Active horizontal drag snapshot so frame deltas compute from the drag origin.
+#[derive(Clone, Copy)]
+struct Drag {
+    bounds: (i64, i64),
+    origin: (i64, i64),
+    plot_width: f32,
+    start_x: f32,
+    last_delta: i64,
+}
 
 /// The instant read and where the guide stands for it.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +128,14 @@ pub(super) fn frame(
     .into_iter()
     .filter_map(|key| Keystroke::parse_with(key, false).ok());
     let handle = element_ref();
+    let drag: Rc<Cell<Option<Drag>>> = Rc::new(Cell::new(None));
+    let dragging: Signal<bool> = signal(false);
+    let zoomed = computed(move || data.with(|shown| shown.lens.as_ref().is_some_and(|l| l.zoomed)));
+    let drag_grant = drag.clone();
+    let drag_move = drag.clone();
+    let drag_end = drag.clone();
+    let drag_cancel = drag;
+    let handle_grant = handle;
     // A lane's box is drawn anew by the press it takes, so the plot, which stays, takes the
     // keys for it.
     let first = std::cell::Cell::new(true);
@@ -127,9 +151,13 @@ pub(super) fn frame(
         .relative()
         .w_full()
         .rounded(px(4.0))
+        .when(app.form == Form::Desktop, |v| {
+            v.style_when(zoomed, |s| s.cursor(Cursor::Grab))
+                .style_when(dragging, |s| s.cursor(Cursor::Grabbing))
+        })
         .on_mouse_move(move |event: &MouseEvent| {
             // A browser's mouse events after a tap say where the finger was, not a hover.
-            if event.pointer_type == PointerType::Touch {
+            if event.pointer_type == PointerType::Touch || dragging.get_untracked() {
                 return;
             }
             if touch.get_untracked() {
@@ -141,6 +169,60 @@ pub(super) fn frame(
             }
         })
         .on_mouse_leave(move |_: &MouseEvent| hover.set(None))
+        // Mouse wheel zooms around the pointer horizontally-anchored; horizontal wheel or
+        // Shift+wheel pans earlier/later. Using move-only TouchClaim keeps vertical wheel
+        // events delivered here instead of bypassing to the page scroller.
+        .on_wheel(move |event: &WheelEvent| wheel(app, (data, laid), event))
+        .on_pinch(move |event: &PinchEvent| pinch(app, (data, laid), event))
+        .claim_touches(TouchClaim::on_move().capture().ask(move |req: &ClaimRequest| {
+            let zoomed = untracked(|| data.with(|shown| shown.lens.as_ref().is_some_and(|l| l.zoomed)));
+            let dx = req.event.gesture.delta.x.0.abs();
+            let dy = req.event.gesture.delta.y.0.abs();
+            if zoomed && dx >= DRAG_THRESHOLD && dx > dy {
+                req.claim();
+            }
+        }))
+        .keep_touches(true)
+        .on_responder_grant(move |e: &ResponderEvent| {
+            handle_grant.cancel_press();
+            hover.set(None);
+            dragging.set(true);
+            let snapshot = untracked(|| {
+                let (bounds, origin) =
+                    data.with(|shown| shown.lens.as_ref().map(|l| (l.bounds, l.visible)))?;
+                let layout = laid.get()?;
+                (origin != bounds).then_some(Drag {
+                    bounds,
+                    origin,
+                    plot_width: layout.plot_width.max(1.0),
+                    start_x: e.page.x.0,
+                    last_delta: 0,
+                })
+            });
+            drag_grant.set(snapshot);
+        })
+        .on_responder_move(move |e: &ResponderEvent| {
+            if let Some(mut state) = drag_move.get() {
+                let dx = e.page.x.0 - state.start_x;
+                let span = (state.origin.1 - state.origin.0).max(1) as f32;
+                let delta = -((dx / state.plot_width) * span).round() as i64;
+                if delta != state.last_delta {
+                    state.last_delta = delta;
+                    drag_move.set(Some(state));
+                    app.act(app.timeline, move |s, _| {
+                        s.pan_from(state.bounds, state.origin, delta)
+                    });
+                }
+            }
+        })
+        .on_responder_release(move |_: &ResponderEvent| {
+            drag_end.set(None);
+            dragging.set(false);
+        })
+        .on_responder_terminate(move |_: &ResponderEvent| {
+            drag_cancel.set(None);
+            dragging.set(false);
+        })
         // A mouse's presses come as touches too: only a finger's count.
         .on_touch(move |event: &TouchEvent| {
             let finger = event
@@ -173,7 +255,7 @@ pub(super) fn frame(
             key(app, data, event.key.as_ref());
         })
         .role(AccessibilityRole::Group)
-        .label("Lanes chart. Left and right read an instant; plus and minus zoom.")
+        .label("Lanes chart. Left and right read an instant; scroll or plus and minus zoom; drag pans.")
         .child(chart)
         .child(dynamic(move || {
             let guide = guide.get()?;
@@ -184,6 +266,64 @@ pub(super) fn frame(
         .child(readout(app, guide))
         .child(plot)
         .into_element()
+}
+
+/// Mouse-wheel interaction over the lanes plot: vertical wheels zoom around the cursor;
+/// horizontal wheels (or Shift + vertical wheel) pan earlier/later.
+fn wheel(app: AppState, (data, laid): (Memo<Shown>, Memo<Option<Rc<Layout>>>), event: &WheelEvent) {
+    let (Some(bounds), Some(layout)) = untracked(|| {
+        (
+            data.with(|shown| shown.lens.as_ref().map(|lens| lens.bounds)),
+            laid.get(),
+        )
+    }) else {
+        return;
+    };
+    let pts = event.delta.points(px(WHEEL_LINE));
+    let (dx, dy) = (pts.x.0, pts.y.0);
+    if dx.abs() < f32::EPSILON && dy.abs() < f32::EPSILON {
+        return;
+    }
+    if event.modifiers.shift || dx.abs() > dy.abs() {
+        let raw = if dx.abs() >= dy.abs() { dx } else { dy };
+        let span = (layout.end - layout.start).max(1) as f64;
+        let width = f64::from(layout.plot_width.max(1.0));
+        let mut delta = ((f64::from(raw) / width) * span).round() as i64;
+        if delta == 0 && raw.abs() >= 1.0 {
+            delta = if raw > 0.0 { 1 } else { -1 };
+        }
+        app.act(app.timeline, move |state, _| state.pan_by(bounds, delta));
+    } else {
+        let factor = 2.0_f64.powf((f64::from(dy) / WHEEL_ZOOM_SPAN).clamp(-1.3, 1.3));
+        let anchor = layout
+            .minute_at(event.position.x.0)
+            .unwrap_or((layout.start + layout.end) / 2);
+        app.act(app.timeline, move |state, _| {
+            state.zoom_around(bounds, anchor, factor)
+        });
+    }
+}
+
+/// Touchpad pinch zoom anchored at the pointer's time on the plot.
+fn pinch(app: AppState, (data, laid): (Memo<Shown>, Memo<Option<Rc<Layout>>>), event: &PinchEvent) {
+    let (Some(bounds), Some(layout)) = untracked(|| {
+        (
+            data.with(|shown| shown.lens.as_ref().map(|lens| lens.bounds)),
+            laid.get(),
+        )
+    }) else {
+        return;
+    };
+    let scale = (1.0 + f64::from(event.delta.0)).clamp(0.4, 2.5);
+    if (scale - 1.0).abs() > 1e-4 {
+        let factor = 1.0 / scale;
+        let anchor = layout
+            .minute_at(event.position.x.0)
+            .unwrap_or((layout.start + layout.end) / 2);
+        app.act(app.timeline, move |state, _| {
+            state.zoom_around(bounds, anchor, factor)
+        });
+    }
 }
 
 /// Where the pointer at (`x`, `y`) reads: the minute under it on the lane under it, or a

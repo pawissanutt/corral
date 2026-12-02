@@ -26,7 +26,7 @@ use crate::ui::kit::suggest::suggestions;
 use crate::ui::kit::walk::walk;
 use crate::ui::kit::{choice, entry, route, tags};
 use crate::ui::term;
-use crate::ui::tokens::{FONT_TEXT, Token, color};
+use crate::ui::tokens::{FONT_TEXT, Token, color, scrim};
 
 /// Runs any press: local actions through the work reducer, record presses into root effects
 /// against the feed.
@@ -93,7 +93,7 @@ pub(crate) fn popup(form: Form) -> impl Fn(StyleRefinement) -> StyleRefinement +
                 .py(px(4.0))
                 .rounded(px(8.0))
                 .shadow_lg()
-                .shadow_color(color(Token::Shell)),
+                .shadow_color(scrim()),
             Form::Phone => s.rounded_t(px(14.0)).pt(px(8.0)).pb(px(24.0)),
             Form::Terminal => s.min_w(term::cells(24.0)),
         }
@@ -102,7 +102,7 @@ pub(crate) fn popup(form: Form) -> impl Fn(StyleRefinement) -> StyleRefinement +
 
 /// The phone sheet's scrim, as the modal sheet's.
 pub(crate) fn backdrop(s: StyleRefinement) -> StyleRefinement {
-    s.bg(color(Token::Shell).opacity(0.5))
+    s.bg(scrim().opacity(0.5))
 }
 
 /// Every engine operation of the record, in the table's order; each runs when chosen, or

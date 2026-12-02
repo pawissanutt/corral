@@ -14,7 +14,9 @@ use crate::ui::atoms::control_height;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::overlay::counted;
 use crate::ui::term::{self, cells};
-use crate::ui::tokens::{FONT_MONO, FONT_TEXT, Token, color, row_height, text_size};
+use crate::ui::tokens::{
+    FONT_MONO, FONT_TEXT, RADIUS_MD, RADIUS_SM, Token, color, row_height_for, scrim, text_size,
+};
 
 /// The phone's least touch target.
 const TARGET: f32 = 44.0;
@@ -48,14 +50,14 @@ pub fn scope_switcher(app: AppState, face: ScopeFace) -> AnyElement {
                     .min_w(px(MENU_MIN))
                     .max_w(px(MENU_MAX))
                     .py(px(4.0))
-                    .rounded(px(8.0))
+                    .rounded(px(RADIUS_MD))
                     .shadow_lg()
-                    .shadow_color(color(Token::Shell)),
+                    .shadow_color(scrim()),
                 Form::Phone => s.rounded_t(px(14.0)).pt(px(8.0)).pb(px(24.0)),
                 Form::Terminal => s.min_w(cells(28.0)),
             }
         })
-        .backdrop_style(|s: StyleRefinement| s.bg(color(Token::Shell).opacity(0.5)))
+        .backdrop_style(|s: StyleRefinement| s.bg(scrim().opacity(0.5)))
         .on_open_change(counted(app))
         .trigger(trigger(app, face))
         .child(dynamic(move || untracked(move || entries(app))))
@@ -97,7 +99,6 @@ fn trigger(app: AppState, face: ScopeFace) -> AnyElement {
             })
             .into_element();
     }
-    // The shell stays dark in both appearances, and so do its own inks.
     let ink = color(Token::ShellInk);
     let quiet = color(Token::ShellInk2);
     let name = text(move || label(app))
@@ -107,16 +108,16 @@ fn trigger(app: AppState, face: ScopeFace) -> AnyElement {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(ink);
     let folder = icon(Icon::Project, 16.0, quiet);
-    let hover = move |s: StyleRefinement| s.bg(ink.opacity(0.1));
+    let hover = |s: StyleRefinement| s.bg(color(Token::ShellHover));
     match face {
         ScopeFace::Sidebar => face_view
             .h(px(control_height(40.0)))
             .gap(px(10.0))
             .px(px(8.0))
             .mb(px(8.0))
-            .rounded(px(6.0))
+            .rounded(px(RADIUS_SM))
             .border(px(1.0))
-            .border_color(ink.opacity(0.16))
+            .border_color(color(Token::ShellRule))
             .hover(hover)
             .child(folder)
             .child(
@@ -146,9 +147,9 @@ fn trigger(app: AppState, face: ScopeFace) -> AnyElement {
             .size(px(control_height(40.0)))
             .justify_center()
             .mb(px(8.0))
-            .rounded(px(6.0))
+            .rounded(px(RADIUS_SM))
             .border(px(1.0))
-            .border_color(ink.opacity(0.16))
+            .border_color(color(Token::ShellRule))
             .hover(hover)
             .child(icon(Icon::Project, 18.0, ink))
             .into_element(),
@@ -160,9 +161,9 @@ fn trigger(app: AppState, face: ScopeFace) -> AnyElement {
                 v.h(px(control_height(24.0))).max_w(px(220.0)).px(px(8.0))
             })
             .gap(px(6.0))
-            .rounded(px(6.0))
-            .bg(ink.opacity(0.08))
-            .hover(hover)
+            .rounded(px(RADIUS_SM))
+            .bg(color(Token::ShellHover))
+            .hover(|s: StyleRefinement| s.bg(color(Token::ShellSel)))
             .child(folder)
             .child(name.text_size(px(text_size(Form::Desktop) - 1.0)))
             .into_element(),
@@ -246,7 +247,7 @@ fn entry_row(app: AppState, entry: ScopeEntry) -> AnyElement {
             .children(waiting)
             .children(open),
         Form::Desktop => content
-            .h(px(row_height(form)))
+            .h(move || px(row_height_for(app)))
             .px(px(12.0))
             .gap(px(8.0))
             .child(check.font_family(FONT_TEXT).text_size(px(12.0)))

@@ -2,9 +2,21 @@
 //! (the breadcrumbs), the destinations a move or a publish offers, and the search over titles,
 //! types, descriptions and folder names. Everything here reads only `DocumentTree`.
 
+use std::collections::BTreeSet;
+
 use corral_types::{Document, DocumentFolder, DocumentTree};
 
 use super::Item;
+
+/// One visible entry in the hierarchical tree listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeNode {
+    pub item: Item,
+    pub depth: usize,
+    pub expanded: bool,
+    pub has_children: bool,
+    pub count: usize,
+}
 
 /// A folder or a document's number: `F-12` and `D-12` are 12.
 pub fn number(id: &str) -> u64 {
@@ -132,6 +144,72 @@ pub fn destinations(tree: &DocumentTree) -> Vec<(Option<String>, String)> {
     folders.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
     std::iter::once((None, super::ROOT.to_owned()))
         .chain(folders)
+        .collect()
+}
+
+/// Depth-first visible tree nodes respecting `collapsed` folder IDs.
+pub fn visible(tree: &DocumentTree, collapsed: &BTreeSet<String>) -> Vec<TreeNode> {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    walk_visible(tree, None, 0, collapsed, &mut seen, &mut out);
+    out
+}
+
+fn walk_visible(
+    tree: &DocumentTree,
+    parent: Option<&str>,
+    depth: usize,
+    collapsed: &BTreeSet<String>,
+    seen: &mut BTreeSet<String>,
+    out: &mut Vec<TreeNode>,
+) {
+    for held in tree
+        .folders
+        .iter()
+        .filter(|held| held.parent.as_deref() == parent)
+    {
+        if !seen.insert(held.id.clone()) {
+            continue;
+        }
+        let (subfolders, docs) = counts(tree, &held.id);
+        let count = subfolders + docs;
+        let has_children = count > 0;
+        let expanded = !collapsed.contains(&held.id);
+        out.push(TreeNode {
+            item: Item::Folder(held.id.clone()),
+            depth,
+            expanded,
+            has_children,
+            count,
+        });
+        if expanded && has_children {
+            walk_visible(tree, Some(&held.id), depth + 1, collapsed, seen, out);
+        }
+    }
+    for held in tree
+        .documents
+        .iter()
+        .filter(|held| held.folder.as_deref() == parent)
+    {
+        out.push(TreeNode {
+            item: Item::Document(held.id.clone()),
+            depth,
+            expanded: false,
+            has_children: false,
+            count: held.revision as usize,
+        });
+    }
+}
+
+/// All folder IDs in `tree` that hold at least one child folder or document.
+pub fn collapsible_folders(tree: &DocumentTree) -> Vec<String> {
+    tree.folders
+        .iter()
+        .filter(|held| {
+            let (f, d) = counts(tree, &held.id);
+            f + d > 0
+        })
+        .map(|held| held.id.clone())
         .collect()
 }
 

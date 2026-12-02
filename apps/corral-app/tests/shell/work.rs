@@ -95,7 +95,9 @@ fn a_refused_dispatch_offers_dispatch_anyway_and_forcing_it_runs_the_task() {
     app.wait_for("text:/^Dispatch anyway T-12 · Done/").unwrap();
     app.press("id:nav-sessions").unwrap();
     app.wait_for("id:agent-T-12_R1").unwrap();
-    app.press("id:nav-activity").unwrap();
+    app.press("id:nav-group-monitor").unwrap();
+    app.wait_for("id:nav-feed").unwrap();
+    app.press("id:nav-feed").unwrap();
     app.wait_for("text:/^dispatch · skipped unfinished dependencies/")
         .unwrap();
 }

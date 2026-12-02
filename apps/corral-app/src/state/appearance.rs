@@ -8,8 +8,9 @@
 use nsh_core::prelude::*;
 
 use super::AppState;
-use crate::model::appearance::{self, Prior};
+use crate::model::appearance::{self, Density, Prior};
 use crate::model::nav::ThemeChoice;
+use crate::model::palette::ShellTone;
 use crate::model::reading::{self, MarkdownStyle};
 use crate::model::theme_catalog::Appearance;
 
@@ -75,6 +76,11 @@ pub(super) fn install(app: AppState) {
         }
     });
     effect(move || {
+        if !app.appearance.editing() {
+            super::remember(super::DENSITY_KEY, app.density.get().slug());
+        }
+    });
+    effect(move || {
         if app.appearance.shown.get() == 0 && untracked(|| app.appearance.viewing.get().is_some()) {
             untracked(|| app.view_slot(None));
         }
@@ -88,6 +94,7 @@ impl AppState {
             palettes: self.palettes.get_untracked(),
             reading: self.reading.get_untracked(),
             theme: self.theme.get_untracked(),
+            density: self.density.get_untracked(),
         }
     }
 
@@ -160,6 +167,14 @@ impl AppState {
 
     pub fn edit_palette(&self, slot: Appearance, id: Option<&str>) {
         self.edit(|look| look.palettes.set(slot, id.map(str::to_owned)));
+    }
+
+    pub fn edit_light_shell(&self, tone: ShellTone) {
+        self.edit(|look| look.palettes.light_shell = tone);
+    }
+
+    pub fn edit_density(&self, density: Density) {
+        self.edit(|look| look.density = density);
     }
 
     pub fn edit_markdown(&self, style: MarkdownStyle) {
@@ -237,6 +252,9 @@ impl AppState {
         }
         if self.theme.get_untracked() != look.theme {
             self.theme.set(look.theme);
+        }
+        if self.density.get_untracked() != look.density {
+            self.density.set(look.density);
         }
     }
 }

@@ -20,8 +20,8 @@ impl SettingsGroup {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Workspace => "Workspace",
-            Self::Device => "This device",
-            Self::Access => "Access",
+            Self::Device => "Preferences",
+            Self::Access => "Daemon & Access",
         }
     }
 
@@ -71,16 +71,16 @@ impl SettingsSection {
     /// Settings sections in navigation order, group by group.
     pub const ALL: [SettingsSection; 13] = [
         Self::Overview,
-        Self::Agents,
         Self::Projects,
+        Self::Agents,
         Self::Automations,
         Self::Extensions,
         Self::Advanced,
         Self::General,
         Self::Appearance,
         Self::Notifications,
-        Self::Connection,
         Self::Help,
+        Self::Connection,
         Self::Devices,
         Self::Daemon,
     ];
@@ -160,12 +160,10 @@ impl SettingsSection {
             | Self::Automations
             | Self::Extensions
             | Self::Advanced => SettingsGroup::Workspace,
-            Self::General
-            | Self::Appearance
-            | Self::Notifications
-            | Self::Connection
-            | Self::Help => SettingsGroup::Device,
-            Self::Devices | Self::Daemon => SettingsGroup::Access,
+            Self::General | Self::Appearance | Self::Notifications | Self::Help => {
+                SettingsGroup::Device
+            }
+            Self::Connection | Self::Devices | Self::Daemon => SettingsGroup::Access,
         }
     }
 

@@ -198,6 +198,57 @@ fn the_inspector_answers_a_blocked_session_in_place() {
         !in_tree(&app, "page-back"),
         "answered without leaving the list"
     );
+
+    // The remaining child choice card ("Write my own answer" / "Not now") keeps its footer
+    // buttons clear of the wrapped keyboard hint labels in the side inspector.
+    app.set_viewport(Size::new(Points(1760.0), Points(900.0)))
+        .unwrap();
+    app.wait_for("id:dock-child-question-docs").unwrap();
+    app.press("id:dock-child-question-docs").unwrap();
+    app.wait_for("id:btn-card-own").unwrap();
+    app.wait_for("id:btn-card-not-now").unwrap();
+    let nodes = app.screen().layout_nodes();
+    let bounds_of = |id: &str| {
+        nodes
+            .iter()
+            .find(|n| n.test_id.as_deref() == Some(id) && !n.hidden)
+            .unwrap_or_else(|| panic!("id:{id} laid out"))
+            .bounds
+    };
+    let card = bounds_of("dock-child-question-docs");
+    let own = bounds_of("btn-card-own");
+    let not_now = bounds_of("btn-card-not-now");
+    let intersects = |a: nsh_core::Bounds<Points>, b: nsh_core::Bounds<Points>| {
+        a.origin.x.0 < b.origin.x.0 + b.size.width.0
+            && a.origin.x.0 + a.size.width.0 > b.origin.x.0
+            && a.origin.y.0 < b.origin.y.0 + b.size.height.0
+            && a.origin.y.0 + a.size.height.0 > b.origin.y.0
+    };
+    let hint_nodes: Vec<_> = nodes
+        .iter()
+        .filter(|n| !n.hidden)
+        .filter(|n| {
+            n.text.as_ref().is_some_and(|t| {
+                matches!(
+                    t.text.text.as_ref(),
+                    "select" | "pick" | "choose" | "not now"
+                )
+            })
+        })
+        .filter(|n| intersects(n.bounds, card))
+        .collect();
+    assert!(
+        !hint_nodes.is_empty(),
+        "expected footer hint labels in card"
+    );
+    for hint in hint_nodes {
+        assert!(
+            !intersects(hint.bounds, own) && !intersects(hint.bounds, not_now),
+            "footer hint {:?} ({:?}) overlaps own ({own:?}) or not_now ({not_now:?})",
+            hint.text.as_ref().map(|t| t.text.text.as_str()),
+            hint.bounds,
+        );
+    }
 }
 
 /// Details sits beside the conversation on a wide page and is open there; at 80 columns it is

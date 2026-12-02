@@ -603,11 +603,54 @@ fn swatch(app: AppState, swatch: Swatch) -> AnyElement {
 
 fn legend(app: AppState, data: Memo<Shown>) -> AnyElement {
     let items = computed(move || data.with(|shown| shown.legend.clone()));
+    let overlay = computed(move || app.system.with(|s| s.overlay));
     dynamic(move || {
         let items = items.get();
-        untracked(|| legend_of(app, items))
+        let active = overlay.get();
+        untracked(|| {
+            let legend = legend_of(app, items);
+            if app.form == Form::Terminal || active == Overlay::Structure {
+                return legend;
+            }
+            let hue = match active {
+                Overlay::Activity => Hue::Worker,
+                Overlay::Coverage => Hue::Ok,
+                Overlay::Structure => Hue::Neutral,
+            };
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(view().flex_1().min_w(px(0.0)).child(legend))
+                .child(scale_ramp(app, hue))
+                .into_element()
+        })
     })
     .into_element()
+}
+
+fn scale_ramp(app: AppState, hue: Hue) -> AnyElement {
+    let steps = [0.15_f32, 0.35, 0.55, 0.78, 1.0];
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .flex_shrink_0()
+        .child(quiet(app, "Low"))
+        .children(steps.into_iter().map(|alpha| {
+            view()
+                .w(px(12.0))
+                .h(px(8.0))
+                .rounded(px(2.0))
+                .border_1()
+                .border_color(color(Token::Rule))
+                .bg(hue_ink(hue).opacity(alpha))
+                .into_element()
+        }))
+        .child(quiet(app, "High"))
+        .into_element()
 }
 
 /// A legend: each entry's sample and words, wrapping.

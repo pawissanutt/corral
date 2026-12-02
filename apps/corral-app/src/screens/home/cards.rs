@@ -244,14 +244,14 @@ fn card(app: AppState, id: Id, open: Memo<Option<Id>>) -> AnyElement {
             .border_t_1()
             .border_color(color(Token::Rule))
             .hover(|s| s.bg(color(Token::Hover)))
-            .style_when(is_open, |s| s.bg(color(Token::Bg)).pb(px(12.0)))
+            .style_when(is_open, |s| s.bg(color(Token::Surface2)).pb(px(12.0)))
             .child(
                 view()
                     .absolute()
                     .left(px(0.0))
                     .top(px(0.0))
                     .bottom(px(0.0))
-                    .w(px(2.0))
+                    .w(px(1.0))
                     .bg(color(Token::You))
                     .opacity(move || if is_open.get() { 1.0_f32 } else { 0.0_f32 }),
             )
