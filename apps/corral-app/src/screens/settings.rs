@@ -163,14 +163,12 @@ fn root(app: AppState) -> AnyElement {
     let groups = move || {
         view()
             .children(SettingsGroup::ALL.into_iter().map(|group| {
-                view()
-                    .child(group_heading(group))
-                    .child(
-                        view()
-                            .border_t_1()
-                            .border_t_color(color(Token::Rule))
-                            .children(group.sections().map(|section| root_row(app, section))),
-                    )
+                view().child(group_heading(group)).child(
+                    view()
+                        .border_t_1()
+                        .border_t_color(color(Token::Rule))
+                        .children(group.sections().map(|section| root_row(app, section))),
+                )
             }))
             .into_element()
     };
@@ -242,6 +240,10 @@ fn root_row(app: AppState, section: SettingsSection) -> AnyElement {
         format!("settings-{}", section.slug()),
         || false,
         move || app.go_settings_list(section),
-        vec![words, icon(Icon::Chevron, 16.0, color(Token::Ink3))],
+        vec![
+            icon(Icon::settings_section(section), 18.0, color(Token::Ink2)),
+            words,
+            icon(Icon::Chevron, 16.0, color(Token::Ink3)),
+        ],
     )
 }

@@ -3,6 +3,8 @@
 //! (`kit::notice::connection`): a phone page sets it under its large title.
 
 pub mod desktop;
+mod desktop_nav;
+mod desktop_rail;
 pub mod lock;
 mod pane;
 pub mod phone;

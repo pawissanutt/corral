@@ -6,7 +6,7 @@
 
 use nsh_core::prelude::*;
 
-use crate::model::{Area, Destination, PhoneTab};
+use crate::model::{Area, Destination, PhoneTab, SettingsSection};
 
 const NOW: ImageAsset = asset!("icons/now.svg");
 const CHANGES: ImageAsset = asset!("icons/changes.svg");
@@ -59,6 +59,14 @@ const LENSES: ImageAsset = asset!("icons/lenses.svg");
 const HISTORY: ImageAsset = asset!("icons/history.svg");
 const DOCUMENTS: ImageAsset = asset!("icons/documents.svg");
 const INBOX: ImageAsset = asset!("icons/inbox.svg");
+const OVERVIEW: ImageAsset = asset!("icons/overview.svg");
+const CLOCK: ImageAsset = asset!("icons/clock.svg");
+const PUZZLE: ImageAsset = asset!("icons/puzzle.svg");
+const SLIDERS: ImageAsset = asset!("icons/sliders.svg");
+const PALETTE: ImageAsset = asset!("icons/palette.svg");
+const BELL: ImageAsset = asset!("icons/bell.svg");
+const LINK: ImageAsset = asset!("icons/link.svg");
+const HELP: ImageAsset = asset!("icons/help.svg");
 
 /// The mock's sprite (`ui.js`, `i-*`). `Ask` is the sprite's `i-chat` speech bubble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -145,6 +153,22 @@ pub enum Icon {
     Host,
     /// A tray: Activity › Inbox, what was brought to the owner.
     Inbox,
+    /// A 2x2 grid: Settings › Overview.
+    Overview,
+    /// A clock face: Settings › Automations.
+    Clock,
+    /// A cube: Settings › Extensions.
+    Puzzle,
+    /// Sliders: Settings › Advanced.
+    Sliders,
+    /// A palette: Settings › Appearance.
+    Palette,
+    /// A bell: Settings › Notifications.
+    Bell,
+    /// Linked chain: Settings › Connection.
+    Link,
+    /// A question circle: Settings › Help.
+    Help,
 }
 
 impl Icon {
@@ -187,6 +211,25 @@ impl Icon {
     /// The phone tab's icon: its place's.
     pub const fn phone_tab(tab: PhoneTab) -> Icon {
         Icon::area(tab.area())
+    }
+
+    /// Leading icon for each Settings section.
+    pub const fn settings_section(section: SettingsSection) -> Icon {
+        match section {
+            SettingsSection::Overview => Icon::Overview,
+            SettingsSection::Projects => Icon::Project,
+            SettingsSection::Agents => Icon::Agents,
+            SettingsSection::Automations => Icon::Clock,
+            SettingsSection::Extensions => Icon::Puzzle,
+            SettingsSection::Advanced => Icon::Sliders,
+            SettingsSection::General => Icon::Settings,
+            SettingsSection::Appearance => Icon::Palette,
+            SettingsSection::Notifications => Icon::Bell,
+            SettingsSection::Help => Icon::Help,
+            SettingsSection::Connection => Icon::Link,
+            SettingsSection::Devices => Icon::Phone,
+            SettingsSection::Daemon => Icon::Host,
+        }
     }
 
     const fn asset(self) -> ImageAsset {
@@ -240,6 +283,14 @@ impl Icon {
             Icon::History => HISTORY,
             Icon::Documents => DOCUMENTS,
             Icon::Inbox => INBOX,
+            Icon::Overview => OVERVIEW,
+            Icon::Clock => CLOCK,
+            Icon::Puzzle => PUZZLE,
+            Icon::Sliders => SLIDERS,
+            Icon::Palette => PALETTE,
+            Icon::Bell => BELL,
+            Icon::Link => LINK,
+            Icon::Help => HELP,
         }
     }
 }

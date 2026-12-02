@@ -209,8 +209,20 @@ fn row(
             })
         }),
     };
+    let active_bar = (form == Form::Desktop).then(|| {
+        view()
+            .absolute()
+            .left(px(0.0))
+            .top(px(5.0))
+            .bottom(px(5.0))
+            .w(px(2.0))
+            .rounded(px(1.0))
+            .bg(color(Token::ShellAccent))
+            .opacity(move || if selected.get() { 1.0_f32 } else { 0.0_f32 })
+    });
     view()
         .element_ref(&handle)
+        .relative()
         .flex_row()
         .items_center()
         .flex_shrink_0()
@@ -240,6 +252,7 @@ fn row(
             })
         })
         .on_press(move || on_press())
+        .children(active_bar)
         .children(leading)
         .child(
             text(label)

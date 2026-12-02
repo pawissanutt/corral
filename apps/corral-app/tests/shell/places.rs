@@ -13,32 +13,40 @@ fn both_forms_open_on_home() {
     app.wait_for("id:list-home").unwrap();
 }
 
-/// The sidebar lists the places at rest, and Activity's and Insight's pages only under their
-/// place while one of them shows; every one of them, and Settings at the foot, opens a page.
-/// System is Insight's four pages, never an Activity page.
+/// The desktop sidebar shows Core destinations, independently expandable page groups
+/// (`Code & Docs`, `Architecture`, `Monitor`) with icons before every page, and swaps into
+/// the dedicated Settings sidebar with a `Back to app` button when Settings opens.
 #[test]
 fn desktop_sidebar_reaches_every_place_and_activity_page() {
     let mut app = preview(desktop(), &[]);
     for (slug, shows) in [
         ("home", "list-home"),
+        ("inbox", "page-title"),
         ("tasks", "list-tasks"),
         ("sessions", "page-title"),
     ] {
         app.press(&format!("id:nav-{slug}")).unwrap();
         app.wait_for(&format!("id:{shows}")).unwrap();
         assert_eq!(app.screen().count("id:nav-usage").unwrap(), 0);
+        assert_eq!(app.screen().count("id:nav-structure").unwrap(), 0);
     }
-    app.press("id:nav-activity").unwrap();
-    for slug in ["feed", "timeline", "usage", "artifacts"] {
+    // `Code & Docs` starts expanded by default.
+    for slug in ["files", "history", "documents", "artifacts"] {
         app.wait_for(&format!("id:nav-{slug}")).unwrap();
         app.press(&format!("id:nav-{slug}")).unwrap();
         app.wait_for("id:page-title").unwrap();
         assert!(selected(&app, &format!("nav-{slug}")), "{slug} is current");
-        assert!(selected(&app, "nav-activity"));
     }
-    assert_eq!(app.screen().count("id:nav-system").unwrap(), 0);
-    assert_eq!(app.screen().count("id:nav-structure").unwrap(), 0);
-    app.press("id:nav-insight").unwrap();
+    // Expanding Monitor keeps Code & Docs open as well.
+    app.press("id:nav-group-monitor").unwrap();
+    app.wait_for("id:nav-files").unwrap();
+    for slug in ["timeline", "feed", "usage", "host"] {
+        app.wait_for(&format!("id:nav-{slug}")).unwrap();
+        app.press(&format!("id:nav-{slug}")).unwrap();
+        app.wait_for("id:page-title").unwrap();
+        assert!(selected(&app, &format!("nav-{slug}")), "{slug} is current");
+    }
+    app.press("id:nav-group-architecture").unwrap();
     for (slug, title) in [
         ("structure", "Structure"),
         ("runtime", "Runtime"),
@@ -49,13 +57,17 @@ fn desktop_sidebar_reaches_every_place_and_activity_page() {
         app.press(&format!("id:nav-{slug}")).unwrap();
         assert_text(&mut app, "page-title", title);
         assert!(selected(&app, &format!("nav-{slug}")), "{slug} is current");
-        assert!(selected(&app, "nav-insight"));
-        assert!(!selected(&app, "nav-activity"));
-        assert_eq!(app.screen().count("id:nav-usage").unwrap(), 0);
     }
+    // Settings swaps the sidebar into Dedicated Settings navigation, and Back returns to Lenses.
     app.press("id:nav-settings").unwrap();
+    app.wait_for("id:btn-settings-back").unwrap();
+    app.wait_for("id:settings-overview").unwrap();
+    app.wait_for("id:settings-connection").unwrap();
     app.wait_for("id:settings-devices").unwrap();
     assert_eq!(app.screen().count("id:nav-usage").unwrap(), 0);
+    app.press("id:btn-settings-back").unwrap();
+    app.wait_for("id:nav-group-code").unwrap();
+    assert_text(&mut app, "page-title", "Lenses");
 }
 
 /// The phone's tabs are the places; Activity's and Insight's roots list their pages, each a
@@ -485,7 +497,10 @@ fn terminal_80_columns_reaches_every_workspace_part() {
                 "Task routing",
             ][..],
         ),
-        ("advanced", &["Limits and defaults", "Artifacts", "File"][..]),
+        (
+            "advanced",
+            &["Limits and defaults", "Artifacts", "File"][..],
+        ),
     ] {
         app.press(&format!("id:settings-{section}")).unwrap();
         for (at, title) in parts.iter().enumerate() {

@@ -257,7 +257,7 @@ fn either_slot_previews_from_system_and_cancel_keeps_the_theme() {
     // A slot shown alone, then Appearance left: the slot ends with it, and nothing is unapplied.
     app.press("id:seg-preview-slot-2").unwrap();
     app.wait_for("id:btn-appearance-apply").unwrap();
-    app.press("id:nav-home").unwrap();
+    app.press("id:btn-settings-back").unwrap();
     app.wait_for_gone("id:appearance-editor", Duration::from_secs(5))
         .unwrap();
     app.press("id:nav-settings").unwrap();

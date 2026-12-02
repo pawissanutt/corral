@@ -155,15 +155,11 @@ fn a_published_project_artifacts_source_opens_outside_the_finders_filter() {
     app.press("id:btn-documents-send").unwrap();
     app.wait_for("id:documents-source >> text:corral:2")
         .unwrap();
-    app.press("id:nav-activity").unwrap();
-    app.wait_for("id:nav-artifacts").unwrap();
     app.press("id:nav-artifacts").unwrap();
     app.wait_for("id:field-artifacts").unwrap();
     app.type_text("id:field-artifacts", "-not-a-match").unwrap();
     app.wait_for_gone("id:artifact-corral:2", Duration::from_secs(5))
         .unwrap();
-    app.press("id:nav-insight").unwrap();
-    app.wait_for("id:nav-documents").unwrap();
     app.press("id:nav-documents").unwrap();
     app.wait_for("id:documents-source >> text:corral:2")
         .unwrap();
