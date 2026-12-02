@@ -147,3 +147,98 @@ fn an_expired_worktree_shows_no_other_version() {
     assert_eq!(resolved(&feed, &state), None);
     assert!(state.target("src/lib.rs").is_none());
 }
+
+fn dir_listing(
+    project: &str,
+    sha: &str,
+    path: &str,
+    entries: &[(&str, bool)],
+) -> (DetailRef, DetailBody) {
+    let state = State::at(At {
+        project: project.into(),
+        version: Version::Commit(sha.into()),
+        folder: String::new(),
+        selected: None,
+    });
+    let read = list_read(&state, path).expect("pinned");
+    let DetailRef::VersionedFile { target, .. } = &read else {
+        unreachable!()
+    };
+    let body = DetailBody::VersionedFile(VersionedFileDetail::Directory {
+        target: target.clone(),
+        listing: SessionFiles {
+            entries: entries
+                .iter()
+                .map(|(name, directory)| SessionFileEntry {
+                    name: (*name).into(),
+                    directory: *directory,
+                })
+                .collect(),
+            truncated: false,
+        },
+    });
+    (read, body)
+}
+
+#[test]
+fn tree_expands_multiple_branches_and_at_expands_ancestors() {
+    let feed = feed_with(&[
+        dir_listing(
+            "corral",
+            A,
+            "",
+            &[
+                ("src", true),
+                ("docs", true),
+                ("empty", true),
+                ("README.md", false),
+            ],
+        ),
+        dir_listing("corral", A, "src", &[("lib.rs", false)]),
+        dir_listing("corral", A, "empty", &[]),
+    ]);
+    let mut state = State::at(At {
+        project: "corral".into(),
+        version: Version::Commit(A.into()),
+        folder: "src/artifacts".into(),
+        selected: Some("src/artifacts/title.rs".into()),
+    });
+    assert!(state.expanded.contains("src"));
+    assert!(state.expanded.contains("src/artifacts"));
+
+    state.act(Action::CollapseAll);
+    assert!(state.expanded.is_empty());
+    assert!(state.folder.is_empty());
+
+    // Expand `src` (served), `docs` (not served yet -> Loading), and `empty` (0 entries -> Empty),
+    // keeping root siblings visible alongside all expanded branches.
+    state.act(Action::Toggle("src".into()));
+    state.act(Action::Toggle("docs".into()));
+    state.act(Action::Toggle("empty".into()));
+    let shown = page(&state, &feed);
+    assert_eq!(shown.expanded_count, 3);
+    assert!(
+        shown
+            .rows
+            .iter()
+            .any(|r| r.path == "README.md" && r.kind == RowKind::Entry)
+    );
+    assert!(
+        shown
+            .rows
+            .iter()
+            .any(|r| r.path == "src/lib.rs" && r.depth == 1 && r.kind == RowKind::Entry)
+    );
+    assert!(
+        shown
+            .rows
+            .iter()
+            .any(|r| r.folder == "docs" && r.depth == 1 && r.kind == RowKind::Loading)
+    );
+    assert!(
+        shown
+            .rows
+            .iter()
+            .any(|r| r.folder == "empty" && r.depth == 1 && r.kind == RowKind::Empty)
+    );
+}

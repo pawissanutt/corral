@@ -471,3 +471,43 @@ fn an_added_artifact_publishes_its_exact_reference_and_only_its_form_returns() {
     state.act(Action::Form(Some(Draft::new(FormKind::NewFolder, None))));
     assert_eq!(state.back, None);
 }
+
+#[test]
+fn tree_rows_reflect_hierarchy_and_collapse_in_place() {
+    let tree = library();
+    let mut state = State::default();
+
+    let all: Vec<_> = state
+        .visible_nodes(&tree)
+        .into_iter()
+        .map(|n| (n.item, n.depth, n.expanded))
+        .collect();
+    assert_eq!(
+        all,
+        vec![
+            (Item::Folder("F-1".into()), 0, true),
+            (Item::Folder("F-2".into()), 1, true),
+            (Item::Document("D-1".into()), 2, false),
+            (Item::Document("D-2".into()), 0, false),
+        ]
+    );
+
+    // Collapsing F-1 hides F-2 and D-1 while keeping root document D-2 visible.
+    state.act(Action::Toggle("F-1".into()));
+    let folded: Vec<_> = state
+        .visible_nodes(&tree)
+        .into_iter()
+        .map(|n| (n.item, n.depth, n.expanded))
+        .collect();
+    assert_eq!(
+        folded,
+        vec![
+            (Item::Folder("F-1".into()), 0, false),
+            (Item::Document("D-2".into()), 0, false),
+        ]
+    );
+
+    // Toggling F-1 again restores the full subtree.
+    state.act(Action::Toggle("F-1".into()));
+    assert_eq!(state.visible_nodes(&tree).len(), 4);
+}

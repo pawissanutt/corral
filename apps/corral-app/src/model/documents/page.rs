@@ -48,6 +48,10 @@ pub struct Row {
     /// A document's description, a folder's counts; while searching, where it stands too.
     pub words: String,
     pub label: String,
+    pub depth: usize,
+    pub expanded: bool,
+    pub has_children: bool,
+    pub count: usize,
 }
 
 /// The open folder.
@@ -57,6 +61,7 @@ pub struct FolderView {
     pub name: String,
     pub parent: Option<String>,
     pub words: String,
+    pub children: Vec<Row>,
 }
 
 /// One revision in the list, newest first.
@@ -119,6 +124,10 @@ pub struct Page {
     pub searching: bool,
     pub folder: Option<FolderView>,
     pub document: Option<DocView>,
+    /// Total folders and documents in the project's tree, plus collapsible folder IDs.
+    pub folder_count: usize,
+    pub doc_count: usize,
+    pub collapsible: Vec<String>,
     /// Where a form can put something: the root, then every folder by its path.
     pub places: Vec<(Option<String>, String)>,
     pub types: Vec<String>,
@@ -180,9 +189,16 @@ pub fn page(state: &State, feed: &Feed, scope: &Scope, form: Form) -> Page {
     let here = state.here(tree);
     let searching = !state.search.trim().is_empty();
     let rows: Vec<Row> = state
-        .rows(tree)
+        .visible_nodes(tree)
         .into_iter()
-        .filter_map(|item| row(tree, item, searching))
+        .filter_map(|node| {
+            let mut built = row(tree, node.item, searching)?;
+            built.depth = node.depth;
+            built.expanded = node.expanded;
+            built.has_children = node.has_children;
+            built.count = node.count;
+            Some(built)
+        })
         .collect();
     let empty = served.is_some_and(|tree| tree.folders.is_empty() && tree.documents.is_empty());
     let none = match () {
@@ -193,11 +209,16 @@ pub fn page(state: &State, feed: &Feed, scope: &Scope, form: Form) -> Page {
     let folder = match &state.at {
         Some(Item::Folder(id)) => tree::folder(tree, id).map(|held| {
             let (folders, documents) = tree::counts(tree, &held.id);
+            let children = tree::contents(tree, Some(&held.id))
+                .into_iter()
+                .filter_map(|item| row(tree, item, false))
+                .collect();
             FolderView {
                 id: held.id.clone(),
                 name: held.name.clone(),
                 parent: held.parent.clone(),
                 words: counts_words(folders, documents),
+                children,
             }
         }),
         _ => None,
@@ -207,6 +228,7 @@ pub fn page(state: &State, feed: &Feed, scope: &Scope, form: Form) -> Page {
         _ => None,
     };
     let crumbs = crumbs(tree, state, document.as_ref());
+    let collapsible = tree::collapsible_folders(tree);
     Page {
         project: Some(project),
         target: Some(target),
@@ -219,6 +241,9 @@ pub fn page(state: &State, feed: &Feed, scope: &Scope, form: Form) -> Page {
         searching,
         folder,
         document,
+        folder_count: tree.folders.len(),
+        doc_count: tree.documents.len(),
+        collapsible,
         places: tree::destinations(tree),
         types: tree::type_suggestions(Some(tree), ""),
         ..Page::default()
@@ -269,6 +294,10 @@ fn row(tree: &DocumentTree, item: Item, searching: bool) -> Option<Row> {
                 label: format!("Folder {}, {words}", held.name),
                 words,
                 item,
+                depth: 0,
+                expanded: true,
+                has_children: folders + documents > 0,
+                count: folders + documents,
             })
         }
         Item::Document(id) => {
@@ -289,6 +318,10 @@ fn row(tree: &DocumentTree, item: Item, searching: bool) -> Option<Row> {
                 label: format!("{} {}, {}", held.doc_type, held.title, words),
                 words,
                 item,
+                depth: 0,
+                expanded: false,
+                has_children: false,
+                count: held.revision as usize,
             })
         }
     }

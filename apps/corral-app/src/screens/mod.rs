@@ -13,6 +13,8 @@ pub(crate) mod cites;
 pub mod documents;
 pub mod files;
 pub mod files_browse;
+mod files_code;
+mod files_tree;
 pub(crate) mod gate;
 pub mod history;
 pub mod home;

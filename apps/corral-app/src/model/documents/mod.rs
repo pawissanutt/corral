@@ -99,6 +99,8 @@ pub struct State {
     /// An older revision of the open document; none shows the current one.
     pub revision: Option<u32>,
     pub search: String,
+    /// Folder IDs collapsed in the hierarchical tree; empty means all folders expanded.
+    pub collapsed: std::collections::BTreeSet<String>,
     /// The row the keyboard stands on.
     pub cursor: Option<Item>,
     pub draft: Option<Draft>,
@@ -141,6 +143,10 @@ pub enum Action {
     /// Show another revision of the open document; none the current one.
     Revision(Option<u32>),
     Search(String),
+    /// Fold or unfold a folder in the tree view without opening it.
+    Toggle(String),
+    /// Replace the set of collapsed folder IDs (expand/collapse all).
+    SetCollapsed(std::collections::BTreeSet<String>),
     Cursor(Option<Item>),
     /// Open a form, or close it (none).
     Form(Option<Draft>),
@@ -225,6 +231,9 @@ impl State {
                 }
             }
             Action::Open(item) => {
+                if let Some(Item::Folder(id)) = &item {
+                    self.collapsed.remove(id);
+                }
                 self.cursor = match &item {
                     Some(Item::Document(_)) => item.clone(),
                     _ => None,
@@ -245,6 +254,12 @@ impl State {
                 self.search = words;
                 self.cursor = None;
             }
+            Action::Toggle(id) => {
+                if !self.collapsed.remove(&id) {
+                    self.collapsed.insert(id);
+                }
+            }
+            Action::SetCollapsed(set) => self.collapsed = set,
             Action::Cursor(item) => self.cursor = item,
             Action::Form(draft) => {
                 if draft.is_some() {
@@ -295,13 +310,30 @@ impl State {
         }
     }
 
-    /// The rows the list shows: what the search finds while one is typed, else the contents of
-    /// the folder in view.
+    /// The rows the list shows: what the search finds while one is typed, else the visible
+    /// hierarchical tree of folders and documents.
     pub fn rows(&self, tree: &DocumentTree) -> Vec<Item> {
+        self.visible_nodes(tree)
+            .into_iter()
+            .map(|node| node.item)
+            .collect()
+    }
+
+    /// Visible tree nodes with depth and collapse state for rendering the explorer rail.
+    pub fn visible_nodes(&self, tree: &DocumentTree) -> Vec<tree::TreeNode> {
         if self.search.trim().is_empty() {
-            tree::contents(tree, self.here(tree).as_deref())
+            tree::visible(tree, &self.collapsed)
         } else {
             tree::search(tree, &self.search)
+                .into_iter()
+                .map(|item| tree::TreeNode {
+                    item,
+                    depth: 0,
+                    expanded: false,
+                    has_children: false,
+                    count: 0,
+                })
+                .collect()
         }
     }
 

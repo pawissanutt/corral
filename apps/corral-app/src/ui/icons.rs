@@ -21,6 +21,7 @@ const SEARCH: ImageAsset = asset!("icons/search.svg");
 const MORE: ImageAsset = asset!("icons/more.svg");
 const BACK: ImageAsset = asset!("icons/back.svg");
 const CHEVRON: ImageAsset = asset!("icons/chev.svg");
+const CHEVRON_DOWN: ImageAsset = asset!("icons/chev-down.svg");
 const CLOSE: ImageAsset = asset!("icons/close.svg");
 const BRAND: ImageAsset = asset!("icons/brand.svg");
 const ZOOM: ImageAsset = asset!("icons/zoom.svg");
@@ -35,6 +36,7 @@ const BATTERY: ImageAsset = asset!("icons/batt.svg");
 const SIDEBAR: ImageAsset = asset!("icons/sidebar.svg");
 const PLUS: ImageAsset = asset!("icons/plus.svg");
 const PROJECT: ImageAsset = asset!("icons/project.svg");
+const FOLDER_OPEN: ImageAsset = asset!("icons/folder-open.svg");
 const PIN: ImageAsset = asset!("icons/pin.svg");
 // The count glyphs share the rail marks' and actor dots' 12-unit shapes, so a stat reads as the
 // mark it counts.
@@ -74,6 +76,7 @@ pub enum Icon {
     More,
     Back,
     Chevron,
+    ChevronDown,
     Close,
     Brand,
     /// A dock pane's maximise control.
@@ -100,6 +103,8 @@ pub enum Icon {
     Plus,
     /// A folder: a configured project (its page, the composer's default project).
     Project,
+    /// An expanded folder inside a hierarchical file or document tree.
+    FolderOpen,
     /// A push pin: the quick thread kept at the top of Now.
     Pin,
     /// A filled dot: waits on the owner (the sprite's `m-you`).
@@ -199,6 +204,7 @@ impl Icon {
             Icon::More => MORE,
             Icon::Back => BACK,
             Icon::Chevron => CHEVRON,
+            Icon::ChevronDown => CHEVRON_DOWN,
             Icon::Close => CLOSE,
             Icon::Brand => BRAND,
             Icon::Zoom => ZOOM,
@@ -213,6 +219,7 @@ impl Icon {
             Icon::Sidebar => SIDEBAR,
             Icon::Plus => PLUS,
             Icon::Project => PROJECT,
+            Icon::FolderOpen => FOLDER_OPEN,
             Icon::Pin => PIN,
             Icon::NeedsYou => NEEDS_YOU,
             Icon::Moving => MOVING,

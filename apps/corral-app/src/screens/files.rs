@@ -9,12 +9,15 @@
 
 use nsh_core::prelude::*;
 
-use crate::model::Form;
 use crate::model::files::FileTarget;
 use crate::model::files::mention::{Mention, Origin, SCHEME};
 use crate::model::files::preview::{self, Body, Line, Offer, Preview};
 use crate::model::hue::Hue;
+use crate::model::{Destination, Form};
+use crate::screens::files_code;
+use crate::screens::markdown::{artifact_markdown, provide_styles};
 use crate::state::AppState;
+use crate::ui::icons::{Icon, icon};
 use crate::ui::kit::button::{ButtonKind, button};
 use crate::ui::kit::chip::chip;
 use crate::ui::term;
@@ -27,11 +30,24 @@ const SHARE: f32 = 0.42;
 const MIN: f32 = 360.0;
 const MAX: f32 = 620.0;
 const CELLS: f32 = 64.0;
+const MD_MAX: f32 = 820.0;
 
-/// Desktop and terminal: the file open over the page, beside it; nothing while none is.
+/// Desktop and terminal: the file open over the page, beside it; nothing while none is, or while
+/// Desktop `Insight › Files` embeds the file review pane directly inside its split view.
 /// `width` is the page's and the preview's together.
 pub fn side(app: AppState, width: Signal<Option<f32>>) -> AnyElement {
-    let target = computed(move || app.nav.with(|nav| nav.file().cloned()));
+    let target = computed(move || {
+        let embedded_on_files = app.form == Form::Desktop
+            && app
+                .nav
+                .with(|nav| nav.destination == Destination::Files && nav.live().is_none())
+            && app.files.page.with(|state| state.project.is_some());
+        if embedded_on_files {
+            None
+        } else {
+            app.nav.with(|nav| nav.file().cloned())
+        }
+    });
     dynamic(move || {
         let target = target.get();
         untracked(|| match target {
@@ -63,7 +79,7 @@ pub fn side(app: AppState, width: Signal<Option<f32>>) -> AnyElement {
                     .min_h(px(0.0))
                     .flex_row()
                     .child(rule)
-                    .child(panel.child(shown(app, target, true)))
+                    .child(panel.child(shown(app, target, true, false)))
                     .into_element()
             }
             None => view().into_element(),
@@ -72,11 +88,24 @@ pub fn side(app: AppState, width: Signal<Option<f32>>) -> AnyElement {
     .into_element()
 }
 
+/// Integrated right-hand review pane inside Desktop `Insight › Files`.
+pub fn embedded(app: AppState, target: FileTarget) -> AnyElement {
+    view()
+        .test_id("file-preview")
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .flex_col()
+        .bg(color(Token::Bg))
+        .child(shown(app, target, true, true))
+        .into_element()
+}
+
 /// The phone's pushed page: the file's name as its title, its Back naming the page under it.
 pub fn phone(app: AppState, target: FileTarget) -> PhonePage {
     PhonePage {
         title: target.name().to_owned(),
-        body: shown(app, target, false),
+        body: shown(app, target, false, false),
         trailing: None,
         bar: None,
         ask: false,
@@ -235,7 +264,7 @@ fn keep(app: AppState, target: &FileTarget) {
 
 /// The file's preview, or its folder in the preview's place after Show in folder (the page
 /// under it staying as it was).
-fn shown(app: AppState, target: FileTarget, beside: bool) -> AnyElement {
+fn shown(app: AppState, target: FileTarget, beside: bool, embedded: bool) -> AnyElement {
     let opened = target.clone();
     let folder = computed(move || {
         app.files
@@ -247,20 +276,25 @@ fn shown(app: AppState, target: FileTarget, beside: bool) -> AnyElement {
             untracked(|| super::files_browse::folder(app, beside))
         } else {
             let target = target.clone();
-            untracked(|| body(app, target, beside))
+            untracked(|| body(app, target, beside, embedded))
         }
     })
     .into_element()
 }
 
-fn body(app: AppState, target: FileTarget, beside: bool) -> AnyElement {
+fn body(app: AppState, target: FileTarget, beside: bool, embedded: bool) -> AnyElement {
     keep(app, &target);
+    let rendered_md = signal(
+        app.form != Form::Terminal
+            && files_code::is_markdown(target.name())
+            && target.lines.is_none(),
+    );
     let shown = target.clone();
     let preview = computed(move || app.feed.with(|feed| preview::preview(feed, &shown)));
     let form = app.form;
     let content = dynamic(move || {
         let preview = preview.get();
-        untracked(|| drawn(app, &preview, beside))
+        untracked(|| drawn(app, &preview, beside, embedded, rendered_md))
     });
     let column = view().flex_1().min_h(px(0.0)).min_w(px(0.0)).flex_col();
     match form {
@@ -270,6 +304,7 @@ fn body(app: AppState, target: FileTarget, beside: bool) -> AnyElement {
             .py(px(8.0))
             .child(content)
             .into_element(),
+        Form::Desktop if embedded => content,
         Form::Desktop => column
             .child(scroll().flex_1().child(view().p(px(14.0)).child(content)))
             .into_element(),
@@ -283,21 +318,132 @@ fn body(app: AppState, target: FileTarget, beside: bool) -> AnyElement {
     }
 }
 
-fn drawn(app: AppState, preview: &Preview, beside: bool) -> AnyElement {
+fn drawn(
+    app: AppState,
+    preview: &Preview,
+    beside: bool,
+    embedded: bool,
+    rendered_md: Signal<bool>,
+) -> AnyElement {
     let form = app.form;
     let gap = if form == Form::Terminal { 0.0 } else { 10.0 };
+    let is_md = form != Form::Terminal
+        && matches!(preview.body, Body::Lines { .. })
+        && files_code::is_markdown(&preview.name);
+    let lang = (form != Form::Terminal)
+        .then(|| files_code::language_label(&preview.name))
+        .flatten();
+
+    if form == Form::Desktop {
+        let line_count = match &preview.body {
+            Body::Lines { lines, .. } => Some(lines.len()),
+            _ => None,
+        };
+        let header = view()
+            .flex_none()
+            .flex_col()
+            .gap(px(8.0))
+            .bg(color(Token::Surface))
+            .border_b_1()
+            .border_color(color(Token::Rule))
+            .px(px(if embedded { 20.0 } else { 14.0 }))
+            .py(px(if embedded { 12.0 } else { 10.0 }))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(view().flex_none().child(icon(
+                        Icon::Files,
+                        15.0,
+                        color(files_code::icon_token(&preview.name)),
+                    )))
+                    .child(view().flex_1().min_w(px(0.0)).child(path(app, preview)))
+                    .children(lang.map(|label| chip(app, label.to_owned(), Hue::Corral)))
+                    .children(line_count.map(|n| chip(app, format!("{n} lines"), Hue::Neutral)))
+                    .children(is_md.then(|| files_code::markdown_mode_toggle(rendered_md)))
+                    .children(beside.then(|| close_button(app))),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(version_pills(app, preview))
+                    .child(action_buttons(app, preview)),
+            )
+            .child(note(app, &preview.version_hint))
+            .children(
+                preview
+                    .link
+                    .as_ref()
+                    .filter(|link| link.live)
+                    .map(|_| note(app, "A live link shows the worktree as it is when opened.")),
+            );
+
+        let body_area = match &preview.body {
+            Body::Reading => note(app, "Reading…"),
+            Body::Lines { lines, note: words } => view()
+                .flex_col()
+                .gap(px(gap))
+                .child(markdown_or_source(
+                    app,
+                    &preview.name,
+                    lines,
+                    is_md,
+                    rendered_md,
+                ))
+                .children(words.as_deref().map(|words| note(app, words)))
+                .into_element(),
+            Body::Unavailable { words, offer } => unavailable(app, words, offer.clone()),
+            Body::Unrecorded { words, current } => unrecorded(app, words, current.clone()),
+            Body::Choose { words, choices } => choose(app, words, choices),
+        };
+
+        if embedded {
+            return view()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .flex_col()
+                .child(header)
+                .child(
+                    scroll()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .child(view().px(px(20.0)).py(px(16.0)).child(body_area)),
+                )
+                .into_element();
+        }
+        return view()
+            .flex_col()
+            .gap(px(gap))
+            .child(header.rounded(px(8.0)).border_1())
+            .child(body_area)
+            .into_element();
+    }
+
     view()
         .flex_col()
         .gap(px(gap))
         .children(beside.then(|| head(app)))
         .child(path(app, preview))
         .child(version(app, preview))
+        .children(is_md.then(|| files_code::markdown_mode_toggle(rendered_md)))
         .child(match &preview.body {
             Body::Reading => note(app, "Reading…"),
             Body::Lines { lines, note: words } => view()
                 .flex_col()
                 .gap(px(gap))
-                .child(source(app, lines))
+                .child(markdown_or_source(
+                    app,
+                    &preview.name,
+                    lines,
+                    is_md,
+                    rendered_md,
+                ))
                 .children(words.as_deref().map(|words| note(app, words)))
                 .into_element(),
             Body::Unavailable { words, offer } => unavailable(app, words, offer.clone()),
@@ -306,6 +452,62 @@ fn drawn(app: AppState, preview: &Preview, beside: bool) -> AnyElement {
         })
         .child(actions(app, preview))
         .into_element()
+}
+
+fn markdown_or_source(
+    app: AppState,
+    name: &str,
+    lines: &[Line],
+    is_md: bool,
+    rendered_md: Signal<bool>,
+) -> AnyElement {
+    let name = name.to_owned();
+    let lines = lines.to_vec();
+    if !is_md {
+        return files_code::source(app, &name, &lines);
+    }
+    let md_raw: String = lines
+        .iter()
+        .map(|l| files_code::display_line(&l.text))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let card_pad = if app.form == Form::Phone { 14.0 } else { 20.0 };
+    dynamic(move || {
+        if rendered_md.get() {
+            untracked(|| {
+                provide_styles(app);
+                view()
+                    .test_id("file-markdown")
+                    .max_w(px(MD_MAX))
+                    .p(px(card_pad))
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(color(Token::Rule))
+                    .bg(color(Token::Surface))
+                    .child(artifact_markdown(app, &md_raw))
+                    .into_element()
+            })
+        } else {
+            untracked(|| files_code::source(app, &name, &lines))
+        }
+    })
+    .into_element()
+}
+
+fn close_button(app: AppState) -> AnyElement {
+    button(
+        app,
+        if app.form == Form::Terminal {
+            "×"
+        } else {
+            "Close"
+        },
+        ButtonKind::Quiet,
+        "btn-file-close",
+        move || {
+            app.close_file();
+        },
+    )
 }
 
 /// The side preview's title and Close.
@@ -321,19 +523,7 @@ fn head(app: AppState) -> AnyElement {
         .flex_row()
         .items_center()
         .child(view().flex_1().child(title))
-        .child(button(
-            app,
-            if app.form == Form::Terminal {
-                "×"
-            } else {
-                "Close"
-            },
-            ButtonKind::Quiet,
-            "btn-file-close",
-            move || {
-                app.close_file();
-            },
-        ))
+        .child(close_button(app))
         .into_element()
 }
 
@@ -363,8 +553,7 @@ fn path(app: AppState, preview: &Preview) -> AnyElement {
     }
 }
 
-/// Project and version, and whether the bytes shown are live or fixed.
-fn version(app: AppState, preview: &Preview) -> AnyElement {
+fn version_pills(app: AppState, preview: &Preview) -> AnyElement {
     let pinned = chip(
         app,
         format!("{} · {}", preview.project, preview.version),
@@ -379,83 +568,24 @@ fn version(app: AppState, preview: &Preview) -> AnyElement {
         chip(app, "Read only", Hue::Neutral)
     };
     view()
-        .flex_col()
-        .gap(px(4.0))
-        .child(
-            view()
-                .test_id("file-version")
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(if app.form == Form::Terminal { 8.0 } else { 6.0 }))
-                .child(pinned)
-                .child(kind),
-        )
-        .child(note(app, &preview.version_hint))
+        .test_id("file-version")
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(if app.form == Form::Terminal { 8.0 } else { 6.0 }))
+        .child(pinned)
+        .child(kind)
         .into_element()
 }
 
-/// The lines with their numbers, the requested ones marked.
-fn source(app: AppState, lines: &[Line]) -> AnyElement {
-    let form = app.form;
-    let digits = lines.last().map_or(1, |line| line.number.to_string().len());
-    let rows: Vec<AnyElement> = lines
-        .iter()
-        .map(|line| {
-            let number = text(format!("{:>digits$}", line.number))
-                .font_family(FONT_MONO)
-                .text_color(color(if line.marked { Token::Ink } else { Token::Ink4 }));
-            let words = text(display(&line.text))
-                .font_family(FONT_MONO)
-                .text_color(color(Token::Ink))
-                .flex_shrink_0();
-            let row = view()
-                .test_id(&format!("file-line-{}", line.number))
-                .flex_row()
-                .gap(match form {
-                    Form::Terminal => term::cells(1.0),
-                    _ => px(12.0),
-                })
-                .child(number.flex_none())
-                .child(words);
-            let row = if line.marked {
-                row.bg(color(Token::Sel))
-            } else {
-                row
-            };
-            match form {
-                Form::Terminal => row.into_element(),
-                Form::Desktop => row
-                    .px(px(8.0))
-                    .py(px(1.0))
-                    .text_size(px(12.5))
-                    .into_element(),
-                Form::Phone => row
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .text_size(px(13.0))
-                    .into_element(),
-            }
-        })
-        .collect();
-    let block = view()
-        .test_id("file-source")
-        .selectable(true)
+/// Project and version, and whether the bytes shown are live or fixed.
+fn version(app: AppState, preview: &Preview) -> AnyElement {
+    view()
         .flex_col()
-        .flex_shrink_0()
-        .children(rows);
-    match form {
-        Form::Terminal => crate::ui::composer::terminal_selectable(app, view().selectable(true))
-            .child(block)
-            .into_element(),
-        _ => view()
-            .border_1()
-            .border_color(color(Token::Rule2))
-            .rounded(px(8.0))
-            .py(px(6.0))
-            .child(scroll().horizontal().child(block))
-            .into_element(),
-    }
+        .gap(px(4.0))
+        .child(version_pills(app, preview))
+        .child(note(app, &preview.version_hint))
+        .into_element()
 }
 
 fn unavailable(app: AppState, words: &str, offer: Option<Offer>) -> AnyElement {
@@ -544,8 +674,7 @@ fn choose(app: AppState, words: &str, choices: &[FileTarget]) -> AnyElement {
         .into_element()
 }
 
-/// Copy link, Reread for a live worktree, and the explicit step to the current version.
-fn actions(app: AppState, preview: &Preview) -> AnyElement {
+fn action_buttons(app: AppState, preview: &Preview) -> AnyElement {
     let copy = preview.link.clone().map(|link| {
         let label = if link.live {
             "Copy live link"
@@ -589,6 +718,20 @@ fn actions(app: AppState, preview: &Preview) -> AnyElement {
             move || app.show_in_folder(&target),
         )
     });
+    view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .children(copy)
+        .children(reread)
+        .children(folder)
+        .children(current)
+        .into_element()
+}
+
+/// Copy link, Reread for a live worktree, and the explicit step to the current version.
+fn actions(app: AppState, preview: &Preview) -> AnyElement {
     let live_note = preview
         .link
         .as_ref()
@@ -597,17 +740,7 @@ fn actions(app: AppState, preview: &Preview) -> AnyElement {
     view()
         .flex_col()
         .gap(px(6.0))
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.0))
-                .children(copy)
-                .children(reread)
-                .children(folder)
-                .children(current),
-        )
+        .child(action_buttons(app, preview))
         .children(live_note)
         .into_element()
 }
@@ -621,15 +754,4 @@ fn note(app: AppState, words: &str) -> AnyElement {
             .text_size(px(12.5))
             .into_element(),
     }
-}
-
-/// Control characters other than tabs never reach the screen.
-fn display(line: &str) -> String {
-    line.chars()
-        .map(|c| match c {
-            '\t' => "    ".to_owned(),
-            c if c.is_control() => '\u{fffd}'.to_string(),
-            c => c.to_string(),
-        })
-        .collect()
 }
