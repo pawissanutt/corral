@@ -122,9 +122,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (None, None) => None,
         _ => return Err(format!("{COMMIT_ENV} and {DATE_ENV} must be supplied together").into()),
     };
-    if let Some((commit, date)) = identity {
-        println!("cargo:rustc-env=CORRAL_SOURCE_COMMIT={commit}");
-        println!("cargo:rustc-env=CORRAL_SOURCE_COMMIT_DATE={date}");
-    }
+    // Stamp even the unavailable case, so inherited internal variables can never
+    // impersonate checked provenance when building from an archive.
+    let (commit, date) = identity.unwrap_or_default();
+    println!("cargo:rustc-env=CORRAL_SOURCE_COMMIT={commit}");
+    println!("cargo:rustc-env=CORRAL_SOURCE_COMMIT_DATE={date}");
     Ok(())
 }

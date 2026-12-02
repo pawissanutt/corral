@@ -1579,6 +1579,30 @@
         ],
         "type": "object"
       },
+      "BuildIdentity": {
+        "description": "Diagnostic identity of the source used to build a component, not a compatibility key.",
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
       "BuildMode": {
         "enum": [
           "code",
@@ -3631,6 +3655,17 @@
       },
       "DaemonInfo": {
         "properties": {
+          "build": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BuildIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Diagnostic only. Older daemons do not advertise a build identity."
+          },
           "epoch": {
             "format": "uint64",
             "minimum": 0,

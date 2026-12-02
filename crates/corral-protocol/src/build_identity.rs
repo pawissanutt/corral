@@ -12,14 +12,14 @@ pub struct BuildIdentity {
 impl BuildIdentity {
     /// Use the caller's Cargo package version and the protocol crate's build-time source stamp.
     pub fn current(version: &str) -> Self {
-        let commit = option_env!("CORRAL_SOURCE_COMMIT");
+        let commit = env!("CORRAL_SOURCE_COMMIT");
+        let date = env!("CORRAL_SOURCE_COMMIT_DATE");
         Self {
-            version: match commit {
-                Some(sha) => format!("{}+{}", version, &sha[..12]),
-                None => version.to_owned(),
-            },
-            commit: commit.map(str::to_owned),
-            commit_date: option_env!("CORRAL_SOURCE_COMMIT_DATE").map(str::to_owned),
+            version: commit
+                .get(..12)
+                .map_or_else(|| version.to_owned(), |sha| format!("{version}+{sha}")),
+            commit: (!commit.is_empty()).then(|| commit.to_owned()),
+            commit_date: (!date.is_empty()).then(|| date.to_owned()),
         }
     }
 }
